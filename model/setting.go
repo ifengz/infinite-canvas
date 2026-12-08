@@ -20,6 +20,7 @@ type ModelChannel struct {
 	Name         string          `json:"name"`
 	BaseURL      string          `json:"baseUrl"`
 	APIKey       string          `json:"apiKey"`
+	APIKeys      []string        `json:"apiKeys,omitempty"`
 	Models       []string        `json:"models"`
 	Weight       int             `json:"weight"`
 	Timeout      int             `json:"timeout"`

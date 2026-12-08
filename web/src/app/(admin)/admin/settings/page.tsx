@@ -56,7 +56,7 @@ const emptySettings: AdminSettings = {
     },
     private: { channels: [], promptSync: { enabled: true, cron: "0 0 * * *" }, modelPriceSync: { enabled: true, cron: "0 9 * * *" }, aiLog: { localDirectReportEnabled: false, cleanup: { enabled: false, retentionDays: 14, cron: "0 3 * * *" } }, auth: { linuxDo: { clientId: "", clientSecret: "" } }, storage: { mode: "local_indexeddb", allowUserProvider: false, allowUserGlobalProvider: true, autoSyncAllAssets: false, providers: [], roundRobinCursor: 0, capacityCheck: { enabled: false, cron: "0 */6 * * *" }, capacityLimitBytes: 9 * 1024 * 1024 * 1024 } },
 };
-const emptyChannel: AdminModelChannel = { id: "", protocol: "openai", name: "", baseUrl: modelChannelDefaultBaseUrls.openai, apiKey: "", models: [], weight: 1, timeout: 600, enabled: true, remark: "" };
+const emptyChannel: AdminModelChannel = { id: "", protocol: "openai", name: "", baseUrl: modelChannelDefaultBaseUrls.openai, apiKey: "", apiKeys: [], models: [], weight: 1, timeout: 600, enabled: true, remark: "" };
 const emptyS3StorageProvider: AdminStorageProvider = { id: "", name: "", type: "s3", endpoint: "", region: "auto", bucket: "", bucketInHost: false, accessKeyId: "", secretAccessKey: "", publicBaseUrl: "", pathPrefix: "canvas", username: "", password: "", weight: 1, enabled: true, ownerUserId: "", capacityBytes: 0, capacityCheckedAt: "", capacityExceeded: false };
 const emptyWebDAVStorageProvider: AdminStorageProvider = { ...emptyS3StorageProvider, name: "", type: "webdav", region: "", allowPrivateNetwork: false };
 
@@ -235,7 +235,7 @@ export default function AdminSettingsPage() {
         setEditingChannelIndex(index);
         setIsChannelDrawerOpen(true);
         const channel = index === null ? emptyChannel : normalizeChannel(channels[index]);
-        channelForm.setFieldsValue(channel);
+        channelForm.setFieldsValue({ ...channel, apiKeys: (channel.apiKeys || []).join("\n") } as unknown as Parameters<typeof channelForm.setFieldsValue>[0]);
         setWorkflowChannelDraft(channel);
         rememberModels(channel.models);
     };
@@ -256,7 +256,10 @@ export default function AdminSettingsPage() {
 
     const saveChannel = async () => {
         const values = await channelForm.validateFields();
-        const channel = normalizeChannel(isWorkflowProtocol(values.protocol) ? { ...workflowChannelDraft, ...channelForm.getFieldsValue(true), ...values } : { ...values, modelCapabilities: channelForm.getFieldValue("modelCapabilities"), parameterTranslation: channelForm.getFieldValue("parameterTranslation") });
+        const apiKeysText = channelForm.getFieldValue("apiKeys") as string | undefined;
+        const extraKeys = apiKeysText ? apiKeysText.split(/[\n,]+/).map((key: string) => key.trim()).filter(Boolean) : [];
+        const rawValues = { ...values, apiKeys: extraKeys };
+        const channel = normalizeChannel(isWorkflowProtocol(values.protocol) ? { ...workflowChannelDraft, ...channelForm.getFieldsValue(true), ...rawValues } : { ...rawValues, modelCapabilities: channelForm.getFieldValue("modelCapabilities"), parameterTranslation: channelForm.getFieldValue("parameterTranslation") });
         if (channel.protocol === "runninghub" && (!channel.baseUrl.trim() || (!channel.apiKey.trim() && editingChannelIndex === null))) {
             message.error("请填写 RunningHub Base URL 和积分 API Key");
             return;
@@ -437,9 +440,7 @@ export default function AdminSettingsPage() {
                                     格式化
                                 </Button>
                             </Space>
-                        ) : (
-                            <Typography.Text type="secondary">{activeTab === "public" ? "这些配置会暴露给前端读取" : "这些配置只会在后台保存"}</Typography.Text>
-                        )}
+                        ) : null}
                     </Flex>
 
                     {activeTab === "public" ? (
@@ -447,10 +448,10 @@ export default function AdminSettingsPage() {
                             <Form form={form} layout="vertical" initialValues={emptySettings} requiredMark={false}>
                                 <Row gutter={16}>
                                     <Col span={24}>
-                                        <Form.Item name={["public", "modelChannel", "availableModels"]} label="系统可用模型(请先在私有配置里配置渠道)" extra="可选项来自已启用渠道中选择的模型，最终开放哪些模型由这里勾选决定">
+                                        <Form.Item name={["public", "modelChannel", "availableModels"]} label="系统可用模型" extra="仅列出已启用渠道中勾选的模型">
                                             <Select mode="multiple" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="请选择系统可用模型" options={channelModels.map((item) => ({ label: publicModelLabel(item), value: item }))} />
                                         </Form.Item>
-                                        <Form.Item name={["public", "modelChannel", "availableWorkflows"]} label="系统可用工作流" extra="先在私有渠道启用工作流，再在这里勾选对用户开放的工作流">
+                                        <Form.Item name={["public", "modelChannel", "availableWorkflows"]} label="系统可用工作流" extra="仅列出已启用渠道中开放的工作流">
                                             <Select mode="multiple" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="请选择系统可用工作流" options={channelWorkflows} />
                                         </Form.Item>
                                     </Col>
@@ -478,28 +479,28 @@ export default function AdminSettingsPage() {
                                         <Typography.Title level={5}>内置/系统提示词</Typography.Title>
                                         <Row gutter={16}>
                                             <Col xs={24} md={12}>
-                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "image"]} label="生图系统提示词">
-                                                    <Input.TextArea rows={4} placeholder="会自动追加在生图提示词前，不在输入框中展示" />
+                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "image"]} label="生图系统提示词" extra="自动追加到生图提示词前，用户不可见">
+                                                    <Input.TextArea rows={4} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
                                             <Col xs={24} md={12}>
-                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "video"]} label="视频系统提示词">
-                                                    <Input.TextArea rows={4} placeholder="会自动追加在视频提示词前" />
+                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "video"]} label="视频系统提示词" extra="自动追加到视频提示词前">
+                                                    <Input.TextArea rows={4} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
                                             <Col xs={24} md={12}>
                                                 <Form.Item name={["public", "modelChannel", "systemPrompts", "text"]} label="文本/问答系统提示词">
-                                                    <Input.TextArea rows={4} placeholder="用于画布问答、AI 文本等文本模型调用" />
+                                                    <Input.TextArea rows={4} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
                                             <Col xs={24} md={12}>
                                                 <Form.Item name={["public", "modelChannel", "systemPrompts", "workflow"]} label="工作流运行系统提示词">
-                                                    <Input.TextArea rows={4} placeholder="用于工作流运行时补充统一创作要求" />
+                                                    <Input.TextArea rows={4} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
                                             <Col xs={24}>
                                                 <Form.Item name={["public", "modelChannel", "systemPrompts", "workflowAgent"]} label="工作流创建 Agent 系统提示词">
-                                                    <Input.TextArea rows={6} placeholder="控制 AI 创建工作流的输出规范和默认参数" />
+                                                    <Input.TextArea rows={6} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
                                         </Row>
@@ -508,17 +509,17 @@ export default function AdminSettingsPage() {
                                         </Form.Item>
                                     </Col>
                                     <Col span={24}>
-                                        <Form.Item name={["public", "modelChannel", "allowCustomChannel"]} label="是否允许用户自定义渠道" extra="开启后，前端可提供用户自定义 baseUrl 直连模式" valuePropName="checked">
+                                        <Form.Item name={["public", "modelChannel", "allowCustomChannel"]} label="是否允许用户自定义渠道" valuePropName="checked">
                                             <Switch />
                                         </Form.Item>
                                     </Col>
                                     <Col span={24}>
-                                        <Form.Item name={["public", "modelChannel", "allowUserRemoteChannel"]} label="是否允许普通用户使用云端渠道" extra="关闭后，普通用户只能使用本地直连；管理员仍可使用云端渠道" valuePropName="checked">
+                                        <Form.Item name={["public", "modelChannel", "allowUserRemoteChannel"]} label="是否允许普通用户使用云端渠道" extra="关闭后普通用户只能用本地直连，管理员不受影响" valuePropName="checked">
                                             <Switch />
                                         </Form.Item>
                                     </Col>
                                     <Col span={24}>
-                                        <Form.Item name={["public", "auth", "allowRegister"]} label="是否允许用户注册" extra="关闭后隐藏注册入口，注册接口也会拒绝新用户创建" valuePropName="checked">
+                                        <Form.Item name={["public", "auth", "allowRegister"]} label="是否允许用户注册" extra="关闭后隐藏注册入口并拒绝新用户" valuePropName="checked">
                                             <Switch />
                                         </Form.Item>
                                     </Col>
@@ -632,9 +633,9 @@ export default function AdminSettingsPage() {
                                 >
                                     <Flex vertical gap={14}>
                                         <Typography.Text type="secondary">
-                                            本项目接口回调地址是 /api/auth/linux-do/callback，请在 Linux.do 应用后台自行拼接站点前缀。
+                                            回调地址 /api/auth/linux-do/callback（需自行拼接站点前缀）。
                                             <Typography.Link href="https://connect.linux.do" target="_blank" rel="noreferrer">
-                                                点击此处管理你的 LinuxDO OAuth App
+                                                管理 LinuxDO OAuth App
                                             </Typography.Link>
                                         </Typography.Text>
                                         <Row gutter={16}>
@@ -645,7 +646,7 @@ export default function AdminSettingsPage() {
                                             </Col>
                                             <Col xs={24} md={9}>
                                                 <Form.Item name={["private", "auth", "linuxDo", "clientId"]} label="Linux.do Client ID">
-                                                    <Input placeholder="输入 Linux.do OAuth App 的 ID" />
+                                                    <Input />
                                                 </Form.Item>
                                             </Col>
                                             <Col xs={24} md={9}>
@@ -664,7 +665,7 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={16}>
-                                            <Form.Item name={["private", "promptSync", "cron"]} label="Cron 表达式" extra="默认每天 0 点同步内置 GitHub 远程提示词源">
+                                            <Form.Item name={["private", "promptSync", "cron"]} label="Cron 表达式" extra="默认每天 0 点">
                                                 <Input placeholder="0 0 * * *" />
                                             </Form.Item>
                                         </Col>
@@ -678,7 +679,7 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={16}>
-                                            <Form.Item name={["private", "modelPriceSync", "cron"]} label="Cron 表达式" extra="默认每天 09:00 从 grsai / RelayCore / PriceAI 拉取；只覆盖自动来源的价格。">
+                                            <Form.Item name={["private", "modelPriceSync", "cron"]} label="Cron 表达式" extra="默认每天 09:00，只覆盖自动来源的价格">
                                                 <Input placeholder="0 9 * * *" />
                                             </Form.Item>
                                         </Col>
@@ -687,17 +688,17 @@ export default function AdminSettingsPage() {
                                 <Card size="small" title="AI 调用日志">
                                     <Row gutter={16}>
                                         <Col xs={24} md={6}>
-                                            <Form.Item name={["private", "aiLog", "localDirectReportEnabled"]} label="本地直连日志上报" valuePropName="checked" extra="关闭后本地直连不上报；云端渠道仍默认记录。">
+                                            <Form.Item name={["private", "aiLog", "localDirectReportEnabled"]} label="本地直连日志上报" valuePropName="checked">
                                                 <Switch />
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={6}>
-                                            <Form.Item name={["private", "aiLog", "cleanup", "enabled"]} label="开启自动清理" valuePropName="checked" extra="日志按天写入本地文件，不保存到 SQLite。">
+                                            <Form.Item name={["private", "aiLog", "cleanup", "enabled"]} label="开启自动清理" valuePropName="checked">
                                                 <Switch />
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={6}>
-                                            <Form.Item name={["private", "aiLog", "cleanup", "retentionDays"]} label="保留天数" extra="默认保留 14 天，超过后定时删除对应日期日志文件。">
+                                            <Form.Item name={["private", "aiLog", "cleanup", "retentionDays"]} label="保留天数">
                                                 <InputNumber min={1} precision={0} className="!w-full" />
                                             </Form.Item>
                                         </Col>
@@ -711,7 +712,7 @@ export default function AdminSettingsPage() {
                                 <Card size="small" title="数据存储">
                                     <Row gutter={16}>
                                         <Col xs={24} md={6}>
-                                            <Form.Item label="存储模式" extra="根据对象存储配置和启用状态自动识别。">
+                                            <Form.Item label="存储模式">
                                                 <Input disabled value="自动识别 (动态切换)" />
                                             </Form.Item>
                                         </Col>
@@ -726,7 +727,7 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={6}>
-                                            <Form.Item name={["private", "storage", "autoSyncAllAssets"]} label="全部素材云端同步" extra="上传、导入及生成的图片、视频、音频自动同步到可用云存储；关闭保持原有行为" valuePropName="checked">
+                                            <Form.Item name={["private", "storage", "autoSyncAllAssets"]} label="全部素材云端同步" extra="上传、导入、生成的素材自动同步到云存储" valuePropName="checked">
                                                 <Switch />
                                             </Form.Item>
                                         </Col>
@@ -741,7 +742,7 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={8}>
-                                            <Form.Item name={["private", "storage", "capacityLimitBytes"]} label="容量上限(字节)" extra="默认 9GB，达到上限后会自动禁用该配置。">
+                                            <Form.Item name={["private", "storage", "capacityLimitBytes"]} label="容量上限(字节)" extra="默认 9GB，达到后自动禁用该配置">
                                                 <InputNumber min={1} className="!w-full" />
                                             </Form.Item>
                                         </Col>
@@ -1006,7 +1007,7 @@ export default function AdminSettingsPage() {
                                 </Form.Item>
                             </Col>
                             <Col span={12}>
-                                <Form.Item name="timeout" label="请求超时（秒）" extra="用于后台代理请求、模型列表读取和渠道测试">
+                                <Form.Item name="timeout" label="请求超时（秒）" extra="代理请求、模型列表读取、渠道测试">
                                     <InputNumber min={1} step={30} className="!w-full" />
                                 </Form.Item>
                             </Col>
@@ -1046,6 +1047,13 @@ export default function AdminSettingsPage() {
                                     <Input.Password placeholder={editingChannelIndex === null ? "" : "留空则沿用已保存的 API Key"} />
                                 </Form.Item>
                             </Col>
+                            {!isWorkflowProtocol(channelProtocol) ? (
+                                <Col span={24}>
+                                    <Form.Item name="apiKeys" label="额外 API Key" extra="每行一个，生图时与上面的主 Key 一起随机轮换；留空则沿用已保存的额外 Key">
+                                        <Input.TextArea rows={3} placeholder={"sk-xxx\nsk-yyy"} />
+                                    </Form.Item>
+                                </Col>
+                            ) : null}
                             <Col span={24}>
                                 <Form.Item label="渠道可用模型">
                                     <Space.Compact style={{ width: "100%" }}>
@@ -1292,6 +1300,7 @@ function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChan
         name: item.name || "",
         baseUrl: item.baseUrl || "",
         apiKey: item.apiKey || "",
+        apiKeys: item.apiKeys || [],
         models: item.models || [],
         modelCapabilities: item.modelCapabilities || {},
         parameterTranslation: item.parameterTranslation || "",

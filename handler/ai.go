@@ -204,6 +204,9 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 		Fail(w, "AI 接口请求失败")
 		return
 	}
+	if path == "/images/generations" || path == "/images/edits" {
+		channel.APIKey = service.PickModelChannelAPIKey(channel)
+	}
 	service.SetModelChannelAuthHeader(request, channel)
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)

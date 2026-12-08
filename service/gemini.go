@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"strings"
@@ -31,6 +32,23 @@ func BuildGeminiChannelURL(channel model.ModelChannel, path string) string {
 		baseURL = baseURL[:len(baseURL)-len("/v1beta")]
 	}
 	return baseURL + path
+}
+
+// PickModelChannelAPIKey 从渠道的 key 池里随机选一个；没有额外 key 时返回主 key。
+func PickModelChannelAPIKey(channel model.ModelChannel) string {
+	keys := make([]string, 0, len(channel.APIKeys)+1)
+	if strings.TrimSpace(channel.APIKey) != "" {
+		keys = append(keys, channel.APIKey)
+	}
+	for _, key := range channel.APIKeys {
+		if key = strings.TrimSpace(key); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return channel.APIKey
+	}
+	return keys[rand.Intn(len(keys))]
 }
 
 func SetModelChannelAuthHeader(request *http.Request, channel model.ModelChannel) {

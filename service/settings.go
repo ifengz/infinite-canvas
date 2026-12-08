@@ -435,6 +435,7 @@ func normalizePrivateSetting(setting model.PrivateSetting) model.PrivateSetting 
 func hidePrivateAPIKeys(settings model.Settings) model.Settings {
 	for i := range settings.Private.Channels {
 		settings.Private.Channels[i].APIKey = ""
+		settings.Private.Channels[i].APIKeys = nil
 		settings.Private.Channels[i].UploadAPIKey = ""
 	}
 	for i := range settings.Private.Storage.Providers {
@@ -448,11 +449,13 @@ func hidePrivateAPIKeys(settings model.Settings) model.Settings {
 func keepPrivateAPIKeys(settings *model.Settings, saved model.Settings) {
 	for i := range settings.Private.Channels {
 		if !isWorkflowChannelProtocol(settings.Private.Channels[i].Protocol) {
-			if strings.TrimSpace(settings.Private.Channels[i].APIKey) != "" {
-				continue
-			}
 			if channel, ok := findSavedChannel(settings.Private.Channels[i], saved.Private.Channels, i); ok {
-				settings.Private.Channels[i].APIKey = channel.APIKey
+				if strings.TrimSpace(settings.Private.Channels[i].APIKey) == "" {
+					settings.Private.Channels[i].APIKey = channel.APIKey
+				}
+				if len(settings.Private.Channels[i].APIKeys) == 0 {
+					settings.Private.Channels[i].APIKeys = channel.APIKeys
+				}
 			}
 			continue
 		}
@@ -691,6 +694,9 @@ func resolveAdminChannel(index *int, channel model.ModelChannel) (model.ModelCha
 		}
 		saved := normalizePrivateSetting(settings.Private).Channels
 		if index != nil && *index >= 0 && *index < len(saved) {
+			if len(resolved.APIKeys) == 0 {
+				resolved.APIKeys = saved[*index].APIKeys
+			}
 			if resolved.APIKey == "" {
 				resolved.APIKey = saved[*index].APIKey
 			}
@@ -701,8 +707,11 @@ func resolveAdminChannel(index *int, channel model.ModelChannel) (model.ModelCha
 				resolved.Name = saved[*index].Name
 			}
 		}
-		if resolved.APIKey == "" {
-			if savedChannel, ok := findSavedChannel(resolved, saved, -1); ok {
+		if savedChannel, ok := findSavedChannel(resolved, saved, -1); ok {
+			if len(resolved.APIKeys) == 0 {
+				resolved.APIKeys = savedChannel.APIKeys
+			}
+			if resolved.APIKey == "" {
 				resolved.APIKey = savedChannel.APIKey
 			}
 		}

@@ -184,6 +184,7 @@ export type AdminModelChannel = {
     name: string;
     baseUrl: string;
     apiKey: string;
+    apiKeys?: string[];
     models: string[];
     modelCapabilities?: ModelCapabilities;
     parameterTranslation?: string;
