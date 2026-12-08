@@ -15,7 +15,6 @@ import { AssetPickerModal } from "./canvas/components/asset-picker-modal";
 import { CanvasAssistantComposer } from "./canvas/components/canvas-assistant-composer";
 import { useCanvasStore } from "./canvas/stores/use-canvas-store";
 import { canvasResourceLabel } from "./canvas/utils/canvas-resource-references";
-import { HomeBannerCarousel, type HomeBanner } from "./home-banner-carousel";
 import {
     MAX_CANVAS_AGENT_SKILLS,
     CanvasNodeType,
@@ -27,14 +26,6 @@ import {
 } from "./canvas/types";
 
 
-const HOME_BANNERS: HomeBanner[] = [
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.7/img/infinite-canvas/88.webp", videoUrl: "", linkUrl: "https://88api.net/sign-up?aff=25ty", alt: "1" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.6/img/infinite-canvas/metaso.webp", videoUrl: "", linkUrl: "https://metaso.cn/minimax-h3/?s=tt", alt: "2" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.5/img/infinite-canvas/3ddirectortl.webp", videoUrl: "", linkUrl: "", alt: "3" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.4/img/infinite-canvas/agent.webp", videoUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.4/img/infinite-canvas/agent.webm", linkUrl: "", alt: "4" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.4/img/infinite-canvas/panorama.webp", videoUrl: "", linkUrl: "", alt: "5" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.4/img/infinite-canvas/3ddirector.webp", videoUrl: "", linkUrl: "", alt: "6" },
-];
 const MASONRY_COLUMNS = { xs: 1, sm: 2, lg: 3, xl: 4 };
 
 function toPendingAgentAsset(payload: InsertAssetPayload, label: string): PendingAgentAsset {
@@ -251,13 +242,6 @@ export default function IndexPage() {
                     ) : null}
                 </section>
 
-                <section className="relative mx-auto mb-16 max-w-6xl border-t border-stone-200 pt-10 dark:border-stone-800">
-                    <div className="mb-6 text-center">
-                        <h2 className="text-2xl font-semibold text-stone-950 dark:text-stone-100">推荐</h2>
-                        <p className="mt-2 text-sm text-stone-500 dark:text-stone-400">精选工具与资源，助力每一次创作</p>
-                    </div>
-                    <HomeBannerCarousel banners={HOME_BANNERS} />
-                </section>
             </section>
             <AssetPickerModal
                 open={assetPickerOpen}
