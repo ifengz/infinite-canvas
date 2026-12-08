@@ -89,17 +89,32 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]map
 	return result, nil
 }
 
-func ListAdminCanvasImageTasks(q model.Query) (model.CanvasImageTaskList, error) {
-	tasks, total, err := repository.ListAdminCanvasImageTasks(q)
-	if err != nil {
-		return model.CanvasImageTaskList{}, err
-	}
+// sanitizeAdminImageTasks 对后台查看/导出的请求返回做脱敏和可读化。
+func sanitizeAdminImageTasks(tasks []model.CanvasImageTask) {
 	for i := range tasks {
 		tasks[i].RequestBody = formatAICallLogPayload(tasks[i].RequestBody)
 		tasks[i].ResponseBody = formatAICallLogPayload(tasks[i].ResponseBody)
 		tasks[i].ErrorDetail = cleanPlainLogText(tasks[i].ErrorDetail)
 	}
+}
+
+func ListAdminCanvasImageTasks(q model.Query) (model.CanvasImageTaskList, error) {
+	tasks, total, err := repository.ListAdminCanvasImageTasks(q)
+	if err != nil {
+		return model.CanvasImageTaskList{}, err
+	}
+	sanitizeAdminImageTasks(tasks)
 	return model.CanvasImageTaskList{Items: tasks, Total: int(total)}, nil
+}
+
+// ExportAdminCanvasImageTasks 返回全量生成记录（不分页），用于导出。
+func ExportAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, error) {
+	tasks, err := repository.ListAdminCanvasImageTasksForExport(q)
+	if err != nil {
+		return nil, err
+	}
+	sanitizeAdminImageTasks(tasks)
+	return tasks, nil
 }
 
 func BatchUserCanvasImageTasks(userID string, ids []string) ([]map[string]any, error) {

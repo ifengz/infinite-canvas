@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/tigerowo/infinite-canvas/model"
 )
@@ -54,6 +55,8 @@ func parseQuery(r *http.Request) model.Query {
 	return model.Query{
 		Keyword:  q.Get("keyword"),
 		Date:     q.Get("date"),
+		From:     strings.TrimSpace(q.Get("from")),
+		To:       strings.TrimSpace(q.Get("to")),
 		Tags:     q["tag"],
 		Category: q.Get("category"),
 		Type:     q.Get("type"),

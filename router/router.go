@@ -167,6 +167,7 @@ func New() *gin.Engine {
 	})
 	admin.GET("/ai-logs", gin.WrapF(handler.AdminAICallLogs))
 	admin.GET("/image-tasks", gin.WrapF(handler.AdminCanvasImageTasks))
+	admin.GET("/image-tasks/export", gin.WrapF(handler.AdminCanvasImageTasksExport))
 	admin.DELETE("/ai-logs", gin.WrapF(handler.AdminDeleteAICallLogs))
 	admin.GET("/settings", gin.WrapF(handler.AdminSettings))
 	admin.POST("/settings", gin.WrapF(handler.AdminSaveSettings))

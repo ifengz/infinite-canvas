@@ -1,10 +1,11 @@
 "use client";
 
-import { EyeOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { DownloadOutlined, EyeOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { App, Button, Card, DatePicker, Flex, Form, Image, Input, Modal, Table, Tag, Typography } from "antd";
+import type { Dayjs } from "dayjs";
 import { useEffect, useMemo, useState } from "react";
 
-import { fetchAdminImageTasks, type AdminImageTask } from "@/services/api/admin";
+import { fetchAdminImageTasks, fetchAdminImageTasksExport, type AdminImageTask } from "@/services/api/admin";
 import { useUserStore } from "@/stores/use-user-store";
 
 export default function AdminImageTasksPage() {
@@ -12,11 +13,13 @@ export default function AdminImageTasksPage() {
     const { message } = App.useApp();
     const [keyword, setKeyword] = useState("");
     const [date, setDate] = useState("");
+    const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(20);
     const [total, setTotal] = useState(0);
     const [tasks, setTasks] = useState<AdminImageTask[]>([]);
     const [loading, setLoading] = useState(false);
+    const [exporting, setExporting] = useState(false);
     const [detail, setDetail] = useState<AdminImageTask | null>(null);
 
     const loadTasks = async () => {
@@ -36,6 +39,46 @@ export default function AdminImageTasksPage() {
     useEffect(() => {
         void loadTasks();
     }, [token, page, pageSize]);
+
+    const exportTasks = async () => {
+        if (!token) return;
+        setExporting(true);
+        try {
+            const from = range?.[0]?.format("YYYY-MM-DD");
+            const to = range?.[1]?.format("YYYY-MM-DD");
+            const items = await fetchAdminImageTasksExport(token, { keyword, date, from, to });
+            const header = ["ID", "时间", "运营", "用户ID", "Prompt", "模型", "渠道", "渠道ID", "接口", "状态", "失败原因", "失败详情", "扣点", "上游扣费", "工作流引用", "生成图地址", "MIME", "宽", "高", "字节数", "来源", "来源ID", "节点ID", "生成类型", "开始时间", "完成时间", "耗时", "请求体", "返回体"];
+            const rows = items.map((item) => {
+                const rawUrl = imageTaskUrl(item);
+                let imageUrl = "";
+                if (rawUrl) {
+                    try { imageUrl = new URL(rawUrl, window.location.origin).toString(); } catch { imageUrl = rawUrl; }
+                }
+                return [
+                    item.id, item.createdAt, item.userDisplayName || item.userId, item.userId, item.prompt, item.model,
+                    item.channelName, item.channelId ?? "", item.endpoint, statusLabel(item.status), item.error || item.errorDetail || "",
+                    item.errorDetail || "", item.credits, item.amountCny > 0 ? item.amountCny : "", item.workflowRef || "", imageUrl,
+                    item.mimeType || "", item.width || "", item.height || "", item.bytes || "", item.source || "", item.sourceId || "",
+                    item.nodeId || "", item.generationType || "", item.startedAt || "", item.completedAt || "",
+                    formatDuration(item.startedAt, item.completedAt), item.requestBody || "", item.responseBody || "",
+                ];
+            });
+            const csv = [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
+            const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            const stamp = new Date().toISOString().slice(0, 10);
+            link.download = `生成记录_${stamp}.csv`;
+            link.click();
+            URL.revokeObjectURL(url);
+            message.success(`已导出 ${items.length} 条生成记录`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "导出失败");
+        } finally {
+            setExporting(false);
+        }
+    };
 
     const columns = useMemo(
         () => [
@@ -65,8 +108,10 @@ export default function AdminImageTasksPage() {
                     <div className="flex flex-wrap items-center gap-3">
                         <Input className="min-w-[280px] flex-1 lg:max-w-[460px]" value={keyword} placeholder="搜索 prompt、运营、模型或渠道" onChange={(event) => setKeyword(event.target.value)} />
                         <DatePicker onChange={(_, value) => { setDate(value || ""); setPage(1); void loadTasks(); }} placeholder="按日期筛选" />
+                        <DatePicker.RangePicker value={range} onChange={(value) => setRange(value?.[0] && value?.[1] ? [value[0], value[1]] : null)} placeholder={["开始日期", "结束日期"]} />
                         <Button htmlType="submit" type="primary" icon={<SearchOutlined />}>查询</Button>
-                        <Button icon={<ReloadOutlined />} onClick={() => { setKeyword(""); setDate(""); setPage(1); void loadTasks(); }}>重置</Button>
+                        <Button icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportTasks()}>导出全部</Button>
+                        <Button icon={<ReloadOutlined />} onClick={() => { setKeyword(""); setDate(""); setRange(null); setPage(1); void loadTasks(); }}>重置</Button>
                     </div>
                 </Form>
                 <div className="mt-4">
@@ -97,6 +142,11 @@ export default function AdminImageTasksPage() {
             </Modal>
         </main>
     );
+}
+
+function csvCell(value: unknown) {
+    const text = value === null || value === undefined ? "" : String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 function formatAmount(item: AdminImageTask) {

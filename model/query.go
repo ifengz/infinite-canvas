@@ -6,6 +6,8 @@ const MaxPageSize = 500
 type Query struct {
 	Keyword  string
 	Date     string
+	From     string
+	To       string
 	Tags     []string
 	Category string
 	Type     string

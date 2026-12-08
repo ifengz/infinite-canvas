@@ -850,6 +850,15 @@ func AdminCanvasImageTasks(w http.ResponseWriter, r *http.Request) {
 	OK(w, tasks)
 }
 
+func AdminCanvasImageTasksExport(w http.ResponseWriter, r *http.Request) {
+	tasks, err := service.ExportAdminCanvasImageTasks(parseQuery(r))
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, tasks)
+}
+
 func readCanvasTaskSources(r *http.Request) []string {
 	values := r.URL.Query()["source"]
 	result := make([]string, 0, len(values))

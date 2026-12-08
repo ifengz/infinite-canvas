@@ -2,8 +2,10 @@ package repository
 
 import (
 	"strings"
+	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
+	"gorm.io/gorm"
 )
 
 func SaveCanvasImageTask(task model.CanvasImageTask) (model.CanvasImageTask, error) {
@@ -64,13 +66,16 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]mod
 	return tasks, err
 }
 
-func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, error) {
-	db, err := DB()
-	if err != nil {
-		return nil, 0, err
-	}
-	q.Normalize()
-	tx := db.Model(&model.CanvasImageTask{})
+// adminImageTaskSelect 是生成记录列表/导出共用的字段集合。
+var adminImageTaskSelect = []string{
+	"id", "user_id", "user_display_name", "source", "source_id", "node_id", "model", "channel_id", "user_channel_id", "channel_name",
+	"workflow_ref", "credits", "amount_cny", "status", "progress", "prompt", "generation_type", "endpoint", "content_type",
+	"request_body", "response_body", "error", "error_detail", "image_url", "image_urls", "storage_key", "width", "height",
+	"mime_type", "bytes", "created_at", "updated_at", "started_at", "completed_at",
+}
+
+// applyAdminImageTaskFilters 应用后台生成记录的关键词、日期与时间范围筛选。
+func applyAdminImageTaskFilters(tx *gorm.DB, q model.Query) *gorm.DB {
 	if keyword := strings.TrimSpace(q.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
 		tx = tx.Where("prompt LIKE ? OR user_display_name LIKE ? OR model LIKE ? OR channel_name LIKE ? OR id LIKE ?", like, like, like, like, like)
@@ -78,14 +83,43 @@ func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, e
 	if date := strings.TrimSpace(q.Date); date != "" {
 		tx = tx.Where("created_at LIKE ?", date+"%")
 	}
+	if from := strings.TrimSpace(q.From); from != "" {
+		tx = tx.Where("created_at >= ?", from+"T00:00:00")
+	}
+	if to := strings.TrimSpace(q.To); to != "" {
+		if end, err := time.Parse("2006-01-02", to); err == nil {
+			tx = tx.Where("created_at < ?", end.AddDate(0, 0, 1).Format("2006-01-02")+"T00:00:00")
+		}
+	}
+	return tx
+}
+
+func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, 0, err
+	}
+	q.Normalize()
+	tx := applyAdminImageTaskFilters(db.Model(&model.CanvasImageTask{}), q)
 	var total int64
 	if err := tx.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var tasks []model.CanvasImageTask
-	err = tx.Select("id", "user_id", "user_display_name", "prompt", "model", "channel_name", "status", "error", "error_detail", "request_body", "response_body", "image_url", "storage_key", "mime_type", "width", "height", "credits", "amount_cny", "workflow_ref", "endpoint", "started_at", "created_at", "completed_at").
-		Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	err = tx.Select(adminImageTaskSelect).Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, total, err
+}
+
+// ListAdminCanvasImageTasksForExport 返回不分页的全量生成记录，用于导出。
+func ListAdminCanvasImageTasksForExport(q model.Query) ([]model.CanvasImageTask, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	tx := applyAdminImageTaskFilters(db.Model(&model.CanvasImageTask{}), q)
+	var tasks []model.CanvasImageTask
+	err = tx.Select(adminImageTaskSelect).Order("created_at DESC").Find(&tasks).Error
+	return tasks, err
 }
 
 func BatchUserCanvasImageTasks(userID string, ids []string) ([]model.CanvasImageTask, error) {

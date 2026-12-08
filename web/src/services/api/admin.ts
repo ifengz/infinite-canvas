@@ -363,30 +363,44 @@ export type AdminImageTask = {
     id: string;
     userId: string;
     userDisplayName: string;
+    source: string;
+    sourceId: string;
+    nodeId: string;
     prompt: string;
     model: string;
+    channelId: string;
     channelName: string;
+    workflowRef: string;
+    credits: number;
+    amountCny: number;
     status: string;
+    progress: number;
+    generationType: string;
+    endpoint: string;
+    contentType: string;
     error: string;
     errorDetail: string;
     requestBody: string;
     responseBody: string;
-    credits: number;
-    amountCny: number;
-    workflowRef: string;
-    endpoint: string;
-    startedAt: string;
     imageUrl: string;
+    imageUrls: string[];
     storageKey: string;
-    mimeType: string;
     width: number;
     height: number;
+    mimeType: string;
+    bytes: number;
     createdAt: string;
+    updatedAt: string;
+    startedAt: string;
     completedAt: string;
 };
 
-export async function fetchAdminImageTasks(token: string, query: AdminUserQuery & { date?: string } = {}) {
+export async function fetchAdminImageTasks(token: string, query: AdminUserQuery & { date?: string; from?: string; to?: string } = {}) {
     return apiGet<{ items: AdminImageTask[]; total: number }>("/api/admin/image-tasks", compactApiParams(query), token);
+}
+
+export async function fetchAdminImageTasksExport(token: string, query: AdminUserQuery & { date?: string; from?: string; to?: string } = {}) {
+    return apiGet<AdminImageTask[]>("/api/admin/image-tasks/export", compactApiParams(query), token);
 }
 
 export type AdminSettings = {
