@@ -24,9 +24,35 @@ func PromptCategoryByCode(category string) (model.PromptCategory, bool) {
 	return model.PromptCategory{}, false
 }
 
-// ListPromptCategories 返回内置提示词分类。
+// ListPromptCategories 返回内置提示词分类，并自动隐藏当前没有任何提示词的分类。
+// 查询数据库失败或库为空时回退返回完整分类列表，避免因异常导致下拉完全空白。
 func ListPromptCategories() ([]model.PromptCategory, error) {
-	return PromptCategories(), nil
+	all := PromptCategories()
+	db, err := DB()
+	if err != nil {
+		return all, nil
+	}
+	var codes []string
+	if err := db.Model(&model.Prompt{}).Distinct("category").Pluck("category", &codes).Error; err != nil {
+		return all, nil
+	}
+	if len(codes) == 0 {
+		return all, nil
+	}
+	nonEmpty := make(map[string]struct{}, len(codes))
+	for _, c := range codes {
+		nonEmpty[c] = struct{}{}
+	}
+	filtered := make([]model.PromptCategory, 0, len(all))
+	for _, item := range all {
+		if _, ok := nonEmpty[item.Category]; ok {
+			filtered = append(filtered, item)
+		}
+	}
+	if len(filtered) == 0 {
+		return all, nil
+	}
+	return filtered, nil
 }
 
 // ListPrompts 按查询条件返回提示词分页列表。
