@@ -604,6 +604,7 @@ export function AppConfigModal() {
                         <FeatureSwitch title="返回 Base64 图片" description="开启后 Image API 请求会追加 response_format: b64_json。" checked={Boolean(config.responseFormatB64Json)} onChange={(checked) => updateConfig("responseFormatB64Json", checked ? "1" : "")} />
                         <FeatureSwitch title="Codex CLI 兼容模式" description="开启后减少不兼容参数，并追加防提示词改写前缀。" checked={Boolean(config.codexCli)} onChange={(checked) => updateConfig("codexCli", checked ? "1" : "")} />
                         <FeatureSwitch title="视频音频生成" description="视频默认生成同步音频。" checked={config.videoGenerateAudio === "true"} onChange={(checked) => updateConfig("videoGenerateAudio", String(checked))} />
+                        <FeatureSwitch title="画布图片自动存素材" description="开启后画布里上传或生成的图片会自动加入「我的素材」，默认关闭。" checked={config.autoSaveCanvasImages} onChange={(checked) => updateConfig("autoSaveCanvasImages", checked)} />
                     </div>
                     {canUseUserStorageProvider ? (
                         <>

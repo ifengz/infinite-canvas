@@ -474,6 +474,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     const nodesRef = useRef(nodes);
     const previewSourcesRef = useRef(new Map<string, string>());
+    const autoSavedSourcesRef = useRef(new Map<string, string>());
+    const autoSavedImageKeysRef = useRef(new Set<string>());
+    const autoSaveInitializedRef = useRef<string | null>(null);
     const consumedAgentRequestProjectRef = useRef<string | null>(null);
     const connectionsRef = useRef(connections);
     const selectedNodeIdsRef = useRef(selectedNodeIds);
@@ -2781,7 +2784,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [message]);
 
     const saveNodeAsset = useCallback(
-        async (node: CanvasNodeData) => {
+        async (node: CanvasNodeData, silent = false) => {
             if (node.type === CanvasNodeType.Text) {
                 const content = node.metadata?.content?.trim();
                 if (!content) return message.error("没有可保存的文本");
@@ -2817,13 +2820,48 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     },
                     metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
                 });
-                message.success("已加入我的素材");
+                if (!silent) message.success("已加入我的素材");
             } catch (error) {
                 message.error(error instanceof Error ? `图片加入素材失败：${error.message}` : "图片加入素材失败");
             }
         },
         [addAsset, message],
     );
+
+    useEffect(() => {
+        if (!projectLoaded || !effectiveConfig.autoSaveCanvasImages) {
+            autoSaveInitializedRef.current = null;
+            return;
+        }
+        if (autoSaveInitializedRef.current !== projectId) {
+            autoSaveInitializedRef.current = projectId;
+            const existing = new Map<string, string>();
+            nodes.forEach((node) => {
+                if (!isCanvasImageNodeType(node.type) || node.metadata?.isBatchRoot) return;
+                const content = node.metadata?.content || "";
+                const storageKey = node.metadata?.storageKey;
+                if (!content && !storageKey) return;
+                existing.set(node.id, `${storageKey || ""}:${content}`);
+            });
+            autoSavedSourcesRef.current = existing;
+            autoSavedImageKeysRef.current = new Set(existing.values());
+            return;
+        }
+        const previous = autoSavedSourcesRef.current;
+        const next = new Map<string, string>();
+        nodes.forEach((node) => {
+            if (!isCanvasImageNodeType(node.type) || node.metadata?.isBatchRoot) return;
+            const content = node.metadata?.content || "";
+            const storageKey = node.metadata?.storageKey;
+            if (!content && !storageKey) return;
+            const source = `${storageKey || ""}:${content}`;
+            next.set(node.id, source);
+            if (previous.get(node.id) === source || autoSavedImageKeysRef.current.has(source)) return;
+            autoSavedImageKeysRef.current.add(source);
+            void saveNodeAsset(node, true);
+        });
+        autoSavedSourcesRef.current = next;
+    }, [nodes, projectId, projectLoaded, effectiveConfig.autoSaveCanvasImages, saveNodeAsset]);
 
     const createImageReversePromptNodes = useCallback(
         (node: CanvasNodeData) => {
