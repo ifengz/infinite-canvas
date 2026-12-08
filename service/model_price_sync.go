@@ -185,7 +185,7 @@ func fetchRelayCorePrices() ([]model.ModelPrice, error) {
 func fetchTokenFreePrices() ([]model.ModelPrice, error) {
 	prices := make([]model.ModelPrice, 0, len(priceAIModels))
 	for _, slug := range priceAIModels {
-		html, err := fetchURL(priceAIMBaseURL + slug)
+		html, err := fetchURL(priceAIBaseURL + slug)
 		if err != nil {
 			continue
 		}
