@@ -140,6 +140,7 @@ const WORKBENCH_LAYOUT_KEY = "infinite-canvas:image-workbench-layout";
 const RESULT_VIEW_MODE_KEY = "infinite-canvas:image-result-view-mode";
 const IMAGE_TASK_POLL_INTERVAL_MS = 10000;
 const WORKFLOW_BUTTON_POSITION_KEY = "infinite-canvas:workflow-button-position";
+const HOME_IMAGE_HANDOFF_KEY = "infinite-canvas:home-image-handoff";
 const logStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_logs" });
 const categoryStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_categories" });
 export default function ImagePage() {
@@ -225,6 +226,30 @@ export default function ImagePage() {
         window.addEventListener("resize", handleResize);
         return () => window.removeEventListener("resize", handleResize);
     }, []);
+
+    useEffect(() => {
+        let raw: string | null = null;
+        try {
+            raw = sessionStorage.getItem(HOME_IMAGE_HANDOFF_KEY);
+            sessionStorage.removeItem(HOME_IMAGE_HANDOFF_KEY);
+        } catch {
+            return;
+        }
+        if (!raw) return;
+        void (async () => {
+            try {
+                const handoff = JSON.parse(raw || "{}") as { prompt?: string; references?: Array<{ name: string; dataUrl: string; storageKey?: string; mimeType?: string }> };
+                if (typeof handoff.prompt === "string" && handoff.prompt.trim()) setPrompt(handoff.prompt);
+                const refs = await Promise.all((handoff.references || []).map(async (item) => {
+                    const dataUrl = await resolveImageUrl(item.storageKey, item.dataUrl);
+                    return { id: nanoid(), name: item.name || "素材图片", type: item.mimeType || "image/png", dataUrl, storageKey: item.storageKey } satisfies ReferenceImage;
+                }));
+                if (refs.length) setReferences((current) => [...current, ...refs]);
+            } catch {
+                message.error("读取首页生图参数失败");
+            }
+        })();
+    }, [message]);
 
     useEffect(() => {
         logsRef.current = logs;

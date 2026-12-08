@@ -2,7 +2,7 @@
 
 import { ArrowRight } from "lucide-react";
 import { type ChangeEvent, type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Image, Masonry, Tag } from "antd";
+import { App, Button, Image, Masonry, Segmented, Tag } from "antd";
 import { nanoid } from "nanoid";
 import { useRouter } from "next/navigation";
 
@@ -27,6 +27,12 @@ import {
 
 
 const MASONRY_COLUMNS = { xs: 1, sm: 2, lg: 3, xl: 4 };
+const HOME_IMAGE_HANDOFF_KEY = "infinite-canvas:home-image-handoff";
+
+type HomeImageHandoff = {
+    prompt: string;
+    references: Array<{ name: string; dataUrl: string; storageKey?: string; mimeType?: string }>;
+};
 
 function toPendingAgentAsset(payload: InsertAssetPayload, label: string): PendingAgentAsset {
     const nodeId = nanoid();
@@ -113,6 +119,7 @@ export default function IndexPage() {
     const [selectedSkills, setSelectedSkills] = useState<CanvasAgentSkillSelection[]>([]);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+    const [submitTarget, setSubmitTarget] = useState<"canvas" | "image">("canvas");
     const [agentConfig, setAgentConfig] = useState<CanvasAgentConfig>(() => ({
         textApiMode: "chat",
         autoGenerateMedia: false,
@@ -167,6 +174,31 @@ export default function IndexPage() {
     const submit = (nextPrompt = prompt, referenceIds = pendingAssets.map((asset) => asset.nodeId)) => {
         const text = nextPrompt.trim();
         if (!text || submitting) return;
+        const selectedAssets = pendingAssets.filter((asset) => referenceIds.includes(asset.nodeId));
+        if (submitTarget === "image") {
+            const labels = pendingAssets.map((asset) => asset.reference.label?.replace(/^@/, "") || "").filter(Boolean);
+            const labelPattern = labels.length ? new RegExp(`@?(?:${labels.map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g") : null;
+            const imagePrompt = (labelPattern ? text.replace(labelPattern, "") : text).replace(/\s+/g, " ").trim();
+            if (!imagePrompt) {
+                message.warning("请输入生图提示词");
+                return;
+            }
+            const images = selectedAssets.flatMap((asset) => asset.payload.kind === "image" ? [asset.payload] : []);
+            if (images.length < selectedAssets.length) message.warning("生图仅支持图片素材，其余素材已忽略");
+            const handoff: HomeImageHandoff = {
+                prompt: imagePrompt,
+                references: images.map((payload) => ({ name: payload.title, dataUrl: payload.dataUrl || "", storageKey: payload.storageKey, mimeType: payload.mimeType })),
+            };
+            try {
+                sessionStorage.setItem(HOME_IMAGE_HANDOFF_KEY, JSON.stringify(handoff));
+            } catch {
+                message.error("传递生图参数失败，请重试");
+                return;
+            }
+            setSubmitting(true);
+            router.push("/image");
+            return;
+        }
         if (!hydrated) {
             message.info("画布数据正在加载，请稍后再试");
             return;
@@ -177,7 +209,7 @@ export default function IndexPage() {
         for (let i = 1; titles.has(title); i++) title = `无限画布 ${i}`;
         const projectId = createProject(title, {
             agentConfig,
-            pendingAgentRequest: { prompt: text, assets: pendingAssets.filter((asset) => referenceIds.includes(asset.nodeId)), skills: selectedSkills },
+            pendingAgentRequest: { prompt: text, assets: selectedAssets, skills: selectedSkills },
         });
         router.push(`/canvas/${projectId}`);
     };
@@ -194,17 +226,24 @@ export default function IndexPage() {
             <section className="relative mx-auto min-h-[calc(100vh-4rem)] max-w-7xl px-6">
                 <section className="relative flex min-h-[400px] flex-col items-center justify-center py-10 sm:py-14">
                     <div className="w-full max-w-[820px]">
+                        <div className="mb-3 flex justify-center">
+                            <Segmented
+                                value={submitTarget}
+                                onChange={(value) => setSubmitTarget(value as "canvas" | "image")}
+                                options={[{ label: "画布 Agent", value: "canvas" }, { label: "直接生图", value: "image" }]}
+                            />
+                        </div>
                         <CanvasAssistantComposer
                             prompt={prompt}
                             isRunning={false}
                             references={pendingAssets.map((asset) => asset.reference)}
-                            selectedSkills={selectedSkills}
+                            selectedSkills={submitTarget === "image" ? [] : selectedSkills}
                             agentConfig={agentConfig}
                             onAgentConfigChange={(patch) => setAgentConfig((current) => ({ ...current, ...patch }))}
                             onPromptChange={setPrompt}
                             onReferenceIdsChange={(ids) => setPendingAssets((current) => current.filter((asset) => ids.includes(asset.nodeId)))}
-                            onSkillSelect={selectSkill}
-                            onSkillRemove={(id, source) => setSelectedSkills((current) => current.filter((skill) => skill.id !== id || skill.source !== source))}
+                            onSkillSelect={submitTarget === "canvas" ? selectSkill : undefined}
+                            onSkillRemove={submitTarget === "canvas" ? (id, source) => setSelectedSkills((current) => current.filter((skill) => skill.id !== id || skill.source !== source)) : undefined}
                             onSubmit={submit}
                             onOpenUpload={() => uploadInputRef.current?.click()}
                             onOpenAssets={() => setAssetPickerOpen(true)}
