@@ -302,7 +302,7 @@ func normalizeModelPrices(items []model.ModelPrice) []model.ModelPrice {
 // ModelUnitPriceCNY 按模型、分辨率、质量档读取上游单价（元/张），未匹配到返回 0。
 // 分辨率从尺寸像素或质量档折算为 1K/2K/4K，与前端 findModelPrice 保持一致。
 func ModelUnitPriceCNY(modelName, size, quality string) float64 {
-	settings, err := repository.GetSettings()
+	public, err := PublicSettings()
 	if err != nil {
 		return 0
 	}
@@ -312,7 +312,7 @@ func ModelUnitPriceCNY(modelName, size, quality string) float64 {
 	}
 	resolution := normalizeImageResolution(size, quality)
 	q := normalizeImageQuality(quality)
-	prices := settings.Public.ModelChannel.ModelPrices
+	prices := public.ModelChannel.ModelPrices
 	keys := []string{
 		modelName + "|" + resolution + "|" + q,
 		modelName + "|" + resolution + "|",

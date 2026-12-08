@@ -548,7 +548,7 @@ func canvasTaskImageType(data []byte) (string, string) {
 }
 
 func readAIRequestSize(body []byte, contentType string) string {
-	return readAIRequestImageField(body, contentType, "size", "parameters.size", "_parameterTranslation.variables.size", "generationConfig.imageConfig.imageSize")
+	return readAIRequestImageField(body, contentType, "size", "area", "resolution", "parameters.size", "_parameterTranslation.variables.size", "generationConfig.imageConfig.imageSize")
 }
 
 func readAIRequestQuality(body []byte, contentType string) string {
