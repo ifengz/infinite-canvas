@@ -201,9 +201,8 @@ export default function IndexPage() {
     return (
         <main onScroll={loadMorePrompts} className="relative h-full overflow-x-hidden overflow-y-auto bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] text-stone-950 dark:bg-[radial-gradient(rgba(245,245,244,.18)_1px,transparent_1px)] dark:text-stone-100">
             <section className="relative mx-auto min-h-[calc(100vh-4rem)] max-w-7xl px-6">
-                <section className="relative flex min-h-[620px] flex-col items-center justify-center py-10 sm:py-14">
-                    <HomeBannerCarousel banners={HOME_BANNERS} />
-                    <div className="mt-12 w-full max-w-[820px]">
+                <section className="relative flex min-h-[400px] flex-col items-center justify-center py-10 sm:py-14">
+                    <div className="w-full max-w-[820px]">
                         <CanvasAssistantComposer
                             prompt={prompt}
                             isRunning={false}
@@ -250,6 +249,10 @@ export default function IndexPage() {
                             {promptsQuery.isFetchingNextPage ? "加载中..." : promptsQuery.hasNextPage ? "继续向下滚动加载更多" : "已经到底了"}
                         </div>
                     ) : null}
+                </section>
+
+                <section className="relative pb-12">
+                    <HomeBannerCarousel banners={HOME_BANNERS} />
                 </section>
             </section>
             <AssetPickerModal
