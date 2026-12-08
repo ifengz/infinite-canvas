@@ -35,7 +35,7 @@ var promptCategories = []model.PromptCategory{
 	{Category: "88api-image-prompts-gpt-image-zh", Name: "GPT Image 图片提示词", Description: "线上 88API GPT Image 图片提示词"},
 	{Category: "88api-image-prompts-gpt-image-2-zh", Name: "GPT Image 2 图片提示词", Description: "线上 88API GPT Image 2 图片提示词"},
 	{Category: "88api-image-prompts-nano-banana-pro-zh", Name: "Nano Banana Pro 图片提示词", Description: "线上 88API Nano Banana Pro 图片提示词"},
-	{Category: "88api-image-prompts-gemini-3-zh", Name: "Gemini 3 图片提示词", Description: "线上 88API Gemini 3 图片提示词"},
+	{Category: "88api-image-prompts-gemini-3-zh", Name: "Gemini 3 网页/Artifacts 提示词", Description: "线上 88API Gemini 3 网页/交互/Artifacts 生成提示词（HTML/Three.js/React/SVG 等，非图片生成）"},
 	{Category: "88api-video-prompts-veo-zh", Name: "Veo 视频提示词", Description: "线上 88API Veo 视频提示词"},
 	{Category: "88api-video-prompts-seedance-zh", Name: "Seedance 视频提示词", Description: "线上 88API Seedance 视频提示词"},
 	{Category: "88api-video-prompts-seedance-2-5-zh", Name: "Seedance 2.5 视频提示词", Description: "线上 88API Seedance 2.5 视频提示词"},
