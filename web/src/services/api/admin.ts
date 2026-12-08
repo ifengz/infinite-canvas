@@ -344,6 +344,28 @@ export async function deleteAdminAICallLogs(token: string, olderThanDays = 7) {
     return apiDelete<{ removedFiles: number }>(`/api/admin/ai-logs?olderThanDays=${encodeURIComponent(String(olderThanDays))}`, token);
 }
 
+export type AdminImageTask = {
+    id: string;
+    userId: string;
+    userDisplayName: string;
+    prompt: string;
+    model: string;
+    channelName: string;
+    status: string;
+    error: string;
+    imageUrl: string;
+    storageKey: string;
+    mimeType: string;
+    width: number;
+    height: number;
+    createdAt: string;
+    completedAt: string;
+};
+
+export async function fetchAdminImageTasks(token: string, query: AdminUserQuery & { date?: string } = {}) {
+    return apiGet<{ items: AdminImageTask[]; total: number }>("/api/admin/image-tasks", compactApiParams(query), token);
+}
+
 export type AdminSettings = {
     public: AdminPublicSettings;
     private: AdminPrivateSettings;

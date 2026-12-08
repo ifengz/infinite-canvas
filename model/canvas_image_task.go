@@ -35,3 +35,8 @@ type CanvasImageTask struct {
 	StartedAt       string   `json:"startedAt" gorm:"size:64"`
 	CompletedAt     string   `json:"completedAt" gorm:"size:64;index:idx_canvas_image_tasks_status_completed_at,priority:2"`
 }
+
+type CanvasImageTaskList struct {
+	Items []CanvasImageTask `json:"items"`
+	Total int               `json:"total"`
+}

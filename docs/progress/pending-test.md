@@ -79,3 +79,15 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 1. 打开画布助手的 Skill 列表，确认能看到新导入的官方 Skill（如 canvas-design、algorithmic-art、brand-guidelines）。
 2. 打开 skill-creator，确认拆分后的正文和附件都能正常查看。
+
+## 管理员查看运营生成记录
+
+- 新增后台「生成记录」页（`admin/image-tasks`），把 `canvas_image_tasks` 里已有的用户、时间、prompt、模型、渠道、状态、结果图串起来展示。
+- 新增 `GET /api/admin/image-tasks`，按关键词（prompt/运营/模型/渠道）和日期筛选，分页返回；只读，不提供删除或编辑。
+- 图片优先用任务 `imageUrl`，否则按 `storageKey`（`server:` 前缀）走 `/api/files/{id}/content`，缩略图展示，点击放大，不把 base64 存进日志或列表。
+
+验证方式：
+
+1. 运营在画布生成一张图，管理员打开后台「生成记录」，确认能看到该条的时间、运营、prompt、模型、状态。
+2. 确认「生成图」列能显示缩略图、点击可放大；失败任务显示失败状态。
+3. 按 prompt 关键词和日期筛选，确认结果正确、分页正常。

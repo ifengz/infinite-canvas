@@ -64,6 +64,30 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]mod
 	return tasks, err
 }
 
+func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, 0, err
+	}
+	q.Normalize()
+	tx := db.Model(&model.CanvasImageTask{})
+	if keyword := strings.TrimSpace(q.Keyword); keyword != "" {
+		like := "%" + keyword + "%"
+		tx = tx.Where("prompt LIKE ? OR user_display_name LIKE ? OR model LIKE ? OR channel_name LIKE ? OR id LIKE ?", like, like, like, like, like)
+	}
+	if date := strings.TrimSpace(q.Date); date != "" {
+		tx = tx.Where("created_at LIKE ?", date+"%")
+	}
+	var total int64
+	if err := tx.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var tasks []model.CanvasImageTask
+	err = tx.Select("id", "user_id", "user_display_name", "prompt", "model", "channel_name", "status", "error", "image_url", "storage_key", "mime_type", "width", "height", "created_at", "completed_at").
+		Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	return tasks, total, err
+}
+
 func BatchUserCanvasImageTasks(userID string, ids []string) ([]model.CanvasImageTask, error) {
 	db, err := DB()
 	if err != nil {

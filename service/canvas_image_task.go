@@ -84,6 +84,14 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]map
 	return result, nil
 }
 
+func ListAdminCanvasImageTasks(q model.Query) (model.CanvasImageTaskList, error) {
+	tasks, total, err := repository.ListAdminCanvasImageTasks(q)
+	if err != nil {
+		return model.CanvasImageTaskList{}, err
+	}
+	return model.CanvasImageTaskList{Items: tasks, Total: int(total)}, nil
+}
+
 func BatchUserCanvasImageTasks(userID string, ids []string) ([]map[string]any, error) {
 	tasks, err := repository.BatchUserCanvasImageTasks(strings.TrimSpace(userID), ids)
 	if err != nil {

@@ -166,6 +166,7 @@ func New() *gin.Engine {
 		handler.AdminDeleteCreditLog(c.Writer, c.Request, c.Param("id"))
 	})
 	admin.GET("/ai-logs", gin.WrapF(handler.AdminAICallLogs))
+	admin.GET("/image-tasks", gin.WrapF(handler.AdminCanvasImageTasks))
 	admin.DELETE("/ai-logs", gin.WrapF(handler.AdminDeleteAICallLogs))
 	admin.GET("/settings", gin.WrapF(handler.AdminSettings))
 	admin.POST("/settings", gin.WrapF(handler.AdminSaveSettings))
