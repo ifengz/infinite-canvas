@@ -228,7 +228,6 @@ func WakeVideoTaskPoller() {
 func runVideoTaskPoller() {
 	inFlight := sync.Map{}
 	lastCleanupAt := time.Time{}
-	lastImageCleanupAt := time.Time{}
 	lastAudioCleanupAt := time.Time{}
 	workflowCursorCreatedAt, workflowCursorID := "", ""
 	for range videoTaskPollWake {
@@ -282,12 +281,6 @@ func runVideoTaskPoller() {
 					log.Printf("cleanup finished video tasks failed err=%v", err)
 				}
 				lastCleanupAt = current
-			}
-			if hasImageTasks && (lastImageCleanupAt.IsZero() || current.Sub(lastImageCleanupAt) >= videoTaskCleanupInterval) {
-				if err := repository.DeleteFinishedCanvasImageTasksBefore(videoTaskTime(current.Add(-videoTaskFinishedRetention))); err != nil {
-					log.Printf("cleanup finished canvas image tasks failed err=%v", err)
-				}
-				lastImageCleanupAt = current
 			}
 			if hasAudioTasks && (lastAudioCleanupAt.IsZero() || current.Sub(lastAudioCleanupAt) >= videoTaskCleanupInterval) {
 				if err := repository.DeleteFinishedCanvasAudioTasksBefore(videoTaskTime(current.Add(-videoTaskFinishedRetention))); err != nil {
