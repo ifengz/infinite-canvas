@@ -51,6 +51,18 @@ func PickModelChannelAPIKey(channel model.ModelChannel) string {
 	return keys[rand.Intn(len(keys))]
 }
 
+// MaskAPIKey 返回 Key 的可识别指纹（前4位+后4位），用于日志排查轮换，不暴露完整 Key。
+func MaskAPIKey(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	if len(key) <= 8 {
+		return "***"
+	}
+	return key[:4] + "***" + key[len(key)-4:]
+}
+
 func SetModelChannelAuthHeader(request *http.Request, channel model.ModelChannel) {
 	modelProtocolForChannel(channel).setAuth(request, channel)
 	if IsTokenDanceChannel(channel) {

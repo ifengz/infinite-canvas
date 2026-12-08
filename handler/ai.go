@@ -206,6 +206,9 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	if path == "/images/generations" || path == "/images/edits" {
 		channel.APIKey = service.PickModelChannelAPIKey(channel)
+		if len(channel.APIKeys) > 0 {
+			log.Printf("image key rotate: channel=%s model=%s key=%s pool=%d", channel.Name, modelName, service.MaskAPIKey(channel.APIKey), len(channel.APIKeys)+1)
+		}
 	}
 	service.SetModelChannelAuthHeader(request, channel)
 	if contentType != "" {

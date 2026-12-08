@@ -47,6 +47,25 @@ func TestPickModelChannelAPIKey(t *testing.T) {
 	}
 }
 
+func TestMaskAPIKey(t *testing.T) {
+	cases := []struct {
+		key  string
+		want string
+	}{
+		{key: "", want: ""},
+		{key: "  ", want: ""},
+		{key: "short", want: "***"},
+		{key: "12345678", want: "***"},
+		{key: "sk-abcdefghijklmn", want: "sk-a***klmn"},
+		{key: "  sk-abcdefghijklmn  ", want: "sk-a***klmn"},
+	}
+	for _, tc := range cases {
+		if got := MaskAPIKey(tc.key); got != tc.want {
+			t.Fatalf("MaskAPIKey(%q) = %q, want %q", tc.key, got, tc.want)
+		}
+	}
+}
+
 func TestKeepPrivateAPIKeysKeepsExtraKeysWhenBlank(t *testing.T) {
 	saved := model.Settings{}
 	saved.Private.Channels = []model.ModelChannel{
