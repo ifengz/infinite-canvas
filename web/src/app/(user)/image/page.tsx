@@ -37,6 +37,7 @@ import { PromptSelectDialog } from "@/components/prompts/prompt-select-dialog";
 import { AssetPickerModal, type InsertAssetPayload } from "@/app/(user)/canvas/components/asset-picker-modal";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "@/app/(user)/canvas/components/canvas-node-mask-edit-dialog";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { formatImageCost, resolveImageCost } from "@/lib/model-cost";
 import { IMAGE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
 import {
     CreativeWorkflowWorkspace,
@@ -106,6 +107,10 @@ type GenerationLog = {
     imageCount: number;
     size: string;
     quality: string;
+    unitPriceCNY?: number;
+    totalCNY?: number;
+    costCredits?: number;
+    costProvider?: string;
     status: "生成中" | "成功" | "失败";
     images: GeneratedImage[];
     thumbnails: string[];
@@ -2288,6 +2293,12 @@ function HistoryLogCard({
                     ) : null}
                     <Tag className="m-0 text-[10px]">{formatLogTime(log.createdAt)}</Tag>
                     <Tag className="m-0 text-[10px]">{log.model}</Tag>
+                    {log.unitPriceCNY !== undefined ? (
+                        <Tag className="m-0 text-[10px]" color="gold" title={`供应商：${log.costProvider || "未标注"} · 算力点：${log.costCredits || 0}`}>
+                            {formatImageCost({ unitPriceCNY: log.unitPriceCNY, totalCNY: log.totalCNY || 0, credits: log.costCredits || 0, provider: log.costProvider || "" })}
+                        </Tag>
+                    ) : null}
+                    {log.costCredits ? <Tag className="m-0 text-[10px]">{log.costCredits} 点</Tag> : null}
                     <Tag className="m-0 text-[10px]">{log.config.apiMode === "chat" ? "Chat" : log.config.apiMode === "responses" ? "Responses" : "Images"}</Tag>
                     <Tag className="m-0 text-[10px]">{log.config.size || "auto"}</Tag>
                     <Tag className="m-0 text-[10px]">{log.config.quality || "auto"}</Tag>
@@ -2665,6 +2676,12 @@ function imageLogsFromTask(log: GenerationLog, task: CanvasImageTask): Generatio
 function imageLogFromTask(log: GenerationLog, task: CanvasImageTask): GenerationLog {
     const startedAt = parseImageTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || log.createdAt;
     const durationMs = Date.now() - startedAt;
+    if (log.unitPriceCNY === undefined) {
+        const cost = resolveImageCost(log.model || task.model || "", log.size || "", log.quality || "", 1);
+        if (cost) {
+            log = { ...log, unitPriceCNY: cost.unitPriceCNY, totalCNY: cost.totalCNY, costCredits: cost.credits, costProvider: cost.provider };
+        }
+    }
     if (isFailedImageTask(task)) {
         const message = task.error?.message || task.error_detail || "图片生成失败";
         return { ...log, task, status: "失败", durationMs, failCount: 1, errors: [message], errorDetails: [task.error_detail || message], lastPolledAt: Date.now() };
@@ -2862,6 +2879,10 @@ async function normalizeLog(log: Partial<GenerationLog>): Promise<GenerationLog>
         imageCount: log.imageCount || log.successCount || 0,
         size: log.size || config.size || "",
         quality: log.quality || config.quality || "",
+        unitPriceCNY: log.unitPriceCNY,
+        totalCNY: log.totalCNY,
+        costCredits: log.costCredits,
+        costProvider: log.costProvider,
         status: log.status || "成功",
         images: visibleImages,
         thumbnails: visibleImages.map((image) => image.dataUrl),
@@ -3007,6 +3028,7 @@ function buildLog({
 }): GenerationLog {
     const logConfig = config;
     const logCreatedAt = createdAt || Date.now();
+    const cost = successCount > 0 ? resolveImageCost(model, logConfig.size || "", logConfig.quality || "", successCount) : null;
     return {
         id: id || nanoid(),
         createdAt: logCreatedAt,
@@ -3022,6 +3044,10 @@ function buildLog({
         imageCount: status === "生成中" ? 0 : Number(logConfig.count) || successCount,
         size: logConfig.size,
         quality: logConfig.quality,
+        unitPriceCNY: cost?.unitPriceCNY,
+        totalCNY: cost?.totalCNY,
+        costCredits: cost?.credits,
+        costProvider: cost?.provider,
         status,
         images,
         thumbnails: images.map((image) => image.dataUrl),

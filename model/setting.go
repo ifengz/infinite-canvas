@@ -92,11 +92,22 @@ type ModelCost struct {
 	Credits    float64 `json:"credits"`
 }
 
+// ModelPrice 模型上游成本价配置（按模型 + 分辨率 + 质量档）。
+type ModelPrice struct {
+	Model      string  `json:"model"`
+	Provider   string  `json:"provider,omitempty"`
+	Resolution string  `json:"resolution,omitempty"`
+	Quality    string  `json:"quality,omitempty"`
+	UnitPrice  float64 `json:"unitPrice"`
+	UpdatedAt  string  `json:"updatedAt,omitempty"`
+}
+
 // PublicModelChannelSetting 公开模型渠道配置。
 type PublicModelChannelSetting struct {
 	AvailableModels        []string                 `json:"availableModels"`
 	AvailableWorkflows     []string                 `json:"availableWorkflows"`
 	ModelCosts             []ModelCost              `json:"modelCosts"`
+	ModelPrices            []ModelPrice             `json:"modelPrices"`
 	Channels               []PublicModelChannelInfo `json:"channels"`
 	DefaultModel           string                   `json:"defaultModel"`
 	DefaultImageModel      string                   `json:"defaultImageModel"`

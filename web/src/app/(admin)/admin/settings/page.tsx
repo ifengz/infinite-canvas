@@ -40,6 +40,7 @@ const emptySettings: AdminSettings = {
             availableModels: [],
             availableWorkflows: [],
             modelCosts: [],
+            modelPrices: [],
             channels: [],
             defaultModel: "",
             defaultImageModel: "",
@@ -1175,6 +1176,7 @@ function normalizePublicSetting(setting: Partial<AdminSettings["public"]> = {}):
             availableModels: setting.modelChannel?.availableModels || [],
             availableWorkflows: setting.modelChannel?.availableWorkflows || [],
             modelCosts: normalizeModelCosts(setting.modelChannel?.modelCosts || []),
+            modelPrices: setting.modelChannel?.modelPrices || [],
             channels: setting.modelChannel?.channels || [],
             systemPrompts: {
                 ...emptySettings.public.modelChannel.systemPrompts,

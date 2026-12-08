@@ -1,0 +1,156 @@
+"use client";
+
+import { DeleteOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { Button, Card, Flex, Input, InputNumber, Select, Space, Table, Tag, Typography, message } from "antd";
+import { useEffect, useMemo, useState } from "react";
+
+import type { AdminModelPrice, AdminSettings } from "@/services/api/admin";
+import { fetchAdminSettings, saveAdminSettings } from "@/services/api/admin";
+import { useUserStore } from "@/stores/use-user-store";
+
+const resolutionOptions = ["1K", "2K", "4K", "720p", "1080p"].map((value) => ({ label: value, value }));
+const qualityOptions = ["auto", "low", "medium", "high", "xhigh", "max"].map((value) => ({ label: value, value }));
+
+type Row = AdminModelPrice & { rowKey: string };
+
+export default function AdminModelPricesPage() {
+    const token = useUserStore((state) => state.token);
+    const [settings, setSettings] = useState<AdminSettings | null>(null);
+    const [rows, setRows] = useState<Row[]>([]);
+    const [loading, setLoading] = useState(false);
+    const [saving, setSaving] = useState(false);
+
+    const modelOptions = useMemo(() => {
+        const values = new Set<string>();
+        for (const item of settings?.public.modelChannel.availableModels || []) values.add(item);
+        for (const item of settings?.public.modelChannel.modelCosts || []) values.add(item.model);
+        for (const item of rows) values.add(item.model);
+        return Array.from(values).filter(Boolean).sort().map((value) => ({ label: value, value }));
+    }, [rows, settings]);
+
+    const load = async () => {
+        if (!token) return;
+        setLoading(true);
+        try {
+            const data = await fetchAdminSettings(token);
+            setSettings(data);
+            setRows((data.public.modelChannel.modelPrices || []).map((item, index) => ({ ...item, rowKey: `${index}-${item.model}` })));
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "加载配置失败");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        void load();
+    }, [token]);
+
+    const updateRow = (rowKey: string, patch: Partial<Row>) => setRows((current) => current.map((item) => item.rowKey === rowKey ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item));
+
+    const addRow = () => setRows((current) => [...current, { rowKey: `new-${Date.now()}`, model: "", provider: "", resolution: "", quality: "", unitPrice: 0, updatedAt: new Date().toISOString() }]);
+
+    const removeRow = (rowKey: string) => setRows((current) => current.filter((item) => item.rowKey !== rowKey));
+
+    const save = async () => {
+        if (!token || !settings) return;
+        const invalid = rows.find((item) => !item.model.trim() || item.unitPrice < 0);
+        if (invalid) {
+            message.error("模型名不能为空，单价不能为负数");
+            return;
+        }
+        setSaving(true);
+        try {
+            const next: AdminSettings = {
+                ...settings,
+                public: {
+                    ...settings.public,
+                    modelChannel: {
+                        ...settings.public.modelChannel,
+                        modelPrices: rows.map(({ rowKey: _rowKey, ...item }) => ({ ...item, model: item.model.trim(), provider: (item.provider || "").trim(), resolution: (item.resolution || "").trim(), quality: (item.quality || "").trim(), updatedAt: new Date().toISOString() })),
+                    },
+                },
+            };
+            const result = await saveAdminSettings(token, next);
+            setSettings(result);
+            setRows((result.public.modelChannel.modelPrices || []).map((item, index) => ({ ...item, rowKey: `${index}-${item.model}` })));
+            message.success("已保存模型成本价");
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "保存失败");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div className="p-6">
+            <Card
+                title={<Typography.Title level={5} style={{ margin: 0 }}>模型成本价（元 / 张）</Typography.Title>}
+                extra={
+                    <Space>
+                        <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>刷新</Button>
+                        <Button type="primary" icon={<SaveOutlined />} onClick={() => void save()} loading={saving}>保存</Button>
+                    </Space>
+                }
+            >
+                <Flex vertical gap={12}>
+                    <Typography.Text type="secondary">
+                        这里维护的是我们付给上游的真实成本，用于生成记录里自动计算每张图片的费用和合计；和「系统设置 → 模型／工作流算力点」是两套独立价格。生成时按「模型 + 分辨率 + 质量档」精确匹配，未匹配到则不显示费用。
+                    </Typography.Text>
+                    <Table<Row>
+                        rowKey="rowKey"
+                        size="small"
+                        loading={loading}
+                        pagination={false}
+                        dataSource={rows}
+                        columns={[
+                            {
+                                title: "模型",
+                                dataIndex: "model",
+                                width: 260,
+                                render: (_, item) => <Select showSearch className="!w-full" placeholder="选择模型" value={item.model || undefined} options={modelOptions} onChange={(model) => updateRow(item.rowKey, { model })} />,
+                            },
+                            {
+                                title: "供应商",
+                                dataIndex: "provider",
+                                width: 140,
+                                render: (_, item) => <Input className="!w-full" placeholder="如 grsai" value={item.provider || ""} onChange={(event) => updateRow(item.rowKey, { provider: event.target.value })} />,
+                            },
+                            {
+                                title: "分辨率",
+                                dataIndex: "resolution",
+                                width: 120,
+                                render: (_, item) => <Select allowClear className="!w-full" placeholder="全部" value={item.resolution || undefined} options={resolutionOptions} onChange={(resolution) => updateRow(item.rowKey, { resolution: resolution || "" })} />,
+                            },
+                            {
+                                title: "质量档",
+                                dataIndex: "quality",
+                                width: 120,
+                                render: (_, item) => <Select allowClear className="!w-full" placeholder="全部" value={item.quality || undefined} options={qualityOptions} onChange={(quality) => updateRow(item.rowKey, { quality: quality || "" })} />,
+                            },
+                            {
+                                title: "单价（元/张）",
+                                dataIndex: "unitPrice",
+                                width: 150,
+                                render: (_, item) => <InputNumber min={0} step={0.001} precision={4} className="!w-full" value={item.unitPrice} onChange={(value) => updateRow(item.rowKey, { unitPrice: Number(value) || 0 })} />,
+                            },
+                            {
+                                title: "更新时间",
+                                dataIndex: "updatedAt",
+                                width: 180,
+                                render: (_, item) => <Tag>{item.updatedAt === "seed" ? "预置" : item.updatedAt ? new Date(item.updatedAt).toLocaleString("zh-CN") : "—"}</Tag>,
+                            },
+                            {
+                                title: "操作",
+                                key: "action",
+                                width: 70,
+                                render: (_, item) => <Button danger type="text" icon={<DeleteOutlined />} onClick={() => removeRow(item.rowKey)} />,
+                            },
+                        ]}
+                    />
+                    <Button type="dashed" block icon={<PlusOutlined />} onClick={addRow}>添加价格</Button>
+                </Flex>
+            </Card>
+        </div>
+    );
+}

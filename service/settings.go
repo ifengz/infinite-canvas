@@ -202,6 +202,7 @@ func normalizePublicSettingWithChannels(setting model.PublicSetting, channels []
 		}
 		setting.ModelChannel.ModelCosts[i].Credits = normalizeCredits(setting.ModelChannel.ModelCosts[i].Credits)
 	}
+	setting.ModelChannel.ModelPrices = normalizeModelPrices(setting.ModelChannel.ModelPrices)
 	if setting.ModelChannel.AllowCustomChannel == nil {
 		enabled := true
 		setting.ModelChannel.AllowCustomChannel = &enabled
@@ -232,6 +233,52 @@ func normalizePublicSettingWithChannels(setting model.PublicSetting, channels []
 	setting.ModelChannel.DefaultVideoModel = repairDefaultModel(setting.ModelChannel.DefaultVideoModel, setting.ModelChannel.AvailableModels, isVideoModelName)
 	setting.ModelChannel.DefaultModel = repairDefaultModel(setting.ModelChannel.DefaultModel, setting.ModelChannel.AvailableModels, isTextModelName)
 	return setting
+}
+
+// DefaultModelPrices 预置的常用图片模型上游成本价（按 ¥99 充值档折算，单位：元/张）。
+func DefaultModelPrices() []model.ModelPrice {
+	seeds := []model.ModelPrice{
+		{Model: "gpt-image-2.6", UnitPrice: 0.0371},
+		{Model: "gpt-image-2.6-sunburst", UnitPrice: 0.1733},
+		{Model: "gpt-image-2.6-flare", UnitPrice: 0.1609},
+		{Model: "gpt-image-2.5", UnitPrice: 0.0371},
+		{Model: "gpt-image-2.5-sunburst", UnitPrice: 0.1733},
+		{Model: "gpt-image-2.5-flare", UnitPrice: 0.1609},
+		{Model: "gpt-image-2", UnitPrice: 0.0371},
+		{Model: "nano-banana-2.1", UnitPrice: 0.0743},
+		{Model: "nano-banana-2", UnitPrice: 0.0743},
+		{Model: "nano-banana-pro", UnitPrice: 0.1114},
+	}
+	for i := range seeds {
+		seeds[i].Provider = "grsai"
+		seeds[i].UpdatedAt = "seed"
+	}
+	return seeds
+}
+
+func normalizeModelPrices(items []model.ModelPrice) []model.ModelPrice {
+	if items == nil {
+		return DefaultModelPrices()
+	}
+	result := make([]model.ModelPrice, 0, len(items))
+	seen := map[string]bool{}
+	for _, item := range items {
+		item.Model = strings.TrimSpace(item.Model)
+		item.Provider = strings.TrimSpace(item.Provider)
+		item.Resolution = strings.ToUpper(strings.TrimSpace(item.Resolution))
+		item.Quality = strings.ToLower(strings.TrimSpace(item.Quality))
+		item.UpdatedAt = strings.TrimSpace(item.UpdatedAt)
+		if item.Model == "" || item.UnitPrice < 0 {
+			continue
+		}
+		key := item.Model + "|" + item.Provider + "|" + item.Resolution + "|" + item.Quality
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		result = append(result, item)
+	}
+	return result
 }
 
 func ModelCost(modelName string, resolutions ...string) (float64, error) {
