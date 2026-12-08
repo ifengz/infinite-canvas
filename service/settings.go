@@ -65,6 +65,7 @@ func SaveSettings(settings model.Settings) (model.Settings, error) {
 	result, err := repository.SaveSettings(settings, now())
 	if err == nil {
 		RefreshPromptSyncScheduler()
+		RefreshModelPriceSyncScheduler()
 		RefreshStorageCapacityScheduler()
 		RefreshAILogCleanupScheduler()
 	}
@@ -251,9 +252,23 @@ func DefaultModelPrices() []model.ModelPrice {
 	}
 	for i := range seeds {
 		seeds[i].Provider = "grsai"
+		seeds[i].Source = model.ModelPriceSourceAuto
 		seeds[i].UpdatedAt = "seed"
 	}
 	return seeds
+}
+
+const defaultModelPriceSyncCron = "0 9 * * *"
+
+func normalizeModelPriceSyncSetting(setting model.ModelPriceSyncSetting) model.ModelPriceSyncSetting {
+	if strings.TrimSpace(setting.Cron) == "" {
+		setting.Cron = defaultModelPriceSyncCron
+	}
+	if setting.Enabled == nil {
+		enabled := true
+		setting.Enabled = &enabled
+	}
+	return setting
 }
 
 func normalizeModelPrices(items []model.ModelPrice) []model.ModelPrice {
@@ -267,11 +282,12 @@ func normalizeModelPrices(items []model.ModelPrice) []model.ModelPrice {
 		item.Provider = strings.TrimSpace(item.Provider)
 		item.Resolution = strings.ToUpper(strings.TrimSpace(item.Resolution))
 		item.Quality = strings.ToLower(strings.TrimSpace(item.Quality))
+		item.Source = strings.TrimSpace(item.Source)
 		item.UpdatedAt = strings.TrimSpace(item.UpdatedAt)
 		if item.Model == "" || item.UnitPrice < 0 {
 			continue
 		}
-		key := item.Model + "|" + item.Provider + "|" + item.Resolution + "|" + item.Quality
+		key := item.Model + "|" + item.Provider + "|" + item.Resolution + "|" + item.Quality + "|" + item.Source
 		if seen[key] {
 			continue
 		}
@@ -312,6 +328,7 @@ func normalizePrivateSetting(setting model.PrivateSetting) model.PrivateSetting 
 		setting.Channels = []model.ModelChannel{}
 	}
 	setting.PromptSync = normalizePromptSyncSetting(setting.PromptSync)
+	setting.ModelPriceSync = normalizeModelPriceSyncSetting(setting.ModelPriceSync)
 	setting.AILog = normalizeAILogSetting(setting.AILog)
 	setting.Storage = normalizePrivateStorageSetting(setting.Storage)
 	for i := range setting.Channels {

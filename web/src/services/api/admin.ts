@@ -202,6 +202,7 @@ export type AdminPublicModelChannelSettings = {
     availableModels: string[];
     availableWorkflows: string[];
     modelCosts: AdminModelCost[];
+    modelPrices: AdminModelPrice[];
     channels: AdminPublicModelChannelInfo[];
     defaultModel: string;
     defaultImageModel: string;
@@ -223,6 +224,23 @@ export type AdminModelCost = {
     model: string;
     resolution?: string;
     credits: number;
+};
+
+export type AdminModelPrice = {
+    model: string;
+    provider?: string;
+    resolution?: string;
+    quality?: string;
+    unitPrice: number;
+    source?: string;
+    updatedAt?: string;
+};
+
+export type AdminModelPriceSync = {
+    enabled: boolean;
+    cron: string;
+    lastSyncAt?: string;
+    lastSyncNote?: string;
 };
 
 export type AdminPublicModelChannelInfo = {
@@ -283,6 +301,7 @@ export type AdminPrivateSettings = {
         enabled: boolean;
         cron: string;
     };
+    modelPriceSync: AdminModelPriceSync;
     aiLog: {
         localDirectReportEnabled: boolean;
         cleanup: {

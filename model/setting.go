@@ -93,12 +93,16 @@ type ModelCost struct {
 }
 
 // ModelPrice 模型上游成本价配置（按模型 + 分辨率 + 质量档）。
+// ModelPriceSourceAuto 表示价格由定时任务从上游拉取。
+const ModelPriceSourceAuto = "auto"
+
 type ModelPrice struct {
 	Model      string  `json:"model"`
 	Provider   string  `json:"provider,omitempty"`
 	Resolution string  `json:"resolution,omitempty"`
 	Quality    string  `json:"quality,omitempty"`
 	UnitPrice  float64 `json:"unitPrice"`
+	Source     string  `json:"source,omitempty"`
 	UpdatedAt  string  `json:"updatedAt,omitempty"`
 }
 
@@ -172,11 +176,12 @@ type PublicLinuxDoAuthSetting struct {
 
 // PrivateSetting 私有配置。
 type PrivateSetting struct {
-	Channels   []ModelChannel        `json:"channels"`
-	PromptSync PromptSyncSetting     `json:"promptSync"`
-	AILog      AILogSetting          `json:"aiLog"`
-	Auth       PrivateAuthSetting    `json:"auth"`
-	Storage    PrivateStorageSetting `json:"storage"`
+	Channels       []ModelChannel          `json:"channels"`
+	PromptSync     PromptSyncSetting     `json:"promptSync"`
+	ModelPriceSync ModelPriceSyncSetting `json:"modelPriceSync"`
+	AILog          AILogSetting          `json:"aiLog"`
+	Auth           PrivateAuthSetting    `json:"auth"`
+	Storage        PrivateStorageSetting `json:"storage"`
 }
 
 type AILogSetting struct {
@@ -233,6 +238,14 @@ type StorageCapacityCheckSetting struct {
 type PromptSyncSetting struct {
 	Enabled *bool  `json:"enabled"`
 	Cron    string `json:"cron"`
+}
+
+// ModelPriceSyncSetting 模型成本价定时拉取配置。
+type ModelPriceSyncSetting struct {
+	Enabled      *bool  `json:"enabled"`
+	Cron         string `json:"cron"`
+	LastSyncAt   string `json:"lastSyncAt,omitempty"`
+	LastSyncNote string `json:"lastSyncNote,omitempty"`
 }
 
 type PrivateAuthSetting struct {

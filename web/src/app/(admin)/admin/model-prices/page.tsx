@@ -1,11 +1,12 @@
 "use client";
 
-import { DeleteOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { CloudDownloadOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { Button, Card, Flex, Input, InputNumber, Select, Space, Table, Tag, Typography, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
 
 import type { AdminModelPrice, AdminSettings } from "@/services/api/admin";
 import { fetchAdminSettings, saveAdminSettings } from "@/services/api/admin";
+import { apiPost } from "@/services/api/request";
 import { useUserStore } from "@/stores/use-user-store";
 
 const resolutionOptions = ["1K", "2K", "4K", "720p", "1080p"].map((value) => ({ label: value, value }));
@@ -19,6 +20,7 @@ export default function AdminModelPricesPage() {
     const [rows, setRows] = useState<Row[]>([]);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [syncing, setSyncing] = useState(false);
 
     const modelOptions = useMemo(() => {
         const values = new Set<string>();
@@ -51,6 +53,20 @@ export default function AdminModelPricesPage() {
     const addRow = () => setRows((current) => [...current, { rowKey: `new-${Date.now()}`, model: "", provider: "", resolution: "", quality: "", unitPrice: 0, updatedAt: new Date().toISOString() }]);
 
     const removeRow = (rowKey: string) => setRows((current) => current.filter((item) => item.rowKey !== rowKey));
+
+    const syncNow = async () => {
+        if (!token) return;
+        setSyncing(true);
+        try {
+            await apiPost("/api/admin/settings/model-prices/sync", {}, token);
+            await load();
+            message.success("已从上游拉取价格");
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "拉取失败");
+        } finally {
+            setSyncing(false);
+        }
+    };
 
     const save = async () => {
         if (!token || !settings) return;
@@ -89,13 +105,17 @@ export default function AdminModelPricesPage() {
                 extra={
                     <Space>
                         <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>刷新</Button>
+                        <Button icon={<CloudDownloadOutlined />} onClick={() => void syncNow()} loading={syncing}>立即拉取上游价格</Button>
                         <Button type="primary" icon={<SaveOutlined />} onClick={() => void save()} loading={saving}>保存</Button>
                     </Space>
                 }
             >
                 <Flex vertical gap={12}>
                     <Typography.Text type="secondary">
-                        这里维护的是我们付给上游的真实成本，用于生成记录里自动计算每张图片的费用和合计；和「系统设置 → 模型／工作流算力点」是两套独立价格。生成时按「模型 + 分辨率 + 质量档」精确匹配，未匹配到则不显示费用。
+                        这里维护的是我们付给上游的成本估算，用于生成记录里自动计算每张图片的费用和合计；和「系统设置 → 模型／工作流算力点」是两套独立价格。生成时按「模型 + 分辨率 + 质量档」精确匹配，未匹配到则不显示费用。
+                    </Typography.Text>
+                    <Typography.Text type="secondary">
+                        来源为「自动」的行每天 09:00 从 grsai / RelayCore / PriceAI（TokenFree）拉取并覆盖；手动添加或修改的行不会被覆盖。系统设置 → 模型成本价自动同步可关闭或改时间。
                     </Typography.Text>
                     <Table<Row>
                         rowKey="rowKey"
@@ -133,6 +153,12 @@ export default function AdminModelPricesPage() {
                                 dataIndex: "unitPrice",
                                 width: 150,
                                 render: (_, item) => <InputNumber min={0} step={0.001} precision={4} className="!w-full" value={item.unitPrice} onChange={(value) => updateRow(item.rowKey, { unitPrice: Number(value) || 0 })} />,
+                            },
+                            {
+                                title: "来源",
+                                dataIndex: "source",
+                                width: 90,
+                                render: (_, item) => <Tag color={item.source === "auto" ? "blue" : "default"}>{item.source === "auto" ? "自动" : "手动"}</Tag>,
                             },
                             {
                                 title: "更新时间",
