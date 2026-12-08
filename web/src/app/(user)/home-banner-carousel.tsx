@@ -13,8 +13,8 @@ export type HomeBanner = {
     alt: string;
 };
 
-const BANNER_WIDTH = "min(calc(100vw - 2rem), clamp(420px, 34vw, 520px))";
-const SIDE_BANNER_WIDTH = "min(calc(94vw - 1.88rem), clamp(394.8px, 31.96vw, 488.8px))";
+const BANNER_WIDTH = "clamp(260px, 46cqw, 460px)";
+const SIDE_BANNER_WIDTH = "clamp(220px, 36cqw, 360px)";
 
 const getBannerAngle = (offset: number) => offset === 0 ? 0 : offset < 0 ? 12 : -12;
 const getBannerTransform = (offset: number) => `perspective(900px) rotateY(${getBannerAngle(offset)}deg)`;
@@ -151,7 +151,7 @@ export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: 
                     }
                 }
             `}</style>
-            <div ref={carouselRef} className="relative h-[calc((100vw-2rem)*.5625+56px)] w-screen overflow-hidden sm:h-[350px] sm:overflow-visible">
+            <div ref={carouselRef} style={{ containerType: "inline-size" }} className="relative h-[calc((100vw-2rem)*.5625+56px)] w-full overflow-hidden sm:h-[350px] sm:overflow-visible">
                 {visibleBanners.map(({ banner, index, offset, position }) => {
                     const active = offset === 0;
                     return (
@@ -203,8 +203,8 @@ export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: 
                         </button>
                     );
                 })}
-                <Button type="text" shape="circle" className="!absolute !top-1/2 !z-10 !hidden !-translate-y-1/2 !bg-black/40 !text-white sm:!inline-flex" style={{ left: "calc(50% - min(742px, calc(50vw - 32px)))" }} icon={<ChevronLeft className="size-5" />} onClick={() => changeBanner(-1)} aria-label="上一张" />
-                <Button type="text" shape="circle" className="!absolute !top-1/2 !z-10 !hidden !-translate-y-1/2 !bg-black/40 !text-white sm:!inline-flex" style={{ right: "calc(50% - min(742px, calc(50vw - 32px)))" }} icon={<ChevronRight className="size-5" />} onClick={() => changeBanner(1)} aria-label="下一张" />
+                <Button type="text" shape="circle" className="!absolute !top-1/2 !z-10 !hidden !-translate-y-1/2 !bg-black/40 !text-white sm:!inline-flex" style={{ left: "4px" }} icon={<ChevronLeft className="size-5" />} onClick={() => changeBanner(-1)} aria-label="上一张" />
+                <Button type="text" shape="circle" className="!absolute !top-1/2 !z-10 !hidden !-translate-y-1/2 !bg-black/40 !text-white sm:!inline-flex" style={{ right: "4px" }} icon={<ChevronRight className="size-5" />} onClick={() => changeBanner(1)} aria-label="下一张" />
             </div>
             <div className="mt-1 flex items-center justify-center gap-2" aria-label="Banner 切换">
                 {banners.map((banner, index) => (

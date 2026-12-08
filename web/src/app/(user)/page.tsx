@@ -251,7 +251,11 @@ export default function IndexPage() {
                     ) : null}
                 </section>
 
-                <section className="relative pb-12">
+                <section className="relative mx-auto mb-16 max-w-6xl border-t border-stone-200 pt-10 dark:border-stone-800">
+                    <div className="mb-6 text-center">
+                        <h2 className="text-2xl font-semibold text-stone-950 dark:text-stone-100">推荐</h2>
+                        <p className="mt-2 text-sm text-stone-500 dark:text-stone-400">精选工具与资源，助力每一次创作</p>
+                    </div>
                     <HomeBannerCarousel banners={HOME_BANNERS} />
                 </section>
             </section>
