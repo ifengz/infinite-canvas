@@ -55,3 +55,27 @@ description: 当前版本已实现但仍需人工验证的变更项
 2. 确认容器内 `ss -lntp` 只有 3000 和 8080，宿主机只多一个 2325。
 3. `bun run dev` 确认前端跑在 2325，接口转发到 8080 正常。
 4. 在已占用 3000 / 8080 / 5173 的机器上部署，确认不冲突。
+
+## 线上提示词导入脚本
+
+- 新增 `cmd/import-prompts/main.go`，一次性把 88API 线上 12 个提示词 JSON 源导入内网 `prompts` 表，共 7465 条（图片 2135 条、视频 5330 条）。
+- 数据库配置沿用项目 `.env` / 环境变量（与后端服务一致），可用 `-base` 参数或 `PROMPT_SOURCE_BASE` 覆盖线上站点地址。
+- 封面图地址拼接成线上绝对 URL；线上为空的 `createdAt` / `updatedAt` 用当前时间补齐。
+- 以来源 ID 作为 `category`，事务内先删后插、每批 200 条写入，重复运行不会产生重复数据。
+
+验证方式：
+
+1. 在内网服务器配置好 `.env` 后执行 `go run ./cmd/import-prompts`，确认输出 12 个源共 7465 条。
+2. 打开「提示词中心」，确认「全部」能看到 7465 条，标题、正文、封面、标签显示正常。
+3. 再运行一次脚本，确认条数仍为 7465，没有重复数据。
+
+## 官方 Skill 批量导入（生产数据）
+
+- 从 `anthropics/skills` 官方仓库导入 19 个 Skill 及 87 个 md/txt 附件到内网 `agent_skills` / `agent_skill_files` 表，总 Skill 数达到 36。
+- 正文与附件按 20000 字上限处理：`skill-creator` 超限正文拆成正文 + 5 个附件；`.py`/`.js`/`.ttf` 等非文本附件丢弃。
+- 导入前已备份数据库到服务器 `/root/skills-backup/`。
+
+验证方式：
+
+1. 打开画布助手的 Skill 列表，确认能看到新导入的官方 Skill（如 canvas-design、algorithmic-art、brand-guidelines）。
+2. 打开 skill-creator，确认拆分后的正文和附件都能正常查看。

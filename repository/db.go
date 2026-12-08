@@ -30,6 +30,19 @@ var promptCategories = []model.PromptCategory{
 	{Category: "youmind-gpt-image-2", Name: "YouMind GPT Image 2", Description: "YouMind OpenLab 的 GPT Image 2 中文提示词分类", GithubURL: "https://github.com/YouMind-OpenLab/awesome-gpt-image-2", Remote: true},
 	{Category: "youmind-nano-banana-pro", Name: "YouMind Nano Banana Pro", Description: "YouMind OpenLab 的 Nano Banana Pro 中文提示词分类", GithubURL: "https://github.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts", Remote: true},
 	{Category: "davidwu-gpt-image2-prompts", Name: "awesome-gpt-image2-prompts", Description: "davidwuw0811-boop 整理的 GPT Image 2 提示词分类", GithubURL: "https://github.com/davidwuw0811-boop/awesome-gpt-image2-prompts", Remote: true},
+	// 以下为从线上 88API 静态提示词源导入的分类，Remote=false 表示不走 GitHub 同步。
+	{Category: "88api-image-prompts-nano-banana-zh", Name: "Nano Banana 图片提示词", Description: "线上 88API Nano Banana 图片提示词"},
+	{Category: "88api-image-prompts-gpt-image-zh", Name: "GPT Image 图片提示词", Description: "线上 88API GPT Image 图片提示词"},
+	{Category: "88api-image-prompts-gpt-image-2-zh", Name: "GPT Image 2 图片提示词", Description: "线上 88API GPT Image 2 图片提示词"},
+	{Category: "88api-image-prompts-nano-banana-pro-zh", Name: "Nano Banana Pro 图片提示词", Description: "线上 88API Nano Banana Pro 图片提示词"},
+	{Category: "88api-image-prompts-gemini-3-zh", Name: "Gemini 3 图片提示词", Description: "线上 88API Gemini 3 图片提示词"},
+	{Category: "88api-video-prompts-veo-zh", Name: "Veo 视频提示词", Description: "线上 88API Veo 视频提示词"},
+	{Category: "88api-video-prompts-seedance-zh", Name: "Seedance 视频提示词", Description: "线上 88API Seedance 视频提示词"},
+	{Category: "88api-video-prompts-seedance-2-5-zh", Name: "Seedance 2.5 视频提示词", Description: "线上 88API Seedance 2.5 视频提示词"},
+	{Category: "88api-video-prompts-grok-zh", Name: "Grok 视频提示词", Description: "线上 88API Grok 视频提示词"},
+	{Category: "88api-video-prompts-hailuo-zh", Name: "海螺视频提示词", Description: "线上 88API Hailuo 视频提示词"},
+	{Category: "88api-video-prompts-kling-zh", Name: "可灵视频提示词", Description: "线上 88API Kling 视频提示词"},
+	{Category: "88api-video-prompts-wanxiang-zh", Name: "万象视频提示词", Description: "线上 88API Wanxiang 视频提示词"},
 }
 
 var (
