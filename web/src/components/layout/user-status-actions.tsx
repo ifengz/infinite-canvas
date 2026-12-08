@@ -18,6 +18,7 @@ import { useUserStore } from "@/stores/use-user-store";
 
 type UserStatusActionsProps = {
     showConfig?: boolean;
+    showVersionAndGitHub?: boolean;
     collapsible?: boolean;
     variant?: "default" | "canvas";
     onOpenShortcuts?: () => void;
@@ -27,7 +28,7 @@ type UserStatusActionsProps = {
     getPopupContainer?: (node: HTMLElement) => HTMLElement;
 };
 
-export function UserStatusActions({ showConfig = true, collapsible = false, variant = "default", onOpenShortcuts, accountOpen, onAccountOpenChange, accountRef, getPopupContainer }: UserStatusActionsProps) {
+export function UserStatusActions({ showConfig = true, showVersionAndGitHub = true, collapsible = false, variant = "default", onOpenShortcuts, accountOpen, onAccountOpenChange, accountRef, getPopupContainer }: UserStatusActionsProps) {
     const theme = useThemeStore((state) => state.theme);
     const setTheme = useThemeStore((state) => state.setTheme);
     const user = useUserStore((state) => state.user);
@@ -62,8 +63,12 @@ export function UserStatusActions({ showConfig = true, collapsible = false, vari
             <div className={cn("inline-flex items-center gap-1", collapsible && "md:mr-1 md:grid md:grid-cols-[1fr] md:opacity-100 md:transition-[grid-template-columns,opacity,margin] md:duration-200 md:sidebar-collapsed:pointer-events-none md:sidebar-collapsed:mr-0 md:sidebar-collapsed:grid-cols-[0fr] md:sidebar-collapsed:opacity-0")}>
                 <div className={cn("inline-flex items-center gap-1", collapsible && "md:min-w-0 md:overflow-hidden")}>
                     <AnimatedThemeToggler theme={theme} onThemeChange={setTheme} className={naturalIconClass} style={iconStyle} aria-label={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"} title={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"} />
-                    <VersionReleaseModal style={versionStyle} />
-                    <GitHubLink className={cn("bg-transparent hover:bg-transparent dark:hover:bg-transparent", gitHubClassName)} style={gitHubStyle} />
+                    {showVersionAndGitHub ? (
+                        <>
+                            <VersionReleaseModal style={versionStyle} />
+                            <GitHubLink className={cn("bg-transparent hover:bg-transparent dark:hover:bg-transparent", gitHubClassName)} style={gitHubStyle} />
+                        </>
+                    ) : null}
                 </div>
             </div>
             {variant === "canvas" && user ? (

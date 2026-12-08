@@ -88,7 +88,7 @@ export function AppSidebar() {
                         <span className="hidden whitespace-nowrap transition-opacity duration-150 md:inline md:sidebar-collapsed:opacity-0">模型与设置</span>
                     </button>
                     <div className="md:mt-2 md:flex md:items-center md:overflow-hidden md:border-t md:border-border md:pl-1.5 md:pt-3">
-                        <UserStatusActions showConfig={false} collapsible />
+                        <UserStatusActions showConfig={false} showVersionAndGitHub={false} collapsible />
                     </div>
                 </div>
             </aside>
