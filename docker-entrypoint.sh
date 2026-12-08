@@ -1,11 +1,16 @@
 #!/bin/sh
 set -eu
 
-PORT=8080 /app/server &
+API_PORT="${API_PORT:-8080}"
+PORT="${PORT:-3000}"
+API_BASE_URL="${API_BASE_URL:-http://127.0.0.1:${API_PORT}}"
+export API_BASE_URL
+
+PORT="$API_PORT" /app/server &
 API_PID=$!
 
 cd /app/web
-PORT=3000 node server.js &
+PORT="$PORT" node server.js &
 WEB_PID=$!
 
 shutdown() {

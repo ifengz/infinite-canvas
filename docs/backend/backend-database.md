@@ -36,6 +36,7 @@ description: 当前后端主要数据表与字段说明
 - `comfy_bridges`
 - `comfy_bridge_requests`
 - `canvas_projects`
+- `canvas_project_snapshots`
 - `user_configs`
 - `storage_objects`
 
@@ -364,6 +365,23 @@ Bridge 持久化请求队列表。普通执行请求由服务端按设备分配�
 | `deleted_at` | string | 软删除时间，空字符串表示未删除；超过 7 天由启动时和每天定时任务物理清理 |
 
 索引：`idx_canvas_projects_user_deleted_updated (user_id, deleted_at, updated_at)`、`idx_canvas_projects_deleted_at (deleted_at)`
+
+### canvas_project_snapshots
+
+画布历史版本表。保存画布时如果内容有变化且距上一条快照超过 5 分钟，就写入一条快照，用于回溯和恢复；每个画布只保留最近 30 条。回滚前会强制为当前状态补一条快照，所以回滚本身也可以再退回。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 主键 |
+| `user_id` | string | 所属用户 |
+| `project_id` | string | 画布项目 ID |
+| `project_data` | text | 该版本的完整 `CanvasProject` JSON |
+| `hash` | string | `project_data` 的 SHA-256，用于判断内容是否变化 |
+| `bytes` | int | 快照体积 |
+| `nodes` | int | 该版本的节点数量，历史列表直接展示，不用再解包正文 |
+| `created_at` | string | 快照时间 |
+
+索引：`idx_canvas_snapshots_owner (user_id, project_id, created_at)`
 
 
 ### settings

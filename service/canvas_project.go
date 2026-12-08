@@ -93,6 +93,7 @@ func SaveCurrentUserCanvasProject(
 	if saved.DeletedAt != "" {
 		return nil, errors.New("画布项目已删除")
 	}
+	maybeCreateCanvasSnapshot(saved)
 	return json.RawMessage(saved.ProjectData), nil
 }
 

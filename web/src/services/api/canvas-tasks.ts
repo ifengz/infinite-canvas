@@ -34,6 +34,35 @@ export async function stopCanvasTask(kind: "image" | "video" | "audio", id: stri
     return apiPost<{ stopped: boolean }>("/api/v1/canvas/tasks/stop", { kind, id, workflow, source }, token);
 }
 
+export type CanvasSnapshot = {
+    id: string;
+    projectId: string;
+    hash: string;
+    bytes: number;
+    nodes: number;
+    createdAt: string;
+};
+
+export async function listCanvasSnapshots(token: string, projectId: string) {
+    return apiGet<CanvasSnapshot[]>(
+        `/api/v1/canvas/projects/${encodeURIComponent(projectId)}/snapshots`,
+        undefined,
+        token,
+    );
+}
+
+export async function restoreCanvasSnapshot(
+    token: string,
+    projectId: string,
+    snapshotId: string,
+) {
+    return apiPost<CanvasProject>(
+        `/api/v1/canvas/projects/${encodeURIComponent(projectId)}/snapshots/${encodeURIComponent(snapshotId)}/restore`,
+        {},
+        token,
+    );
+}
+
 export async function deleteCanvasProjects(ids: string[]) {
     const token = useUserStore.getState().token;
     const projectIds = Array.from(

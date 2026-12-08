@@ -10,3 +10,6 @@ data/
 web/public/InfiniteCanvas-ComfyBridge*
 .DS_Store
 .idea
+.workbuddy-ai/
+.ego-tmp/
+.claude/

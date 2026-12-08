@@ -48,7 +48,8 @@ RUN set -- $(awk -v target="linux/$TARGETARCH" '$1 == target { print $2, $3, $4;
     && printf '%s  /ffmpeg\n' "$2" | sha256sum -c - \
     && chmod 0755 /ffmpeg
 
-# 运行镜像：Next.js 对外监听 3000，Go 只在容器内部监听 8080。
+# 运行镜像：Next.js 默认对外监听 3000，Go 只在容器内部监听 8080。
+# 两者都可用 PORT / API_PORT 覆盖，入口脚本会自动让 API_BASE_URL 跟随 API_PORT。
 FROM node:22-bookworm-slim
 
 WORKDIR /app
@@ -64,6 +65,7 @@ COPY --from=web-build /app/web/.next/static /app/web/.next/static
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
+ENV API_PORT=8080
 ENV PROMPT_DATA_DIR=/app/data/prompts
 ENV CANVAS_VIDEO_FFMPEG_PATH=/usr/local/bin/ffmpeg
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*

@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/tigerowo/infinite-canvas:latest
+    image: ghcr.io/tigerowo/infinite-canvas:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile
@@ -11,5 +11,5 @@ services:
     volumes:
       - ./data:/app/data
     ports:
-      - "3000:3000"
+      - "${HOST_PORT:-2325}:${PORT:-3000}"
     restart: unless-stopped

@@ -56,3 +56,21 @@ func SyncUserCanvasProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	OK(w, projects)
 }
+
+func UserCanvasSnapshots(w http.ResponseWriter, r *http.Request, projectID string) {
+	items, err := service.ListCurrentUserCanvasSnapshots(r.Context(), projectID)
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, items)
+}
+
+func RestoreUserCanvasSnapshot(w http.ResponseWriter, r *http.Request, projectID string, snapshotID string) {
+	project, err := service.RestoreCurrentUserCanvasSnapshot(r.Context(), projectID, snapshotID)
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, project)
+}

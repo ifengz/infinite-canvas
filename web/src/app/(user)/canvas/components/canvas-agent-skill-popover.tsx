@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { FileUp, Pencil, Search, Trash2, Wrench } from "lucide-react";
+import { FileUp, Pencil, Search, Sparkles, Trash2, Wrench } from "lucide-react";
 import { App, Button, Empty, Form, Input, Modal, Popover, Spin } from "antd";
 
 import { AgentSkillCover, AgentSkillCoverEditor } from "@/components/agent-skill-cover";
@@ -10,15 +10,48 @@ import { AGENT_SKILL_CONTENT_MAX_LENGTH, type AgentSkill } from "@/services/api/
 import { useAgentSkillStore } from "@/stores/use-agent-skill-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
-import type { CanvasAgentSkillSelection } from "../types";
+import { CanvasNodeType, type CanvasAgentSkillSelection, type CanvasNodeData } from "../types";
 
 type CanvasAgentSkillPopoverProps = {
     selectedSkills?: CanvasAgentSkillSelection[];
+    canvasNodes?: CanvasNodeData[];
     onSelect: (skill: CanvasAgentSkillSelection) => void;
     onDeleteSelected: (id: string, source: CanvasAgentSkillSelection["source"]) => void;
 };
 
-export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSelected }: CanvasAgentSkillPopoverProps) {
+const CANVAS_RECORD_TYPE_LABELS: Record<string, string> = {
+    image: "图片",
+    panorama: "全景图",
+    text: "文本",
+    config: "生成配置",
+    video: "视频",
+    audio: "音频",
+    director: "导演台",
+    group: "分组",
+};
+
+const CANVAS_RECORD_LIMIT = 30;
+const CANVAS_RECORD_TEXT_MAX = 300;
+
+/** 把画布节点压成「类型｜标题｜提示词」的短记录，交给 AI 归纳成 Skill。 */
+export function buildCanvasSkillRecords(nodes?: CanvasNodeData[]) {
+    if (!nodes?.length) return [];
+    const records: string[] = [];
+    for (const node of nodes) {
+        const prompt = (node.metadata?.prompt || "").trim();
+        const content = node.type === CanvasNodeType.Text ? (node.metadata?.content || "").trim() : "";
+        const text = prompt || content;
+        if (!text) continue;
+        const label = CANVAS_RECORD_TYPE_LABELS[node.type] || node.type;
+        const title = (node.title || "").trim();
+        const trimmed = text.length > CANVAS_RECORD_TEXT_MAX ? `${text.slice(0, CANVAS_RECORD_TEXT_MAX)}…` : text;
+        records.push([label, title, trimmed].filter(Boolean).join("｜"));
+        if (records.length >= CANVAS_RECORD_LIMIT) break;
+    }
+    return records;
+}
+
+export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, onSelect, onDeleteSelected }: CanvasAgentSkillPopoverProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const token = useUserStore((state) => state.token);
     const systemSkills = useAgentSkillStore((state) => state.systemSkills);
@@ -26,6 +59,8 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
     const isLoading = useAgentSkillStore((state) => state.isLoading);
     const loadSkills = useAgentSkillStore((state) => state.loadSkills);
     const importSkill = useAgentSkillStore((state) => state.importSkill);
+    const draftSkill = useAgentSkillStore((state) => state.draftSkill);
+    const createSkill = useAgentSkillStore((state) => state.createSkill);
     const updateSkill = useAgentSkillStore((state) => state.updateSkill);
     const deleteSkill = useAgentSkillStore((state) => state.deleteSkill);
     const { message, modal } = App.useApp();
@@ -35,7 +70,11 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
     const [tab, setTab] = useState<"system" | "user">("system");
     const [query, setQuery] = useState("");
     const [editingSkill, setEditingSkill] = useState<AgentSkill | null>(null);
+    const [editorOpen, setEditorOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const [aiOpen, setAiOpen] = useState(false);
+    const [aiPrompt, setAiPrompt] = useState("");
+    const [aiLoading, setAiLoading] = useState(false);
     const editingCoverUrl = Form.useWatch("coverUrl", form);
     const editingCoverStorageKey = Form.useWatch("coverStorageKey", form);
 
@@ -47,6 +86,8 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
         const keyword = query.trim().toLowerCase();
         return (tab === "system" ? systemSkills : userSkills).filter((skill) => !keyword || `${skill.name} ${skill.description}`.toLowerCase().includes(keyword));
     }, [query, systemSkills, tab, userSkills]);
+
+    const canvasRecordCount = useMemo(() => buildCanvasSkillRecords(canvasNodes).length, [canvasNodes]);
 
     const selectSkill = (skill: AgentSkill) => {
         onSelect({ id: skill.id, name: skill.name, source: skill.source });
@@ -71,17 +112,53 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
     const editSkill = (skill: AgentSkill) => {
         form.setFieldsValue({ name: skill.name, description: skill.description, coverUrl: skill.coverUrl, coverStorageKey: skill.coverStorageKey, content: skill.content });
         setEditingSkill(skill);
+        setEditorOpen(true);
         setOpen(false);
     };
 
+    const openCreateSkill = (draft?: { name: string; content: string }) => {
+        form.resetFields();
+        if (draft) form.setFieldsValue({ name: draft.name, content: draft.content });
+        setEditingSkill(null);
+        setEditorOpen(true);
+        setOpen(false);
+    };
+
+    const generateSkill = async () => {
+        const prompt = aiPrompt.trim();
+        const records = buildCanvasSkillRecords(canvasNodes);
+        if (!prompt && !records.length) return message.warning("请描述这个 Skill 要解决什么问题");
+        setAiLoading(true);
+        try {
+            const draft = await draftSkill(prompt, records);
+            setAiOpen(false);
+            setAiPrompt("");
+            openCreateSkill({ name: draft.name, content: draft.content });
+            message.success(`已生成 Skill 草稿（${draft.model}），确认后保存`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "Skill 生成失败");
+        } finally {
+            setAiLoading(false);
+        }
+    };
+
     const saveEditingSkill = async () => {
-        if (!editingSkill) return;
         setIsSaving(true);
         try {
-            const saved = await updateSkill(editingSkill.id, await form.validateFields());
+            const values = await form.validateFields();
+            const saved = editingSkill
+                ? await updateSkill(editingSkill.id, values)
+                : await createSkill({
+                    name: values.name,
+                    content: values.content,
+                    description: values.description,
+                    coverUrl: values.coverUrl,
+                    coverStorageKey: values.coverStorageKey,
+                });
             if (selectedSkills?.some((selected) => selected.id === saved.id && selected.source === saved.source)) onSelect({ id: saved.id, name: saved.name, source: saved.source });
+            setEditorOpen(false);
             setEditingSkill(null);
-            message.success("Skill 已保存");
+            message.success(editingSkill ? "Skill 已保存" : "Skill 已创建");
         } catch (error) {
             if (error instanceof Error) message.error(error.message);
         } finally {
@@ -94,7 +171,10 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
             <div className="relative mb-3">
                 <div className="text-sm font-semibold">Skill</div>
                 {tab === "user" ? (
-                    <Button size="small" className="!absolute !right-0 !top-1/2 !-translate-y-1/2" icon={<FileUp className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>导入</Button>
+                    <div className="absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                        <Button size="small" icon={<Sparkles className="size-3.5" />} onClick={() => setAiOpen(true)}>AI 生成</Button>
+                        <Button size="small" icon={<FileUp className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>导入</Button>
+                    </div>
                 ) : null}
             </div>
             <div className="mb-3 flex items-center gap-2">
@@ -126,13 +206,13 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
                                 </span>
                             ) : null}
                         </div>
-                    )) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tab === "system" ? "暂无通用 Skill" : "导入 Markdown 或文本创建 Skill"} />}
+                    )) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tab === "system" ? "暂无通用 Skill" : "导入 Markdown、文本或 Skill 压缩包创建"} />}
                 </Spin>
             </div>
             <input
                 ref={fileInputRef}
                 type="file"
-                accept=".md,.markdown,.txt,text/markdown,text/plain"
+                accept=".md,.markdown,.txt,.zip,text/markdown,text/plain,application/zip"
                 hidden
                 onChange={async (event) => {
                     const file = event.target.files?.[0];
@@ -163,7 +243,7 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
             >
                 <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={{ color: theme.node.text }} icon={<Wrench className="size-4" />} title="Skill" aria-label="Skill" />
             </Popover>
-            <Modal title="编辑 Skill" open={Boolean(editingSkill)} width={920} footer={null} destroyOnHidden onCancel={() => setEditingSkill(null)}>
+            <Modal title={editingSkill ? "编辑 Skill" : "新建 Skill"} open={editorOpen} width={920} footer={null} destroyOnHidden onCancel={() => { setEditorOpen(false); setEditingSkill(null); }}>
                 <Form form={form} layout="vertical" requiredMark={false}>
                     <Form.Item name="coverUrl" hidden><Input /></Form.Item>
                     <Form.Item name="coverStorageKey" hidden><Input /></Form.Item>
@@ -183,6 +263,28 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
                         </Form.Item>
                     </div>
                 </Form>
+            </Modal>
+            <Modal
+                title="AI 生成 Skill"
+                open={aiOpen}
+                width={560}
+                okText="生成"
+                cancelText="取消"
+                confirmLoading={aiLoading}
+                onOk={() => void generateSkill()}
+                onCancel={() => setAiOpen(false)}
+                destroyOnHidden
+            >
+                <p className="mb-2 text-xs opacity-60">描述这个 Skill 要解决什么问题、按什么步骤做，AI 会生成一份可编辑的 SKILL.md 草稿。</p>
+                <p className="mb-2 text-xs opacity-60">{canvasRecordCount ? `已从当前画布读取 ${canvasRecordCount} 条节点记录，会一起交给 AI 归纳。` : "当前画布还没有带提示词的节点，将只按你的描述生成。"}</p>
+                <Input.TextArea
+                    value={aiPrompt}
+                    onChange={(event) => setAiPrompt(event.target.value)}
+                    rows={6}
+                    maxLength={2000}
+                    showCount
+                    placeholder="例如：把一张商品图做成电商主图，先抠图换背景，再补光调色，最后输出 1:1 和 3:4 两个尺寸"
+                />
             </Modal>
         </>
     );

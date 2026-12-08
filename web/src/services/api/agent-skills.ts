@@ -40,6 +40,20 @@ export function fetchUserAgentSkills(token: string) {
     return apiGet<AgentSkill[]>("/api/v1/agent-skills", undefined, token);
 }
 
+export function fetchUserAgentSkillFile(token: string, id: string, path: string) {
+    return apiGet<AgentSkillFile>(`/api/v1/agent-skills/${encodeURIComponent(id)}/file`, { path }, token);
+}
+
+export type AgentSkillDraft = {
+    name: string;
+    content: string;
+    model: string;
+};
+
+export function draftUserAgentSkill(token: string, input: { prompt: string; records?: string[]; model?: string; channelMode?: string; baseUrl?: string; apiKey?: string; protocol?: string }) {
+    return apiPost<AgentSkillDraft>("/api/v1/agent-skills/draft", input, token);
+}
+
 export function saveUserAgentSkill(token: string, skill: Partial<AgentSkill>) {
     return apiPost<AgentSkill>("/api/v1/agent-skills", skill, token);
 }

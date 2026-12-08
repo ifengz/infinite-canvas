@@ -87,6 +87,13 @@ func New() *gin.Engine {
 	})
 	v1.GET("/agent-skills", gin.WrapF(handler.UserAgentSkills))
 	v1.POST("/agent-skills", gin.WrapF(handler.SaveUserAgentSkill))
+	v1.POST("/agent-skills/draft", gin.WrapF(handler.DraftUserAgentSkill))
+	v1.GET("/agent-skills/:id/files", func(c *gin.Context) {
+		handler.UserAgentSkillFiles(c.Writer, c.Request, c.Param("id"))
+	})
+	v1.GET("/agent-skills/:id/file", func(c *gin.Context) {
+		handler.UserAgentSkillFile(c.Writer, c.Request, c.Param("id"))
+	})
 	v1.DELETE("/agent-skills/:id", func(c *gin.Context) {
 		handler.DeleteUserAgentSkill(c.Writer, c.Request, c.Param("id"))
 	})
@@ -113,6 +120,12 @@ func New() *gin.Engine {
 	v1.POST("/canvas/projects", gin.WrapF(handler.SaveUserCanvasProject))
 	v1.POST("/canvas/projects/sync", gin.WrapF(handler.SyncUserCanvasProjects))
 	v1.POST("/canvas/projects/delete", gin.WrapF(handler.DeleteUserCanvasProjects))
+	v1.GET("/canvas/projects/:id/snapshots", func(c *gin.Context) {
+		handler.UserCanvasSnapshots(c.Writer, c.Request, c.Param("id"))
+	})
+	v1.POST("/canvas/projects/:id/snapshots/:snapshotId/restore", func(c *gin.Context) {
+		handler.RestoreUserCanvasSnapshot(c.Writer, c.Request, c.Param("id"), c.Param("snapshotId"))
+	})
 	v1.GET("/user-data/image-history", gin.WrapF(handler.UserImageHistory))
 	v1.POST("/user-data/image-history", gin.WrapF(handler.SaveUserImageHistory))
 	v1.GET("/generation-logs/videos", gin.WrapF(handler.UserVideoGenerationLogs))

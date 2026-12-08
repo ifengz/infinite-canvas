@@ -57,6 +57,38 @@ func DeleteUserAgentSkill(w http.ResponseWriter, r *http.Request, id string) {
 	OK(w, true)
 }
 
+func UserAgentSkillFiles(w http.ResponseWriter, r *http.Request, id string) {
+	items, err := service.ListCurrentUserAgentSkillFiles(r.Context(), id)
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, items)
+}
+
+func UserAgentSkillFile(w http.ResponseWriter, r *http.Request, id string) {
+	item, err := service.ReadCurrentUserAgentSkillFile(r.Context(), id, r.URL.Query().Get("path"))
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, item)
+}
+
+func DraftUserAgentSkill(w http.ResponseWriter, r *http.Request) {
+	var request service.AgentSkillDraftRequest
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		Fail(w, "请求参数格式错误")
+		return
+	}
+	draft, err := service.DraftAgentSkill(r.Context(), request)
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, draft)
+}
+
 func AdminAgentSkills(w http.ResponseWriter, _ *http.Request) {
 	items, err := service.ListSystemAgentSkills()
 	if err != nil {

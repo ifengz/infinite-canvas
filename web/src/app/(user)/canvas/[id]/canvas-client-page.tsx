@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, Download, Globe2, Home, ImageIcon, Images, Layers3, List, Maximize, Menu, Bot, Music2, PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, Redo2, Settings2, Trash2, Undo2, Upload, Video, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Globe2, History, Home, ImageIcon, Images, Layers3, List, Maximize, Menu, Bot, Music2, PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, Redo2, Settings2, Trash2, Undo2, Upload, Video, Volume2, VolumeX, X } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { deleteCanvasProjects, stopCanvasTask } from "@/services/api/canvas-tasks";
@@ -72,8 +72,9 @@ import type { CanvasVideoResourceOption } from "../components/canvas-video-setti
 import { CanvasToolbar } from "../components/canvas-toolbar";
 import { AssetPickerModal, type AssetPickerTab } from "../components/asset-picker-modal";
 import { CanvasZoomControls } from "../components/canvas-zoom-controls";
+import { CanvasHistoryModal } from "../components/canvas-history-modal";
 import { CANVAS_ASSET_DRAG_TYPE, CanvasSidePanel } from "../components/canvas-side-panel";
-import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, useCanvasStore } from "../stores/use-canvas-store";
+import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, useCanvasStore, type CanvasProject } from "../stores/use-canvas-store";
 import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, buildNodeMentionReferences, getConnectedConfigResourceNodes, getContextResourceNodes, isCanvasReferenceNode, setNodeReferenceOrder } from "../utils/canvas-resource-references";
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
@@ -418,6 +419,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [assetPickerTab, setAssetPickerTab] = useState<AssetPickerTab>("my-assets");
     const [pendingPanoramaImport, setPendingPanoramaImport] = useState<PendingPanoramaImport | null>(null);
     const [projectLoaded, setProjectLoaded] = useState(false);
+    const [historyOpen, setHistoryOpen] = useState(false);
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
     const [nodeImageSettingsOpen, setNodeImageSettingsOpen] = useState(false);
     const [dialogNodeId, setDialogNodeId] = useState<string | null>(null);
@@ -691,6 +693,41 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         };
         void restore();
     }, [hydrated, openProject, projectId, router]);
+
+    const applyRestoredProject = useCallback(
+        async (project: CanvasProject) => {
+            const restoredNodes = await hydrateCanvasImages(resetInterruptedGeneration(project.nodes || []));
+            const restoredConnections = project.connections || [];
+            const restoredSessions = syncAssistantReferences(project.chatSessions || [], restoredNodes, true);
+            const nextBackgroundMode = project.backgroundMode || "lines";
+            const nextShowImageInfo = project.showImageInfo || false;
+            setNodes(restoredNodes);
+            setConnections(restoredConnections);
+            setChatSessions(restoredSessions);
+            setActiveChatId(project.activeChatId || null);
+            setAgentConfig(project.agentConfig || null);
+            setBackgroundMode(nextBackgroundMode);
+            setShowImageInfo(nextShowImageInfo);
+            historyRef.current = { past: [], future: [] };
+            lastHistoryRef.current = {
+                nodes: restoredNodes,
+                connections: restoredConnections,
+                backgroundMode: nextBackgroundMode,
+                showImageInfo: nextShowImageInfo,
+            };
+            setHistoryState({ canUndo: false, canRedo: false });
+            updateProject(projectId, {
+                nodes: restoredNodes,
+                connections: restoredConnections,
+                chatSessions: restoredSessions,
+                activeChatId: project.activeChatId || null,
+                agentConfig: project.agentConfig || null,
+                backgroundMode: nextBackgroundMode,
+                showImageInfo: nextShowImageInfo,
+            });
+        },
+        [projectId, updateProject],
+    );
 
     useEffect(() => {
         if (!projectLoaded) return;
@@ -4681,6 +4718,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onCreateProject={createAndOpenProject}
                     onDeleteProject={deleteCurrentProject}
                     onImportImage={() => handleUploadRequest()}
+                    onOpenHistory={() => setHistoryOpen(true)}
                     onUndo={undoCanvas}
                     onRedo={redoCanvas}
                     assistantCollapsed={!agentPanel.open}
@@ -5207,6 +5245,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 </Modal>
 
                 <AssetPickerModal open={assetPickerOpen} defaultTab={assetPickerTab} onInsert={handleAssetInsert} onClose={() => { assetInsertPositionRef.current = null; setAssetPickerOpen(false); }} />
+                <CanvasHistoryModal open={historyOpen} projectId={projectId} onClose={() => setHistoryOpen(false)} onRestore={(project) => void applyRestoredProject(project)} />
             </section>
             {assistantMounted ? (
                 <CanvasAssistantPanel
@@ -5452,6 +5491,7 @@ function CanvasTopBar({
     onCreateProject,
     onDeleteProject,
     onImportImage,
+    onOpenHistory,
     onUndo,
     onRedo,
     assistantCollapsed,
@@ -5473,6 +5513,7 @@ function CanvasTopBar({
     onCreateProject: () => void;
     onDeleteProject: () => void;
     onImportImage: () => void;
+    onOpenHistory: () => void;
     onUndo: () => void;
     onRedo: () => void;
     assistantCollapsed: boolean;
@@ -5520,6 +5561,7 @@ function CanvasTopBar({
                                 { key: "new", icon: <Plus className="size-4" />, label: "新建画布", onClick: onCreateProject },
                                 { key: "delete", danger: true, icon: <Trash2 className="size-4" />, label: "删除当前画布", onClick: onDeleteProject },
                                 { type: "divider" },
+                                { key: "history", icon: <History className="size-4" />, label: "历史版本", onClick: onOpenHistory },
                                 { key: "import", icon: <Upload className="size-4" />, label: "导入素材", onClick: onImportImage },
                                 { type: "divider" },
                                 { key: "undo", disabled: !canUndo, icon: <Undo2 className="size-4" />, label: <MenuLabel text="撤销" shortcut="⌘ Z" />, onClick: onUndo },

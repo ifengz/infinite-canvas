@@ -799,6 +799,7 @@ export function CanvasAssistantPanel({
                         availableReferences={resourceReferences}
                         pendingReferences={pendingReferences}
                         selectedSkills={selectedSkills}
+                        canvasNodes={nodes}
                         agentConfig={agentConfig}
                         onAgentConfigChange={onAgentConfigChange}
                         onPromptChange={setPrompt}

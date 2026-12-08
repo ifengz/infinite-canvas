@@ -7,7 +7,7 @@ import { Button, Dropdown, Popover, Progress, Tooltip } from "antd";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { CanvasNodeType, type CanvasAgentConfig, type CanvasAgentContextUsage, type CanvasAgentSkillSelection, type CanvasAssistantReference } from "../types";
+import { CanvasNodeType, type CanvasAgentConfig, type CanvasAgentContextUsage, type CanvasAgentSkillSelection, type CanvasAssistantReference, type CanvasNodeData } from "../types";
 import { canvasAgentInputBudget } from "../agent/canvas-agent-memory";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
 import { CanvasAgentSkillPopover } from "./canvas-agent-skill-popover";
@@ -24,6 +24,7 @@ export type CanvasAssistantComposerProps = {
     availableReferences?: CanvasResourceReference[];
     pendingReferences?: CanvasResourceReference[];
     selectedSkills?: CanvasAgentSkillSelection[];
+    canvasNodes?: CanvasNodeData[];
     agentConfig: CanvasAgentConfig;
     onAgentConfigChange: (patch: Partial<CanvasAgentConfig>) => void;
     onPromptChange: (prompt: string) => void;
@@ -46,6 +47,7 @@ export function CanvasAssistantComposer({
     availableReferences,
     pendingReferences,
     selectedSkills,
+    canvasNodes,
     agentConfig,
     onAgentConfigChange,
     onPromptChange,
@@ -115,7 +117,7 @@ export function CanvasAssistantComposer({
                         >
                             <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={{ color: theme.node.text }} icon={<Menu className="size-4" />} aria-label="添加素材" />
                         </Dropdown>
-                        {onSkillSelect && onSkillRemove ? <CanvasAgentSkillPopover selectedSkills={selectedSkills} onSelect={onSkillSelect} onDeleteSelected={onSkillRemove} /> : null}
+                        {onSkillSelect && onSkillRemove ? <CanvasAgentSkillPopover selectedSkills={selectedSkills} canvasNodes={canvasNodes} onSelect={onSkillSelect} onDeleteSelected={onSkillRemove} /> : null}
                         {codexControls}
                         <CanvasImageSettingsPopover
                             config={imageConfig}

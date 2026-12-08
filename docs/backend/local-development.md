@@ -16,7 +16,7 @@ cp .env.example .env
 默认配置下：
 
 - 后端端口是 `8080`
-- 前端端口是 `3000`
+- 前端端口是 `2325`
 - SQLite 数据库是 `data/infinite-canvas.db`
 
 ## 2. 启动后端
@@ -44,7 +44,7 @@ bun run dev
 前端默认访问：
 
 ```text
-http://localhost:3000
+http://localhost:2325
 ```
 
 开发代理默认转发到 `http://127.0.0.1:8080`。如果你的后端端口不同，启动前设置 `API_BASE_URL`

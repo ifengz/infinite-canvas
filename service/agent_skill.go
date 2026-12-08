@@ -68,6 +68,51 @@ func ListCurrentUserAgentSkills(ctx context.Context) ([]model.AgentSkill, error)
 	return repository.ListUserAgentSkills(user.ID)
 }
 
+func ListCurrentUserAgentSkillFiles(ctx context.Context, id string) ([]model.AgentSkillFile, error) {
+	item, err := currentUserAgentSkill(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return repository.ListAgentSkillFiles(item.ID)
+}
+
+func ReadCurrentUserAgentSkillFile(ctx context.Context, id string, filePath string) (model.AgentSkillFile, error) {
+	item, err := currentUserAgentSkill(ctx, id)
+	if err != nil {
+		return model.AgentSkillFile{}, err
+	}
+	cleanPath, err := normalizeAgentSkillPath(filePath)
+	if err != nil {
+		return model.AgentSkillFile{}, err
+	}
+	if strings.EqualFold(cleanPath, "SKILL.md") {
+		return model.AgentSkillFile{SkillID: item.ID, Path: "SKILL.md", Kind: model.AgentSkillFileKindFile, Content: item.Content}, nil
+	}
+	file, found, err := repository.GetAgentSkillFile(item.ID, cleanPath)
+	if err != nil {
+		return model.AgentSkillFile{}, err
+	}
+	if !found {
+		return model.AgentSkillFile{}, errors.New("Skill 文件不存在")
+	}
+	return file, nil
+}
+
+func currentUserAgentSkill(ctx context.Context, id string) (model.AgentSkill, error) {
+	user, ok := UserFromContext(ctx)
+	if !ok || user.ID == "" {
+		return model.AgentSkill{}, errors.New("请先登录")
+	}
+	item, found, err := repository.GetAgentSkill(strings.TrimSpace(id))
+	if err != nil {
+		return model.AgentSkill{}, err
+	}
+	if !found || item.Source != model.AgentSkillSourceUser || item.OwnerUserID != user.ID {
+		return model.AgentSkill{}, errors.New("Skill 不存在")
+	}
+	return item, nil
+}
+
 func SaveCurrentUserAgentSkill(ctx context.Context, input model.AgentSkill) (model.AgentSkill, error) {
 	user, ok := UserFromContext(ctx)
 	if !ok || user.ID == "" {
@@ -136,14 +181,15 @@ func saveAgentSkill(input model.AgentSkill, source string, ownerUserID string) (
 		CreatedAt:       createdAt,
 		UpdatedAt:       current,
 	}
-	if source == model.AgentSkillSourceSystem {
-		files, err := normalizeAgentSkillFiles(id, input.Files, current)
-		if err != nil {
-			return model.AgentSkill{}, err
-		}
-		return repository.SaveAgentSkillPackage(item, files)
+	// 未携带 files 字段表示保留现有附件；显式传空数组才会清空。
+	if input.Files == nil {
+		return repository.SaveAgentSkill(item)
 	}
-	return repository.SaveAgentSkill(item)
+	files, err := normalizeAgentSkillFiles(id, input.Files, current)
+	if err != nil {
+		return model.AgentSkill{}, err
+	}
+	return repository.SaveAgentSkillPackage(item, files)
 }
 
 func normalizeAgentSkillFiles(skillID string, files []model.AgentSkillFile, current string) ([]model.AgentSkillFile, error) {
