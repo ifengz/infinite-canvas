@@ -16,6 +16,9 @@ type CanvasImageTaskCreateInput struct {
 	NodeID          string
 	ClientTaskID    string
 	Model           string
+	Size            string
+	Quality         string
+	Count           int
 	ChannelID       string
 	UserChannelID   string
 	ChannelName     string
@@ -32,6 +35,7 @@ type CanvasImageTaskCreateInput struct {
 
 func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageTask, error) {
 	current := now()
+	amount := roundPrice(ModelUnitPriceCNY(input.Model, input.Size, input.Quality) * float64(max(input.Count, 1)))
 	task := model.CanvasImageTask{
 		ID:              firstVideoTaskValue(input.ClientTaskID, "canvas_image_task_"+uuid.NewString()),
 		UserID:          strings.TrimSpace(input.UserID),
@@ -45,6 +49,7 @@ func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageT
 		ChannelName:     strings.TrimSpace(input.ChannelName),
 		WorkflowRef:     input.WorkflowRef,
 		Credits:         input.Credits,
+		AmountCNY:       amount,
 		Status:          "queued",
 		Progress:        0,
 		Prompt:          strings.TrimSpace(input.Prompt),

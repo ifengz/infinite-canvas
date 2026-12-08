@@ -1,6 +1,6 @@
 "use client";
 
-import { FileTextOutlined, HomeOutlined, LogoutOutlined, PictureOutlined, SettingOutlined, ToolOutlined, TransactionOutlined, UserOutlined } from "@ant-design/icons";
+import { DollarOutlined, FileTextOutlined, HomeOutlined, LogoutOutlined, PictureOutlined, SettingOutlined, ToolOutlined, TransactionOutlined, UserOutlined } from "@ant-design/icons";
 import { Button, Flex, Layout, Menu, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -15,6 +15,7 @@ const adminMenus = [
     { key: "/admin/users", icon: <UserOutlined />, label: "用户管理" },
     { key: "/admin/credit-logs", icon: <TransactionOutlined />, label: "算力点日志" },
     { key: "/admin/image-tasks", icon: <PictureOutlined />, label: "生成记录" },
+    { key: "/admin/model-prices", icon: <DollarOutlined />, label: "模型成本价" },
     { key: "/admin/prompts", icon: <FileTextOutlined />, label: "提示词管理" },
     { key: "/admin/skills", icon: <ToolOutlined />, label: "Skill 管理" },
     { key: "/admin/assets", icon: <PictureOutlined />, label: "素材库" },
@@ -39,12 +40,14 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
               ? "/admin/prompts"
               : pathname.startsWith("/admin/image-tasks")
                 ? "/admin/image-tasks"
-                : pathname.startsWith("/admin/credit-logs")
+                : pathname.startsWith("/admin/model-prices")
+                  ? "/admin/model-prices"
+                  : pathname.startsWith("/admin/credit-logs")
                   ? "/admin/credit-logs"
                   : pathname.startsWith("/admin/users")
                     ? "/admin/users"
                     : "";
-    const pageTitle = pathname.startsWith("/admin/settings") ? "系统设置" : pathname.startsWith("/admin/assets") ? "素材库管理" : pathname.startsWith("/admin/skills") ? "Skill 管理" : pathname.startsWith("/admin/prompts") ? "提示词管理" : pathname.startsWith("/admin/image-tasks") ? "生成记录" : pathname.startsWith("/admin/credit-logs") ? "算力点日志" : "用户管理";
+    const pageTitle = pathname.startsWith("/admin/settings") ? "系统设置" : pathname.startsWith("/admin/assets") ? "素材库管理" : pathname.startsWith("/admin/skills") ? "Skill 管理" : pathname.startsWith("/admin/prompts") ? "提示词管理" : pathname.startsWith("/admin/image-tasks") ? "生成记录" : pathname.startsWith("/admin/model-prices") ? "模型成本价" : pathname.startsWith("/admin/credit-logs") ? "算力点日志" : "用户管理";
 
     useEffect(() => {
         if (!isReady) return;

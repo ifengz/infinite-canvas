@@ -372,6 +372,8 @@ export type AdminImageTask = {
     requestBody: string;
     responseBody: string;
     credits: number;
+    amountCny: number;
+    workflowRef: string;
     endpoint: string;
     startedAt: string;
     imageUrl: string;

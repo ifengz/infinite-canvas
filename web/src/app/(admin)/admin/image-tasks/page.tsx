@@ -52,6 +52,7 @@ export default function AdminImageTasksPage() {
             { title: "状态", dataIndex: "status", width: 100, render: (value: string, item: AdminImageTask) => <Tag color={value === "completed" ? "success" : "error"}>{statusLabel(value)}{item.error ? " · 失败" : ""}</Tag> },
             { title: "耗时", key: "duration", width: 100, render: (_: unknown, item: AdminImageTask) => formatDuration(item.startedAt, item.completedAt) },
             { title: "扣点", dataIndex: "credits", width: 80 },
+            { title: "上游扣费", key: "amountCny", width: 100, render: (_: unknown, item: AdminImageTask) => formatAmount(item) },
             { title: "详情", key: "actions", width: 80, fixed: "right" as const, render: (_: unknown, item: AdminImageTask) => <Button size="small" icon={<EyeOutlined />} onClick={() => setDetail(item)}>详情</Button> },
         ],
         [],
@@ -75,7 +76,7 @@ export default function AdminImageTasksPage() {
                         loading={loading}
                         columns={columns}
                         dataSource={tasks}
-                        scroll={{ x: 1500 }}
+                        scroll={{ x: 1600 }}
                         pagination={{ current: page, pageSize, total, showSizeChanger: true, onChange: (nextPage, nextPageSize) => { setPage(nextPage); setPageSize(nextPageSize); } }}
                     />
                 </div>
@@ -84,6 +85,8 @@ export default function AdminImageTasksPage() {
                 {detail && (
                     <Flex vertical gap={12}>
                         <div><Typography.Text strong>Prompt：</Typography.Text>{detail.prompt || "-"}</div>
+                        <div><Typography.Text strong>扣点：</Typography.Text>{detail.credits > 0 ? detail.credits : "-"}</div>
+                        <div><Typography.Text strong>上游扣费：</Typography.Text>{formatAmount(detail)}</div>
                         <div><Typography.Text strong>失败原因：</Typography.Text>{detail.error || detail.errorDetail || "-"}</div>
                         <div><Typography.Text strong>请求：</Typography.Text></div>
                         <pre className="max-h-[40vh] whitespace-pre-wrap break-words overflow-auto rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs dark:border-stone-800 dark:bg-stone-950">{detail.requestBody || "-"}</pre>
@@ -94,6 +97,12 @@ export default function AdminImageTasksPage() {
             </Modal>
         </main>
     );
+}
+
+function formatAmount(item: AdminImageTask) {
+    if (item.workflowRef) return "工作流计费";
+    if (item.amountCny > 0) return `¥${item.amountCny.toFixed(4)}`;
+    return "-";
 }
 
 function imageTaskUrl(item: AdminImageTask) {

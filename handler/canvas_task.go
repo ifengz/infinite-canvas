@@ -88,6 +88,9 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 		NodeID:          nodeID,
 		ClientTaskID:    clientTaskID,
 		Model:           modelName,
+		Size:            readAIRequestSize(body, contentType),
+		Quality:         readAIRequestQuality(body, contentType),
+		Count:           readAIRequestCount(body, contentType, false),
 		ChannelID:       channel.ID,
 		UserChannelID:   resolvedUserChannelID,
 		ChannelName:     channel.Name,
@@ -407,6 +410,7 @@ func saveFailedCanvasImageTask(task model.CanvasImageTask, message string, detai
 	task.CompletedAt = taskTime()
 	task.Error = firstNonEmpty(message, "图片生成失败")
 	task.ErrorDetail = detail
+	task.AmountCNY = 0
 	_, _ = service.SaveCanvasImageTask(task)
 }
 
@@ -541,6 +545,45 @@ func canvasTaskImageType(data []byte) (string, string) {
 	default:
 		return "", ""
 	}
+}
+
+func readAIRequestSize(body []byte, contentType string) string {
+	return readAIRequestImageField(body, contentType, "size", "parameters.size", "_parameterTranslation.variables.size", "generationConfig.imageConfig.imageSize")
+}
+
+func readAIRequestQuality(body []byte, contentType string) string {
+	return readAIRequestImageField(body, contentType, "quality", "parameters.quality", "_parameterTranslation.variables.quality")
+}
+
+// readAIRequestImageField 按顺序尝试多个点号路径，兼容标准图片请求和参数翻译包装后的请求体。
+func readAIRequestImageField(body []byte, contentType string, paths ...string) string {
+	if strings.HasPrefix(contentType, "multipart/form-data") {
+		_, params, err := mime.ParseMediaType(contentType)
+		if err != nil {
+			return ""
+		}
+		form, err := multipart.NewReader(bytes.NewReader(body), params["boundary"]).ReadForm(32 << 20)
+		if err != nil {
+			return ""
+		}
+		defer form.RemoveAll()
+		for _, path := range paths {
+			if values := form.Value[path]; len(values) > 0 {
+				return values[0]
+			}
+		}
+		return ""
+	}
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) != nil {
+		return ""
+	}
+	for _, path := range paths {
+		if value := readStringPath(payload, path); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func readAIModelFromBody(body []byte, contentType string) string {

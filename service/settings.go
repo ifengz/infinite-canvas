@@ -11,8 +11,10 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -295,6 +297,85 @@ func normalizeModelPrices(items []model.ModelPrice) []model.ModelPrice {
 		result = append(result, item)
 	}
 	return result
+}
+
+// ModelUnitPriceCNY 按模型、分辨率、质量档读取上游单价（元/张），未匹配到返回 0。
+// 分辨率从尺寸像素或质量档折算为 1K/2K/4K，与前端 findModelPrice 保持一致。
+func ModelUnitPriceCNY(modelName, size, quality string) float64 {
+	settings, err := repository.GetSettings()
+	if err != nil {
+		return 0
+	}
+	modelName = strings.TrimSpace(modelName)
+	if modelName == "" {
+		return 0
+	}
+	resolution := normalizeImageResolution(size, quality)
+	q := normalizeImageQuality(quality)
+	prices := settings.Public.ModelChannel.ModelPrices
+	keys := []string{
+		modelName + "|" + resolution + "|" + q,
+		modelName + "|" + resolution + "|",
+		modelName + "||" + q,
+		modelName + "||",
+	}
+	for _, key := range keys {
+		for _, item := range prices {
+			if strings.TrimSpace(item.Model) != modelName {
+				continue
+			}
+			itemResolution := strings.ToUpper(strings.TrimSpace(item.Resolution))
+			itemQuality := normalizeImageQuality(item.Quality)
+			if modelName+"|"+itemResolution+"|"+itemQuality == key {
+				return item.UnitPrice
+			}
+		}
+	}
+	return 0
+}
+
+func normalizeImageResolution(size, quality string) string {
+	value := strings.ToUpper(strings.TrimSpace(size))
+	if match := imageSizePattern.FindStringSubmatch(value); len(match) == 3 {
+		longest := 0
+		for _, part := range match[1:] {
+			if n, err := strconv.Atoi(part); err == nil && n > longest {
+				longest = n
+			}
+		}
+		if longest >= 3000 {
+			return "4K"
+		}
+		if longest >= 1500 {
+			return "2K"
+		}
+		return "1K"
+	}
+	if strings.Contains(value, "4K") {
+		return "4K"
+	}
+	if strings.Contains(value, "2K") {
+		return "2K"
+	}
+	switch normalizeImageQuality(quality) {
+	case "high":
+		return "4K"
+	case "medium":
+		return "2K"
+	case "low":
+		return "1K"
+	}
+	return "1K"
+}
+
+var imageSizePattern = regexp.MustCompile(`(\d+)\s*[X×]\s*(\d+)`)
+
+func normalizeImageQuality(value string) string {
+	q := strings.ToLower(strings.TrimSpace(value))
+	if q == "auto" {
+		return ""
+	}
+	return q
 }
 
 func ModelCost(modelName string, resolutions ...string) (float64, error) {

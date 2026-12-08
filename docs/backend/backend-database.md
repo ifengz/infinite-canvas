@@ -259,6 +259,7 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 | `node_id` | string | 画布节点 ID |
 | `model` | string | 模型名称 |
 | `channel_id` | string | 模型渠道 ID |
+| `amount_cny` | decimal(20,4) | 创建时按「模型成本价」表的当时单价 × 张数算出的上游费用（元），改价后不变；未匹配到单价时为 0 |
 | `workflow_ref` | text | 仅新工作流任务使用的渠道/条目精确引用；旧图片任务为空 |
 | `status` | string | 状态：`queued`、`processing`、`completed`、`failed` |
 | `progress` | number | 生成进度 |
