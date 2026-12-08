@@ -352,6 +352,9 @@ export type AdminImageTask = {
     errorDetail: string;
     requestBody: string;
     responseBody: string;
+    credits: number;
+    endpoint: string;
+    startedAt: string;
     imageUrl: string;
     storageKey: string;
     mimeType: string;

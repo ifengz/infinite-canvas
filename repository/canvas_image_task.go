@@ -83,7 +83,7 @@ func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, e
 		return nil, 0, err
 	}
 	var tasks []model.CanvasImageTask
-	err = tx.Select("id", "user_id", "user_display_name", "prompt", "model", "channel_name", "status", "error", "error_detail", "request_body", "response_body", "image_url", "storage_key", "mime_type", "width", "height", "created_at", "completed_at").
+	err = tx.Select("id", "user_id", "user_display_name", "prompt", "model", "channel_name", "status", "error", "error_detail", "request_body", "response_body", "image_url", "storage_key", "mime_type", "width", "height", "credits", "endpoint", "started_at", "created_at", "completed_at").
 		Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, total, err
 }
