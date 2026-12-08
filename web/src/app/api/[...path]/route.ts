@@ -39,6 +39,9 @@ async function proxy(request: NextRequest, context: RouteContext) {
             body: hasBody ? request.body : undefined,
             duplex: hasBody ? "half" : undefined,
             redirect: "manual",
+            // Next.js App Router 默认可能缓存 GET fetch 结果，配置类接口必须实时，
+            // 否则后台改完模型列表后用户端长时间不更新。
+            cache: request.method === "GET" ? "no-store" : undefined,
             signal: request.headers.get("X-Canvas-Node-Request") === "true" ? request.signal : undefined,
         } as RequestInit & { duplex?: "half" });
 

@@ -15,6 +15,10 @@ type adminChannelActionRequest struct {
 }
 
 func Settings(w http.ResponseWriter, r *http.Request) {
+	// 公开配置（含模型列表）随时可能被后台修改，禁止浏览器/代理缓存，
+	// 否则用户端会长时间停留在旧模型列表。
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	w.Header().Set("Pragma", "no-cache")
 	settings, err := service.PublicSettings()
 	if err != nil {
 		FailError(w, err)

@@ -12,6 +12,9 @@ import { defaultConfig, useConfigStore, type AiConfig } from "@/stores/use-confi
 import { useUserStore } from "@/stores/use-user-store";
 import { useChannelTranslationStore } from "@/stores/use-channel-translation-store";
 
+// 公开配置（模型列表、渠道、算力点）兜底刷新间隔：5 分钟。
+const PUBLIC_SETTINGS_REFRESH_MS = 5 * 60 * 1000;
+
 export function ClientRootInit({ children }: { children: ReactNode }) {
     const { message } = App.useApp();
     const handledConfigParams = useRef(false);
@@ -40,6 +43,27 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         void loadPublicSettings();
+    }, [loadPublicSettings]);
+
+    // 后台修改模型/渠道后，已登录用户无需手动刷新即可拿到最新公开配置：
+    // 1) 切回标签页或窗口重新聚焦时刷新；2) 每隔一段时间兜底刷新一次。
+    useEffect(() => {
+        const refreshPublicSettings = () => {
+            if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+            void loadPublicSettings().catch(() => undefined);
+        };
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "visible") refreshPublicSettings();
+        };
+        const timer = window.setInterval(refreshPublicSettings, PUBLIC_SETTINGS_REFRESH_MS);
+
+        window.addEventListener("focus", refreshPublicSettings);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        return () => {
+            window.clearInterval(timer);
+            window.removeEventListener("focus", refreshPublicSettings);
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+        };
     }, [loadPublicSettings]);
 
     useEffect(() => {
