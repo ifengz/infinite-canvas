@@ -49,7 +49,8 @@ var priceAIModels = []string{
 
 func StartModelPriceSyncScheduler() {
 	modelPriceSyncOnce.Do(func() {
-		modelPriceSyncCron = cron.New()
+		// 容器默认 UTC，用户要的 09:00 是北京时间。
+		modelPriceSyncCron = cron.New(cron.WithLocation(time.FixedZone("Asia/Shanghai", 8*60*60)))
 		modelPriceSyncCron.Start()
 	})
 	RefreshModelPriceSyncScheduler()
@@ -248,12 +249,14 @@ func syncModelPricesFromUpstream() error {
 	}
 	fetched := make([]model.ModelPrice, 0)
 	notes := make([]string, 0, len(fetchers))
+	succeeded := map[string]bool{}
 	for _, fetcher := range fetchers {
 		items, err := fetcher.fn()
 		if err != nil {
 			notes = append(notes, fetcher.name+": 失败")
 			continue
 		}
+		succeeded[fetcher.name] = true
 		fetched = append(fetched, items...)
 		notes = append(notes, fmt.Sprintf("%s: %d 条", fetcher.name, len(items)))
 	}
@@ -265,6 +268,17 @@ func syncModelPricesFromUpstream() error {
 	manualKeys := map[string]bool{}
 	for _, item := range settings.Public.ModelChannel.ModelPrices {
 		if item.Source == model.ModelPriceSourceAuto {
+			continue
+		}
+		manual = append(manual, item)
+		manualKeys[item.Model+"|"+item.Resolution+"|"+item.Quality] = true
+	}
+	// 某个上游拉取失败时，保留它原来的自动价格，不要把整个供应商清空。
+	for _, item := range settings.Public.ModelChannel.ModelPrices {
+		if item.Source != model.ModelPriceSourceAuto || succeeded[item.Provider] {
+			continue
+		}
+		if manualKeys[item.Model+"|"+item.Resolution+"|"+item.Quality] {
 			continue
 		}
 		manual = append(manual, item)

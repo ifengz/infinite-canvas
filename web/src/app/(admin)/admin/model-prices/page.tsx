@@ -83,7 +83,12 @@ export default function AdminModelPricesPage() {
                     ...settings.public,
                     modelChannel: {
                         ...settings.public.modelChannel,
-                        modelPrices: rows.map(({ rowKey: _rowKey, ...item }) => ({ ...item, model: item.model.trim(), provider: (item.provider || "").trim(), resolution: (item.resolution || "").trim(), quality: (item.quality || "").trim(), updatedAt: new Date().toISOString() })),
+                        // 在原自动行上改动即视为人工定价，否则下次定时拉取会覆盖。
+                        modelPrices: rows.map(({ rowKey: _rowKey, ...item }) => {
+                            const original = settings.public.modelChannel.modelPrices.find((source) => source.model === item.model && (source.provider || "") === (item.provider || "") && (source.resolution || "") === (item.resolution || "") && (source.quality || "") === (item.quality || ""));
+                            const edited = original && original.unitPrice !== item.unitPrice;
+                            return { ...item, model: item.model.trim(), provider: (item.provider || "").trim(), resolution: (item.resolution || "").trim(), quality: (item.quality || "").trim(), source: edited ? "manual" : item.source, updatedAt: new Date().toISOString() };
+                        }),
                     },
                 },
             };
