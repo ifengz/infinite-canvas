@@ -353,6 +353,9 @@ export type AdminImageTask = {
     channelName: string;
     status: string;
     error: string;
+    errorDetail: string;
+    requestBody: string;
+    responseBody: string;
     imageUrl: string;
     storageKey: string;
     mimeType: string;

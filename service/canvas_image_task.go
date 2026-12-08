@@ -89,6 +89,11 @@ func ListAdminCanvasImageTasks(q model.Query) (model.CanvasImageTaskList, error)
 	if err != nil {
 		return model.CanvasImageTaskList{}, err
 	}
+	for i := range tasks {
+		tasks[i].RequestBody = formatAICallLogPayload(tasks[i].RequestBody)
+		tasks[i].ResponseBody = formatAICallLogPayload(tasks[i].ResponseBody)
+		tasks[i].ErrorDetail = cleanPlainLogText(tasks[i].ErrorDetail)
+	}
 	return model.CanvasImageTaskList{Items: tasks, Total: int(total)}, nil
 }
 
