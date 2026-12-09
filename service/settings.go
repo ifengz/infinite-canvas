@@ -914,6 +914,8 @@ func testOpenAIChannelModel(channel model.ModelChannel, modelName string) (strin
 	}
 	request.Header.Set("Authorization", "Bearer "+channel.APIKey)
 	request.Header.Set("Content-Type", "application/json")
+	request = request.WithContext(WithOpenCodeSessionSeed(request.Context(), "admin-channel-test:"+channel.ID+":"+modelName))
+	ApplyModelChannelHeaders(request, channel)
 	response, err := adminModelHTTPClient.Do(request)
 	if err != nil {
 		return "", safeMessageError{message: "测试失败：上游接口无响应或网络不可达"}
@@ -1039,6 +1041,8 @@ func testGLMTTSChannelModel(channel model.ModelChannel, modelName string) (strin
 	}
 	request.Header.Set("Authorization", "Bearer "+channel.APIKey)
 	request.Header.Set("Content-Type", "application/json")
+	request = request.WithContext(WithOpenCodeSessionSeed(request.Context(), "admin-channel-test:"+channel.ID+":"+modelName))
+	ApplyModelChannelHeaders(request, channel)
 	response, err := adminModelHTTPClient.Do(request)
 	if err != nil {
 		return "", safeMessageError{message: "测试失败：上游接口无响应或网络不可达"}
@@ -1072,6 +1076,8 @@ func testMiMoTTSChannelModel(channel model.ModelChannel, modelName string) (stri
 	}
 	request.Header.Set("Authorization", "Bearer "+channel.APIKey)
 	request.Header.Set("Content-Type", "application/json")
+	request = request.WithContext(WithOpenCodeSessionSeed(request.Context(), "admin-channel-test:"+channel.ID+":"+modelName))
+	ApplyModelChannelHeaders(request, channel)
 	response, err := adminModelHTTPClient.Do(request)
 	if err != nil {
 		return "", safeMessageError{message: "测试失败：上游接口无响应或网络不可达"}

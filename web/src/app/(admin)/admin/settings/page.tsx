@@ -56,7 +56,7 @@ const emptySettings: AdminSettings = {
     },
     private: { channels: [], promptSync: { enabled: true, cron: "0 0 * * *" }, modelPriceSync: { enabled: true, cron: "0 9 * * *" }, aiLog: { localDirectReportEnabled: false, cleanup: { enabled: false, retentionDays: 14, cron: "0 3 * * *" } }, auth: { linuxDo: { clientId: "", clientSecret: "" } }, storage: { mode: "local_indexeddb", allowUserProvider: false, allowUserGlobalProvider: true, autoSyncAllAssets: false, providers: [], roundRobinCursor: 0, capacityCheck: { enabled: false, cron: "0 */6 * * *" }, capacityLimitBytes: 9 * 1024 * 1024 * 1024 } },
 };
-const emptyChannel: AdminModelChannel = { id: "", protocol: "openai", name: "", baseUrl: modelChannelDefaultBaseUrls.openai, apiKey: "", apiKeys: [], models: [], weight: 1, timeout: 600, enabled: true, remark: "" };
+const emptyChannel: AdminModelChannel = { id: "", protocol: "openai", name: "", baseUrl: modelChannelDefaultBaseUrls.openai, apiKey: "", apiKeys: [], headers: {}, models: [], weight: 1, timeout: 600, enabled: true, remark: "" };
 const emptyS3StorageProvider: AdminStorageProvider = { id: "", name: "", type: "s3", endpoint: "", region: "auto", bucket: "", bucketInHost: false, accessKeyId: "", secretAccessKey: "", publicBaseUrl: "", pathPrefix: "canvas", username: "", password: "", weight: 1, enabled: true, ownerUserId: "", capacityBytes: 0, capacityCheckedAt: "", capacityExceeded: false };
 const emptyWebDAVStorageProvider: AdminStorageProvider = { ...emptyS3StorageProvider, name: "", type: "webdav", region: "", allowPrivateNetwork: false };
 
@@ -235,7 +235,7 @@ export default function AdminSettingsPage() {
         setEditingChannelIndex(index);
         setIsChannelDrawerOpen(true);
         const channel = index === null ? emptyChannel : normalizeChannel(channels[index]);
-        channelForm.setFieldsValue({ ...channel, apiKeys: (channel.apiKeys || []).join("\n") } as unknown as Parameters<typeof channelForm.setFieldsValue>[0]);
+        channelForm.setFieldsValue({ ...channel, apiKeys: (channel.apiKeys || []).join("\n"), headers: formatChannelHeaders(channel.headers) } as unknown as Parameters<typeof channelForm.setFieldsValue>[0]);
         setWorkflowChannelDraft(channel);
         rememberModels(channel.models);
     };
@@ -258,7 +258,8 @@ export default function AdminSettingsPage() {
         const values = await channelForm.validateFields();
         const apiKeysText = channelForm.getFieldValue("apiKeys") as string | undefined;
         const extraKeys = apiKeysText ? apiKeysText.split(/[\n,]+/).map((key: string) => key.trim()).filter(Boolean) : [];
-        const rawValues = { ...values, apiKeys: extraKeys };
+        const headersText = channelForm.getFieldValue("headers") as string | undefined;
+        const rawValues = { ...values, apiKeys: extraKeys, headers: parseChannelHeaders(headersText) };
         const channel = normalizeChannel(isWorkflowProtocol(values.protocol) ? { ...workflowChannelDraft, ...channelForm.getFieldsValue(true), ...rawValues } : { ...rawValues, modelCapabilities: channelForm.getFieldValue("modelCapabilities"), parameterTranslation: channelForm.getFieldValue("parameterTranslation") });
         if (channel.protocol === "runninghub" && (!channel.baseUrl.trim() || (!channel.apiKey.trim() && editingChannelIndex === null))) {
             message.error("请填写 RunningHub Base URL 和积分 API Key");
@@ -1054,6 +1055,13 @@ export default function AdminSettingsPage() {
                                     </Form.Item>
                                 </Col>
                             ) : null}
+                            {!isWorkflowProtocol(channelProtocol) ? (
+                                <Col span={24}>
+                                    <Form.Item name="headers" label="自定义请求头" extra="每行一个，格式 Name: value；OpenCode 渠道会自动补 x-opencode-session">
+                                        <Input.TextArea rows={2} placeholder={"HTTP-Referer: https://example.com\nx-opencode-session: 固定会话ID（可选）"} />
+                                    </Form.Item>
+                                </Col>
+                            ) : null}
                             <Col span={24}>
                                 <Form.Item label="渠道可用模型">
                                     <Space.Compact style={{ width: "100%" }}>
@@ -1293,6 +1301,26 @@ function newAdminStorageProvider(type: AdminStorageProvider["type"], providers: 
     };
 }
 
+function formatChannelHeaders(headers?: Record<string, string>) {
+    return Object.entries(headers || {})
+        .map(([name, value]) => `${name}: ${value}`)
+        .join("\n");
+}
+
+function parseChannelHeaders(text?: string) {
+    const headers: Record<string, string> = {};
+    for (const line of (text || "").split(/\n+/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const index = trimmed.indexOf(":");
+        if (index <= 0) continue;
+        const name = trimmed.slice(0, index).trim();
+        const value = trimmed.slice(index + 1).trim();
+        if (name) headers[name] = value;
+    }
+    return headers;
+}
+
 function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChannel {
     return {
         id: item.id || "",
@@ -1301,6 +1329,7 @@ function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChan
         baseUrl: item.baseUrl || "",
         apiKey: item.apiKey || "",
         apiKeys: item.apiKeys || [],
+        headers: item.headers || {},
         models: item.models || [],
         modelCapabilities: item.modelCapabilities || {},
         parameterTranslation: item.parameterTranslation || "",

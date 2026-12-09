@@ -197,6 +197,7 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 	if ctx.Err() != nil {
 		return
 	}
+	ctx = service.WithOpenCodeSessionSeed(ctx, user.ID+":"+modelName)
 	body, contentType, upstreamPath = prepared.body, prepared.contentType, prepared.path
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, service.BuildModelChannelURL(channel, upstreamPath), bytes.NewReader(body))
 	if err != nil {
