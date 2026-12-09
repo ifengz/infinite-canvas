@@ -68,7 +68,7 @@ func GetUserByUsername(username string) (model.User, bool, error) {
 	if err != nil {
 		return model.User{}, false, err
 	}
-	return findUser(db, "username = ?", username)
+	return findUser(db, "LOWER(username) = LOWER(?)", username)
 }
 
 // SaveUser 保存用户信息。
