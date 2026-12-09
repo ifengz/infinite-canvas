@@ -12,22 +12,26 @@ export const MODEL_DESCRIPTION_SEED: Record<string, string> = {
     "gpt-image-2-5-sunburst": "2.5 精细档，牺牲速度换精度，多轮编辑守住细节",
     "gpt-image-2.5-sunburst": "2.5 精细档，牺牲速度换精度，多轮编辑守住细节",
 
-    // GPT-Image 2.6：速度较上代再提升 ≈50%，新增复杂度档/标记编辑/SVG+GIF，一致性增强
-    "gpt-image-2.6": "较 2.5 速度再快约 50%，新增复杂度三档、标记引导编辑，支持 SVG/GIF 输出",
-    "gpt-image-2-6-flare": "2.6 快速档，低画质约 6 秒一张，适合打草稿、试方向、批量出图",
-    "gpt-image-2.6-flare": "2.6 快速档，低画质约 6 秒一张，适合打草稿、试方向、批量出图",
+    // GPT-Image 2.6：三个版本定位不同——基础版默认快速、flare 更快量产、sunburst 精修
+    "gpt-image-2.6": "2.6 标准版，速度较 2.5 再快约 50%，新增复杂度三档、标记引导编辑与 SVG/GIF 输出",
+    "gpt-image-2-6": "2.6 标准版，速度较 2.5 再快约 50%，新增复杂度三档、标记引导编辑与 SVG/GIF 输出",
+    "gpt-image-2-6-flare": "2.6 极速档，低画质约 6 秒一张，适合打草稿、跑量、批量出图",
+    "gpt-image-2.6-flare": "2.6 极速档，低画质约 6 秒一张，适合打草稿、跑量、批量出图",
     "gpt-image-2-6-sunburst": "2.6 精修档，细节与角色产品一致性更强，适合产品精修与多轮修改",
     "gpt-image-2.6-sunburst": "2.6 精修档，细节与角色产品一致性更强，适合产品精修与多轮修改",
 
     // GPT-Image 1 / 4o 原生图像：支持编辑、局部重绘、透明背景、文字渲染
     "gpt-image-1": "支持局部编辑与透明背景，文字排版较稳",
 
-    // Nano Banana 2 (Gemini 3.1 Flash Image)：快、角色一致性、4K、多主体
-    "nano-banana-2": "较 Pro 更快且成本更低，最多 5 角色一致、14 物体忠实，支持 4K",
-    "nano-banana": "快速生成与编辑，指令理解准",
+    // Nano Banana 2 (Gemini 3.1 Flash Image)：Flash 速度 + Pro 级世界知识与推理
+    "nano-banana-2": "Flash 速度兼顾 Pro 级世界知识，最多 5 角色一致、14 物体忠实，支持 512px–4K",
+    "nano-banana-2.1": "2 的迭代版，速度与一致性延续 2 的定位，成本低于 Pro",
+    "nano-banana-2-lite": "2 的轻量版，速度最快、成本最低，适合跑量与草图",
+    "nano-banana-2-fast": "2 的快速版，主打低延迟出图，适合高频迭代",
+    "nano-banana": "初代，快速生成与编辑，指令理解准",
 
     // Nano Banana Pro：事实准确性优先，适合需要真实细节的任务
-    "nano-banana-pro": "事实准确性优先，适合知识类图解与真实细节，比 2 慢",
+    "nano-banana-pro": "工作室级控制与事实准确性，适合知识图解、真实细节，速度慢于 2",
 };
 
 // 模型名带后缀时（如 gpt-image-2.5-flare），逐级剥离后缀找出基础模型的说明。
