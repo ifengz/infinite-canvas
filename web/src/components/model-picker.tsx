@@ -5,6 +5,7 @@ import { Select } from "antd";
 import { Cpu } from "lucide-react";
 
 import { useAutoDLWorkflowNames } from "@/hooks/use-autodl-workflow";
+import { findModelDescription } from "@/lib/model-capability-seed";
 import { isWorkflowProtocol } from "@/lib/model-channel";
 import { cn } from "@/lib/utils";
 import type { WorkflowRef } from "@/lib/workflow-channel";
@@ -63,7 +64,7 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
         for (const option of options) {
             const rawModel = "workflowRef" in option ? option.label : option.model;
             const alias = "workflowRef" in option ? "" : modelLabel(option.model, option);
-            const description = "workflowRef" in option ? "工作流 自定义工作流" : (publicSettings?.modelChannel?.modelDescriptions?.[option.model]?.trim() || "");
+            const description = "workflowRef" in option ? "工作流 自定义工作流" : findModelDescription(option.model, publicSettings?.modelChannel?.modelDescriptions || {});
             map.set(option.key, [rawModel, alias === rawModel ? "" : alias, option.channelName, description].filter(Boolean).join(" "));
         }
         return map;
@@ -90,7 +91,7 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
                     model={"workflowRef" in option ? option.workflowRef.workflowId : option.model}
                     label={"workflowRef" in option ? `工作流 · ${option.label}` : modelLabel(option.model, option)}
                     channelName={option.channelName}
-                    description={"workflowRef" in option ? "自定义工作流，用途由工作流配置决定" : (publicSettings?.modelChannel?.modelDescriptions?.[option.model]?.trim() || "")}
+                    description={"workflowRef" in option ? "自定义工作流，用途由工作流配置决定" : findModelDescription(option.model, publicSettings?.modelChannel?.modelDescriptions || {})}
                 />,
             })),
         }));

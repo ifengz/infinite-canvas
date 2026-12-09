@@ -1,9 +1,10 @@
 "use client";
 
-import { CloudDownloadOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { CloudDownloadOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined, SaveOutlined, SparklesOutlined } from "@ant-design/icons";
 import { Button, Card, Flex, Input, InputNumber, Select, Space, Table, Tag, Typography, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
 
+import { MODEL_DESCRIPTION_SEED } from "@/lib/model-capability-seed";
 import type { AdminModelPrice, AdminSettings } from "@/services/api/admin";
 import { fetchAdminSettings, saveAdminSettings } from "@/services/api/admin";
 import { apiPost } from "@/services/api/request";
@@ -107,6 +108,21 @@ export default function AdminModelPricesPage() {
         }
     };
 
+    const prefillDescriptions = () => {
+        const next = { ...descriptions };
+        let filled = 0;
+        for (const model of modelOptions.map((item) => item.value)) {
+            if (next[model]?.trim()) continue;
+            const seed = MODEL_DESCRIPTION_SEED[model]?.trim();
+            if (!seed) continue;
+            next[model] = seed;
+            filled += 1;
+        }
+        if (!filled) return message.info("没有可预填的说明，已填写的不会被覆盖");
+        setDescriptions(next);
+        message.success(`已预填 ${filled} 条说明，保存后生效；已填写的不会被覆盖`);
+    };
+
     return (
         <div className="p-6">
             <Card
@@ -114,6 +130,7 @@ export default function AdminModelPricesPage() {
                 extra={
                     <Space>
                         <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>刷新</Button>
+                        <Button icon={<SparklesOutlined />} onClick={prefillDescriptions}>AI 预填说明</Button>
                         <Button icon={<CloudDownloadOutlined />} onClick={() => void syncNow()} loading={syncing}>立即拉取上游价格</Button>
                         <Button type="primary" icon={<SaveOutlined />} onClick={() => void save()} loading={saving}>保存</Button>
                     </Space>
