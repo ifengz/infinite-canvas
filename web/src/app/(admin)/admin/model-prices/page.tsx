@@ -1,6 +1,6 @@
 "use client";
 
-import { CloudDownloadOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined, SaveOutlined, SparklesOutlined } from "@ant-design/icons";
+import { CloudDownloadOutlined, DeleteOutlined, FormatPainterOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { Button, Card, Flex, Input, InputNumber, Select, Space, Table, Tag, Typography, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
 
@@ -130,7 +130,7 @@ export default function AdminModelPricesPage() {
                 extra={
                     <Space>
                         <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>刷新</Button>
-                        <Button icon={<SparklesOutlined />} onClick={prefillDescriptions}>AI 预填说明</Button>
+                        <Button icon={<FormatPainterOutlined />} onClick={prefillDescriptions}>AI 预填说明</Button>
                         <Button icon={<CloudDownloadOutlined />} onClick={() => void syncNow()} loading={syncing}>立即拉取上游价格</Button>
                         <Button type="primary" icon={<SaveOutlined />} onClick={() => void save()} loading={saving}>保存</Button>
                     </Space>
