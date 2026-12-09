@@ -7,6 +7,7 @@ description: 当前项目后续值得处理的事项
 
 本文档用来记录当前项目后续比较值得处理的事项。
 
+
 - 线上 88API 图片提示词源（5 个，2135 条）的封面仍是 `img-pro.88api.net` 外链，且源站已不可达、封面为 hash 命名无备用源，暂无法本地化；若后续线上源站恢复，可批量下载转存。视频源已本地化 4681 张封面。
 - 内网尚未配置视频生成渠道（`/api/settings` 中无 video capability 的 channel），5330 条视频提示词目前无法真正生成视频，需在后台 API 设置中添加带视频模型的渠道及密钥。
 - `88api-image-prompts-gemini-3-zh` 分类下 49 条实际是网页/交互/Artifacts 生成提示词（HTML/Three.js/React/SVG 等），并非图片提示词。已在 `repository/db.go` 将该分类显示名改为「Gemini 3 网页/Artifacts 提示词」并重新部署（镜像 `09f8a09`）。category 代码保持不变，未迁移/删除数据。前端若需要更细的区分，可后续将它们迁到独立分类。

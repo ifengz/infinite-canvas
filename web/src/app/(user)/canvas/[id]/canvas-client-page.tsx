@@ -79,6 +79,7 @@ import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, buildNodeMentionReferences, getConnectedConfigResourceNodes, getContextResourceNodes, isCanvasReferenceNode, setNodeReferenceOrder } from "../utils/canvas-resource-references";
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
 import type { CanvasAgentAction, CanvasAgentToolResult } from "../agent/canvas-agent-tools";
+import { agentActionToLog } from "../utils/canvas-action-log";
 import {
     CanvasNodeType,
     type CanvasAgentConfig,
@@ -384,6 +385,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const createProject = useCanvasStore((state) => state.createProject);
     const openProject = useCanvasStore((state) => state.openProject);
     const updateProject = useCanvasStore((state) => state.updateProject);
+    const appendActions = useCanvasStore((state) => state.appendActions);
     const renameProject = useCanvasStore((state) => state.renameProject);
     const deleteProjects = useCanvasStore((state) => state.deleteProjects);
     const currentProject = useCanvasStore((state) => state.projects.find((project) => project.id === projectId));
@@ -719,6 +721,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 showImageInfo: nextShowImageInfo,
             };
             setHistoryState({ canUndo: false, canRedo: false });
+            appendActions(projectId, [{ id: nanoid(), type: "restore", actor: "user", at: new Date().toISOString(), summary: "回滚到历史版本", status: "success" }]);
             updateProject(projectId, {
                 nodes: restoredNodes,
                 connections: restoredConnections,
@@ -729,7 +732,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 showImageInfo: nextShowImageInfo,
             });
         },
-        [projectId, updateProject],
+        [projectId, updateProject, appendActions],
     );
 
     useEffect(() => {
@@ -5307,7 +5310,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         setAssetPickerOpen(true);
                     }}
                     getAgentContext={getCanvasAgentContext}
-                    onExecuteAction={executeCanvasAgentAction}
+                    onExecuteAction={async (action, refs) => {
+                        const result = await executeCanvasAgentAction(action, refs);
+                        const log = agentActionToLog(action, result.ok);
+                        if (log) appendActions(projectId, [log]);
+                        return result;
+                    }}
                     onCollapseStart={() =>
                         setAgentPanel((current) => ({ ...current, open: false }))
                     }

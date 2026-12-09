@@ -47,6 +47,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { createCanvasAgentState, runCanvasAgent } from "../agent/canvas-agent-runtime";
 import { useCodexAgent } from "../agent/use-codex-agent";
+import { useCanvasStore } from "../stores/use-canvas-store";
 import type { CanvasAgentContext } from "../agent/canvas-agent-context";
 import type { CanvasAgentAction, CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import {
@@ -142,6 +143,7 @@ export function CanvasAssistantPanel({
 }: CanvasAssistantPanelProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const effectiveConfig = useEffectiveConfig();
+    const actionLog = useCanvasStore((state) => state.projects.find((project) => project.id === canvasId)?.actionLog);
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const cleanupImages = useAssetStore((state) => state.cleanupImages);
     const { message: appMessage } = App.useApp();
@@ -800,6 +802,7 @@ export function CanvasAssistantPanel({
                         pendingReferences={pendingReferences}
                         selectedSkills={selectedSkills}
                         canvasNodes={nodes}
+                        actionLog={actionLog}
                         agentConfig={agentConfig}
                         onAgentConfigChange={onAgentConfigChange}
                         onPromptChange={setPrompt}

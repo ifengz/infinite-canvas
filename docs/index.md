@@ -34,6 +34,7 @@
 
 - [待测试](progress/pending-test.md)
 - [TODO](progress/todo.md)
+- [画布操作动线生成 Skill 方案](progress/canvas-action-trace-plan.md)
 
 ## 说明
 

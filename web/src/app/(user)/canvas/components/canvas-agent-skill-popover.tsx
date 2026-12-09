@@ -10,11 +10,13 @@ import { AGENT_SKILL_CONTENT_MAX_LENGTH, type AgentSkill } from "@/services/api/
 import { useAgentSkillStore } from "@/stores/use-agent-skill-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { CanvasNodeType, type CanvasAgentSkillSelection, type CanvasNodeData } from "../types";
+import { CanvasNodeType, type CanvasAction, type CanvasAgentSkillSelection, type CanvasNodeData } from "../types";
+import { actionsToRecords } from "../utils/canvas-action-log";
 
 type CanvasAgentSkillPopoverProps = {
     selectedSkills?: CanvasAgentSkillSelection[];
     canvasNodes?: CanvasNodeData[];
+    actionLog?: CanvasAction[];
     onSelect: (skill: CanvasAgentSkillSelection) => void;
     onDeleteSelected: (id: string, source: CanvasAgentSkillSelection["source"]) => void;
 };
@@ -51,7 +53,7 @@ export function buildCanvasSkillRecords(nodes?: CanvasNodeData[]) {
     return records;
 }
 
-export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, onSelect, onDeleteSelected }: CanvasAgentSkillPopoverProps) {
+export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, actionLog, onSelect, onDeleteSelected }: CanvasAgentSkillPopoverProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const token = useUserStore((state) => state.token);
     const systemSkills = useAgentSkillStore((state) => state.systemSkills);
@@ -75,6 +77,15 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, onSelect,
     const [aiOpen, setAiOpen] = useState(false);
     const [aiPrompt, setAiPrompt] = useState("");
     const [aiLoading, setAiLoading] = useState(false);
+    const [selectedActionIds, setSelectedActionIds] = useState<string[]>([]);
+
+    const logEntries = useMemo(() => [...(actionLog || [])].reverse(), [actionLog]);
+    const defaultActionIds = useMemo(() => logEntries.filter((item) => item.actor === "agent" && item.status === "success").slice(0, 30).map((item) => item.id), [logEntries]);
+
+    const openAi = () => {
+        setSelectedActionIds(defaultActionIds);
+        setAiOpen(true);
+    };
     const editingCoverUrl = Form.useWatch("coverUrl", form);
     const editingCoverStorageKey = Form.useWatch("coverStorageKey", form);
 
@@ -126,8 +137,9 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, onSelect,
 
     const generateSkill = async () => {
         const prompt = aiPrompt.trim();
-        const records = buildCanvasSkillRecords(canvasNodes);
-        if (!prompt && !records.length) return message.warning("请描述这个 Skill 要解决什么问题");
+        const selected = logEntries.filter((item) => selectedActionIds.includes(item.id));
+        const records = logEntries.length ? actionsToRecords(selected) : buildCanvasSkillRecords(canvasNodes);
+        if (!prompt) return message.warning("请填一句意图：这个 Skill 想达成什么");
         setAiLoading(true);
         try {
             const draft = await draftSkill(prompt, records);
@@ -172,7 +184,7 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, onSelect,
                 <div className="text-sm font-semibold">Skill</div>
                 {tab === "user" ? (
                     <div className="absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-1">
-                        <Button size="small" icon={<Sparkles className="size-3.5" />} onClick={() => setAiOpen(true)}>AI 生成</Button>
+                        <Button size="small" icon={<Sparkles className="size-3.5" />} onClick={openAi}>AI 生成</Button>
                         <Button size="small" icon={<FileUp className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>导入</Button>
                     </div>
                 ) : null}
@@ -275,15 +287,25 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, onSelect,
                 onCancel={() => setAiOpen(false)}
                 destroyOnHidden
             >
-                <p className="mb-2 text-xs opacity-60">描述这个 Skill 要解决什么问题、按什么步骤做，AI 会生成一份可编辑的 SKILL.md 草稿。</p>
-                <p className="mb-2 text-xs opacity-60">{canvasRecordCount ? `已从当前画布读取 ${canvasRecordCount} 条节点记录，会一起交给 AI 归纳。` : "当前画布还没有带提示词的节点，将只按你的描述生成。"}</p>
+                <p className="mb-2 text-xs opacity-60">填一句意图，AI 会结合勾选的操作生成一份可编辑的 SKILL.md 草稿。</p>
+                {logEntries.length ? (
+                    <div className="thin-scrollbar mb-3 max-h-40 overflow-y-auto rounded-lg border px-2 py-1" style={{ borderColor: theme.node.stroke }}>
+                        {logEntries.map((item) => (
+                            <label key={item.id} className="flex cursor-pointer items-center gap-2 py-1 text-xs">
+                                <input type="checkbox" checked={selectedActionIds.includes(item.id)} onChange={(event) => setSelectedActionIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
+                                <span className="opacity-55">{item.actor === "agent" ? "助手" : "手动"}</span>
+                                <span className="min-w-0 flex-1 truncate">{item.summary}</span>
+                            </label>
+                        ))}
+                    </div>
+                ) : <p className="mb-2 text-xs opacity-60">{canvasRecordCount ? `当前画布有 ${canvasRecordCount} 条节点记录，会一起交给 AI 归纳。` : "暂无操作记录，将只按你的描述生成。"}</p>}
                 <Input.TextArea
                     value={aiPrompt}
                     onChange={(event) => setAiPrompt(event.target.value)}
-                    rows={6}
+                    rows={4}
                     maxLength={2000}
                     showCount
-                    placeholder="例如：把一张商品图做成电商主图，先抠图换背景，再补光调色，最后输出 1:1 和 3:4 两个尺寸"
+                    placeholder="为什么这么做、想达成什么？例如：把商品图做成电商主图，先抠图换背景再补光调色，输出 1:1 和 3:4 两个尺寸"
                 />
             </Modal>
         </>

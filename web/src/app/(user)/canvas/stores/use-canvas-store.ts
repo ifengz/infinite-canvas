@@ -8,7 +8,7 @@ import { listCanvasProjects, saveCanvasProject, syncCanvasProjects } from "@/ser
 import { fetchUserConfig } from "@/services/api/user-config";
 import { useUserStore } from "@/stores/use-user-store";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
-import type { CanvasAgentConfig, CanvasAssistantSession, CanvasConnection, CanvasNodeData, CanvasPendingAgentRequest, ViewportTransform } from "../types";
+import type { CanvasAction, CanvasAgentConfig, CanvasAssistantSession, CanvasConnection, CanvasNodeData, CanvasPendingAgentRequest, ViewportTransform } from "../types";
 
 export type CanvasSidePanelState = {
     open: boolean;
@@ -30,6 +30,7 @@ export type CanvasProject = {
     agentConfig: CanvasAgentConfig | null;
     autoTitlePending: boolean;
     pendingAgentRequest?: CanvasPendingAgentRequest;
+    actionLog?: CanvasAction[];
     backgroundMode: CanvasBackgroundMode;
     showImageInfo: boolean;
     viewport: ViewportTransform;
@@ -46,6 +47,7 @@ type CanvasStore = {
     renameProject: (id: string, title: string) => void;
     deleteProjects: (ids: string[]) => void;
     updateProject: (id: string, patch: Partial<Pick<CanvasProject, "nodes" | "connections" | "chatSessions" | "activeChatId" | "agentConfig" | "autoTitlePending" | "backgroundMode" | "showImageInfo" | "viewport" | "sidePanel" | "agentPanel" | "pendingAgentRequest">>) => void;
+    appendActions: (id: string, actions: CanvasAction[]) => void;
     syncWithRemote: (token: string, syncEnabled: boolean) => Promise<void>;
     setSyncEnabled: (enabled: boolean) => void;
 };
@@ -351,6 +353,19 @@ export const useCanvasStore = create<CanvasStore>()(
                     projects: state.projects.map((item) =>
                         item.id === id ? nextProject : item,
                     ),
+                }));
+                queueProjectSave(nextProject);
+            },
+            appendActions: (id, actions) => {
+                const project = get().projects.find((item) => item.id === id);
+                if (!project || !actions.length) return;
+                const nextProject = {
+                    ...project,
+                    actionLog: [...(project.actionLog || []), ...actions].slice(-200),
+                    updatedAt: new Date().toISOString(),
+                };
+                set((state) => ({
+                    projects: state.projects.map((item) => item.id === id ? nextProject : item),
                 }));
                 queueProjectSave(nextProject);
             },

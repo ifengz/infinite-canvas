@@ -204,6 +204,21 @@ export type CanvasAgentSkillSelection = {
     source: "system" | "user";
 };
 
+export type CanvasActionType =
+    | "create_node" | "update_prompt" | "update_config"
+    | "create_connection" | "delete_connection" | "delete_node"
+    | "generate" | "group" | "arrange" | "restore";
+
+export type CanvasAction = {
+    id: string;
+    type: CanvasActionType;
+    actor: "user" | "agent";
+    at: string;
+    summary: string;
+    prompt?: string;
+    status?: "success" | "failed" | "running";
+};
+
 export const MAX_CANVAS_AGENT_SKILLS = 5;
 
 export type CanvasAgentPhase =
