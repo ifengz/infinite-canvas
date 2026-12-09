@@ -42,6 +42,7 @@ export type AiConfig = {
     videoWorkflowRef?: WorkflowRef;
     audioWorkflowRef?: WorkflowRef;
     workflowSyncTouched?: boolean;
+    recentModels?: string[];
     audioVoice: string;
     audioFormat: string;
     audioSpeed: string;
@@ -125,6 +126,7 @@ export const defaultConfig: AiConfig = {
     videoModel: "grok-imagine-video",
     textModel: "gpt-5.5",
     audioModel: "gpt-4o-mini-tts",
+    recentModels: [],
     audioVoice: "alloy",
     audioFormat: "mp3",
     audioSpeed: "1",

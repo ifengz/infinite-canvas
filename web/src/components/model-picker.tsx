@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Cpu } from "lucide-react";
 
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select";
 import { useAutoDLWorkflowNames } from "@/hooks/use-autodl-workflow";
 import { isWorkflowProtocol } from "@/lib/model-channel";
 import { cn } from "@/lib/utils";
@@ -38,6 +38,8 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
     const token = useUserStore((state) => state.token);
     const userReady = useUserStore((state) => state.isReady);
     const publicSettings = useConfigStore((state) => state.publicSettings);
+    const updateConfig = useConfigStore((state) => state.updateConfig);
+    const recentModels = useConfigStore((state) => state.config.recentModels);
     const workflowEnabled = Boolean(onWorkflowChange && capability && capability !== "text");
     const channelOptions = useMemo<PickerOption[]>(() => {
         const channels =
@@ -59,6 +61,21 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
         return channelOptions.find((item) => item.model === value && item.channelId === channelId) || channelOptions.find((item) => item.model === value);
     }, [channelId, channelOptions, value, workflowEnabled, workflowRef]);
     const options = channelOptions;
+    const groups = useMemo(() => {
+        const grouped = new Map<string, PickerOption[]>();
+        for (const option of options) {
+            const label = "workflowRef" in option ? "工作流" : option.channelName || "未分组";
+            const list = grouped.get(label) || [];
+            list.push(option);
+            grouped.set(label, list);
+        }
+        const recent = (recentModels || []).flatMap((key) => options.filter((item) => item.key === key).slice(0, 1));
+        const seen = new Set(recent.map((item) => item.key));
+        const result: Array<{ label: string; options: PickerOption[] }> = [];
+        if (recent.length) result.push({ label: "最近使用", options: recent });
+        for (const [label, list] of grouped) result.push({ label, options: list.filter((item) => !seen.has(item.key)) });
+        return result;
+    }, [recentModels, options]);
     const current = workflowRef && workflowEnabled ? (currentOption && "label" in currentOption ? currentOption.label : "") : value || "";
     const currentValue = current && currentOption ? currentOption.key : "";
     const hoveredOption = useMemo(() => options.find((item) => item.key === hoveredKey), [hoveredKey, options]);
@@ -146,7 +163,12 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
                 const option = options.find((item) => item.key === nextValue);
                 if (!option) return;
                 if ("workflowRef" in option) onWorkflowChange?.(option.workflowRef);
-                else { onChange(option.model, option.channelId); if (workflowRef) onWorkflowChange?.(undefined); }
+                else {
+                    const recent = [option.key, ...(recentModels || []).filter((key) => key !== option.key)].slice(0, 8);
+                    updateConfig("recentModels", recent);
+                    onChange(option.model, option.channelId);
+                    if (workflowRef) onWorkflowChange?.(undefined);
+                }
             }}
         >
             <SelectTrigger
@@ -175,16 +197,24 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
                 onMouseDown={(event) => event.stopPropagation()}
             >
                 {options.length ? (
-                    options.map((option) => (
-                        <SelectItem
-                            key={option.key}
-                            value={option.key}
-                            textValue={`${"workflowRef" in option ? option.label : modelLabel(option.model, option)} ${option.model} ${option.channelName}`}
-                            onPointerEnter={() => setHoveredKey(option.key)}
-                            onFocus={() => setHoveredKey(option.key)}
-                        >
-                            <ModelLabel model={"workflowRef" in option ? option.workflowRef.workflowId : option.model} label={"workflowRef" in option ? `工作流 · ${option.label}` : modelLabel(option.model, option)} channelName={option.channelName} />
-                        </SelectItem>
+                    groups.filter((group) => group.options.length).map((group) => (
+                        <SelectGroup key={group.label}>
+                            <SelectLabel>{group.label}</SelectLabel>
+                            {group.options.map((option) => {
+                                const description = "workflowRef" in option ? "自定义工作流" : (publicSettings?.modelChannel?.modelDescriptions?.[option.model]?.trim() || "");
+                                return (
+                                    <SelectItem
+                                        key={option.key}
+                                        value={option.key}
+                                        textValue={`${"workflowRef" in option ? option.label : modelLabel(option.model, option)} ${option.model} ${option.channelName} ${description}`}
+                                        onPointerEnter={() => setHoveredKey(option.key)}
+                                        onFocus={() => setHoveredKey(option.key)}
+                                    >
+                                        <ModelLabel model={"workflowRef" in option ? option.workflowRef.workflowId : option.model} label={"workflowRef" in option ? `工作流 · ${option.label}` : modelLabel(option.model, option)} channelName={option.channelName} description={description} />
+                                    </SelectItem>
+                                );
+                            })}
+                        </SelectGroup>
                     ))
                 ) : (
                     <SelectItem value="__empty__" disabled>
@@ -214,12 +244,15 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
     );
 }
 
-function ModelLabel({ model, label, channelName }: { model: string; label?: string; channelName?: string }) {
+function ModelLabel({ model, label, channelName, description }: { model: string; label?: string; channelName?: string; description?: string }) {
     return (
-        <span className="flex min-w-0 items-center gap-2">
-            <ModelIcon model={model} />
-            <span className="truncate" title={model}>{label || model}</span>
-            {channelName ? <span className="ml-auto max-w-24 shrink-0 truncate text-xs opacity-50">{channelName}</span> : null}
+        <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="flex min-w-0 items-center gap-2">
+                <ModelIcon model={model} />
+                <span className="truncate" title={model}>{label || model}</span>
+                {channelName ? <span className="ml-auto max-w-24 shrink-0 truncate text-xs opacity-50">{channelName}</span> : null}
+            </span>
+            {description ? <span className="truncate pl-6 text-xs opacity-50" title={description}>{description}</span> : null}
         </span>
     );
 }
