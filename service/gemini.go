@@ -64,8 +64,8 @@ func MaskAPIKey(key string) string {
 }
 
 func SetModelChannelAuthHeader(request *http.Request, channel model.ModelChannel) {
-	modelProtocolForChannel(channel).setAuth(request, channel)
 	ApplyModelChannelHeaders(request, channel)
+	modelProtocolForChannel(channel).setAuth(request, channel)
 	if IsTokenDanceChannel(channel) {
 		request.Header.Set("X-App-URL", "https://infinite-canvas")
 		if request.Method == http.MethodPost &&

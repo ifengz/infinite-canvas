@@ -259,7 +259,9 @@ export default function AdminSettingsPage() {
         const apiKeysText = channelForm.getFieldValue("apiKeys") as string | undefined;
         const extraKeys = apiKeysText ? apiKeysText.split(/[\n,]+/).map((key: string) => key.trim()).filter(Boolean) : [];
         const headersText = channelForm.getFieldValue("headers") as string | undefined;
-        const rawValues = { ...values, apiKeys: extraKeys, headers: parseChannelHeaders(headersText) };
+        const parsedHeaders = parseChannelHeaders(headersText);
+        if (parsedHeaders.invalid > 0) message.warning(`有 ${parsedHeaders.invalid} 行请求头格式不对（应为 Name: value），已忽略`);
+        const rawValues = { ...values, apiKeys: extraKeys, headers: parsedHeaders.headers };
         const channel = normalizeChannel(isWorkflowProtocol(values.protocol) ? { ...workflowChannelDraft, ...channelForm.getFieldsValue(true), ...rawValues } : { ...rawValues, modelCapabilities: channelForm.getFieldValue("modelCapabilities"), parameterTranslation: channelForm.getFieldValue("parameterTranslation") });
         if (channel.protocol === "runninghub" && (!channel.baseUrl.trim() || (!channel.apiKey.trim() && editingChannelIndex === null))) {
             message.error("请填写 RunningHub Base URL 和积分 API Key");
@@ -1057,7 +1059,7 @@ export default function AdminSettingsPage() {
                             ) : null}
                             {!isWorkflowProtocol(channelProtocol) ? (
                                 <Col span={24}>
-                                    <Form.Item name="headers" label="自定义请求头" extra="每行一个，格式 Name: value；OpenCode 渠道会自动补 x-opencode-session">
+                                    <Form.Item name="headers" label="自定义请求头" extra="每行一个，格式 Name: value；鉴权头（Authorization 等）以渠道 Key 为准；OpenCode 渠道会自动补 x-opencode-session">
                                         <Input.TextArea rows={2} placeholder={"HTTP-Referer: https://example.com\nx-opencode-session: 固定会话ID（可选）"} />
                                     </Form.Item>
                                 </Col>
@@ -1309,19 +1311,27 @@ function formatChannelHeaders(headers?: Record<string, string>) {
 
 function parseChannelHeaders(text?: string) {
     const headers: Record<string, string> = {};
+    let invalid = 0;
     for (const line of (text || "").split(/\n+/)) {
         const trimmed = line.trim();
         if (!trimmed) continue;
         const index = trimmed.indexOf(":");
-        if (index <= 0) continue;
+        if (index <= 0) {
+            invalid += 1;
+            continue;
+        }
         const name = trimmed.slice(0, index).trim();
         const value = trimmed.slice(index + 1).trim();
         if (name) headers[name] = value;
+        else invalid += 1;
     }
-    return headers;
+    return { headers, invalid };
 }
 
 function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChannel {
+    // 渠道抽屉里 headers 是多行文本，其它入口是对象，两种都要能接受。
+    const rawHeaders = item.headers as unknown;
+    const headers = typeof rawHeaders === "string" ? parseChannelHeaders(rawHeaders).headers : item.headers || {};
     return {
         id: item.id || "",
         protocol: item.protocol || "openai",
@@ -1329,7 +1339,7 @@ function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChan
         baseUrl: item.baseUrl || "",
         apiKey: item.apiKey || "",
         apiKeys: item.apiKeys || [],
-        headers: item.headers || {},
+        headers,
         models: item.models || [],
         modelCapabilities: item.modelCapabilities || {},
         parameterTranslation: item.parameterTranslation || "",

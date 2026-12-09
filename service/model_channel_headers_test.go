@@ -53,8 +53,24 @@ func TestApplyModelChannelHeadersSkipsSessionForOtherHosts(t *testing.T) {
 	if got := request.Header.Get(openCodeSessionHeader); got != "" {
 		t.Fatalf("%s = %q, want empty", openCodeSessionHeader, got)
 	}
-	if got := request.Header.Get("User-Agent"); got != defaultChannelUserAgent {
-		t.Fatalf("User-Agent = %q", got)
+	if got := request.Header.Get("User-Agent"); got != "" {
+		t.Fatalf("User-Agent = %q, want untouched for non-OpenCode channels", got)
+	}
+}
+
+func TestCustomAuthorizationHeaderDoesNotOverrideChannelKey(t *testing.T) {
+	channel := model.ModelChannel{
+		Protocol: "openai",
+		APIKey:   "sk-real",
+		BaseURL:  "https://opencode.ai/inference/go/v1",
+		Headers:  map[string]string{"Authorization": "Bearer sk-hijack"},
+	}
+	request, _ := http.NewRequest(http.MethodPost, "https://opencode.ai/inference/go/v1/chat/completions", nil)
+
+	SetModelChannelAuthHeader(request, channel)
+
+	if got := request.Header.Get("Authorization"); got != "Bearer sk-real" {
+		t.Fatalf("Authorization = %q, want channel key to win", got)
 	}
 }
 

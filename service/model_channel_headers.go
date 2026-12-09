@@ -41,13 +41,11 @@ func StableSessionID(seed string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// ApplyModelChannelHeaders 追加渠道自定义请求头、默认 User-Agent，并为 OpenCode 渠道补 x-opencode-session。
+// ApplyModelChannelHeaders 追加渠道自定义请求头，并为 OpenCode 渠道补 User-Agent 与 x-opencode-session。
+// 调用方需在设置鉴权头之前调用，保证渠道 Key（含轮换 Key）不会被自定义头覆盖。
 func ApplyModelChannelHeaders(request *http.Request, channel model.ModelChannel) {
 	if request == nil {
 		return
-	}
-	if strings.TrimSpace(request.Header.Get("User-Agent")) == "" {
-		request.Header.Set("User-Agent", defaultChannelUserAgent)
 	}
 	for name, value := range channel.Headers {
 		name = strings.TrimSpace(name)
@@ -56,9 +54,17 @@ func ApplyModelChannelHeaders(request *http.Request, channel model.ModelChannel)
 		}
 		request.Header.Set(name, strings.TrimSpace(value))
 	}
-	if !IsOpenCodeChannel(channel) || strings.TrimSpace(request.Header.Get(openCodeSessionHeader)) != "" {
+	if !IsOpenCodeChannel(channel) {
 		return
 	}
+	if strings.TrimSpace(request.Header.Get("User-Agent")) == "" {
+		request.Header.Set("User-Agent", defaultChannelUserAgent)
+	}
+	if strings.TrimSpace(request.Header.Get(openCodeSessionHeader)) != "" {
+		return
+	}
+	// OpenCode 要求一次会话一个稳定 ID。这里拿不到会话标识，退化为「用户+模型」稳定 ID，
+	// 保证同一用户的请求不会每次换 ID（缓存/路由仍可用）。
 	seed := ""
 	if request.Context() != nil {
 		seed, _ = request.Context().Value(openCodeSessionContextKey{}).(string)
