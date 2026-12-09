@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Select } from "antd";
 import { Cpu } from "lucide-react";
 
@@ -32,6 +33,8 @@ type PickerOption = (PickerBase & { model: string }) | (PickerBase & { model: ""
 export function ModelPicker({ config, value, channelId, capability, onChange, workflowRef, onWorkflowChange, className, fullWidth = false, placeholder = "选择模型", onMissingConfig }: ModelPickerProps) {
     const pickerId = useId();
     const [open, setOpen] = useState(false);
+    const [hovered, setHovered] = useState<{ label: string; model: string; description: string; left: number; top: number } | null>(null);
+    const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const token = useUserStore((state) => state.token);
     const userReady = useUserStore((state) => state.isReady);
     const publicSettings = useConfigStore((state) => state.publicSettings);
@@ -58,6 +61,36 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
         return channelOptions.find((item) => item.model === value && item.channelId === channelId) || channelOptions.find((item) => item.model === value);
     }, [channelId, channelOptions, value, workflowEnabled, workflowRef]);
     const options = channelOptions;
+
+    const hideHint = useCallback(() => {
+        if (hoverTimer.current) clearTimeout(hoverTimer.current);
+        hoverTimer.current = setTimeout(() => setHovered(null), 80);
+    }, []);
+
+    const showHint = useCallback((element: HTMLElement, model: string, label: string) => {
+        if (hoverTimer.current) clearTimeout(hoverTimer.current);
+        const description = model ? findModelDescription(model, publicSettings?.modelChannel?.modelDescriptions || {}) : "自定义工作流，用途由工作流配置决定";
+        hoverTimer.current = setTimeout(() => {
+            const rect = element.getBoundingClientRect();
+            const width = 300;
+            let left = rect.right + 8;
+            if (left + width > window.innerWidth - 12) left = Math.max(12, rect.left - width - 8);
+            setHovered({ label, model, description, left, top: Math.min(Math.max(rect.top - 8, 12), Math.max(12, window.innerHeight - 120)) });
+        }, 120);
+    }, [publicSettings]);
+
+    useEffect(() => {
+        if (!open || !hovered) return;
+        const clear = () => setHovered(null);
+        window.addEventListener("scroll", clear, true);
+        window.addEventListener("resize", clear);
+        return () => {
+            window.removeEventListener("scroll", clear, true);
+            window.removeEventListener("resize", clear);
+        };
+    }, [open, hovered]);
+
+    useEffect(() => () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); }, []);
 
     const searchText = useMemo(() => {
         const map = new Map<string, string>();
@@ -91,11 +124,12 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
                     model={"workflowRef" in option ? option.workflowRef.workflowId : option.model}
                     label={"workflowRef" in option ? `工作流 · ${option.label}` : modelLabel(option.model, option)}
                     channelName={option.channelName}
-                    description={"workflowRef" in option ? "自定义工作流，用途由工作流配置决定" : findModelDescription(option.model, publicSettings?.modelChannel?.modelDescriptions || {})}
+                    onHover={showHint}
+                    onLeave={hideHint}
                 />,
             })),
         }));
-    }, [modelLabel, options, publicSettings, recentModels]);
+    }, [hideHint, modelLabel, options, publicSettings, recentModels, showHint]);
 
     const currentText = useMemo(() => {
         if (workflowRef && workflowEnabled) return currentOption && "label" in currentOption ? currentOption.label : "工作流已停用、未公开或删除，请重新选择";
@@ -125,6 +159,7 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
     }, [pickerId]);
 
     return (
+        <>
         <Select
             showSearch
             value={currentOption ? currentOption.key : undefined}
@@ -160,12 +195,31 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
         />
+        {open && hovered ? createPortal(
+            <div
+                data-canvas-no-zoom
+                className="pointer-events-none fixed z-[1400] w-[300px] rounded-xl border border-border/70 bg-popover p-3 text-popover-foreground shadow-xl"
+                style={{ left: hovered.left, top: hovered.top }}
+            >
+                <div className="text-sm font-medium">{hovered.label}</div>
+                {hovered.model && hovered.model !== hovered.label ? <div className="mt-0.5 truncate text-xs opacity-55">{hovered.model}</div> : null}
+                <div className="mt-2 text-xs leading-relaxed">{hovered.description || "暂无说明"}</div>
+            </div>,
+            document.body,
+        ) : null}
+        </>
     );
 }
 
-function ModelLabel({ model, label, channelName, description }: { model: string; label?: string; channelName?: string; description?: string }) {
+function ModelLabel({ model, label, channelName, onHover, onLeave }: { model: string; label?: string; channelName?: string; onHover?: (element: HTMLElement, model: string, label: string) => void; onLeave?: () => void }) {
     return (
-        <span className="flex min-w-0 items-center gap-2" title={[label || model, description].filter(Boolean).join(" — ")}>
+        <span
+            className="flex min-w-0 items-center gap-2"
+            onPointerEnter={(event) => onHover?.(event.currentTarget, model, label || model)}
+            onPointerLeave={onLeave}
+            onFocus={(event) => onHover?.(event.currentTarget, model, label || model)}
+            onBlur={onLeave}
+        >
             <ModelIcon model={model} />
             <span className="truncate">{label || model}</span>
             {channelName ? <span className="ml-auto max-w-24 shrink-0 truncate text-xs opacity-50">{channelName}</span> : null}
