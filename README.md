@@ -5,16 +5,11 @@
 <h1 align="center">无限画布 (infinite-canvas)</h1>
 
 <p align="center">
-  <a href="https://github.com/tigerowo/infinite-canvas"><img src="https://img.shields.io/github/stars/tigerowo/infinite-canvas?style=flat-square&logo=github" alt="GitHub stars"></a>
-  <a href="VERSION"><img src="https://img.shields.io/badge/version-v0.8.5-2563eb?style=flat-square" alt="Version"></a>
+  <a href="VERSION"><img src="https://img.shields.io/badge/version-v0.8.6-2563eb?style=flat-square" alt="Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-f97316?style=flat-square" alt="License"></a>
   <a href="https://www.docker.com/"><img src="https://img.shields.io/badge/Docker-ready-2496ed?style=flat-square&logo=docker&logoColor=white" alt="Docker ready"></a>
   <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-16.2-000000?style=flat-square&logo=nextdotjs" alt="Next.js"></a>
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.25-00add8?style=flat-square&logo=go&logoColor=white" alt="Go"></a>
-</p>
-
-<p align="center">
-  <a href="#联系方式"><img src="https://img.shields.io/badge/微信交流群已开放-扫码加入-07C160?style=flat-square&logo=wechat&logoColor=white" alt="微信群"></a>
 </p>
 
 <p align="center">
@@ -31,60 +26,20 @@
   </a>
 </p>
 
-无限画布是一款面向图片，视频，音频，全能创作的开源工作台。它把画布编排、AI 图片、视频、音频生成、参考图编辑、对话助手、提示词库和素材沉淀放在同一个界面里，适合用来探索视觉方案并连续迭代图片结果
+无限画布是一款面向图片、视频、音频和 3D 场景创作的开源工作台。它把画布编排、AI 生成、Agent 助手、Skill、提示词库和素材沉淀放在同一个界面里，适合反复探索视觉方案、批量出图并把创作过程沉淀为可复用的工作流。
 
-## 赞助商
+## 重点增强
 
-<table>
-  <tr>
-    <td width="190" align="center">
-      <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git-tigerowo/infinite-canvas" target="_blank" rel="noopener"><img src="assets/compshare.svg" width="163" alt="优云智算"></a>
-    </td>
-    <td>
-      <strong>优云智算｜高性价比 H3 视频生成</strong> 优云智算提供高性价比 H3 视频生成服务，涵盖文生视频、首尾帧及全能参考。支持最长 <strong>30s 视频、4K 画质</strong>，<strong>768P 仅 0.08 元/秒</strong>。支持 API 调用、企业高并发、自助开票。🎁 通过<a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git-tigerowo/infinite-canvas" target="_blank" rel="noopener noreferrer">专属链接注册</a>，即可领取免费赠送额度。
-    </td>
-  </tr>
-  <tr>
-    <td width="190" align="center">
-      <a href="https://mozhenzhen.com/go/infinite-canvas" target="_blank" rel="noopener"><img src="https://mozhenzhen.com/mzz-prototype/assets/brand-logo-full-dark.webp" width="163" alt="模真真"></a>
-    </td>
-    <td>
-      🐼 <strong>模真真｜AI 比价与验真</strong> 覆盖 2000+ 模型、35 万+ 渠道，可对比官方订阅、按量 API 和套餐价格。🛡️ 查 5000+ 中转站的用户口碑和 10 万份验真报告，识别套壳、降智。🧭 收录 1200+ 号商、2 万+ 商品，可比较成品号、代充和团队席位的价格、发货速度和售后质保。🎁 每天更新免费额度和优惠活动，另有公益站合集。查询免费，排名只看数据。👉 <a href="https://mozhenzhen.com/go/infinite-canvas">去模真真查询</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="190" align="center">
-      <a href="https://tokendance.space/" target="_blank" rel="noopener"><img src="https://tokendance.space/TokenDance%E5%93%81%E7%89%8C%E5%9B%BE%E6%A0%87-%E9%BB%91%E8%89%B2%E5%BA%95.svg" width="163" alt="TokenDance 词元跳动"></a>
-    </td>
-    <td>
-      <strong>观猹 × TokenDance｜从产品诞生到持续增长</strong> 观猹是面向 AI 产品与 AI Builder 的产品社区和创新生态，帮助好产品找到真正懂它的用户。同时，<a href="https://tokendance.space/" target="_blank" rel="noopener noreferrer">TokenDance</a> 为开发者提供统一、低成本的多模型调用入口，并通过“百亿 Token 补贴”“开发者计划”等福利降低早期产品的模型调用成本。观猹与 TokenDance 希望让每一个想法都能更轻松地从 Demo 走向真实世界。
-    </td>
-  </tr>
-  <tr>
-    <td width="190" align="center">
-      <a href="https://www.infistar.cc/register?aff=U7BN42KW&ref_source=link" target="_blank" rel="noopener"><img src="https://infistar.cc/header-logo.svg" width="163" alt="Infistar.cc 无限星河"></a>
-    </td>
-    <td>
-      <strong>无限画布 × Infistar.cc 无限星河</strong> 一个 Key 接入 Claude、GPT、Gemini、Grok、DeepSeek 等 16 个品牌的 200+ 模型，覆盖文本、生图、视频生成和 Agent 多模态工作流。💥 官方渠道，模型可验真，低至官方价 0.1 折。⚡ 上千条冗余线路，遇故障自动切换。🏆 获 100+ 开源项目推荐，含 10 万+ Star 项目。🎁 通过<a href="https://www.infistar.cc/register?aff=U7BN42KW&ref_source=link">无限画布专属链接</a>注册即送 ¥5。
-    </td>
-  </tr>
-  <tr>
-    <td width="190" align="center">
-      <a href="https://88api.net/sign-up?aff=25ty" target="_blank" rel="noopener"><img src="assets/88.webp" width="128" alt="88API"></a>
-    </td>
-    <td>
-      <strong>88API｜无限画布</strong> 让各大主流模型能力结合得更紧密。 🎨 支持 <strong>GPT-Image、Gemini、Grok</strong> 等图片模型；🎬 支持 <strong>Seedance、Wan、H3、Kling、Grok</strong> 等视频模型；🎙️ 支持 <strong>Whisper、TTS</strong> 等语音能力。从文案、出图、改图，到视频生成与配音，一张画布串联完整创作链路。不只是模型聚合，更让不同模型在同一工作流中真正协同。 🎁 通过 <a href="https://88api.net/sign-up?aff=25ty">无限画布专属链接注册</a>，即可领取赠送额度及专属优惠。
-    </td>
-  </tr>
-  <tr>
-    <td width="190" align="center">
-      <a href="https://metaso.cn/minimax-h3/?s=tt" target="_blank" rel="noopener"><img src="assets/metaso.png" width="163" alt="秘塔科技"></a>
-    </td>
-    <td>
-      <strong>MiniMax H3 视频生成 API｜秘塔科技</strong> 秘塔科技提供高性价比的 MiniMax H3 视频生成服务：<strong>768P 仅 0.09 元/秒，2K 仅 0.15 元/秒</strong>。支持原生 2K、音画同步，API 兼容 <strong>OpenAI 协议</strong>，同时支持 <strong>ComfyUI</strong>，无需自行部署 GPU。 🎁 通过 <a href="https://metaso.cn/minimax-h3/?s=tt" target="_blank" rel="noopener noreferrer">无限画布专属链接注册</a>，即可领取赠送额度及专属优惠。
-    </td>
-  </tr>
-</table>
+- **创作经验可沉淀为 Skill**：Agent 可以根据画布中的实际操作历史生成 Skill；用户 Skill 支持单文件、ZIP 包、附属文件，以及用自然语言让 AI 先生成草稿再确认保存。配合上下文用量显示、自动压缩和视频逐帧分析，复杂创作任务更容易连续推进。
+- **成本与生成记录可对账**：后台可按渠道配置上游计费口径，记录图片、视频、音频任务的上游点数与人民币成本；新增视频生成记录页，支持筛选、查看详情和导出 CSV。模型价格支持每天 09:00 自动同步，同时保留手动修改的价格。
+- **画布可回溯，误操作可恢复**：画布内容变化时自动生成历史版本，每 5 分钟最多存一份、每个画布保留最近 30 份；一键回滚前会先为当前状态补存快照，回滚错了也能再退回去。
+- **生图链路更省事**：首页支持“画布 Agent / 直接生图”切换，提示词和参考图可直接送入生图工作台；画布图片可设置自动存入“我的素材”，生成后不再逐张手动归档。
+- **模型选择更清楚**：模型下拉按渠道分组并记住最近使用的模型，悬停可查看模型名称、用途说明和能力标签；用途说明在后台统一维护，新渠道接入后也能直接带出。
+- **渠道配置更灵活**：支持每个渠道自定义 Headers、自定传参转译和额外 API Key 池；生图请求可随机轮换额外 Key，并保留主 Key 给其他请求使用，便于多上游接入和限流分流。
+
+完整功能说明见 [功能介绍](docs/overview/features.md)。
+
+## 界面预览
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/tigerowo/cdn-tdeh/v0.5/img/infinite-canvas/3ddirectortl.webp" alt="3D 导演台时间轴" />
@@ -99,35 +54,62 @@
   <img src="https://raw.githubusercontent.com/tigerowo/cdn-tdeh/v0.4/img/infinite-canvas/panorama.webp" alt="全景图生成" />
 </p>
 
-本项目基于 [basketikun(纯前端)](https://github.com/basketikun/infinite-canvas) 为底，合并 [HuFakai](https://github.com/HuFakai/infinite-canvas) 生图增强版基础上，针对视频和视频生成逻辑配置更加完善，完善后端云同步机制，不再依赖纯前端
+本项目基于 [basketikun(纯前端)](https://github.com/basketikun/infinite-canvas) 为底，合并 [HuFakai](https://github.com/HuFakai/infinite-canvas) 生图增强版，并针对图片、视频、音频生成逻辑与后端云同步做了持续完善，不再依赖纯前端。
 
 > [!CAUTION]
-> 项目目前处于开发阶段，不保证历史数据兼容。各种数据库结构和存储格式都可能直接调整，欢迎关注后续更新
+> 项目目前处于开发阶段，不保证历史数据兼容。各种数据库结构和存储格式都可能直接调整，欢迎关注后续更新。
 >
-> 如果你需要稳定维护自己的分支，建议自行 fork 后独立开发。二次开发与 PR 请保留原作者信息和前端页面标识
+> 如果你需要稳定维护自己的分支，建议自行 fork 后独立开发。二次开发与 PR 请保留原作者信息和前端页面标识。
 
 ## 核心功能
 
-- Agent：围绕选中节点和上游节点分析、规划并生成图片或视频，支持选择 Skill 指导当前创作任务，并将结果插回画布
-- 全景图：支持文字生成、参考图生成和本地 2:1 全景图导入，可作为导演台的场景环境背景
-- 导演台：在独立 3D 场景中布置角色、模型、全景环境和机位，支持镜头管理、截图，并将机位画面自动发送为连线图片节点
-- 摄像机控制：图片、视频和生成配置节点支持独立设置相机、镜头、焦距和光圈，将镜头参数自动写入生成提示词，并随节点保存和复制
-- 无限画布：多画布项目、节点拖拽缩放、连线、小地图、撤销重做、导入导出
-- AI 创作：支持 OpenAI 兼容接口的 Images API、Responses API、图生图、参考图编辑、流式接收、Base64 图片返回；Seedance 2.0 可通过火山方舟 Agent Plan 接入
-- 生图工作台：支持侧边/悬浮底部工作台、多任务并发、历史结果合并展示、分类管理、失败详情、参考图缩略图、图片体积展示和“我的素材”复用
-- 创作工作流：支持公开/个人模板、变量表单、AI 创建工作流、单图/多图系列工作流、参考图输入和结果自动进入生图历史
-- 提示词库：抓取多个 GitHub 开源项目，按案例整理数百个图片提示词
-- 提示词与素材：提示词库、服务器素材库和“我的素材”可在生图、画布 AI 和工作流中复用
+### 无限画布
 
-完整功能说明见 [docs/features.md](docs/overview/features.md)
+- 多画布项目、节点拖拽缩放、连线、小地图、框选、多选、对齐吸附与辅助线
+- 撤销重做、复制粘贴、JSON 导入导出，以及画布历史版本自动存档与回滚
+- 图片、文本、音频、视频、生成配置和全景图等多种节点
+- 参考素材拖放排序、节点右键配置复制、浅色/深色主题和固定大小的操作面板
 
-如果你在为担心没有合适的生图API来发愁，可以查看该免费生图项目：[chatgpt2api](https://github.com/basketikun/chatgpt2api)
+### AI 创作
+
+- 支持 OpenAI 兼容的 Images API、Responses API、图生图、参考图编辑、流式接收和 Base64 图片返回
+- 视频支持 OpenAI 风格接口、火山方舟 Seedance / Agent Plan、SD 2.5 样片与正片、MiniMax H3，并可按模型配置时长、清晰度和分辨率计费
+- 音频支持 MiniMax TTS，可与视频、图片任务一起在后端持久化和恢复
+- 图片、视频、音频任务支持停止、失败重试、重新生成和历史结果恢复；图片生成记录长期保留
+
+### Agent 与 Skill
+
+- 围绕选中节点及其上游节点分析、规划并生成图片或视频，支持 Skill 指导当前任务并将结果插回画布
+- 支持创作 Agent 与 Codex 双模式；Codex 可通过本地服务与 Canvas MCP 操作画布，并支持视频抽帧分析
+- 查看上下文用量、思考过程、运行环境压缩记录；视频引用可按时间戳返回画面观察结果
+- Skill 支持系统级与用户级、ZIP 导入、AI 生成草稿、附属文件和画布操作历史生成
+
+### 导演台与全景图
+
+- 在独立 3D 场景中布置角色、群演、模型、全景环境和机位，支持时间轴、关键帧、速度曲线和镜头管理
+- 可导出机位 MP4，并将截图自动发送为画布图片节点
+- 全景图支持文字生成、参考图生成和本地 2:1 图片导入，可作为导演台环境背景
+- 图片、视频和生成配置节点可独立设置相机、镜头、焦距和光圈，并将镜头参数写入生成提示词
+
+### 生图工作台与创作工作流
+
+- 侧边/底部工作台布局、多任务并发、历史结果合并展示、分类管理、失败详情和批量下载
+- 局部重绘、重新生成、参考图缩略图、图片体积展示，以及“我的素材”复用
+- 公开/个人工作流模板、变量表单、AI 创建工作流、单图/多图系列工作流，结果自动进入生图历史
+- 提示词库、服务器素材库和“我的素材”可在生图、画布 AI 和工作流之间复用
+
+### 管理与存储
+
+- 后台管理渠道与模型，支持模型分类、用途说明、自定义 Headers、自定传参转译、模型价格同步和上游成本记录
+- 图片/视频生成记录支持筛选、详情、导出和成本字段，便于运营查看与对账
+- 支持 SQLite、MySQL、PostgreSQL，以及 S3 兼容对象存储、Cloudflare R2、WebDAV 和本地文件存储
+- 登录后画布项目、“我的素材”和用户 Skill 可按账号同步；未登录时保存在浏览器本地
 
 ## 技术栈
 
 - 前端：Next.js、React、TypeScript、Tailwind CSS、Ant Design、Zustand、TanStack Query
 - 后端：Go、Gin、GORM
-- 存储：SQLite、本地 IndexedDB、S3 兼容对象存储、Cloudflare R2  
+- 存储：SQLite、MySQL、PostgreSQL、本地 IndexedDB、S3 兼容对象存储、Cloudflare R2、WebDAV
 - 部署：Docker
 
 ## 快速开始
@@ -141,6 +123,7 @@ docker compose up -d --build
 ```
 
 本地非 Docker 开发运行：
+
 ```bash
 cp .env.example .env
 go run .
@@ -158,9 +141,9 @@ cp .env.example .env
 docker compose -f docker-compose.local.yml up -d --build
 ```
 
-运行后默认端口 2325，可访问 `http://localhost:2325`
+运行后默认端口 2325，可访问 `http://localhost:2325`。
 
-如需要拉取提示词，可前往:`http://localhost:2325/admin/prompts`
+如需要拉取提示词，可前往 `http://localhost:2325/admin/prompts`。
 
 ## New API 自动配置
 
@@ -204,8 +187,10 @@ https://infinite-canvas-cpco.onrender.com?apiKey={key}&baseUrl={address}
 
 ## 文档
 
+- [快速开始](docs/overview/quick-start.md)
 - [功能介绍](docs/overview/features.md)
 - [部署说明](docs/overview/docker.md)
+- [数据存储](docs/overview/storage.md)
 - [画布节点操作手册](docs/canvas/canvas-node-manual.md)
 - [画布快捷键](docs/canvas/canvas-shortcuts.md)
 - [待办事项](docs/progress/todo.md)
@@ -213,41 +198,6 @@ https://infinite-canvas-cpco.onrender.com?apiKey={key}&baseUrl={address}
 - [系统配置数据结构](docs/backend/system-settings.md)
 - [接口响应约定](docs/backend/api-response.md)
 
-## 联系方式
-
-项目定制二次开发需求，广告赞助合作其他可联系
-
-邮箱：yhb293933@gmail.com
-
-微信交流测试群：
-<p align="center">
-  <img src="assets/wc.png" alt="微信群二维码" width="180">
-</p>
-
-## 赞助支持
-
-<div align="center">
-
-本项目长期开放广告赞助合作，欢迎品牌 / 产品投放
-
-如果这个项目对你有帮助，欢迎赞助支持，你的每一份鼓励都是持续更新的动力！
-
-</div>
-
-## 社区支持
-
-学 AI，上 L 站：[LinuxDO](https://linux.do/)
-
 ## 开源协议
 
 本项目使用 GNU Affero General Public License v3.0，见 [LICENSE](LICENSE)。
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=tigerowo%2Finfinite-canvas&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=tigerowo/infinite-canvas&type=date&theme=dark&legend=top-left&sealed_token=SMYnxdZ99ogoiNPY5Qaeg1X9nB17KGpOCvv0Pzjz5mLCx5o7pNOpQNnYpk2CIUkdJMuAcxve8H_ZAYllKY4b7YTvZh0tiHoC8hGfknKnk2IUMYhQoIxgcQ" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=tigerowo/infinite-canvas&type=date&legend=top-left&sealed_token=SMYnxdZ99ogoiNPY5Qaeg1X9nB17KGpOCvv0Pzjz5mLCx5o7pNOpQNnYpk2CIUkdJMuAcxve8H_ZAYllKY4b7YTvZh0tiHoC8hGfknKnk2IUMYhQoIxgcQ" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=tigerowo/infinite-canvas&type=date&legend=top-left&sealed_token=SMYnxdZ99ogoiNPY5Qaeg1X9nB17KGpOCvv0Pzjz5mLCx5o7pNOpQNnYpk2CIUkdJMuAcxve8H_ZAYllKY4b7YTvZh0tiHoC8hGfknKnk2IUMYhQoIxgcQ" />
- </picture>
-</a>
