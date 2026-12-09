@@ -10,12 +10,14 @@ import { useCopyText } from "@/hooks/use-copy-text";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "../types";
 import { isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
+import { clampOverlayCenter, useOverlaySize } from "../utils/canvas-overlay";
 import { ImageToolSettingsModal, type ImageToolbarSettingsTool } from "./canvas-image-toolbar-settings-modal";
 import { IMAGE_QUICK_TOOLS_STORAGE_KEY, PANORAMA_QUICK_TOOLS_STORAGE_KEY, buildImageToolbarTools, defaultImageQuickToolIds, defaultPanoramaQuickToolIds, readImageQuickToolsConfig, type ImageQuickToolId } from "./canvas-image-toolbar-tools";
 
 type CanvasNodeHoverToolbarProps = {
     node: CanvasNodeData | null;
     viewport: ViewportTransform;
+    viewportSize: { width: number; height: number };
     onKeep: (nodeId: string) => void;
     onLeave: () => void;
     onInfo: (node: CanvasNodeData) => void;
@@ -56,6 +58,7 @@ type ToolbarTool = {
 export function CanvasNodeHoverToolbar({
     node,
     viewport,
+    viewportSize,
     onKeep,
     onLeave,
     onInfo,
@@ -122,10 +125,15 @@ export function CanvasNodeHoverToolbar({
         setImageToolSettingsOpen(false);
     }, [node?.id]);
 
+    const { ref: toolbarRef, size: toolbarSize } = useOverlaySize<HTMLDivElement>(node?.id);
+
     if (!node) return null;
 
-    const left = viewport.x + (node.position.x + node.width / 2) * viewport.k;
-    const top = viewport.y + node.position.y * viewport.k - 14;
+    const rawLeft = viewport.x + (node.position.x + node.width / 2) * viewport.k;
+    const left = toolbarSize.width ? clampOverlayCenter(rawLeft, toolbarSize.width, viewportSize.width) : rawLeft;
+    const aboveTop = viewport.y + node.position.y * viewport.k - 14;
+    const flipBelow = toolbarSize.height > 0 && aboveTop - toolbarSize.height < 8;
+    const top = flipBelow ? viewport.y + (node.position.y + node.height) * viewport.k + 14 : aboveTop;
     const isImage = isCanvasImageNodeType(node.type);
     const isVideo = node.type === CanvasNodeType.Video;
     const isAudio = node.type === CanvasNodeType.Audio;
@@ -223,8 +231,9 @@ export function CanvasNodeHoverToolbar({
     return (
         <>
             <div
-                className="absolute z-[70] flex flex-wrap -translate-x-1/2 -translate-y-full items-center justify-center gap-x-2 overflow-visible rounded-xl border border-white/10 bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)]"
-                style={{ left, top, maxWidth: "min(800px, calc(100vw - 32px))" }}
+                ref={toolbarRef}
+                className={`absolute z-[70] flex flex-wrap -translate-x-1/2 items-center justify-center gap-x-2 overflow-visible rounded-xl border border-white/10 bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)] ${flipBelow ? "" : "-translate-y-full"}`}
+                style={{ left, top, maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
                 onMouseEnter={() => onKeep(node.id)}
                 onMouseLeave={() => {
                     if (!imageToolSettingsOpen) onLeave();

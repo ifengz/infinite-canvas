@@ -13,7 +13,8 @@ import { formatBytes, formatDuration } from "@/lib/image-utils";
 import { getImagePreviewRevision, previewUrlFor, subscribeImagePreviews } from "@/services/image-storage";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
-import { CanvasNodeType, type CanvasNodeData, type Position } from "../types";
+import { CanvasNodeType, type CanvasNodeData, type Position, type ViewportTransform } from "../types";
+import { clampOverlayCenter, useOverlaySize } from "../utils/canvas-overlay";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
 
@@ -24,6 +25,8 @@ const CanvasPanoramaViewer = dynamic(() => import("./canvas-panorama-viewer"), {
 type CanvasNodeProps = {
     data: CanvasNodeData;
     scale: number;
+    viewport: ViewportTransform;
+    viewportSize: { width: number; height: number };
     isSelected: boolean;
     isRelated: boolean;
     isFocusRelated: boolean;
@@ -91,6 +94,8 @@ type NodeContentRendererProps = {
 export const CanvasNode = React.memo(function CanvasNode({
     data,
     scale,
+    viewport,
+    viewportSize,
     isSelected,
     isRelated,
     isFocusRelated,
@@ -128,6 +133,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     onContextMenu,
 }: CanvasNodeProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const { ref: panelRef, size: panelSize } = useOverlaySize<HTMLDivElement>(showPanel ? data.id : false);
     const [hovered, setHovered] = useState(false);
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -461,7 +467,15 @@ export const CanvasNode = React.memo(function CanvasNode({
                 </>
             ) : null}
 
-            {!referenceSelectionState && showPanel && !isGroup && renderPanel ? <div className={"absolute left-1/2 top-full z-[70] max-w-[calc(100vw-24px)] -translate-x-1/2 pt-4 " + (isCanvasImageNodeType(data.type) || data.type === CanvasNodeType.Video || data.type === CanvasNodeType.Audio ? "w-[682px]" : "w-[500px]")} style={{ transform: "scale(var(--canvas-inverse-scale))", transformOrigin: "top center" }}>{renderPanel(data)}</div> : null}
+            {!referenceSelectionState && showPanel && !isGroup && renderPanel ? (
+                <div
+                    ref={panelRef}
+                    className={"absolute top-full z-[70] max-w-[calc(100vw-24px)] -translate-x-1/2 pt-4 " + (isCanvasImageNodeType(data.type) || data.type === CanvasNodeType.Video || data.type === CanvasNodeType.Audio ? "w-[682px]" : "w-[500px]")}
+                    style={{ left: panelSize.width ? (clampOverlayCenter(viewport.x + (data.position.x + data.width / 2) * scale, panelSize.width, viewportSize.width) - viewport.x) / scale - data.position.x : "50%", transform: "scale(var(--canvas-inverse-scale))", transformOrigin: "top center" }}
+                >
+                    {renderPanel(data)}
+                </div>
+            ) : null}
         </div>
     );
 });

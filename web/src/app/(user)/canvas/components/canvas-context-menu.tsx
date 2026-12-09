@@ -7,10 +7,12 @@ import { BetweenHorizontalStart, GalleryHorizontal, GalleryHorizontalEnd, Plus, 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import type { ContextMenuState } from "../types";
+import { clampOverlayStart, useOverlaySize } from "../utils/canvas-overlay";
 import type { VideoFramePosition } from "../utils/canvas-video-frame";
 
 export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onCaptureVideoFrame, onDuplicate, onCopyGenerationConfig, onDelete }: { menu: ContextMenuState; canCaptureVideoFrame: boolean; onClose: () => void; onCaptureVideoFrame: (position: VideoFramePosition) => void; onDuplicate: () => void; onCopyGenerationConfig?: () => void; onDelete: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const { ref: menuRef, size: menuSize } = useOverlaySize<HTMLDivElement>(menu);
 
     useEffect(() => {
         const close = (event: PointerEvent) => {
@@ -24,8 +26,9 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onC
 
     return (
         <div
+            ref={menuRef}
             className="fixed z-[80] min-w-44 overflow-hidden rounded-xl border py-1 shadow-2xl"
-            style={{ left: menu.x, top: menu.y, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+            style={{ left: clampOverlayStart(menu.x, menuSize.width || 176, window.innerWidth), top: clampOverlayStart(menu.y, menuSize.height || 160, window.innerHeight), background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
             onPointerDown={(event) => event.stopPropagation()}
         >
             {canCaptureVideoFrame ? (

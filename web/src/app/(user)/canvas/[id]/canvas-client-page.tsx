@@ -4833,6 +4833,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             key={node.id}
                             data={node}
                             scale={viewport.k}
+                            viewport={viewport}
+                            viewportSize={size}
                             isSelected={selectedNodeIds.has(node.id)}
                             isRelated={relatedHighlight.nodeIds.has(node.id)}
                             isFocusRelated={activeNodeId === node.id}
@@ -4995,6 +4997,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 <CanvasNodeHoverToolbar
                     node={isNodeDragging || nodeImageSettingsOpen ? null : toolbarNode}
                     viewport={viewport}
+                    viewportSize={size}
                     onKeep={keepNodeToolbar}
                     onLeave={hideNodeToolbar}
                     onInfo={(node) => setInfoNodeId(node.id)}
