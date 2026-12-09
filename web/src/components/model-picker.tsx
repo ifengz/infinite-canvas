@@ -33,7 +33,7 @@ type PickerOption = (PickerBase & { model: string }) | (PickerBase & { model: ""
 export function ModelPicker({ config, value, channelId, capability, onChange, workflowRef, onWorkflowChange, className, fullWidth = false, placeholder = "选择模型", onMissingConfig }: ModelPickerProps) {
     const pickerId = useId();
     const [open, setOpen] = useState(false);
-    const [hovered, setHovered] = useState<{ label: string; model: string; description: string; left: number; top: number } | null>(null);
+    const [hovered, setHovered] = useState<{ description: string; left: number; top: number } | null>(null);
     const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const token = useUserStore((state) => state.token);
     const userReady = useUserStore((state) => state.isReady);
@@ -67,15 +67,15 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
         hoverTimer.current = setTimeout(() => setHovered(null), 80);
     }, []);
 
-    const showHint = useCallback((element: HTMLElement, model: string, label: string) => {
+    const showHint = useCallback((element: HTMLElement, model: string) => {
         if (hoverTimer.current) clearTimeout(hoverTimer.current);
         const description = model ? findModelDescription(model, publicSettings?.modelChannel?.modelDescriptions || {}) : "自定义工作流，用途由工作流配置决定";
         hoverTimer.current = setTimeout(() => {
             const rect = element.getBoundingClientRect();
-            const width = 300;
+            const width = 280;
             let left = rect.right + 8;
             if (left + width > window.innerWidth - 12) left = Math.max(12, rect.left - width - 8);
-            setHovered({ label, model, description, left, top: Math.min(Math.max(rect.top - 8, 12), Math.max(12, window.innerHeight - 120)) });
+            setHovered({ description, left, top: Math.min(Math.max(rect.top - 8, 12), Math.max(12, window.innerHeight - 120)) });
         }, 120);
     }, [publicSettings]);
 
@@ -198,12 +198,10 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
         {open && hovered ? createPortal(
             <div
                 data-canvas-no-zoom
-                className="pointer-events-none fixed z-[1400] w-[300px] rounded-xl border border-border/70 bg-popover p-3 text-popover-foreground shadow-xl"
+                className="pointer-events-none fixed z-[1400] w-fit max-w-[280px] rounded-lg border border-border/70 bg-popover px-3 py-2 text-popover-foreground shadow-lg"
                 style={{ left: hovered.left, top: hovered.top }}
             >
-                <div className="text-sm font-medium">{hovered.label}</div>
-                {hovered.model && hovered.model !== hovered.label ? <div className="mt-0.5 truncate text-xs opacity-55">{hovered.model}</div> : null}
-                <div className="mt-2 text-xs leading-relaxed">{hovered.description || "暂无说明"}</div>
+                <div className="text-xs leading-relaxed">{hovered.description || "暂无说明"}</div>
             </div>,
             document.body,
         ) : null}
@@ -211,13 +209,13 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
     );
 }
 
-function ModelLabel({ model, label, channelName, onHover, onLeave }: { model: string; label?: string; channelName?: string; onHover?: (element: HTMLElement, model: string, label: string) => void; onLeave?: () => void }) {
+function ModelLabel({ model, label, channelName, onHover, onLeave }: { model: string; label?: string; channelName?: string; onHover?: (element: HTMLElement, model: string) => void; onLeave?: () => void }) {
     return (
         <span
             className="flex min-w-0 items-center gap-2"
-            onPointerEnter={(event) => onHover?.(event.currentTarget, model, label || model)}
+            onPointerEnter={(event) => onHover?.(event.currentTarget, model)}
             onPointerLeave={onLeave}
-            onFocus={(event) => onHover?.(event.currentTarget, model, label || model)}
+            onFocus={(event) => onHover?.(event.currentTarget, model)}
             onBlur={onLeave}
         >
             <ModelIcon model={model} />
