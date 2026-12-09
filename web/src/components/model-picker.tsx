@@ -72,10 +72,10 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
         const description = model ? findModelDescription(model, publicSettings?.modelChannel?.modelDescriptions || {}) : "自定义工作流，用途由工作流配置决定";
         hoverTimer.current = setTimeout(() => {
             const rect = element.getBoundingClientRect();
-            const width = 280;
+            const width = 320;
             let left = rect.right + 8;
             if (left + width > window.innerWidth - 12) left = Math.max(12, rect.left - width - 8);
-            setHovered({ description, left, top: Math.min(Math.max(rect.top - 8, 12), Math.max(12, window.innerHeight - 120)) });
+            setHovered({ description, left, top: Math.min(Math.max(rect.top - 8, 12), Math.max(12, window.innerHeight - 160)) });
         }, 120);
     }, [publicSettings]);
 
@@ -198,7 +198,7 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
         {open && hovered ? createPortal(
             <div
                 data-canvas-no-zoom
-                className="pointer-events-none fixed z-[1400] w-fit max-w-[280px] rounded-lg border border-border/70 bg-popover px-3 py-2 text-popover-foreground shadow-lg"
+                className="pointer-events-none fixed z-[1400] w-fit max-w-[320px] rounded-lg border border-border/70 bg-popover px-3 py-2 text-popover-foreground shadow-lg"
                 style={{ left: hovered.left, top: hovered.top }}
             >
                 <div className="text-xs leading-relaxed">{hovered.description || "暂无说明"}</div>
