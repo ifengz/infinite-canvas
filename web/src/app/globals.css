@@ -337,8 +337,8 @@
     }
 
     .canvas-composer-tools .canvas-composer-mode-button span,
-    .canvas-composer-tools .canvas-model-picker-text,
-    .canvas-composer-tools .canvas-select-chevron,
+    .canvas-composer-tools .canvas-composer-model-picker .ant-select-selection-item,
+    .canvas-composer-tools .canvas-composer-model-picker .ant-select-arrow,
     .canvas-composer-tools .canvas-composer-icon.ant-btn > span:not(.ant-btn-icon) {
         display: none;
     }
@@ -382,8 +382,8 @@
             padding-inline: 0.75rem;
         }
 
-        .canvas-composer-tools .canvas-model-picker-text,
-        .canvas-composer-tools .canvas-select-chevron {
+        .canvas-composer-tools .canvas-composer-model-picker .ant-select-selection-item,
+        .canvas-composer-tools .canvas-composer-model-picker .ant-select-arrow {
             display: inline;
         }
     }
