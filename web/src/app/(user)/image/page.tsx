@@ -2702,7 +2702,7 @@ function imageLogFromTask(log: GenerationLog, task: CanvasImageTask): Generation
     const startedAt = parseImageTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || log.createdAt;
     const durationMs = Date.now() - startedAt;
     if (log.unitPriceCNY === undefined) {
-        const cost = resolveImageCost(log.model || task.model || "", log.size || "", log.quality || "", 1);
+        const cost = resolveImageCost(log.model || task.model || "", log.size || "", log.quality || "", 1, "", imageTaskChannelId(task));
         if (cost) {
             log = { ...log, unitPriceCNY: cost.unitPriceCNY, totalCNY: cost.totalCNY, costCredits: cost.credits, costProvider: cost.provider };
         }
@@ -3053,7 +3053,7 @@ function buildLog({
 }): GenerationLog {
     const logConfig = config;
     const logCreatedAt = createdAt || Date.now();
-    const cost = successCount > 0 ? resolveImageCost(model, logConfig.size || "", logConfig.quality || "", successCount) : null;
+    const cost = successCount > 0 ? resolveImageCost(model, logConfig.size || "", logConfig.quality || "", successCount, "", imageTaskChannelId(task)) : null;
     return {
         id: id || nanoid(),
         createdAt: logCreatedAt,
