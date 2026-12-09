@@ -5,6 +5,19 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 上游价格同步修正
+
+- RelayCore 快照结构改为 `groups[].models[].effective_pricing.per_request_price`，同步器改用 JSON 解析，不再依赖失效的正则；解析结果按供应商 + 模型去重。
+- 移除 PriceAI / TokenFree 自动抓取：第三方比价数字与平台实际扣费差 10 倍，TokenFree 价格改为后台手动维护（7 条 manual，¥0.06/张）。
+- RelayCore 12 条 gpt-image 价格交回自动同步（¥0.055/张），同步失败时保留原自动价格。
+- 新增 `TestParseRelayCorePrices`，覆盖重复模型、非图片平台、零价、跨分组和无效输入。
+
+验证方式：
+
+1. 本地执行 `go test ./service/ -run 'TestParseRelayCorePrices|TestModelUnitPriceCNY'`，全部通过。
+2. 部署后执行「同步上游价格」，确认日志显示 `relaycore: 12 条`，不再有 `tokenfree` 源。
+3. 确认「模型成本价」页 RelayCore 12 条为自动来源、单价 ¥0.055；TokenFree 7 条为手动来源、单价 ¥0.06，同步后没被覆盖。
+
 ## 成本价按供应商匹配，修复同名模型串价
 
 - 渠道新增「成本价供应商」字段，对应「模型成本价」表里的供应商（grsai / tokenfree 等）。
@@ -15,7 +28,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 验证方式：
 
-1. 在「系统设置 → 渠道」给 Tokenfree(openai) 渠道填成本价供应商 `tokenfree`，保存后生成一张 `gpt-image-2`，确认「图片记录」上游扣费为 `¥0.0080` 而不是 grsai 的 `¥0.0371`。
+1. 在「系统设置 → 渠道」给 Tokenfree(openai) 渠道填成本价供应商 `tokenfree`，保存后生成一张 `gpt-image-2`，确认「图片记录」上游扣费为 `¥0.0600` 而不是 grsai 的 `¥0.0371`。TokenFree 平台的 `$` 是自有计价单位，充值倍率 1 CNY = 10 USD，后台使用记录扣 `$0.60/张` 对应真实成本 ¥0.06/张。
 2. 给 Grsai 渠道填 `grsai`，生成 `gpt-image-2`，确认上游扣费为 `¥0.0371`。
 3. 给 Relaycore 渠道填 `relaycore`（该源拉取失败、表内没有该供应商价格），生成图片，确认上游扣费显示 `-`，不会误用别家价格。
 4. 渠道不填供应商时生成，确认仍按旧行为取到第一个匹配价格。
