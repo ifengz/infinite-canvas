@@ -170,6 +170,7 @@ func serveParameterTranslationVideo(w http.ResponseWriter, r *http.Request, body
 		Source: readVideoTaskSource(r), SourceID: readVideoTaskSourceID(r), ClientTaskID: readClientVideoTaskID(r), Status: result.Status, Progress: result.Progress,
 		Seconds: seconds, Size: size,
 		VideoURL: videoURL, RequestBody: string(body), ResponseBody: result.ResponseBody, Credits: credits, ParameterTranslationSnapshot: translation.Snapshot(*input, result),
+		Billing: channel.Billing, UpstreamResponse: []byte(result.ResponseBody),
 	})
 	if err != nil {
 		if credits > 0 {

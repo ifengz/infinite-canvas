@@ -204,6 +204,10 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 | `response_body` | text | 创建任务时的响应摘要 |
 | `last_response` | text | 最近一次状态响应摘要 |
 | `credits` | decimal(20,2) | 创建任务时预扣算力点 |
+| `amount_cny` | decimal(20,4) | 上游成本（元），按渠道计费口径或上游实返折算 |
+| `upstream_billing` | text | 上游计费口径原文，例如 `300 点/秒 × 5 = 1500 点` |
+| `upstream_points` | decimal(20,4) | 上游扣点数 |
+| `cost_source` | string | 成本来源：`actual` 上游实返、`channel` 渠道规则、`price` 成本价表 |
 | `created_at` | string | 创建时间 |
 | `updated_at` | string | 更新时间 |
 | `started_at` | string | 上游开始时间 |
@@ -259,7 +263,11 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 | `node_id` | string | 画布节点 ID |
 | `model` | string | 模型名称 |
 | `channel_id` | string | 模型渠道 ID |
-| `amount_cny` | decimal(20,4) | 创建时按「模型成本价」表的当时单价 × 张数算出的上游费用（元），改价后不变；未匹配到单价时为 0 |
+| `credits` | decimal(20,2) | 用户扣点，创建任务时按「模型算力点」表记录；上游报错退回算力点时清零 |
+| `amount_cny` | decimal(20,4) | 上游成本（元），按渠道计费口径折算，未配置时回退到「模型成本价」表；改价不影响已生成记录 |
+| `upstream_billing` | text | 上游计费口径原文，例如 `300 点/张 × 2 = 600 点` |
+| `upstream_points` | decimal(20,4) | 上游扣点数，按渠道计费规则或上游实返 |
+| `cost_source` | string | 成本来源：`actual` 上游实返、`channel` 渠道规则、`price` 成本价表；空表示未记录 |
 | `workflow_ref` | text | 仅新工作流任务使用的渠道/条目精确引用；旧图片任务为空 |
 | `status` | string | 状态：`queued`、`processing`、`completed`、`failed` |
 | `progress` | number | 生成进度 |
@@ -296,6 +304,10 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 | `prompt` | text | 提示词 |
 | `audio_url` | text | 完成后音频 URL |
 | `storage_key` | string | 存储对象 key |
+| `amount_cny` | decimal(20,4) | 上游成本（元），按渠道计费口径或上游实返折算 |
+| `upstream_billing` | text | 上游计费口径原文 |
+| `upstream_points` | decimal(20,4) | 上游扣点数 |
+| `cost_source` | string | 成本来源：`actual` 上游实返、`channel` 渠道规则、`price` 成本价表 |
 | `error` | text | 失败摘要 |
 | `error_detail` | text | 失败详情 |
 | `created_at` | string | 创建时间 |

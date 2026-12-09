@@ -21,6 +21,7 @@ func UpdateCanvasAudioTask(task model.CanvasAudioTask) (model.CanvasAudioTask, e
 		Select(
 			"Status", "Progress", "ResponseBody", "Error", "ErrorDetail",
 			"AudioURL", "StorageKey", "MimeType", "Bytes",
+			"Credits", "AmountCNY", "UpstreamBilling", "UpstreamPoints", "CostSource",
 			"UpdatedAt", "StartedAt", "CompletedAt",
 		).
 		Updates(&task).Error

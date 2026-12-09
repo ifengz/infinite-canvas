@@ -14,6 +14,9 @@ type CanvasImageTask struct {
 	WorkflowRef     string   `json:"workflowRef,omitempty" gorm:"type:text"`
 	Credits         float64  `json:"credits,omitempty" gorm:"type:decimal(20,2)"`
 	AmountCNY       float64  `json:"amountCny,omitempty" gorm:"type:decimal(20,4)"`
+	UpstreamBilling string   `json:"upstreamBilling,omitempty" gorm:"type:text"`
+	UpstreamPoints  float64  `json:"upstreamPoints,omitempty" gorm:"type:decimal(20,4)"`
+	CostSource      string   `json:"costSource,omitempty" gorm:"size:16"`
 	Status          string   `json:"status" gorm:"size:32;index:idx_canvas_image_tasks_status_completed_at,priority:1;index:idx_canvas_image_tasks_user_source_status_created_at,priority:3"`
 	Progress        int      `json:"progress"`
 	Prompt          string   `json:"prompt" gorm:"type:text"`

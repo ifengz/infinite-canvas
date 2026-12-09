@@ -27,7 +27,7 @@ func UpdateCanvasImageTask(task model.CanvasImageTask) (model.CanvasImageTask, e
 		Select(
 			"Status", "Progress", "ResponseBody", "Error", "ErrorDetail",
 			"ImageURL", "ImageURLs", "StorageKey", "Width", "Height",
-			"MimeType", "Bytes", "AmountCNY", "UpdatedAt", "StartedAt", "CompletedAt",
+			"MimeType", "Bytes", "Credits", "AmountCNY", "UpstreamBilling", "UpstreamPoints", "CostSource", "UpdatedAt", "StartedAt", "CompletedAt",
 		).
 		Updates(&task).Error
 }
@@ -69,7 +69,7 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]mod
 // adminImageTaskSelect 是生成记录列表/导出共用的字段集合。
 var adminImageTaskSelect = []string{
 	"id", "user_id", "user_display_name", "source", "source_id", "node_id", "model", "channel_id", "user_channel_id", "channel_name",
-	"workflow_ref", "credits", "amount_cny", "status", "progress", "prompt", "generation_type", "endpoint", "content_type",
+	"workflow_ref", "credits", "amount_cny", "upstream_billing", "upstream_points", "cost_source", "status", "progress", "prompt", "generation_type", "endpoint", "content_type",
 	"request_body", "response_body", "error", "error_detail", "image_url", "image_urls", "storage_key", "width", "height",
 	"mime_type", "bytes", "created_at", "updated_at", "started_at", "completed_at",
 }

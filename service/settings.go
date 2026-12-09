@@ -428,8 +428,35 @@ func normalizePrivateSetting(setting model.PrivateSetting) model.PrivateSetting 
 		if setting.Channels[i].Timeout <= 0 {
 			setting.Channels[i].Timeout = 600
 		}
+		setting.Channels[i].Billing = normalizeChannelBilling(setting.Channels[i].Billing)
 	}
 	return setting
+}
+
+// normalizeChannelBilling 清理渠道上游计费口径，没配点数也没配单价时视为未配置。
+func normalizeChannelBilling(billing *model.ModelChannelBilling) *model.ModelChannelBilling {
+	if billing == nil {
+		return nil
+	}
+	billing.Unit = strings.TrimSpace(billing.Unit)
+	if billing.Unit != "image" && billing.Unit != "second" {
+		billing.Unit = "request"
+	}
+	billing.CostPath = strings.TrimSpace(billing.CostPath)
+	billing.Note = strings.TrimSpace(billing.Note)
+	if billing.PointsPerUnit < 0 {
+		billing.PointsPerUnit = 0
+	}
+	if billing.PointsPerCNY < 0 {
+		billing.PointsPerCNY = 0
+	}
+	if billing.UnitPriceCNY < 0 {
+		billing.UnitPriceCNY = 0
+	}
+	if billing.PointsPerUnit == 0 && billing.UnitPriceCNY == 0 && billing.CostPath == "" {
+		return nil
+	}
+	return billing
 }
 
 func hidePrivateAPIKeys(settings model.Settings) model.Settings {

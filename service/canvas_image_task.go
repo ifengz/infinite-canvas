@@ -26,6 +26,7 @@ type CanvasImageTaskCreateInput struct {
 	Credits         float64
 	BillingName     string
 	BillingPath     string
+	Billing         *model.ModelChannelBilling
 	Prompt          string
 	GenerationType  string
 	Endpoint        string
@@ -35,7 +36,23 @@ type CanvasImageTaskCreateInput struct {
 
 func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageTask, error) {
 	current := now()
-	amount := roundPrice(ModelUnitPriceCNY(input.Model, input.Size, input.Quality) * float64(max(input.Count, 1)))
+	units := float64(max(input.Count, 1))
+	points, amount, label := 0.0, 0.0, ""
+	source := ""
+	if input.WorkflowRef == "" {
+		points, amount, label = ChannelUpstreamCost(input.Billing, input.Count, 0)
+		if label != "" {
+			source = UpstreamCostSourceChannel
+		} else if amount, label = PriceUpstreamCost(input.Model, input.Size, input.Quality, max(input.Count, 1)); label != "" {
+			source = UpstreamCostSourcePrice
+		}
+	}
+	credits := normalizeCredits(input.Credits)
+	if credits <= 0 && input.WorkflowRef == "" && strings.TrimSpace(input.UserChannelID) == "" {
+		if cost, err := ModelCost(input.Model); err == nil {
+			credits = normalizeCredits(cost * units)
+		}
+	}
 	task := model.CanvasImageTask{
 		ID:              firstVideoTaskValue(input.ClientTaskID, "canvas_image_task_"+uuid.NewString()),
 		UserID:          strings.TrimSpace(input.UserID),
@@ -48,8 +65,11 @@ func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageT
 		UserChannelID:   strings.TrimSpace(input.UserChannelID),
 		ChannelName:     strings.TrimSpace(input.ChannelName),
 		WorkflowRef:     input.WorkflowRef,
-		Credits:         input.Credits,
+		Credits:         credits,
 		AmountCNY:       amount,
+		UpstreamBilling: label,
+		UpstreamPoints:  points,
+		CostSource:      source,
 		Status:          "queued",
 		Progress:        0,
 		Prompt:          strings.TrimSpace(input.Prompt),

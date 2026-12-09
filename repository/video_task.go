@@ -1,6 +1,9 @@
 package repository
 
 import (
+	"strings"
+	"time"
+
 	"github.com/tigerowo/infinite-canvas/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -146,4 +149,58 @@ func DeleteFinishedVideoTasksBefore(before string) error {
 		Where("completed_at <> ? AND completed_at < ?", "", before).
 		Where("status IN ?", []string{"completed", "failed", "cancelled", "canceled"}).
 		Delete(&model.VideoTask{}).Error
+}
+
+// adminVideoTaskSelect 是后台视频生成记录列表/导出共用的字段集合。
+var adminVideoTaskSelect = []string{
+	"id", "user_id", "user_display_name", "model", "channel_id", "user_channel_id", "channel_name", "workflow_ref",
+	"source", "source_id", "upstream_task_id", "upstream_video_id", "status", "progress", "seconds", "size",
+	"video_url", "error", "error_detail", "request_body", "response_body", "credits", "amount_cny", "upstream_billing", "upstream_points", "cost_source",
+	"created_at", "updated_at", "started_at", "completed_at",
+}
+
+func applyAdminVideoTaskFilters(tx *gorm.DB, q model.Query) *gorm.DB {
+	if keyword := strings.TrimSpace(q.Keyword); keyword != "" {
+		like := "%" + keyword + "%"
+		tx = tx.Where("user_display_name LIKE ? OR model LIKE ? OR channel_name LIKE ? OR id LIKE ? OR source_id LIKE ?", like, like, like, like, like)
+	}
+	if date := strings.TrimSpace(q.Date); date != "" {
+		tx = tx.Where("created_at LIKE ?", date+"%")
+	}
+	if from := strings.TrimSpace(q.From); from != "" {
+		tx = tx.Where("created_at >= ?", from+"T00:00:00")
+	}
+	if to := strings.TrimSpace(q.To); to != "" {
+		if end, err := time.Parse("2006-01-02", to); err == nil {
+			tx = tx.Where("created_at < ?", end.AddDate(0, 0, 1).Format("2006-01-02")+"T00:00:00")
+		}
+	}
+	return tx
+}
+
+func ListAdminVideoTasks(q model.Query) ([]model.VideoTask, int64, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, 0, err
+	}
+	q.Normalize()
+	tx := applyAdminVideoTaskFilters(db.Model(&model.VideoTask{}), q)
+	var total int64
+	if err := tx.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var tasks []model.VideoTask
+	err = tx.Select(adminVideoTaskSelect).Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	return tasks, total, err
+}
+
+func ListAdminVideoTasksForExport(q model.Query) ([]model.VideoTask, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	tx := applyAdminVideoTaskFilters(db.Model(&model.VideoTask{}), q)
+	var tasks []model.VideoTask
+	err = tx.Select(adminVideoTaskSelect).Order("created_at DESC").Find(&tasks).Error
+	return tasks, err
 }

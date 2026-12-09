@@ -33,8 +33,20 @@ type ModelChannel struct {
 	WorkflowDir  string          `json:"workflowDir,omitempty"`
 	Workflows    []WorkflowEntry `json:"workflows,omitempty"`
 
-	ModelCapabilities    map[string]string `json:"modelCapabilities,omitempty"`
-	ParameterTranslation string            `json:"parameterTranslation,omitempty"`
+	ModelCapabilities    map[string]string    `json:"modelCapabilities,omitempty"`
+	ParameterTranslation string               `json:"parameterTranslation,omitempty"`
+	Billing              *ModelChannelBilling `json:"billing,omitempty"`
+}
+
+// ModelChannelBilling 渠道上游计费口径，用于生成记录里的上游成本对账。
+// Unit 取 image/request/second；PointsPerCNY 表示多少上游点数折合 1 元。
+type ModelChannelBilling struct {
+	Unit          string  `json:"unit"`
+	PointsPerUnit float64 `json:"pointsPerUnit"`
+	PointsPerCNY  float64 `json:"pointsPerCny"`
+	UnitPriceCNY  float64 `json:"unitPriceCny"`
+	CostPath      string  `json:"costPath,omitempty"`
+	Note          string  `json:"note,omitempty"`
 }
 
 type WorkflowFieldMapping struct {

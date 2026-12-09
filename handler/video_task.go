@@ -89,6 +89,7 @@ func proxyAIVideoTaskRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	credits := 0.0
+	billingSeconds := 0.0
 	if userChannelID == "" {
 		credits, err = service.ModelCost(modelName, readAIRequestResolution(body, contentType))
 		if err != nil {
@@ -96,7 +97,8 @@ func proxyAIVideoTaskRequest(w http.ResponseWriter, r *http.Request) {
 			Fail(w, "AI 接口请求失败")
 			return
 		}
-		credits *= float64(readAIRequestCount(body, contentType, true))
+		billingSeconds = float64(readAIRequestCount(body, contentType, true))
+		credits *= billingSeconds
 	}
 	if serveParameterTranslationVideo(w, r, body, channel, user, credits, startedAt) {
 		return
@@ -208,7 +210,10 @@ func proxyAIVideoTaskRequest(w http.ResponseWriter, r *http.Request) {
 		ErrorDetail:     parsed.ErrorDetail,
 		RequestBody:     logContext.RequestBody,
 		ResponseBody:    string(transformed),
-		Credits:         credits,
+		Credits:          credits,
+		Billing:          channel.Billing,
+		UpstreamResponse: transformed,
+		BillingSeconds:   billingSeconds,
 	})
 	if err != nil {
 		log.Printf("save video task failed: model=%s err=%v", modelName, err)
@@ -662,4 +667,22 @@ func refundVideoCredits(userID string, modelName string, credits float64, endpoi
 	if err := service.RefundUserCredits(userID, modelName, credits, endpoint); err != nil {
 		log.Printf("AI video refund credits failed: user=%s model=%s credits=%g err=%v", userID, modelName, credits, err)
 	}
+}
+
+func AdminVideoTasks(w http.ResponseWriter, r *http.Request) {
+	tasks, err := service.ListAdminVideoTasks(parseQuery(r))
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, tasks)
+}
+
+func AdminVideoTasksExport(w http.ResponseWriter, r *http.Request) {
+	tasks, err := service.ExportAdminVideoTasks(parseQuery(r))
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, tasks)
 }

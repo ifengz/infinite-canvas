@@ -178,6 +178,15 @@ export async function deleteAdminAsset(token: string, id: string) {
     return apiDelete<boolean>(`/api/admin/assets/${encodeURIComponent(id)}`, token);
 }
 
+export type AdminModelChannelBilling = {
+    unit?: "image" | "request" | "second";
+    pointsPerUnit?: number;
+    pointsPerCny?: number;
+    unitPriceCny?: number;
+    costPath?: string;
+    note?: string;
+};
+
 export type AdminModelChannel = {
     id: string;
     protocol: ModelChannelProtocol;
@@ -189,6 +198,7 @@ export type AdminModelChannel = {
     models: string[];
     modelCapabilities?: ModelCapabilities;
     parameterTranslation?: string;
+    billing?: AdminModelChannelBilling;
     weight: number;
     timeout: number;
     enabled: boolean;
@@ -375,6 +385,9 @@ export type AdminImageTask = {
     workflowRef: string;
     credits: number;
     amountCny: number;
+    upstreamBilling?: string;
+    upstreamPoints?: number;
+    costSource?: string;
     status: string;
     progress: number;
     generationType: string;
@@ -403,6 +416,45 @@ export async function fetchAdminImageTasks(token: string, query: AdminUserQuery 
 
 export async function fetchAdminImageTasksExport(token: string, query: AdminUserQuery & { date?: string; from?: string; to?: string } = {}) {
     return apiGet<AdminImageTask[]>("/api/admin/image-tasks/export", compactApiParams(query), token);
+}
+
+export type AdminVideoTask = {
+    id: string;
+    userId: string;
+    userDisplayName: string;
+    model: string;
+    channelId: string;
+    channelName: string;
+    workflowRef: string;
+    source: string;
+    source_id?: string;
+    upstreamTaskId: string;
+    status: string;
+    progress: number;
+    seconds: string;
+    size: string;
+    videoUrl: string;
+    error: string;
+    errorDetail: string;
+    requestBody: string;
+    responseBody: string;
+    credits: number;
+    amountCny: number;
+    upstreamBilling?: string;
+    upstreamPoints?: number;
+    costSource?: string;
+    createdAt: string;
+    updatedAt: string;
+    startedAt: string;
+    completedAt: string;
+};
+
+export async function fetchAdminVideoTasks(token: string, query: AdminUserQuery & { date?: string; from?: string; to?: string } = {}) {
+    return apiGet<{ items: AdminVideoTask[]; total: number }>("/api/admin/video-tasks", compactApiParams(query), token);
+}
+
+export async function fetchAdminVideoTasksExport(token: string, query: AdminUserQuery & { date?: string; from?: string; to?: string } = {}) {
+    return apiGet<AdminVideoTask[]>("/api/admin/video-tasks/export", compactApiParams(query), token);
 }
 
 export type AdminSettings = {

@@ -1,7 +1,7 @@
 "use client";
 
 import { DownloadOutlined, EyeOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
-import { App, Button, Card, DatePicker, Flex, Form, Image, Input, Modal, Table, Tag, Typography } from "antd";
+import { App, Button, Card, DatePicker, Flex, Form, Image, Input, Modal, Table, Tag, Tooltip, Typography } from "antd";
 import type { Dayjs } from "dayjs";
 import { useEffect, useMemo, useState } from "react";
 
@@ -47,7 +47,7 @@ export default function AdminImageTasksPage() {
             const from = range?.[0]?.format("YYYY-MM-DD");
             const to = range?.[1]?.format("YYYY-MM-DD");
             const items = await fetchAdminImageTasksExport(token, { keyword, date, from, to });
-            const header = ["ID", "时间", "运营", "用户ID", "Prompt", "模型", "渠道", "渠道ID", "接口", "状态", "失败原因", "失败详情", "扣点", "上游扣费", "工作流引用", "生成图地址", "MIME", "宽", "高", "字节数", "来源", "来源ID", "节点ID", "生成类型", "开始时间", "完成时间", "耗时", "请求体", "返回体"];
+            const header = ["ID", "时间", "运营", "用户ID", "Prompt", "模型", "渠道", "渠道ID", "接口", "状态", "失败原因", "失败详情", "扣点", "上游口径", "上游点数", "上游扣费", "成本来源", "工作流引用", "生成图地址", "MIME", "宽", "高", "字节数", "来源", "来源ID", "节点ID", "生成类型", "开始时间", "完成时间", "耗时", "请求体", "返回体"];
             const rows = items.map((item) => {
                 const rawUrl = imageTaskUrl(item);
                 let imageUrl = "";
@@ -57,7 +57,7 @@ export default function AdminImageTasksPage() {
                 return [
                     item.id, item.createdAt, item.userDisplayName || item.userId, item.userId, item.prompt, item.model,
                     item.channelName, item.channelId ?? "", item.endpoint, statusLabel(item.status), item.error || item.errorDetail || "",
-                    item.errorDetail || "", item.credits, item.amountCny > 0 ? item.amountCny : "", item.workflowRef || "", imageUrl,
+                    item.errorDetail || "", item.credits, item.upstreamBilling || "", item.upstreamPoints || "", item.amountCny > 0 ? item.amountCny : "", costSourceLabel(item.costSource), item.workflowRef || "", imageUrl,
                     item.mimeType || "", item.width || "", item.height || "", item.bytes || "", item.source || "", item.sourceId || "",
                     item.nodeId || "", item.generationType || "", item.startedAt || "", item.completedAt || "",
                     formatDuration(item.startedAt, item.completedAt), item.requestBody || "", item.responseBody || "",
@@ -95,7 +95,8 @@ export default function AdminImageTasksPage() {
             { title: "状态", dataIndex: "status", width: 100, render: (value: string, item: AdminImageTask) => <Tag color={value === "completed" ? "success" : "error"}>{statusLabel(value)}{item.error ? " · 失败" : ""}</Tag> },
             { title: "耗时", key: "duration", width: 100, render: (_: unknown, item: AdminImageTask) => formatDuration(item.startedAt, item.completedAt) },
             { title: "扣点", dataIndex: "credits", width: 80 },
-            { title: "上游扣费", key: "amountCny", width: 100, render: (_: unknown, item: AdminImageTask) => formatAmount(item) },
+            { title: "上游口径", key: "upstreamBilling", width: 190, ellipsis: true, render: (_: unknown, item: AdminImageTask) => item.upstreamBilling || "-" },
+            { title: "上游扣费", key: "amountCny", width: 110, render: (_: unknown, item: AdminImageTask) => <Tooltip title={`成本来源：${costSourceLabel(item.costSource)}`}>{formatAmount(item)}</Tooltip> },
             { title: "详情", key: "actions", width: 80, fixed: "right" as const, render: (_: unknown, item: AdminImageTask) => <Button size="small" icon={<EyeOutlined />} onClick={() => setDetail(item)}>详情</Button> },
         ],
         [],
@@ -121,7 +122,7 @@ export default function AdminImageTasksPage() {
                         loading={loading}
                         columns={columns}
                         dataSource={tasks}
-                        scroll={{ x: 1600 }}
+                        scroll={{ x: 1900 }}
                         pagination={{ current: page, pageSize, total, showSizeChanger: true, onChange: (nextPage, nextPageSize) => { setPage(nextPage); setPageSize(nextPageSize); } }}
                     />
                 </div>
@@ -131,7 +132,10 @@ export default function AdminImageTasksPage() {
                     <Flex vertical gap={12}>
                         <div><Typography.Text strong>Prompt：</Typography.Text>{detail.prompt || "-"}</div>
                         <div><Typography.Text strong>扣点：</Typography.Text>{detail.credits > 0 ? detail.credits : "-"}</div>
+                        <div><Typography.Text strong>上游口径：</Typography.Text>{detail.upstreamBilling || "-"}</div>
+                        <div><Typography.Text strong>上游点数：</Typography.Text>{detail.upstreamPoints ? detail.upstreamPoints : "-"}</div>
                         <div><Typography.Text strong>上游扣费：</Typography.Text>{formatAmount(detail)}</div>
+                        <div><Typography.Text strong>成本来源：</Typography.Text>{costSourceLabel(detail.costSource)}</div>
                         <div><Typography.Text strong>失败原因：</Typography.Text>{detail.error || detail.errorDetail || "-"}</div>
                         <div><Typography.Text strong>请求：</Typography.Text></div>
                         <pre className="max-h-[40vh] whitespace-pre-wrap break-words overflow-auto rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs dark:border-stone-800 dark:bg-stone-950">{detail.requestBody || "-"}</pre>
@@ -153,6 +157,11 @@ function formatAmount(item: AdminImageTask) {
     if (item.workflowRef) return "工作流计费";
     if (item.amountCny > 0) return `¥${item.amountCny.toFixed(4)}`;
     return "-";
+}
+
+function costSourceLabel(source?: string) {
+    const labels: Record<string, string> = { actual: "上游实返", channel: "渠道规则", price: "成本价表" };
+    return labels[source || ""] || "-";
 }
 
 function imageTaskUrl(item: AdminImageTask) {

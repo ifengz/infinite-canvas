@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,9 @@ type VideoTaskCreateInput struct {
 	Credits                      float64
 	BillingName                  string
 	BillingPath                  string
+	Billing                      *model.ModelChannelBilling
+	UpstreamResponse             []byte
+	BillingSeconds               float64
 }
 
 type VideoTaskPollUpdate struct {
@@ -76,6 +80,21 @@ func CreateVideoTask(input VideoTaskCreateInput) (model.VideoTask, error) {
 	status := NormalizeVideoTaskStatus(input.Status)
 	if status == "" {
 		status = "queued"
+	}
+	points, amount, label := 0.0, 0.0, ""
+	source := ""
+	if input.WorkflowRef == "" {
+		seconds := input.BillingSeconds
+		if seconds <= 0 {
+			seconds, _ = strconv.ParseFloat(strings.TrimSpace(input.Seconds), 64)
+		}
+		points, amount, label = ChannelUpstreamCost(input.Billing, 1, seconds)
+		if label != "" {
+			source = UpstreamCostSourceChannel
+		}
+		if actualPoints, actualAmount, actualLabel, ok := ActualUpstreamCost(input.Billing, input.UpstreamResponse); ok {
+			points, amount, label, source = actualPoints, actualAmount, actualLabel, UpstreamCostSourceActual
+		}
 	}
 	task := model.VideoTask{
 		ID:                           firstVideoTaskValue(input.ClientTaskID, input.UpstreamTaskID, input.UpstreamVideoID, "video-task-"+uuid.NewString()),
@@ -102,6 +121,10 @@ func CreateVideoTask(input VideoTaskCreateInput) (model.VideoTask, error) {
 		ResponseBody:                 input.ResponseBody,
 		LastResponse:                 input.ResponseBody,
 		Credits:                      normalizeCredits(input.Credits),
+		AmountCNY:                    amount,
+		UpstreamBilling:              label,
+		UpstreamPoints:               points,
+		CostSource:                   source,
 		CreatedAt:                    current,
 		UpdatedAt:                    current,
 	}
@@ -454,4 +477,33 @@ func clampProgress(value int) int {
 		return 100
 	}
 	return value
+}
+
+// sanitizeAdminVideoTasks 对后台查看/导出的请求返回做脱敏和可读化。
+func sanitizeAdminVideoTasks(tasks []model.VideoTask) {
+	for i := range tasks {
+		tasks[i].RequestBody = formatAICallLogPayload(tasks[i].RequestBody)
+		tasks[i].ResponseBody = formatAICallLogPayload(tasks[i].ResponseBody)
+		tasks[i].LastResponse = ""
+		tasks[i].ErrorDetail = cleanPlainLogText(tasks[i].ErrorDetail)
+	}
+}
+
+func ListAdminVideoTasks(q model.Query) (model.VideoTaskList, error) {
+	tasks, total, err := repository.ListAdminVideoTasks(q)
+	if err != nil {
+		return model.VideoTaskList{}, err
+	}
+	sanitizeAdminVideoTasks(tasks)
+	return model.VideoTaskList{Items: tasks, Total: int(total)}, nil
+}
+
+// ExportAdminVideoTasks 返回全量视频生成记录（不分页），用于导出。
+func ExportAdminVideoTasks(q model.Query) ([]model.VideoTask, error) {
+	tasks, err := repository.ListAdminVideoTasksForExport(q)
+	if err != nil {
+		return nil, err
+	}
+	sanitizeAdminVideoTasks(tasks)
+	return tasks, nil
 }

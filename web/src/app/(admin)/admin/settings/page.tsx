@@ -1064,6 +1064,38 @@ export default function AdminSettingsPage() {
                                     </Form.Item>
                                 </Col>
                             ) : null}
+                            {!isWorkflowProtocol(channelProtocol) ? (
+                                <>
+                                    <Col span={24}>
+                                        <Typography.Text type="secondary">上游计费口径：填「每单位扣点数 + 多少点折 1 元」或「直接人民币单价」，生成记录会按这个算上游成本；两项都不填则不记录。</Typography.Text>
+                                    </Col>
+                                    <Col span={6}>
+                                        <Form.Item name={["billing", "unit"]} label="计费单位">
+                                            <Select allowClear placeholder="次" options={[{ label: "张", value: "image" }, { label: "次", value: "request" }, { label: "秒", value: "second" }]} />
+                                        </Form.Item>
+                                    </Col>
+                                    <Col span={6}>
+                                        <Form.Item name={["billing", "pointsPerUnit"]} label="每单位点数">
+                                            <InputNumber min={0} className="!w-full" placeholder="如 300" />
+                                        </Form.Item>
+                                    </Col>
+                                    <Col span={6}>
+                                        <Form.Item name={["billing", "pointsPerCny"]} label="多少点折 1 元">
+                                            <InputNumber min={0} className="!w-full" placeholder="如 16161.62" />
+                                        </Form.Item>
+                                    </Col>
+                                    <Col span={6}>
+                                        <Form.Item name={["billing", "unitPriceCny"]} label="直接人民币单价">
+                                            <InputNumber min={0} step={0.0001} precision={4} className="!w-full" placeholder="填了不再按点数折算" />
+                                        </Form.Item>
+                                    </Col>
+                                    <Col span={24}>
+                                        <Form.Item name={["billing", "costPath"]} label="上游扣费字段路径" extra="上游响应里真实扣点的字段，如 usage.credits；填了优先用上游实返值，取不到再退回按规则估算">
+                                            <Input placeholder="usage.credits" />
+                                        </Form.Item>
+                                    </Col>
+                                </>
+                            ) : null}
                             <Col span={24}>
                                 <Form.Item label="渠道可用模型">
                                     <Space.Compact style={{ width: "100%" }}>
@@ -1332,6 +1364,16 @@ function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChan
     // 渠道抽屉里 headers 是多行文本，其它入口是对象，两种都要能接受。
     const rawHeaders = item.headers as unknown;
     const headers = typeof rawHeaders === "string" ? parseChannelHeaders(rawHeaders).headers : item.headers || {};
+    const billing = item.billing;
+    const normalizedBilling = billing && (Number(billing.pointsPerUnit) > 0 || Number(billing.unitPriceCny) > 0 || (billing.costPath || "").trim())
+        ? {
+            unit: billing.unit || "request",
+            pointsPerUnit: Number(billing.pointsPerUnit) || 0,
+            pointsPerCny: Number(billing.pointsPerCny) || 0,
+            unitPriceCny: Number(billing.unitPriceCny) || 0,
+            costPath: billing.costPath || "",
+        }
+        : undefined;
     return {
         id: item.id || "",
         protocol: item.protocol || "openai",
@@ -1343,6 +1385,7 @@ function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChan
         models: item.models || [],
         modelCapabilities: item.modelCapabilities || {},
         parameterTranslation: item.parameterTranslation || "",
+        billing: normalizedBilling,
         uploadApiKey: item.uploadApiKey || "",
         bridgeId: item.bridgeId || "",
         comfyUrl: item.comfyUrl || "",

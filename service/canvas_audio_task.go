@@ -22,6 +22,7 @@ type CanvasAudioTaskCreateInput struct {
 	Credits         float64
 	BillingName     string
 	BillingPath     string
+	Billing         *model.ModelChannelBilling
 	Prompt          string
 	Endpoint        string
 	ContentType     string
@@ -30,6 +31,20 @@ type CanvasAudioTaskCreateInput struct {
 
 func CreateCanvasAudioTask(input CanvasAudioTaskCreateInput) (model.CanvasAudioTask, error) {
 	current := now()
+	points, amount, label := 0.0, 0.0, ""
+	source := ""
+	if input.WorkflowRef == "" {
+		points, amount, label = ChannelUpstreamCost(input.Billing, 1, 0)
+		if label != "" {
+			source = UpstreamCostSourceChannel
+		}
+	}
+	credits := normalizeCredits(input.Credits)
+	if credits <= 0 && input.WorkflowRef == "" && strings.TrimSpace(input.UserChannelID) == "" {
+		if cost, err := ModelCost(input.Model); err == nil {
+			credits = normalizeCredits(cost)
+		}
+	}
 	task := model.CanvasAudioTask{
 		ID:              firstVideoTaskValue(input.ClientTaskID, "canvas_audio_task_"+uuid.NewString()),
 		UserID:          strings.TrimSpace(input.UserID),
@@ -42,7 +57,11 @@ func CreateCanvasAudioTask(input CanvasAudioTaskCreateInput) (model.CanvasAudioT
 		UserChannelID:   strings.TrimSpace(input.UserChannelID),
 		ChannelName:     strings.TrimSpace(input.ChannelName),
 		WorkflowRef:     input.WorkflowRef,
-		Credits:         input.Credits,
+		Credits:         credits,
+		AmountCNY:       amount,
+		UpstreamBilling: label,
+		UpstreamPoints:  points,
+		CostSource:      source,
 		Status:          "queued",
 		Progress:        0,
 		Prompt:          strings.TrimSpace(input.Prompt),

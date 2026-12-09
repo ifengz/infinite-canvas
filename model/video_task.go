@@ -25,9 +25,18 @@ type VideoTask struct {
 	ResponseBody                 string  `json:"responseBody"`
 	LastResponse                 string  `json:"lastResponse"`
 	Credits                      float64 `json:"credits" gorm:"type:decimal(20,2)"`
+	AmountCNY                    float64 `json:"amountCny,omitempty" gorm:"type:decimal(20,4)"`
+	UpstreamBilling              string  `json:"upstreamBilling,omitempty" gorm:"type:text"`
+	UpstreamPoints               float64 `json:"upstreamPoints,omitempty" gorm:"type:decimal(20,4)"`
+	CostSource                   string  `json:"costSource,omitempty" gorm:"size:16"`
 	CreatedAt                    string  `json:"createdAt" gorm:"index;index:idx_video_tasks_status_created_at,priority:2;index:idx_video_tasks_user_source_status_created_at,priority:4"`
 	UpdatedAt                    string  `json:"updatedAt" gorm:"index"`
 	StartedAt                    string  `json:"startedAt" gorm:"size:64"`
 	CompletedAt                  string  `json:"completedAt" gorm:"size:64;index:idx_video_tasks_status_completed_at,priority:2"`
 	LastPolledAt                 string  `json:"lastPolledAt" gorm:"index"`
+}
+
+type VideoTaskList struct {
+	Items []VideoTask `json:"items"`
+	Total int         `json:"total"`
 }
