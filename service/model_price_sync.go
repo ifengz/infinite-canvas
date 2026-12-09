@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -19,7 +20,6 @@ import (
 const (
 	grsaiModelsURL     = "https://grsai.com/dashboard/models"
 	relayCoreSnapshot  = "https://api.relaycore.cn/api/public/transit/snapshot"
-	priceAIBaseURL     = "https://priceai.cc/api-transit/models/"
 	grsaiCreditsPerCNY = 16161.62 // ¥99 充值档：1,600,000 credits / 99 元
 )
 
@@ -34,18 +34,7 @@ var (
 	grsaiPriceRe   = regexp.MustCompile(`¥<!-- -->\s*([0-9.]+)`)
 	grsaiCreditRe  = regexp.MustCompile(`(?s)([0-9,]+)<!-- -->.*?credits`)
 	grsaiImageRe   = regexp.MustCompile(`gpt-image|nano-banana`)
-	relayPriceRe   = regexp.MustCompile(`"name":"([^"]+)","platform":"image".*?"per_request_price":([0-9.]+)`)
-	priceAIRowRe   = regexp.MustCompile(`(?s)aria-label="([^"]*TokenFree[^"]*)".*?¥([0-9.]+)/次`)
-	priceAILabelRe = regexp.MustCompile(`TokenFree\s+([^（]+)（([0-9.]+)/张）`)
 )
-
-var priceAIModels = []string{
-	"gpt-image-2",
-	"gpt-image-2-5-flare",
-	"gpt-image-2-5-sunburst",
-	"nano-banana-2",
-	"nano-banana-pro",
-}
 
 func StartModelPriceSyncScheduler() {
 	modelPriceSyncOnce.Do(func() {
@@ -156,77 +145,46 @@ func fetchRelayCorePrices() ([]model.ModelPrice, error) {
 	if err != nil {
 		return nil, err
 	}
-	matches := relayPriceRe.FindAllStringSubmatch(body, -1)
-	prices := make([]model.ModelPrice, 0, len(matches))
+	return parseRelayCorePrices(body)
+}
+
+func parseRelayCorePrices(body string) ([]model.ModelPrice, error) {
+	var payload struct {
+		Groups []struct {
+			Models []struct {
+				Name              string `json:"name"`
+				Platform          string `json:"platform"`
+				EffectivePricing struct {
+					PerRequestPrice float64 `json:"per_request_price"`
+				} `json:"effective_pricing"`
+			} `json:"models"`
+		} `json:"groups"`
+	}
+	if json.Unmarshal([]byte(body), &payload) != nil {
+		return nil, fmt.Errorf("RelayCore 快照无法解析")
+	}
+	prices := make([]model.ModelPrice, 0)
 	seen := map[string]bool{}
-	for _, match := range matches {
-		name := strings.TrimSpace(match[1])
-		if seen[name] {
-			continue
+	for _, group := range payload.Groups {
+		for _, item := range group.Models {
+			name := strings.TrimSpace(item.Name)
+			if item.Platform != "image" || name == "" || seen[name] || item.EffectivePricing.PerRequestPrice <= 0 {
+				continue
+			}
+			seen[name] = true
+			// 快照的基础价是 1 点/张，账单余额与人民币 1:1，倍率已体现在 effective_pricing 里。
+			prices = append(prices, model.ModelPrice{
+				Model:     name,
+				Provider:  "relaycore",
+				UnitPrice: roundPrice(item.EffectivePricing.PerRequestPrice),
+				Source:    model.ModelPriceSourceAuto,
+			})
 		}
-		value, err := strconv.ParseFloat(match[2], 64)
-		if err != nil || value <= 0 {
-			continue
-		}
-		seen[name] = true
-		prices = append(prices, model.ModelPrice{
-			Model:     name,
-			Provider:  "relaycore",
-			UnitPrice: roundPrice(value),
-			Source:    model.ModelPriceSourceAuto,
-		})
 	}
 	if len(prices) == 0 {
 		return nil, fmt.Errorf("RelayCore 快照未解析到图片模型价格")
 	}
 	return prices, nil
-}
-
-func fetchTokenFreePrices() ([]model.ModelPrice, error) {
-	prices := make([]model.ModelPrice, 0, len(priceAIModels))
-	for _, slug := range priceAIModels {
-		html, err := fetchURL(priceAIBaseURL + slug)
-		if err != nil {
-			continue
-		}
-		row := priceAIRowRe.FindStringSubmatch(html)
-		if len(row) < 3 {
-			continue
-		}
-		label := priceAILabelRe.FindStringSubmatch(row[1])
-		if len(label) < 3 {
-			continue
-		}
-		value, err := strconv.ParseFloat(label[2], 64)
-		if err != nil || value <= 0 {
-			continue
-		}
-		prices = append(prices, model.ModelPrice{
-			Model:     priceAIModelName(slug),
-			Provider:  "tokenfree",
-			UnitPrice: roundPrice(value),
-			Source:    model.ModelPriceSourceAuto,
-		})
-	}
-	if len(prices) == 0 {
-		return nil, fmt.Errorf("PriceAI 未解析到 TokenFree 图片模型价格")
-	}
-	return prices, nil
-}
-
-func priceAIModelName(slug string) string {
-	for _, item := range []struct{ slug, name string }{
-		{"gpt-image-2", "gpt-image-2"},
-		{"gpt-image-2-5-flare", "gpt-image-2.5-flare"},
-		{"gpt-image-2-5-sunburst", "gpt-image-2.5-sunburst"},
-		{"nano-banana-2", "nano-banana-2"},
-		{"nano-banana-pro", "nano-banana-pro"},
-	} {
-		if item.slug == slug {
-			return item.name
-		}
-	}
-	return slug
 }
 
 func roundPrice(value float64) float64 {
@@ -250,7 +208,6 @@ func syncModelPricesFromUpstream() error {
 	}{
 		{"grsai", fetchGrsaiPrices},
 		{"relaycore", fetchRelayCorePrices},
-		{"tokenfree", fetchTokenFreePrices},
 	}
 	fetched := make([]model.ModelPrice, 0)
 	notes := make([]string, 0, len(fetchers))
