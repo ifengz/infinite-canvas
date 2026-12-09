@@ -215,6 +215,7 @@ export type AdminPublicModelChannelSettings = {
     availableWorkflows: string[];
     modelCosts: AdminModelCost[];
     modelPrices: AdminModelPrice[];
+    modelDescriptions?: Record<string, string>;
     channels: AdminPublicModelChannelInfo[];
     defaultModel: string;
     defaultImageModel: string;

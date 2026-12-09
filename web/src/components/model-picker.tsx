@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Cpu } from "lucide-react";
 
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
@@ -8,7 +9,7 @@ import { useAutoDLWorkflowNames } from "@/hooks/use-autodl-workflow";
 import { isWorkflowProtocol } from "@/lib/model-channel";
 import { cn } from "@/lib/utils";
 import type { WorkflowRef } from "@/lib/workflow-channel";
-import { filterModelsByCapability, normalizeLocalChannels, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { filterModelsByCapability, normalizeLocalChannels, useConfigStore, type AiConfig, type ModelCapability, type ModelCapabilities } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 type ModelPickerProps = {
@@ -25,12 +26,15 @@ type ModelPickerProps = {
     onMissingConfig?: () => void;
 };
 
-type PickerBase = { key: string; channelId?: string; channelName: string; protocol?: string; baseUrl?: string };
+type PickerBase = { key: string; channelId?: string; channelName: string; protocol?: string; baseUrl?: string; modelCapabilities?: ModelCapabilities };
 type PickerOption = (PickerBase & { model: string }) | (PickerBase & { model: ""; workflowRef: WorkflowRef; label: string });
 
 export function ModelPicker({ config, value, channelId, capability, onChange, workflowRef, onWorkflowChange, className, fullWidth = false, placeholder = "选择模型", onMissingConfig }: ModelPickerProps) {
     const pickerId = useId();
     const [open, setOpen] = useState(false);
+    const [hoveredKey, setHoveredKey] = useState("");
+    const [hintPosition, setHintPosition] = useState<{ left: number; top: number } | null>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
     const token = useUserStore((state) => state.token);
     const userReady = useUserStore((state) => state.isReady);
     const publicSettings = useConfigStore((state) => state.publicSettings);
@@ -40,12 +44,12 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
             config.channelMode === "remote"
                 ? config.publicChannels.map((channel) => ({ id: channel.id, protocol: channel.protocol, name: channel.name || "云端渠道", baseUrl: channel.baseUrl, models: channel.models, modelCapabilities: channel.modelCapabilities, workflows: channel.workflows || [] }))
                 : normalizeLocalChannels(config).map((channel) => ({ id: channel.id, protocol: channel.protocol, name: channel.name || "本地渠道", baseUrl: channel.baseUrl, models: channel.models, modelCapabilities: channel.modelCapabilities, workflows: channel.workflowSummaries || [] }));
-        const filtered = channels.filter((channel) => !isWorkflowProtocol(channel.protocol || "")).flatMap((channel) => filterModelsByCapability(channel.models ?? [], capability, channel.protocol || "", channel.modelCapabilities).map((model) => ({ key: `${channel.id}::${model}`, channelId: channel.id, channelName: channel.name, protocol: channel.protocol, baseUrl: channel.baseUrl, model })));
+        const filtered = channels.filter((channel) => !isWorkflowProtocol(channel.protocol || "")).flatMap((channel) => filterModelsByCapability(channel.models ?? [], capability, channel.protocol || "", channel.modelCapabilities).map((model) => ({ key: `${channel.id}::${model}`, channelId: channel.id, channelName: channel.name, protocol: channel.protocol, baseUrl: channel.baseUrl, modelCapabilities: channel.modelCapabilities, model })));
         if (!workflowEnabled || !token) return filtered;
         const scope = config.channelMode === "remote" ? "system" : "personal";
         return [...filtered, ...channels.flatMap((channel) => isWorkflowProtocol(channel.protocol || "") ? channel.workflows.filter((entry) => entry.enabled && entry.capability === capability && entry.provider === channel.protocol).map((entry) => {
             const ref: WorkflowRef = { scope, channelId: channel.id || "", kind: entry.kind, workflowId: entry.workflowId };
-            return { key: `workflow:${JSON.stringify([ref.scope, ref.channelId, ref.kind, ref.workflowId])}`, channelId: channel.id, channelName: channel.name, protocol: channel.protocol, baseUrl: channel.baseUrl, model: "", workflowRef: ref, label: entry.title || entry.workflowId };
+            return { key: `workflow:${JSON.stringify([ref.scope, ref.channelId, ref.kind, ref.workflowId])}`, channelId: channel.id, channelName: channel.name, protocol: channel.protocol, baseUrl: channel.baseUrl, modelCapabilities: channel.modelCapabilities, model: "", workflowRef: ref, label: entry.title || entry.workflowId };
         }) : [])];
     }, [capability, config, token, workflowEnabled]);
     const modelLabel = useAutoDLWorkflowNames(channelOptions);
@@ -57,6 +61,44 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
     const options = channelOptions;
     const current = workflowRef && workflowEnabled ? (currentOption && "label" in currentOption ? currentOption.label : "") : value || "";
     const currentValue = current && currentOption ? currentOption.key : "";
+    const hoveredOption = useMemo(() => options.find((item) => item.key === hoveredKey), [hoveredKey, options]);
+    const hint = useMemo(() => {
+        if (!hoveredOption) return null;
+        if ("workflowRef" in hoveredOption) return { title: `工作流 · ${hoveredOption.label}`, alias: "", description: "自定义工作流，用途由工作流配置决定", tags: ["工作流"] };
+        const model = hoveredOption.model;
+        const alias = modelLabel(model, hoveredOption);
+        const price = publicSettings?.modelChannel?.modelPrices?.find((item) => item.model === model);
+        const effectiveCapability = hoveredOption.modelCapabilities?.[model] || capability;
+        const capabilityLabel = { image: "生图", video: "视频", text: "文本", audio: "音频" }[effectiveCapability as ModelCapability] || "";
+        return {
+            title: alias !== model ? alias : model,
+            alias: alias !== model ? model : "",
+            description: publicSettings?.modelChannel?.modelDescriptions?.[model]?.trim() || "未标注用途",
+            tags: [capabilityLabel, price?.resolution, price?.quality].filter(Boolean) as string[],
+        };
+    }, [capability, hoveredOption, modelLabel, publicSettings]);
+
+    useEffect(() => {
+        if (!open || !hoveredKey) {
+            setHintPosition(null);
+            return;
+        }
+        const update = () => {
+            const rect = triggerRef.current?.getBoundingClientRect();
+            if (!rect) return;
+            const width = 288;
+            let left = rect.right + 8;
+            if (left + width > window.innerWidth - 12) left = Math.max(12, rect.left - width - 8);
+            setHintPosition({ left, top: Math.min(Math.max(rect.top, 12), Math.max(12, window.innerHeight - 140)) });
+        };
+        update();
+        window.addEventListener("scroll", update, true);
+        window.addEventListener("resize", update);
+        return () => {
+            window.removeEventListener("scroll", update, true);
+            window.removeEventListener("resize", update);
+        };
+    }, [hoveredKey, open]);
 
 	useEffect(() => {
 		if (workflowRef && workflowEnabled) {
@@ -73,13 +115,18 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
 
     useEffect(() => {
         const closeOtherPicker = (event: Event) => {
-            if ((event as CustomEvent<string>).detail !== pickerId) setOpen(false);
+            if ((event as CustomEvent<string>).detail !== pickerId) {
+                setOpen(false);
+                setHoveredKey("");
+                setHintPosition(null);
+            }
         };
         window.addEventListener("model-picker-open", closeOtherPicker);
         return () => window.removeEventListener("model-picker-open", closeOtherPicker);
     }, [pickerId]);
 
     return (
+        <>
         <Select
             open={open}
             value={current ? currentValue : ""}
@@ -89,6 +136,10 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
                     return;
                 }
                 if (nextOpen) window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
+                else {
+                    setHoveredKey("");
+                    setHintPosition(null);
+                }
                 setOpen(nextOpen);
             }}
             onValueChange={(nextValue) => {
@@ -99,6 +150,7 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
             }}
         >
             <SelectTrigger
+                ref={triggerRef}
                 className={cn(
                     "canvas-composer-model-picker h-8 w-fit max-w-full gap-2 rounded-full border border-input bg-transparent px-3 text-sm font-normal shadow-sm transition-colors",
                     fullWidth ? "w-full min-w-0 justify-start" : "min-w-[9rem] justify-start",
@@ -124,7 +176,13 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
             >
                 {options.length ? (
                     options.map((option) => (
-                        <SelectItem key={option.key} value={option.key} textValue={`${"workflowRef" in option ? option.label : modelLabel(option.model, option)} ${option.model} ${option.channelName}`}>
+                        <SelectItem
+                            key={option.key}
+                            value={option.key}
+                            textValue={`${"workflowRef" in option ? option.label : modelLabel(option.model, option)} ${option.model} ${option.channelName}`}
+                            onPointerEnter={() => setHoveredKey(option.key)}
+                            onFocus={() => setHoveredKey(option.key)}
+                        >
                             <ModelLabel model={"workflowRef" in option ? option.workflowRef.workflowId : option.model} label={"workflowRef" in option ? `工作流 · ${option.label}` : modelLabel(option.model, option)} channelName={option.channelName} />
                         </SelectItem>
                     ))
@@ -135,6 +193,24 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
                 )}
             </SelectContent>
         </Select>
+        {open && hint && hintPosition ? createPortal(
+            <div
+                data-canvas-no-zoom
+                className="pointer-events-none fixed z-[1300] w-72 rounded-xl border border-border/70 bg-popover p-3 text-popover-foreground shadow-xl"
+                style={{ left: hintPosition.left, top: hintPosition.top }}
+            >
+                <div className="text-sm font-medium">{hint.title}</div>
+                {hint.alias ? <div className="mt-0.5 text-xs opacity-60">别名：{hint.alias}</div> : null}
+                <div className="mt-2 text-xs leading-relaxed">{hint.description}</div>
+                {hint.tags.length ? (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                        {hint.tags.map((tag) => <span key={tag} className="rounded-md bg-secondary px-1.5 py-0.5 text-[11px] opacity-80">{tag}</span>)}
+                    </div>
+                ) : null}
+            </div>,
+            document.body,
+        ) : null}
+        </>
     );
 }
 

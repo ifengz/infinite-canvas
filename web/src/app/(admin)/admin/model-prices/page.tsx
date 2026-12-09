@@ -18,6 +18,7 @@ export default function AdminModelPricesPage() {
     const token = useUserStore((state) => state.token);
     const [settings, setSettings] = useState<AdminSettings | null>(null);
     const [rows, setRows] = useState<Row[]>([]);
+    const [descriptions, setDescriptions] = useState<Record<string, string>>({});
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [syncing, setSyncing] = useState(false);
@@ -37,6 +38,7 @@ export default function AdminModelPricesPage() {
             const data = await fetchAdminSettings(token);
             setSettings(data);
             setRows((data.public.modelChannel.modelPrices || []).map((item, index) => ({ ...item, rowKey: `${index}-${item.model}` })));
+            setDescriptions({ ...(data.public.modelChannel.modelDescriptions || {}) });
         } catch (error) {
             message.error(error instanceof Error ? error.message : "加载配置失败");
         } finally {
@@ -83,6 +85,7 @@ export default function AdminModelPricesPage() {
                     ...settings.public,
                     modelChannel: {
                         ...settings.public.modelChannel,
+                        modelDescriptions: Object.fromEntries(Object.entries(descriptions).filter(([model, text]) => model.trim() && text.trim()).map(([model, text]) => [model.trim(), text.trim()])),
                         // 在原自动行上改动即视为人工定价，否则下次定时拉取会覆盖。
                         modelPrices: rows.map(({ rowKey: _rowKey, ...item }) => {
                             const original = settings.public.modelChannel.modelPrices.find((source) => source.model === item.model && (source.provider || "") === (item.provider || "") && (source.resolution || "") === (item.resolution || "") && (source.quality || "") === (item.quality || ""));
@@ -95,6 +98,7 @@ export default function AdminModelPricesPage() {
             const result = await saveAdminSettings(token, next);
             setSettings(result);
             setRows((result.public.modelChannel.modelPrices || []).map((item, index) => ({ ...item, rowKey: `${index}-${item.model}` })));
+            setDescriptions({ ...(result.public.modelChannel.modelDescriptions || {}) });
             message.success("已保存模型成本价");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "保存失败");
@@ -117,7 +121,7 @@ export default function AdminModelPricesPage() {
             >
                 <Flex vertical gap={12}>
                     <Typography.Text type="secondary">
-                        这里维护的是我们付给上游的成本估算，用于生成记录里自动计算每张图片的费用和合计；和「系统设置 → 模型／工作流算力点」是两套独立价格。生成时按「模型 + 分辨率 + 质量档」精确匹配，未匹配到则不显示费用。
+                        这里维护的是我们付给上游的成本估算，用于生成记录里自动计算每张图片的费用和合计；和「系统设置 → 模型／工作流算力点」是两套独立价格。生成时按「模型 + 分辨率 + 质量档」精确匹配，未匹配到则不显示费用。「用途说明」按模型名全局生效，同一模型在不同渠道共用，新渠道加进来后会自动匹配。
                     </Typography.Text>
                     <Typography.Text type="secondary">
                         来源为「自动」的行每天 09:00 从 grsai / RelayCore / PriceAI（TokenFree）拉取并覆盖；手动添加或修改的行不会被覆盖。系统设置 → 模型成本价自动同步可关闭或改时间。
@@ -134,6 +138,12 @@ export default function AdminModelPricesPage() {
                                 dataIndex: "model",
                                 width: 260,
                                 render: (_, item) => <Select showSearch className="!w-full" placeholder="选择模型" value={item.model || undefined} options={modelOptions} onChange={(model) => updateRow(item.rowKey, { model })} />,
+                            },
+                            {
+                                title: "用途说明",
+                                dataIndex: "description",
+                                width: 260,
+                                render: (_, item) => <Input className="!w-full" placeholder="一句话说明适合干嘛" value={descriptions[item.model] || ""} onChange={(event) => setDescriptions((current) => ({ ...current, [item.model]: event.target.value }))} />,
                             },
                             {
                                 title: "供应商",

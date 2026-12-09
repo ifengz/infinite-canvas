@@ -126,6 +126,7 @@ type PublicModelChannelSetting struct {
 	AvailableWorkflows     []string                 `json:"availableWorkflows"`
 	ModelCosts             []ModelCost              `json:"modelCosts"`
 	ModelPrices            []ModelPrice             `json:"modelPrices"`
+	ModelDescriptions      map[string]string        `json:"modelDescriptions,omitempty"`
 	Channels               []PublicModelChannelInfo `json:"channels"`
 	DefaultModel           string                   `json:"defaultModel"`
 	DefaultImageModel      string                   `json:"defaultImageModel"`
