@@ -35,6 +35,7 @@ type ModelChannel struct {
 
 	ModelCapabilities    map[string]string    `json:"modelCapabilities,omitempty"`
 	ParameterTranslation string               `json:"parameterTranslation,omitempty"`
+	CostProvider         string               `json:"costProvider,omitempty"`
 	Billing              *ModelChannelBilling `json:"billing,omitempty"`
 }
 
@@ -160,6 +161,7 @@ type PublicModelChannelInfo struct {
 	Workflows                  []WorkflowSummary `json:"workflows,omitempty"`
 
 	ModelCapabilities map[string]string `json:"modelCapabilities,omitempty"`
+	CostProvider      string            `json:"costProvider,omitempty"`
 }
 
 // PublicSetting 公开配置。

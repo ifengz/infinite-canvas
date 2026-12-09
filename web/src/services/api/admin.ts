@@ -198,6 +198,7 @@ export type AdminModelChannel = {
     models: string[];
     modelCapabilities?: ModelCapabilities;
     parameterTranslation?: string;
+    costProvider?: string;
     billing?: AdminModelChannelBilling;
     weight: number;
     timeout: number;
@@ -264,6 +265,7 @@ export type AdminPublicModelChannelInfo = {
     baseUrl: string;
     models: string[];
     modelCapabilities?: ModelCapabilities;
+    costProvider?: string;
     weight: number;
     timeout: number;
     enabled: boolean;

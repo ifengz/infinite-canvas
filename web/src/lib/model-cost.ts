@@ -35,12 +35,13 @@ function priceKey(model: string, resolution: string, quality: string) {
     return `${model}|${resolution}|${quality}`;
 }
 
-export function findModelPrice(model: string, size: string, quality: string, prices: AdminModelPrice[] = []): AdminModelPrice | null {
+export function findModelPrice(model: string, provider: string, size: string, quality: string, prices: AdminModelPrice[] = []): AdminModelPrice | null {
     const targetModel = model.trim();
     if (!targetModel) return null;
+    const targetProvider = provider.trim().toLowerCase();
     const resolution = normalizeResolution(size, quality);
     const targetQuality = normalizeQuality(quality);
-    const candidates = prices.filter((item) => item.model.trim() === targetModel);
+    const candidates = prices.filter((item) => item.model.trim() === targetModel && (!targetProvider || (item.provider || "").trim().toLowerCase() === targetProvider));
     const keys = [
         priceKey(targetModel, resolution, targetQuality),
         priceKey(targetModel, resolution, ""),
@@ -71,9 +72,12 @@ function findModelCredits(model: string, size: string, costs: AdminModelCost[] =
     return fallback;
 }
 
-export function resolveImageCost(model: string, size: string, quality: string, count: number): ImageCost | null {
+export function resolveImageCost(model: string, size: string, quality: string, count: number, provider = "", channelId = ""): ImageCost | null {
     const modelChannel = useConfigStore.getState().publicSettings?.modelChannel;
-    const price = findModelPrice(model, size, quality, modelChannel?.modelPrices || []);
+    const channels = modelChannel?.channels || [];
+    const channel = channelId ? channels.find((item) => item.id === channelId) : channels.find((item) => item.models.includes(model));
+    const resolvedProvider = provider || channel?.costProvider || "";
+    const price = findModelPrice(model, resolvedProvider, size, quality, modelChannel?.modelPrices || []);
     if (!price) return null;
     const unitPriceCNY = Number(price.unitPrice) || 0;
     return {

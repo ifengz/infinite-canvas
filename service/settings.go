@@ -299,9 +299,10 @@ func normalizeModelPrices(items []model.ModelPrice) []model.ModelPrice {
 	return result
 }
 
-// ModelUnitPriceCNY 按模型、分辨率、质量档读取上游单价（元/张），未匹配到返回 0。
+// ModelUnitPriceCNY 按供应商、模型、分辨率、质量档读取上游单价（元/张），未匹配到返回 0。
+// provider 为空时匹配任意供应商，保持尚未配置供应商的渠道可用。
 // 分辨率从尺寸像素或质量档折算为 1K/2K/4K，与前端 findModelPrice 保持一致。
-func ModelUnitPriceCNY(modelName, size, quality string) float64 {
+func ModelUnitPriceCNY(modelName, provider, size, quality string) float64 {
 	public, err := PublicSettings()
 	if err != nil {
 		return 0
@@ -310,6 +311,7 @@ func ModelUnitPriceCNY(modelName, size, quality string) float64 {
 	if modelName == "" {
 		return 0
 	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
 	resolution := normalizeImageResolution(size, quality)
 	q := normalizeImageQuality(quality)
 	prices := public.ModelChannel.ModelPrices
@@ -322,6 +324,9 @@ func ModelUnitPriceCNY(modelName, size, quality string) float64 {
 	for _, key := range keys {
 		for _, item := range prices {
 			if strings.TrimSpace(item.Model) != modelName {
+				continue
+			}
+			if provider != "" && strings.ToLower(strings.TrimSpace(item.Provider)) != provider {
 				continue
 			}
 			itemResolution := strings.ToUpper(strings.TrimSpace(item.Resolution))
@@ -1384,6 +1389,7 @@ func publicChannelInfos(channels []model.ModelChannel, availableModels, availabl
 			Timeout:                    channel.Timeout,
 			Enabled:                    channel.Enabled,
 			Remark:                     channel.Remark,
+			CostProvider:               channel.CostProvider,
 
 			ModelCapabilities: modelCapabilities,
 		})

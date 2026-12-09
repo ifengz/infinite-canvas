@@ -65,11 +65,11 @@ func billingLabel(billing *model.ModelChannelBilling, units, points, amount floa
 }
 
 // PriceUpstreamCost 全局模型成本价表兜底，返回人民币和口径文案。
-func PriceUpstreamCost(modelName, size, quality string, count int) (float64, string) {
+func PriceUpstreamCost(modelName, provider, size, quality string, count int) (float64, string) {
 	if count <= 0 {
 		count = 1
 	}
-	amount := roundPrice(ModelUnitPriceCNY(modelName, size, quality) * float64(count))
+	amount := roundPrice(ModelUnitPriceCNY(modelName, provider, size, quality) * float64(count))
 	if amount <= 0 {
 		return 0, ""
 	}

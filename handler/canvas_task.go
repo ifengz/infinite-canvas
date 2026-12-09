@@ -95,6 +95,7 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 		UserChannelID:   resolvedUserChannelID,
 		ChannelName:     channel.Name,
 		Billing:         channel.Billing,
+		CostProvider:    channel.CostProvider,
 		Prompt:          prompt,
 		GenerationType:  strings.TrimPrefix(endpoint, "/images/"),
 		Endpoint:        endpoint,

@@ -1067,6 +1067,11 @@ export default function AdminSettingsPage() {
                             {!isWorkflowProtocol(channelProtocol) ? (
                                 <>
                                     <Col span={24}>
+                                        <Form.Item name="costProvider" label="成本价供应商" extra="对应「模型成本价」里的供应商，如 grsai / tokenfree；同名模型不同渠道靠它区分价格，留空则不区分">
+                                            <Input placeholder="如 grsai" />
+                                        </Form.Item>
+                                    </Col>
+                                    <Col span={24}>
                                         <Typography.Text type="secondary">上游计费口径：填「每单位扣点数 + 多少点折 1 元」或「直接人民币单价」，生成记录会按这个算上游成本；两项都不填则不记录。</Typography.Text>
                                     </Col>
                                     <Col span={6}>
@@ -1385,6 +1390,7 @@ function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChan
         models: item.models || [],
         modelCapabilities: item.modelCapabilities || {},
         parameterTranslation: item.parameterTranslation || "",
+        costProvider: (item.costProvider || "").trim(),
         billing: normalizedBilling,
         uploadApiKey: item.uploadApiKey || "",
         bridgeId: item.bridgeId || "",

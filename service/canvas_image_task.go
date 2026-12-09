@@ -27,6 +27,7 @@ type CanvasImageTaskCreateInput struct {
 	BillingName     string
 	BillingPath     string
 	Billing         *model.ModelChannelBilling
+	CostProvider    string
 	Prompt          string
 	GenerationType  string
 	Endpoint        string
@@ -43,7 +44,7 @@ func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageT
 		points, amount, label = ChannelUpstreamCost(input.Billing, input.Count, 0)
 		if label != "" {
 			source = UpstreamCostSourceChannel
-		} else if amount, label = PriceUpstreamCost(input.Model, input.Size, input.Quality, max(input.Count, 1)); label != "" {
+		} else if amount, label = PriceUpstreamCost(input.Model, input.CostProvider, input.Size, input.Quality, max(input.Count, 1)); label != "" {
 			source = UpstreamCostSourcePrice
 		}
 	}

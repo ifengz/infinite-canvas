@@ -233,6 +233,11 @@ func roundPrice(value float64) float64 {
 	return float64(int(value*10000+0.5)) / 10000
 }
 
+// modelPriceKey 是价格行的唯一身份，同名模型不同供应商不能互相覆盖。
+func modelPriceKey(item model.ModelPrice) string {
+	return item.Model + "|" + item.Provider + "|" + item.Resolution + "|" + item.Quality
+}
+
 func syncModelPricesFromUpstream() error {
 	settings, err := repository.GetSettings()
 	if err != nil {
@@ -271,24 +276,24 @@ func syncModelPricesFromUpstream() error {
 			continue
 		}
 		manual = append(manual, item)
-		manualKeys[item.Model+"|"+item.Resolution+"|"+item.Quality] = true
+		manualKeys[modelPriceKey(item)] = true
 	}
 	// 某个上游拉取失败时，保留它原来的自动价格，不要把整个供应商清空。
 	for _, item := range settings.Public.ModelChannel.ModelPrices {
 		if item.Source != model.ModelPriceSourceAuto || succeeded[item.Provider] {
 			continue
 		}
-		if manualKeys[item.Model+"|"+item.Resolution+"|"+item.Quality] {
+		if manualKeys[modelPriceKey(item)] {
 			continue
 		}
 		manual = append(manual, item)
-		manualKeys[item.Model+"|"+item.Resolution+"|"+item.Quality] = true
+		manualKeys[modelPriceKey(item)] = true
 	}
 
 	current := now()
 	for _, item := range fetched {
 		item.UpdatedAt = current
-		if manualKeys[item.Model+"|"+item.Resolution+"|"+item.Quality] {
+		if manualKeys[modelPriceKey(item)] {
 			continue
 		}
 		manual = append(manual, item)
