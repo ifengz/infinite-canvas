@@ -458,8 +458,12 @@ export default function AdminSettingsPage() {
                                             <Select mode="multiple" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="请选择系统可用工作流" options={channelWorkflows} />
                                         </Form.Item>
                                     </Col>
+                                    <Col span={24}>
+                                        <Typography.Title level={5}>默认模型</Typography.Title>
+                                        <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>用户没有自行选择时使用这些模型。修改后前台自动跟随，已经自行选择过的用户不受影响。</Typography.Paragraph>
+                                    </Col>
                                     <Col xs={24} md={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultModel"]} label="默认模型">
+                                        <Form.Item name={["public", "modelChannel", "defaultModel"]} label="通用默认模型">
                                             <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={publicModels.map((item) => ({ label: publicModelLabel(item), value: item }))} />
                                         </Form.Item>
                                     </Col>
