@@ -1,7 +1,7 @@
 "use client";
 
 import { DollarOutlined, FileTextOutlined, HomeOutlined, LogoutOutlined, PictureOutlined, SettingOutlined, ToolOutlined, TransactionOutlined, UserOutlined, VideoCameraOutlined } from "@ant-design/icons";
-import { Button, Flex, Layout, Menu, Spin, Typography, theme } from "antd";
+import { Button, Flex, Layout, Menu, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -64,9 +64,11 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     }, [isReady, router, token, user?.role]);
 
     if (!isReady || !token || user?.role !== "admin") {
+        // 用主题 CSS 变量做背景，而不是 antd 的 colorBgLayout 内联值：
+        // 服务端默认走深色主题，内联 #000 会在浅色用户刷新时先刷出一整屏纯黑。
         return (
-            <div style={{ display: "flex", minHeight: "100vh", alignItems: "center", justifyContent: "center", background: antToken.colorBgLayout }}>
-                <Spin />
+            <div className="flex min-h-screen items-center justify-center bg-background">
+                <div className="size-6 animate-spin rounded-full border-2 border-stone-200 border-t-stone-500 dark:border-stone-800 dark:border-t-stone-400" />
             </div>
         );
     }
