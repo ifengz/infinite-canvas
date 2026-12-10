@@ -168,6 +168,9 @@ func New() *gin.Engine {
 	admin.GET("/ai-logs", gin.WrapF(handler.AdminAICallLogs))
 	admin.GET("/image-tasks", gin.WrapF(handler.AdminCanvasImageTasks))
 	admin.GET("/image-tasks/export", gin.WrapF(handler.AdminCanvasImageTasksExport))
+	admin.GET("/image-tasks/:id", func(c *gin.Context) {
+		handler.AdminCanvasImageTask(c.Writer, c.Request, c.Param("id"))
+	})
 	admin.GET("/video-tasks", gin.WrapF(handler.AdminVideoTasks))
 	admin.GET("/video-tasks/export", gin.WrapF(handler.AdminVideoTasksExport))
 	admin.DELETE("/ai-logs", gin.WrapF(handler.AdminDeleteAICallLogs))

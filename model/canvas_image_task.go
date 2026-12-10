@@ -34,7 +34,7 @@ type CanvasImageTask struct {
 	Height          int      `json:"height"`
 	MimeType        string   `json:"mimeType" gorm:"size:191"`
 	Bytes           int64    `json:"bytes"`
-	CreatedAt       string   `json:"createdAt" gorm:"size:64;index:idx_canvas_image_tasks_user_source_status_created_at,priority:4"`
+	CreatedAt       string   `json:"createdAt" gorm:"size:64;index:idx_canvas_image_tasks_created_at;index:idx_canvas_image_tasks_user_source_status_created_at,priority:4"`
 	UpdatedAt       string   `json:"updatedAt" gorm:"size:64"`
 	StartedAt       string   `json:"startedAt" gorm:"size:64"`
 	CompletedAt     string   `json:"completedAt" gorm:"size:64;index:idx_canvas_image_tasks_status_completed_at,priority:2"`

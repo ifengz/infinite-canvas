@@ -883,6 +883,19 @@ func AdminCanvasImageTasksExport(w http.ResponseWriter, r *http.Request) {
 	OK(w, tasks)
 }
 
+func AdminCanvasImageTask(w http.ResponseWriter, r *http.Request, id string) {
+	task, found, err := service.GetAdminCanvasImageTask(id)
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	if !found {
+		Fail(w, "生成记录不存在")
+		return
+	}
+	OK(w, task)
+}
+
 func readCanvasTaskSources(r *http.Request) []string {
 	values := r.URL.Query()["source"]
 	result := make([]string, 0, len(values))

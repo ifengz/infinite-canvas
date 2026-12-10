@@ -283,7 +283,11 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 | `started_at` | string | 开始时间 |
 | `completed_at` | string | 完成时间 |
 
-索引：`idx_canvas_image_tasks_user_source_node (user_id, source, source_id, node_id)`
+索引：
+- `idx_canvas_image_tasks_user_source_node (user_id, source, source_id, node_id)`
+- `idx_canvas_image_tasks_user_source_status_created_at (user_id, source, status, created_at)`
+- `idx_canvas_image_tasks_status_completed_at (status, completed_at)`
+- `idx_canvas_image_tasks_created_at (created_at)`，用于后台图片记录按时间倒序分页与日期范围筛选
 
 ### canvas_audio_tasks
 

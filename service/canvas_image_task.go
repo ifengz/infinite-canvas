@@ -128,6 +128,17 @@ func ListAdminCanvasImageTasks(q model.Query) (model.CanvasImageTaskList, error)
 	return model.CanvasImageTaskList{Items: tasks, Total: int(total)}, nil
 }
 
+// GetAdminCanvasImageTask 读取单条完整生成记录用于后台详情。
+func GetAdminCanvasImageTask(id string) (model.CanvasImageTask, bool, error) {
+	task, found, err := repository.GetAdminCanvasImageTask(id)
+	if err != nil || !found {
+		return task, found, err
+	}
+	tasks := []model.CanvasImageTask{task}
+	sanitizeAdminImageTasks(tasks)
+	return tasks[0], true, nil
+}
+
 // ExportAdminCanvasImageTasks 返回全量生成记录（不分页），用于导出。
 func ExportAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, error) {
 	tasks, err := repository.ListAdminCanvasImageTasksForExport(q)

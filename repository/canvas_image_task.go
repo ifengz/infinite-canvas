@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -66,7 +67,7 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]mod
 	return tasks, err
 }
 
-// adminImageTaskSelect 是生成记录列表/导出共用的字段集合。
+// adminImageTaskSelect 是生成记录导出与详情用的完整字段集合。
 var adminImageTaskSelect = []string{
 	"id", "user_id", "user_display_name", "source", "source_id", "node_id", "model", "channel_id", "user_channel_id", "channel_name",
 	"workflow_ref", "credits", "amount_cny", "upstream_billing", "upstream_points", "cost_source", "status", "progress", "prompt", "generation_type", "endpoint", "content_type",
@@ -81,7 +82,12 @@ func applyAdminImageTaskFilters(tx *gorm.DB, q model.Query) *gorm.DB {
 		tx = tx.Where("prompt LIKE ? OR user_display_name LIKE ? OR model LIKE ? OR channel_name LIKE ? OR id LIKE ?", like, like, like, like, like)
 	}
 	if date := strings.TrimSpace(q.Date); date != "" {
-		tx = tx.Where("created_at LIKE ?", date+"%")
+		// 用范围查询替代 LIKE 前缀，命中 created_at 索引。
+		if start, err := time.Parse("2006-01-02", date); err == nil {
+			tx = tx.Where("created_at >= ? AND created_at < ?", start.Format("2006-01-02")+"T00:00:00", start.AddDate(0, 0, 1).Format("2006-01-02")+"T00:00:00")
+		} else {
+			tx = tx.Where("created_at LIKE ?", date+"%")
+		}
 	}
 	if from := strings.TrimSpace(q.From); from != "" {
 		tx = tx.Where("created_at >= ?", from+"T00:00:00")
@@ -106,8 +112,26 @@ func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, e
 		return nil, 0, err
 	}
 	var tasks []model.CanvasImageTask
-	err = tx.Select(adminImageTaskSelect).Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	// 分页列表不读取可能含大体积 base64 的请求/返回体，详情接口按需获取。
+	err = tx.Omit("request_body", "response_body").Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, total, err
+}
+
+// GetAdminCanvasImageTask 按需读取单条完整记录（含请求/返回体），供后台详情弹窗使用。
+func GetAdminCanvasImageTask(id string) (model.CanvasImageTask, bool, error) {
+	db, err := DB()
+	if err != nil {
+		return model.CanvasImageTask{}, false, err
+	}
+	var task model.CanvasImageTask
+	err = db.Select(adminImageTaskSelect).First(&task, "id = ?", strings.TrimSpace(id)).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.CanvasImageTask{}, false, nil
+		}
+		return model.CanvasImageTask{}, false, err
+	}
+	return task, true, nil
 }
 
 // ListAdminCanvasImageTasksForExport 返回不分页的全量生成记录，用于导出。

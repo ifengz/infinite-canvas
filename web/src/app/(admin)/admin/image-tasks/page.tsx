@@ -3,9 +3,9 @@
 import { DownloadOutlined, EyeOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { App, Button, Card, DatePicker, Flex, Form, Image, Input, Modal, Table, Tag, Tooltip, Typography } from "antd";
 import type { Dayjs } from "dayjs";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { fetchAdminImageTasks, fetchAdminImageTasksExport, type AdminImageTask } from "@/services/api/admin";
+import { fetchAdminImageTask, fetchAdminImageTasks, fetchAdminImageTasksExport, type AdminImageTask } from "@/services/api/admin";
 import { useUserStore } from "@/stores/use-user-store";
 
 export default function AdminImageTasksPage() {
@@ -21,6 +21,8 @@ export default function AdminImageTasksPage() {
     const [loading, setLoading] = useState(false);
     const [exporting, setExporting] = useState(false);
     const [detail, setDetail] = useState<AdminImageTask | null>(null);
+    const [detailLoadingId, setDetailLoadingId] = useState("");
+    const detailLoadingRef = useRef(false);
 
     const loadTasks = async () => {
         if (!token) return;
@@ -39,6 +41,22 @@ export default function AdminImageTasksPage() {
     useEffect(() => {
         void loadTasks();
     }, [token, page, pageSize]);
+
+    // 请求/返回体可能很大，列表不返回，点详情时按需加载。
+    const openDetail = async (id: string) => {
+        const currentToken = useUserStore.getState().token;
+        if (!currentToken || detailLoadingRef.current) return;
+        detailLoadingRef.current = true;
+        setDetailLoadingId(id);
+        try {
+            setDetail(await fetchAdminImageTask(currentToken, id));
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "读取生成详情失败");
+        } finally {
+            detailLoadingRef.current = false;
+            setDetailLoadingId("");
+        }
+    };
 
     const exportTasks = async () => {
         if (!token) return;
@@ -97,9 +115,9 @@ export default function AdminImageTasksPage() {
             { title: "扣点", dataIndex: "credits", width: 80 },
             { title: "上游口径", key: "upstreamBilling", width: 190, ellipsis: true, render: (_: unknown, item: AdminImageTask) => item.upstreamBilling || "-" },
             { title: "上游扣费", key: "amountCny", width: 110, render: (_: unknown, item: AdminImageTask) => <Tooltip title={`成本来源：${costSourceLabel(item.costSource)}`}>{formatAmount(item)}</Tooltip> },
-            { title: "详情", key: "actions", width: 80, fixed: "right" as const, render: (_: unknown, item: AdminImageTask) => <Button size="small" icon={<EyeOutlined />} onClick={() => setDetail(item)}>详情</Button> },
+            { title: "详情", key: "actions", width: 80, fixed: "right" as const, render: (_: unknown, item: AdminImageTask) => <Button size="small" icon={<EyeOutlined />} loading={detailLoadingId === item.id} onClick={() => void openDetail(item.id)}>详情</Button> },
         ],
-        [],
+        [detailLoadingId],
     );
 
     return (

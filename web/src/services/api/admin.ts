@@ -421,6 +421,10 @@ export async function fetchAdminImageTasksExport(token: string, query: AdminUser
     return apiGet<AdminImageTask[]>("/api/admin/image-tasks/export", compactApiParams(query), token);
 }
 
+export async function fetchAdminImageTask(token: string, id: string) {
+    return apiGet<AdminImageTask>(`/api/admin/image-tasks/${encodeURIComponent(id)}`, undefined, token);
+}
+
 export type AdminVideoTask = {
     id: string;
     userId: string;

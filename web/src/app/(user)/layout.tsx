@@ -55,7 +55,13 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
                 {!isCanvasEditor && <AppSidebar />}
-                <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{isProtectedPage && (!isReady || !user) ? null : children}</div>
+                <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                    {isProtectedPage && (!isReady || !user) ? (
+                        <div className="flex h-full items-center justify-center">
+                            <div className="size-6 animate-spin rounded-full border-2 border-stone-200 border-t-stone-500 dark:border-stone-800 dark:border-t-stone-400" />
+                        </div>
+                    ) : children}
+                </div>
             </div>
             <AppConfigModal />
         </div>
