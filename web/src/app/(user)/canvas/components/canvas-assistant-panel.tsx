@@ -835,26 +835,12 @@ export function CanvasAssistantPanel({
                     onCancel={() => setSettingsOpen(false)}
                     footer={<Button type="primary" onClick={() => setSettingsOpen(false)}>完成</Button>}
                 >
-                    {mode !== "codex" ? <div className="py-2">
-                        <div className="mb-2 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                                <div className="text-sm font-medium">文本模型</div>
-                                <div className="mt-1 text-xs leading-5 opacity-55">Agent 用它理解指令并操作画布；没有可选项时请先配置渠道</div>
-                            </div>
-                            <Button size="small" type="link" onClick={() => { setSettingsOpen(false); openConfigDialog(true); }}>配置渠道</Button>
+                    {mode !== "codex" ? <div className="flex items-center justify-between gap-6 py-2">
+                        <div className="min-w-0">
+                            <div className="text-sm font-medium">文本模型</div>
+                            <div className="mt-1 text-xs leading-5 opacity-55">Agent 用它理解指令并操作画布，请在「模型与设置」中配置</div>
                         </div>
-                        <ModelPicker
-                            config={effectiveConfig}
-                            value={effectiveConfig.textModel || effectiveConfig.model}
-                            channelId={effectiveConfig.textChannelId || effectiveConfig.activeChannelId}
-                            capability="text"
-                            fullWidth
-                            onChange={(model, channelId) => {
-                                updateConfig("textModel", model);
-                                if (channelId) updateConfig("textChannelId", channelId);
-                            }}
-                            onMissingConfig={() => { setSettingsOpen(false); openConfigDialog(true); }}
-                        />
+                        <Button size="small" type="link" onClick={() => { setSettingsOpen(false); openConfigDialog(); }}>去配置</Button>
                     </div> : null}
                     {mode !== "codex" ? <div className="flex items-center justify-between gap-6 py-2">
                         <div className="min-w-0">
