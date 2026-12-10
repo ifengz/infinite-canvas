@@ -26,7 +26,7 @@ import { isKIEKlingV3Config, kieKlingOmniVariant } from "@/components/video-sett
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { cropDataUrl, splitDataUrl, upscaleDataUrl } from "../utils/canvas-image-data";
+import { buildRegionMarkedDataUrl, cropDataUrl, splitDataUrl, upscaleDataUrl } from "../utils/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { captureVideoFrame, type VideoFramePosition } from "../utils/canvas-video-frame";
 import { PANORAMA_IMAGE_SIZE, PANORAMA_NODE_SIZE, buildPanoramaPrompt, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
@@ -78,7 +78,7 @@ import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, useCanvasStore, 
 import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, buildNodeMentionReferences, getConnectedConfigResourceNodes, getContextResourceNodes, isCanvasReferenceNode, setNodeReferenceOrder } from "../utils/canvas-resource-references";
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
-import type { CanvasAgentAction, CanvasAgentToolResult } from "../agent/canvas-agent-tools";
+import { canvasConnectionCreatesCycle, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import { agentActionToLog } from "../utils/canvas-action-log";
 import {
     CanvasNodeType,
@@ -4188,6 +4188,88 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     return { ok: true, nodeId, node: canvasAgentNodeSummary(nextNodes.find((node) => node.id === nodeId)!) };
                 }
 
+                if (action.name === "update_node_layout") {
+                    const nodeId = stringValue("nodeId");
+                    const node = getNode(nodeId);
+                    if (!node) return missingNodeResult(nodeId);
+                    const positionArg = args.position;
+                    const sizeArg = args.size;
+                    const position = positionArg && typeof positionArg === "object" ? positionArg as { x: number; y: number } : undefined;
+                    const requestedSize = sizeArg && typeof sizeArg === "object" ? sizeArg as { width: number; height: number } : undefined;
+                    let nextSize = requestedSize;
+                    if (requestedSize && isCanvasImageNodeType(node.type)) {
+                        const ratio = node.height > 0 ? node.width / node.height : 1;
+                        nextSize = { width: requestedSize.width, height: Math.max(60, Math.round(requestedSize.width / ratio)) };
+                    }
+                    const nextNodes = nodesRef.current.map((item) => (item.id === nodeId ? {
+                        ...item,
+                        position: position ? { x: position.x, y: position.y } : item.position,
+                        width: nextSize ? nextSize.width : item.width,
+                        height: nextSize ? nextSize.height : item.height,
+                    } : item));
+                    commitNodes(nextNodes);
+                    return { ok: true, nodeId, node: canvasAgentNodeSummary(nextNodes.find((item) => item.id === nodeId)!) };
+                }
+
+                if (action.name === "focus_canvas") {
+                    const nodeIds = stringValues("nodeIds");
+                    const missingNodeId = validateNodeIds(nodeIds);
+                    if (missingNodeId) return missingNodeResult(missingNodeId);
+                    if (nodeIds.length) {
+                        const targets = nodeIds.map((nodeId) => getNode(nodeId)!);
+                        const minX = Math.min(...targets.map((node) => node.position.x));
+                        const minY = Math.min(...targets.map((node) => node.position.y));
+                        const maxX = Math.max(...targets.map((node) => node.position.x + node.width));
+                        const maxY = Math.max(...targets.map((node) => node.position.y + node.height));
+                        const width = Math.max(1, maxX - minX);
+                        const height = Math.max(1, maxY - minY);
+                        const zoom = Math.max(0.05, Math.min(5, Math.min((size.width * 0.6) / width, (size.height * 0.6) / height)));
+                        viewportRef.current = { x: size.width / 2 - ((minX + maxX) / 2) * zoom, y: size.height / 2 - ((minY + maxY) / 2) * zoom, k: zoom };
+                        setViewport(viewportRef.current);
+                        selectOnly(nodeIds[nodeIds.length - 1]);
+                        return { ok: true, focusedNodeIds: nodeIds, zoom };
+                    }
+                    const zoom = typeof args.zoom === "number" ? Math.max(0.05, Math.min(5, args.zoom)) : viewportRef.current.k;
+                    const centerArg = args.center;
+                    const center = centerArg && typeof centerArg === "object" ? centerArg as { x: number; y: number } : undefined;
+                    const worldCenter = center || { x: (size.width / 2 - viewportRef.current.x) / viewportRef.current.k, y: (size.height / 2 - viewportRef.current.y) / viewportRef.current.k };
+                    viewportRef.current = { x: size.width / 2 - worldCenter.x * zoom, y: size.height / 2 - worldCenter.y * zoom, k: zoom };
+                    setViewport(viewportRef.current);
+                    return { ok: true, zoom, center: worldCenter };
+                }
+
+                if (action.name === "run_canvas_flow") {
+                    const requestedIds = stringValues("nodeIds");
+                    const missingNodeId = validateNodeIds(requestedIds);
+                    if (missingNodeId) return missingNodeResult(missingNodeId);
+                    const pending = nodesRef.current.filter((node) => (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio)
+                        && node.metadata?.status === "idle" && !node.metadata?.content && Boolean(node.metadata?.prompt)
+                        && (!requestedIds.length || requestedIds.includes(node.id)));
+                    if (!pending.length) return { ok: true, executed: [], message: "没有找到待生成的媒体节点" };
+                    const order = canvasFlowOrder(pending, connectionsRef.current);
+                    const waitForCompletion = args.waitForCompletion !== false;
+                    const executed: Array<{ nodeId: string; status: string }> = [];
+                    const deadline = Date.now() + 300000;
+                    for (const nodeId of order) {
+                        const node = getNode(nodeId);
+                        if (!node) continue;
+                        if (waitForCompletion && Date.now() > deadline) {
+                            executed.push({ nodeId, status: "skipped_deadline" });
+                            continue;
+                        }
+                        const mode: CanvasNodeGenerationMode = node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image";
+                        await handleGenerateNode(nodeId, mode, node.metadata?.prompt || "");
+                        if (!waitForCompletion) {
+                            executed.push({ nodeId, status: "submitted" });
+                            continue;
+                        }
+                        const status = await waitForCanvasNode(nodeId, getNode, Math.max(1000, deadline - Date.now()));
+                        executed.push({ nodeId, status });
+                        if (status === "error" || status === "stopped") break;
+                    }
+                    return { ok: true, executed, order };
+                }
+
                 if (action.name === "delete_node") {
                     const nodeId = stringValue("nodeId");
                     if (!getNode(nodeId)) return missingNodeResult(nodeId);
@@ -4210,6 +4292,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     }
                     const existing = connectionsRef.current.find((connection) => connection.fromNodeId === fromNodeId && connection.toNodeId === toNodeId);
                     if (existing) return { ok: true, connectionId: existing.id, alreadyExists: true };
+                    if (canvasConnectionCreatesCycle(connectionsRef.current, fromNodeId, toNodeId)) return { ok: false, code: "cycle_detected", message: "该连线会让画布形成循环，未执行" };
                     const connection = { id: nanoid(), fromNodeId, toNodeId };
                     commitConnections([...connectionsRef.current, connection]);
                     return { ok: true, connectionId: connection.id };
@@ -4222,6 +4305,137 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     }
                     deleteConnection(connectionId);
                     return { ok: true, deletedConnectionId: connectionId };
+                }
+
+                if (action.name === "crop_image" || action.name === "upscale_image" || action.name === "split_image") {
+                    const nodeId = stringValue("nodeId");
+                    const source = getNode(nodeId);
+                    if (!source) return missingNodeResult(nodeId);
+                    if (!isCanvasImageNodeType(source.type) || !source.metadata?.content) return { ok: false, code: "image_reference_required", message: "需要一个已有内容的图片节点" };
+                    const title = stringValue("title");
+                    let derived: Array<{ dataUrl: string; title: string; width: number; height: number }> = [];
+                    if (action.name === "crop_image") {
+                        const cropArg = args.crop;
+                        const crop = cropArg && typeof cropArg === "object" ? cropArg as { x: number; y: number; width: number; height: number } : undefined;
+                        const cropped = await cropDataUrl(source.metadata.content, crop);
+                        const dimensions = await readImageMeta(cropped);
+                        const width = Math.min(source.width, Math.max(220, dimensions.width));
+                        derived = [{ dataUrl: cropped, title: title || "裁剪图片", width, height: width * (dimensions.height / dimensions.width) }];
+                    } else if (action.name === "upscale_image") {
+                        const targetLongEdge = typeof args.targetLongEdge === "number" ? args.targetLongEdge : 2048;
+                        const algorithm = typeof args.algorithm === "string" ? args.algorithm : "high";
+                        const upscaled = await upscaleDataUrl(source.metadata.content, { targetLongEdge, algorithm: algorithm as CanvasImageUpscaleParams["algorithm"] });
+                        const dimensions = await readImageMeta(upscaled);
+                        const size = fitNodeSize(dimensions.width, dimensions.height);
+                        derived = [{ dataUrl: upscaled, title: title || "放大图片", width: size.width, height: size.height }];
+                    } else {
+                        const parts = await splitDataUrl(source.metadata.content, {
+                            horizontalLines: Array.isArray(args.horizontalLines) ? args.horizontalLines as number[] : [],
+                            verticalLines: Array.isArray(args.verticalLines) ? args.verticalLines as number[] : [],
+                        });
+                        const rows = (Array.isArray(args.horizontalLines) ? args.horizontalLines.length : 0) + 1;
+                        const columns = (Array.isArray(args.verticalLines) ? args.verticalLines.length : 0) + 1;
+                        const cellWidth = source.width / columns;
+                        const cellHeight = source.height / rows;
+                        derived = parts.map((part) => ({
+                            dataUrl: part.dataUrl,
+                            title: title ? `${title} ${part.row + 1}-${part.column + 1}` : `${source.title || "图片"} ${part.row + 1}-${part.column + 1}`,
+                            width: cellWidth,
+                            height: cellHeight,
+                        }));
+                    }
+
+                    const uploaded = await Promise.all(derived.map((item) => uploadImage(item.dataUrl)));
+                    const childNodes = derived.map((item, index) => {
+                        const image = uploaded[index];
+                        const child = createCanvasNode(CanvasNodeType.Image, { x: source.position.x + source.width + 96 + index * (item.width + 16), y: source.position.y }, { ...imageMetadata(image), prompt: source.metadata?.prompt });
+                        child.title = item.title;
+                        child.width = item.width;
+                        child.height = item.height;
+                        return child;
+                    });
+                    const createdConnections = childNodes.map((child) => ({ id: nanoid(), fromNodeId: nodeId, toNodeId: child.id }));
+                    commitNodes([...nodesRef.current, ...childNodes]);
+                    commitConnections([...connectionsRef.current, ...createdConnections]);
+                    selectOnly(childNodes[0].id);
+                    return { ok: true, nodeId: childNodes[0].id, createdNodeIds: childNodes.map((child) => child.id), connectionIds: createdConnections.map((connection) => connection.id) };
+                }
+
+                if (action.name === "angle_image" || action.name === "edit_image_region") {
+                    const nodeId = stringValue("nodeId");
+                    const source = getNode(nodeId);
+                    if (!source) return missingNodeResult(nodeId);
+                    if (!isCanvasImageNodeType(source.type) || !source.metadata?.content) return { ok: false, code: "image_reference_required", message: "需要一个已有内容的图片节点" };
+                    const generationConfig = buildGenerationConfig(agentEffectiveConfig, source, "image");
+                    if (!agentEffectiveConfig.imageWorkflowRef && !isAiConfigReady(generationConfig, generationConfig.model)) {
+                        return { ok: false, code: "model_not_configured", message: "请先在全局配置中完成图片模型配置" };
+                    }
+                    if (agentEffectiveConfig.imageWorkflowRef && !useUserStore.getState().token) {
+                        return { ok: false, code: "login_required", message: "工作流生成需要先登录" };
+                    }
+
+                    let prompt: string;
+                    let referenceImages: ReferenceImage[];
+                    let nodeTitle: string;
+                    if (action.name === "angle_image") {
+                        const params: CanvasImageAngleParams = {
+                            horizontalAngle: typeof args.horizontalAngle === "number" ? args.horizontalAngle : 0,
+                            pitchAngle: typeof args.pitchAngle === "number" ? args.pitchAngle : 9,
+                            cameraDistance: typeof args.cameraDistance === "number" ? args.cameraDistance : 4.8,
+                            wideAngle: args.wideAngle === true,
+                        };
+                        prompt = stringValue("prompt") || buildAnglePrompt(params);
+                        nodeTitle = stringValue("title") || buildAngleLabel(params);
+                        referenceImages = [{ id: source.id, name: `image-${source.id}.png`, type: source.metadata.mimeType || "image/png", dataUrl: source.metadata.content, storageKey: source.metadata.storageKey }];
+                    } else {
+                        const userPrompt = stringValue("prompt");
+                        const regions = (args.regions as Array<{ x: number; y: number; width: number; height: number }>) || [];
+                        const markedDataUrl = await buildRegionMarkedDataUrl(source.metadata.content, regions);
+                        prompt = `${IMAGE_MASK_EDIT_PROMPT_PREFIX}${userPrompt}`;
+                        nodeTitle = stringValue("title") || userPrompt.slice(0, 32) || "局部编辑结果";
+                        referenceImages = [{ id: `${source.id}-marked`, name: `image-${source.id}-marked.png`, type: "image/png", dataUrl: markedDataUrl }];
+                    }
+
+                    const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages);
+                    const childId = nanoid();
+                    const clientTaskId = `client_image_task_${nanoid()}`;
+                    const child: CanvasNodeData = {
+                        id: childId,
+                        type: CanvasNodeType.Image,
+                        title: nodeTitle,
+                        position: { x: source.position.x + source.width + 96, y: source.position.y },
+                        width: source.width,
+                        height: source.height,
+                        metadata: { prompt, status: "idle", clientTaskId, imageTaskId: clientTaskId, ...generationMetadata },
+                    };
+                    const createdConnections = [{ id: nanoid(), fromNodeId: nodeId, toNodeId: childId }];
+                    commitNodes([...nodesRef.current, child]);
+                    commitConnections([...connectionsRef.current, ...createdConnections]);
+                    selectOnly(childId);
+
+                    if (!resolvedAgentConfig.autoGenerateMedia) {
+                        return { ok: true, submitted: false, message: "图片节点已创建并完成参数配置，尚未提交生成", nodeId: childId, createdNodeIds: [childId], connectionIds: createdConnections.map((connection) => connection.id) };
+                    }
+
+                    const runningRequest = Symbol();
+                    runningRequestRef.current = runningRequest;
+                    setRunningNodeId(childId);
+                    const nextNodes = nodesRef.current.map((node) => (node.id === childId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_LOADING, startedAt: Date.now(), progress: 0 } } : node));
+                    commitNodes(nextNodes);
+                    const startedAt = nextNodes.find((node) => node.id === childId)?.metadata?.startedAt || Date.now();
+                    try {
+                        const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId }));
+                        if (!isNodeTaskActive(childId, clientTaskId)) return { ok: false, code: "task_cancelled", message: "生成已停止", nodeId: childId };
+                        commitNodes(applyCanvasImageTaskUpdate(nodesRef.current, childId, task, startedAt, { width: source.width, height: source.height }, clientTaskId));
+                        commitConnections(applyCanvasImageTaskConnections(connectionsRef.current, childId, task));
+                        return { ok: true, submitted: true, nodeId: childId, createdNodeIds: [childId], connectionIds: createdConnections.map((connection) => connection.id), ...canvasAgentTaskSummary(getNode(childId) || child) };
+                    } catch (error) {
+                        const errorDetails = error instanceof Error ? error.message : "生成失败";
+                        if (isNodeTaskActive(childId, clientTaskId)) commitNodes(nodesRef.current.map((node) => (node.id === childId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails } } : node)));
+                        return { ok: false, code: "generation_failed", message: errorDetails, nodeId: childId };
+                    } finally {
+                        if (runningRequestRef.current === runningRequest) setRunningNodeId(null);
+                    }
                 }
 
                 if (action.name === "create_group") {
@@ -4401,7 +4615,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 return { ok: false, code: "tool_error", message: error instanceof Error ? error.message : "画布工具执行失败" };
             }
         },
-        [agentEffectiveConfig, createGroupFromSelection, currentProject?.title, deleteConnection, deleteNodes, getCanvasCenter, handleGenerateNode, isAiConfigReady, projectId, renameProject, resolvedAgentConfig.autoGenerateMedia, updateProject],
+        [agentEffectiveConfig, createGroupFromSelection, currentProject?.title, deleteConnection, deleteNodes, getCanvasCenter, handleGenerateNode, isAiConfigReady, isNodeTaskActive, projectId, renameProject, resolvedAgentConfig.autoGenerateMedia, submitNodeTask, updateProject],
     );
 
     const handleRetryNode = useCallback(
@@ -6388,6 +6602,43 @@ function canvasAgentNodeSummary(node: CanvasNodeData) {
         error: node.metadata?.errorDetails,
         groupId: node.metadata?.groupId,
     };
+}
+
+function canvasFlowOrder(nodeIds: string[], connections: CanvasConnection[]) {
+    const target = new Set(nodeIds);
+    const indegree = new Map(nodeIds.map((id) => [id, 0]));
+    const outgoing = new Map<string, string[]>();
+    connections.forEach((connection) => {
+        if (!target.has(connection.fromNodeId) || !target.has(connection.toNodeId)) return;
+        indegree.set(connection.toNodeId, (indegree.get(connection.toNodeId) || 0) + 1);
+        outgoing.set(connection.fromNodeId, [...(outgoing.get(connection.fromNodeId) || []), connection.toNodeId]);
+    });
+    const queue = nodeIds.filter((id) => !indegree.get(id));
+    const order: string[] = [];
+    while (queue.length) {
+        const current = queue.shift()!;
+        order.push(current);
+        (outgoing.get(current) || []).forEach((next) => {
+            indegree.set(next, (indegree.get(next) || 0) - 1);
+            if (!indegree.get(next)) queue.push(next);
+        });
+    }
+    return order.length === nodeIds.length ? order : [...order, ...nodeIds.filter((id) => !order.includes(id))];
+}
+
+async function waitForCanvasNode(nodeId: string, getNode: (id: string) => CanvasNodeData | undefined, timeoutMs = 300000) {
+    const startedAt = Date.now();
+    const deadline = startedAt + timeoutMs;
+    while (Date.now() < deadline) {
+        const node = getNode(nodeId);
+        if (!node) return "missing";
+        if (node.metadata?.status === NODE_STATUS_SUCCESS) return "success";
+        if (node.metadata?.status === NODE_STATUS_ERROR) return "error";
+        if (node.metadata?.status === "stopped" || node.metadata?.status === "stopping") return "stopped";
+        if (node.metadata?.status === "idle" && Date.now() - startedAt > 5000) return "not_submitted";
+        await new Promise<void>((resolve) => setTimeout(resolve, 1500));
+    }
+    return "timeout";
 }
 
 function canvasAgentTaskSummary(node: CanvasNodeData) {

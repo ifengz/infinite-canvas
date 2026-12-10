@@ -30,6 +30,7 @@ import {
     CANVAS_AGENT_TOOLS,
     CANVAS_AGENT_VIDEO_TOOL,
     canvasAgentActionLabel,
+    canvasConnectionCreatesCycle,
     isCanvasAgentMediaAction,
     normalizeCanvasAgentAction,
     parseCanvasAgentJson,
@@ -96,6 +97,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
     let usedJsonFallbackMode = input.preferredJsonMode;
     let hasExecutedActions = false;
     let protocolError: string | undefined;
+    let batchErrorRetried = false;
     let expectedAction = false;
     const selectedSkills = input.skillsSelected ? input.activeSkillContents?.map((skill) => skill.name).join("、") : "";
     const requestText = input.userText + (selectedSkills
@@ -258,6 +260,25 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
             name: action.name,
             content: JSON.stringify({ ok: false, code: "action_not_requested", message: "用户没有要求整理画布，未执行节点排列" }),
         }));
+
+        if (actions.length) {
+            const batchError = validateCanvasAgentActionBatch(actions, context);
+            if (batchError) {
+                if (batchErrorRetried) throw new Error("画布操作仍不合法，本批未执行：" + batchError);
+                batchErrorRetried = true;
+                protocolMessages = [
+                    ...protocolMessages,
+                    assistantToolMessage,
+                    {
+                        role: "user" as const,
+                        content: "工具执行结果（只可依据这些真实结果继续）：\n" + JSON.stringify({ ok: false, code: "invalid_action_batch", message: batchError }),
+                    },
+                ];
+                emitCheckpoint();
+                step -= 1;
+                continue;
+            }
+        }
 
         if (!actions.length && protocolError) {
             throw new Error("修正后仍未返回可执行的工具指令，本批操作未执行：" + protocolError);
@@ -423,6 +444,19 @@ function applyTaskResult(state: CanvasAgentState, result: CanvasAgentToolResult)
         pendingTaskIds: terminal ? state.pendingTaskIds.filter((id) => id !== taskId) : [...new Set([...state.pendingTaskIds, taskId])],
         completedTaskIds: completed ? [...new Set([...state.completedTaskIds, taskId])] : state.completedTaskIds,
     };
+}
+
+function validateCanvasAgentActionBatch(actions: CanvasAgentAction[], context: CanvasAgentContext) {
+    const newEdges = actions.filter((action) => action.name === "create_connection").map((action) => [
+        typeof action.arguments.fromNodeId === "string" ? action.arguments.fromNodeId : "",
+        typeof action.arguments.toNodeId === "string" ? action.arguments.toNodeId : "",
+    ] as const);
+    if (!newEdges.length) return null;
+    const edges = [...context.connections.map((connection) => ({ fromNodeId: connection.fromNodeId, toNodeId: connection.toNodeId })), ...newEdges.map(([fromNodeId, toNodeId]) => ({ fromNodeId, toNodeId }))];
+    for (const [from, to] of newEdges) {
+        if (canvasConnectionCreatesCycle(edges, from, to)) return "本批连线会让画布形成循环，未执行任何操作";
+    }
+    return null;
 }
 
 function throwIfAborted(signal?: AbortSignal) {

@@ -123,6 +123,9 @@ sourceNodeIds 同时承担两件事：
 - delete_node：删除节点并走现有连线、任务和媒体清理；只有用户明确要求删除时使用。
 - create_connection、delete_connection：创建或删除真实连线。
 - create_group：把至少两个未分组的普通节点放入真实 group 节点。
+- update_node_layout：移动节点或改变节点尺寸；图片尺寸按原始比例调整。
+- focus_canvas：把指定节点居中显示，或缩放、平移视口；只在用户明确要求查看某处时使用。
+- run_canvas_flow：按连线拓扑顺序批量执行已配置好的待生成节点；默认逐个等待完成再执行下游，waitForCompletion=false 时只提交不等待。只在用户要求「把这条链跑起来」或一次性生成整张画布时使用。
 - arrange_nodes：使用项目现有算法整理指定节点或顶层画布。
 
 媒体工具：

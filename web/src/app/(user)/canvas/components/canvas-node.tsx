@@ -518,7 +518,16 @@ function LoadingContent({ node, theme, now }: Pick<NodeContentRendererProps, "no
     const currentNow = now ?? localNow;
     const startedAt = typeof node.metadata?.startedAt === "number" ? node.metadata.startedAt : startTimeRef.current;
     const elapsedMs = Math.max(0, currentNow - startedAt);
-    const progress = Math.max(0, Math.min(100, Math.round(node.metadata?.progress || 0)));
+    const realProgress = Math.max(0, Math.min(100, Math.round(node.metadata?.progress || 0)));
+    const progressRef = useRef({ value: realProgress, at: Date.now() });
+    useEffect(() => {
+        if (realProgress !== progressRef.current.value) progressRef.current = { value: realProgress, at: Date.now() };
+    }, [realProgress]);
+    // 轮询间隔内按时间缓慢领先，最多领先 8 个点，避免把排队误显示成快完成；刚收到新真实值时直接显示
+    const smoothProgress = progressRef.current.value >= realProgress
+        ? Math.min(realProgress + 8, progressRef.current.value + Math.floor(Math.max(0, currentNow - progressRef.current.at) / 1000))
+        : realProgress;
+    const progress = Math.max(realProgress, Math.min(100, smoothProgress));
     const stopLabel = node.metadata?.status === "stopping" ? node.metadata.errorDetails ? "停止失败，请重试停止" : "正在停止" : "";
 
     if (node.type === CanvasNodeType.Video) {

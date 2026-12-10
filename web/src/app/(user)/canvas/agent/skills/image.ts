@@ -20,7 +20,17 @@ export const IMAGE_SKILL = String.raw`
 - sourceNodeIds：建立真实来源连线，并按其中图片顺序编号为图片1、图片2……。
 - size/count：默认不传，读取全局图片配置；只有用户明确要求本次覆盖时传入。
 
-所有结果使用当前项目真实 image 节点和来源连线。只使用 generate_image/edit_image 提供的字段。
+画布内已有的图片处理工具：
+
+- crop_image：裁剪单张图片，crop 用 0-1 归一化坐标，不传则居中裁成正方形。
+- upscale_image：按长边像素放大，targetLongEdge 不超过 4096，algorithm 默认 high。
+- split_image：按归一化切分线切成多张，自动生成子节点和来源连线。
+- angle_image：基于已有图片重新生成新视角；prompt 描述机位变化，角度参数与画布界面一致。
+- edit_image_region：局部改图，传入一个或多个 0-1 归一化矩形框住要改的位置，prompt 只描述区域里的变化。
+
+crop_image / upscale_image / split_image 是本地处理，不消耗生成任务；angle_image / edit_image_region 与 edit_image 一样按 Agent 自动生成设置决定是否提交。
+
+所有结果使用当前项目真实 image 节点和来源连线。只使用上述工具提供的字段。
 
 ## 2. 生成前上下文与引用
 

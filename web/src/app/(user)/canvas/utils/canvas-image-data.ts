@@ -110,6 +110,19 @@ export async function transformAngleDataUrl(dataUrl: string, params: ImageAngleT
     return canvas.toDataURL("image/png");
 }
 
+export async function buildRegionMarkedDataUrl(dataUrl: string, regions: ImageCropRect[]) {
+    const image = await loadImage(dataUrl);
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    if (!context) return dataUrl;
+    context.drawImage(image, 0, 0);
+    context.fillStyle = "rgba(37, 99, 235, .38)";
+    regions.forEach((region) => context.fillRect(Math.round(region.x * canvas.width), Math.round(region.y * canvas.height), Math.round(region.width * canvas.width), Math.round(region.height * canvas.height)));
+    return canvas.toDataURL("image/png");
+}
+
 export async function upscaleDataUrl(dataUrl: string, params: ImageUpscaleParams) {
     const image = await loadImage(dataUrl);
     const { width, height } = resolveUpscaleSize(image.width, image.height, params.targetLongEdge);
