@@ -143,6 +143,13 @@ func New() *gin.Engine {
 	v1.GET("/user-data/assets", gin.WrapF(handler.UserAssetData))
 	v1.POST("/user-data/assets", gin.WrapF(handler.SaveUserAssetData))
 	api.GET("/proxy-image", gin.WrapF(handler.ProxyImage))
+	// 生成记录缩略图/原图由 img 标签直接加载，带不了 Authorization，按不可枚举的任务 ID 公开只读。
+	api.GET("/image-tasks/:id/thumb", func(c *gin.Context) {
+		handler.AdminCanvasImageThumb(c.Writer, c.Request, c.Param("id"))
+	})
+	api.GET("/image-tasks/:id/image", func(c *gin.Context) {
+		handler.AdminCanvasImageMedia(c.Writer, c.Request, c.Param("id"))
+	})
 	api.GET("/prompts", middleware.OptionalAuth, gin.WrapF(handler.Prompts))
 	api.GET("/agent-skills", gin.WrapF(handler.AgentSkills))
 	api.GET("/agent-skills/:id/file", func(c *gin.Context) {

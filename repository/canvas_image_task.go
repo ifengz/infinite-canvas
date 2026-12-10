@@ -75,6 +75,15 @@ var adminImageTaskSelect = []string{
 	"mime_type", "bytes", "created_at", "updated_at", "started_at", "completed_at",
 }
 
+// adminImageTaskListSelect 是后台列表用的精简字段集合：不含请求/返回体、失败详情与图片数据。
+// 图片数据常是整段 base64，直接进列表会把响应体撑到几十 MB；列表只给 has_image 标记，缩略图走独立接口。
+var adminImageTaskListSelect = []string{
+	"id", "user_id", "user_display_name", "source", "source_id", "node_id", "model", "channel_id", "user_channel_id", "channel_name",
+	"workflow_ref", "credits", "amount_cny", "upstream_billing", "upstream_points", "cost_source", "status", "progress", "prompt", "generation_type", "endpoint", "content_type",
+	"error", "storage_key", "mime_type", "bytes", "created_at", "updated_at", "started_at", "completed_at",
+	"(COALESCE(image_url, '') <> '' OR COALESCE(storage_key, '') <> '') AS has_image",
+}
+
 // applyAdminImageTaskFilters 应用后台生成记录的关键词、日期与时间范围筛选。
 func applyAdminImageTaskFilters(tx *gorm.DB, q model.Query) *gorm.DB {
 	if keyword := strings.TrimSpace(q.Keyword); keyword != "" {
@@ -112,9 +121,25 @@ func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, e
 		return nil, 0, err
 	}
 	var tasks []model.CanvasImageTask
-	// 分页列表不读取可能含大体积 base64 的请求/返回体，详情接口按需获取。
-	err = tx.Omit("request_body", "response_body").Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	err = tx.Select(adminImageTaskListSelect).Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, total, err
+}
+
+// GetAdminCanvasImageTaskImage 只读取图片相关字段，供缩略图/原图接口使用。
+func GetAdminCanvasImageTaskImage(id string) (model.CanvasImageTask, bool, error) {
+	db, err := DB()
+	if err != nil {
+		return model.CanvasImageTask{}, false, err
+	}
+	var task model.CanvasImageTask
+	err = db.Select("id", "image_url", "storage_key", "mime_type").First(&task, "id = ?", strings.TrimSpace(id)).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.CanvasImageTask{}, false, nil
+		}
+		return model.CanvasImageTask{}, false, err
+	}
+	return task, true, nil
 }
 
 // GetAdminCanvasImageTask 按需读取单条完整记录（含请求/返回体），供后台详情弹窗使用。

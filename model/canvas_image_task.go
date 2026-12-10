@@ -29,6 +29,7 @@ type CanvasImageTask struct {
 	ErrorDetail     string   `json:"errorDetail" gorm:"type:text"`
 	ImageURL        string   `json:"imageUrl"`
 	ImageURLs       []string `json:"imageUrls" gorm:"serializer:json"`
+	HasImage        bool     `json:"hasImage,omitempty" gorm:"->;-:migration;column:has_image"`
 	StorageKey      string   `json:"storageKey" gorm:"size:1024"`
 	Width           int      `json:"width"`
 	Height          int      `json:"height"`

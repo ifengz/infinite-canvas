@@ -5,6 +5,21 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 后台图片记录打开与滚动提速
+
+- 卡片里慢的根因是图片字段：`canvas_image_tasks.image_url` 在上游返回 base64 时是整段 `data:image/...;base64,...`（单张几 MB），列表接口原样返回 20 条就是几十 MB，浏览器解析 JSON、把大字符串塞进 `<img>` 解码，打开和滚动都被拖慢。上一轮只去掉了 `request_body`/`response_body`，没有处理图片字段。
+- 列表接口 `GET /api/admin/image-tasks` 改为精简字段查询（`adminImageTaskListSelect`）：不再返回 `image_url`、`image_urls`、`request_body`、`response_body`、`error_detail`，只多返回一个 `hasImage`（查询时按 `image_url <> '' OR storage_key <> ''` 计算，不落库）。
+- 新增 `GET /api/image-tasks/:id/thumb`（最长边 160px 的 JPEG，服务端内存缓存 300 条）与 `GET /api/image-tasks/:id/image`（原图），带 `Cache-Control: public, max-age=86400`。两个接口由 `img` 标签直接加载，无法携带 `Authorization`，因此按不可枚举的 UUID 任务 ID 公开只读（与现有 `/api/files/:id/content` 一致）。
+- 前端表格单元格改为用缩略图地址 + `loading="lazy"`、`decoding="async"`，点击预览时才请求原图，不再把整张原图塞进列表 DOM。
+- webp 等 stdlib 解不了的格式缩略图直接回原图，不引新依赖。
+
+验证方式：
+
+1. 打开后台「图片记录」，Network 里 `GET /api/admin/image-tasks` 响应体应在几十 KB 量级（原来可能几 MB～几十 MB）。
+2. 缩略图请求走 `/api/image-tasks/{id}/thumb`，尺寸很小；再次打开或翻页回来时命中浏览器缓存（200 from disk cache）。
+3. 点击缩略图预览，能正常看到大图；把某条记录的图片地址改坏，表格只显示固定「生成图」的裂图占位，不撑破表格。
+4. 横向滚动表格、上下翻页，确认不再明显掉帧；分页、日期筛选、导出 CSV 行为与之前一致（导出仍带原图地址与请求/返回体）。
+
 ## 后台刷新黑底修复
 
 - 后台布局（`admin/layout.tsx`）的鉴权加载态原来用 antd `colorBgLayout` 内联背景；服务端默认深色主题会渲染成 `#000000`，浅色模式刷新时 JS 水合前就是整屏纯黑。

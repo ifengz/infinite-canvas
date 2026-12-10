@@ -896,6 +896,28 @@ func AdminCanvasImageTask(w http.ResponseWriter, r *http.Request, id string) {
 	OK(w, task)
 }
 
+// AdminCanvasImageThumb 输出生成记录的缩略图，供后台列表表格使用。
+func AdminCanvasImageThumb(w http.ResponseWriter, r *http.Request, id string) {
+	data, contentType, err := service.AdminCanvasImageThumb(id)
+	writeAdminImage(w, contentType, data, err)
+}
+
+// AdminCanvasImageMedia 输出生成记录的原图，供缩略图点开的预览使用。
+func AdminCanvasImageMedia(w http.ResponseWriter, r *http.Request, id string) {
+	data, contentType, err := service.AdminCanvasImageFile(id)
+	writeAdminImage(w, contentType, data, err)
+}
+
+func writeAdminImage(w http.ResponseWriter, contentType string, data []byte, err error) {
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", firstNonEmpty(contentType, http.DetectContentType(data)))
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
+}
+
 func readCanvasTaskSources(r *http.Request) []string {
 	values := r.URL.Query()["source"]
 	result := make([]string, 0, len(values))

@@ -5,7 +5,7 @@ import { App, Button, Card, DatePicker, Flex, Form, Image, Input, Modal, Table, 
 import type { Dayjs } from "dayjs";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { fetchAdminImageTask, fetchAdminImageTasks, fetchAdminImageTasksExport, type AdminImageTask } from "@/services/api/admin";
+import { adminImageMediaUrl, adminImageThumbUrl, fetchAdminImageTask, fetchAdminImageTasks, fetchAdminImageTasksExport, type AdminImageTask } from "@/services/api/admin";
 import { useUserStore } from "@/stores/use-user-store";
 
 export default function AdminImageTasksPage() {
@@ -100,10 +100,18 @@ export default function AdminImageTasksPage() {
 
     const columns = useMemo(
         () => [
-            { title: "生成图", key: "image", width: 80, render: (_: unknown, item: AdminImageTask) => {
-                const url = imageTaskUrl(item);
-                return url ? <Image src={url} alt="生成图" width={56} height={42} style={{ objectFit: "cover", borderRadius: 6 }} /> : <Typography.Text type="secondary">-</Typography.Text>;
-            } },
+            { title: "生成图", key: "image", width: 80, render: (_: unknown, item: AdminImageTask) => item.hasImage ? (
+                <Image
+                    src={adminImageThumbUrl(item.id)}
+                    preview={{ src: adminImageMediaUrl(item.id) }}
+                    alt="生成图"
+                    width={56}
+                    height={42}
+                    loading="lazy"
+                    decoding="async"
+                    style={{ objectFit: "cover", borderRadius: 6 }}
+                />
+            ) : <Typography.Text type="secondary">-</Typography.Text> },
             { title: "时间", dataIndex: "createdAt", width: 170, render: (value: string) => formatTime(value) },
             { title: "运营", dataIndex: "userDisplayName", width: 140, render: (_: string, item: AdminImageTask) => item.userDisplayName || item.userId || "-" },
             { title: "Prompt", dataIndex: "prompt", ellipsis: true, render: (value: string) => value || "-" },

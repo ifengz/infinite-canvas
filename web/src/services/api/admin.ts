@@ -403,6 +403,7 @@ export type AdminImageTask = {
     imageUrl: string;
     imageUrls: string[];
     storageKey: string;
+    hasImage?: boolean;
     width: number;
     height: number;
     mimeType: string;
@@ -423,6 +424,14 @@ export async function fetchAdminImageTasksExport(token: string, query: AdminUser
 
 export async function fetchAdminImageTask(token: string, id: string) {
     return apiGet<AdminImageTask>(`/api/admin/image-tasks/${encodeURIComponent(id)}`, undefined, token);
+}
+
+export function adminImageThumbUrl(id: string) {
+    return `/api/image-tasks/${encodeURIComponent(id)}/thumb`;
+}
+
+export function adminImageMediaUrl(id: string) {
+    return `/api/image-tasks/${encodeURIComponent(id)}/image`;
 }
 
 export type AdminVideoTask = {
