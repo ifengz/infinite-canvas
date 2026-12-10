@@ -8,7 +8,7 @@ import { AppSidebar } from "@/components/layout/app-sidebar";
 import { fetchUserConfig } from "@/services/api/user-config";
 import { useUserStore } from "@/stores/use-user-store";
 
-const protectedPrefixes = ["/asset-library"];
+const publicPaths = ["/", "/login", "/tokendance/callback"];
 
 export default function UserLayout({ children }: { children: ReactNode }) {
     const pathname = usePathname();
@@ -17,7 +17,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const isReady = useUserStore((state) => state.isReady);
     const wasLoggedOutRef = useRef(false);
     const isCanvasEditor = /^\/canvas\/[^/]+/.test(pathname);
-    const isProtectedPage = protectedPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+    const isProtectedPage = !publicPaths.includes(pathname);
 
     useEffect(() => {
         if (!isReady || !isProtectedPage || user) return;
