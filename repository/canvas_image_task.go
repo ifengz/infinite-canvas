@@ -67,15 +67,7 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]mod
 	return tasks, err
 }
 
-// adminImageTaskSelect 是生成记录导出与详情用的完整字段集合。
-var adminImageTaskSelect = []string{
-	"id", "user_id", "user_display_name", "source", "source_id", "node_id", "model", "channel_id", "user_channel_id", "channel_name",
-	"workflow_ref", "credits", "amount_cny", "upstream_billing", "upstream_points", "cost_source", "status", "progress", "prompt", "generation_type", "endpoint", "content_type",
-	"request_body", "response_body", "error", "error_detail", "image_url", "image_urls", "storage_key", "width", "height",
-	"mime_type", "bytes", "created_at", "updated_at", "started_at", "completed_at",
-}
-
-// adminImageTaskListSelect 是后台列表用的精简字段集合：不含请求/返回体、失败详情与图片数据。
+// adminImageTaskListSelect 是后台列表用的字段集合：不含请求/返回体、失败详情与图片数据。
 // 图片数据常是整段 base64，直接进列表会把响应体撑到几十 MB；列表只给 has_image 标记，缩略图走独立接口。
 var adminImageTaskListSelect = []string{
 	"id", "user_id", "user_display_name", "source", "source_id", "node_id", "model", "channel_id", "user_channel_id", "channel_name",
@@ -83,6 +75,10 @@ var adminImageTaskListSelect = []string{
 	"error", "storage_key", "mime_type", "bytes", "created_at", "updated_at", "started_at", "completed_at",
 	"(COALESCE(image_url, '') <> '' OR COALESCE(storage_key, '') <> '') AS has_image",
 }
+
+// adminImageTaskSelect 在列表字段之外补上详情与导出需要的失败详情、请求/返回体和图片数据。
+var adminImageTaskSelect = append(append([]string{}, adminImageTaskListSelect...),
+	"error_detail", "request_body", "response_body", "image_url", "image_urls", "width", "height")
 
 // applyAdminImageTaskFilters 应用后台生成记录的关键词、日期与时间范围筛选。
 func applyAdminImageTaskFilters(tx *gorm.DB, q model.Query) *gorm.DB {

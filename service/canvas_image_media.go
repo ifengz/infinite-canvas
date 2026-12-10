@@ -22,6 +22,7 @@ import (
 const (
 	adminImageThumbSide = 160
 	adminImageMaxBytes  = 32 << 20
+	adminImageMaxPixels = 24_000_000
 	adminImageCacheSize = 300
 )
 
@@ -110,6 +111,14 @@ func AdminCanvasImageFile(id string) ([]byte, string, error) {
 
 // scaleAdminImage 按最长边等比缩放成 JPEG；格式不支持或没有变小时返回 nil。
 func scaleAdminImage(data []byte, side int) []byte {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	// 超大图解码要几百 MB，直接回原图交给浏览器缩放。
+	if config.Width*config.Height > adminImageMaxPixels {
+		return nil
+	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil

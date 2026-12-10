@@ -11,7 +11,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 - 列表接口 `GET /api/admin/image-tasks` 改为精简字段查询（`adminImageTaskListSelect`）：不再返回 `image_url`、`image_urls`、`request_body`、`response_body`、`error_detail`，只多返回一个 `hasImage`（查询时按 `image_url <> '' OR storage_key <> ''` 计算，不落库）。
 - 新增 `GET /api/image-tasks/:id/thumb`（最长边 160px 的 JPEG，服务端内存缓存 300 条）与 `GET /api/image-tasks/:id/image`（原图），带 `Cache-Control: public, max-age=86400`。两个接口由 `img` 标签直接加载，无法携带 `Authorization`，因此按不可枚举的 UUID 任务 ID 公开只读（与现有 `/api/files/:id/content` 一致）。
 - 前端表格单元格改为用缩略图地址 + `loading="lazy"`、`decoding="async"`，点击预览时才请求原图，不再把整张原图塞进列表 DOM。
-- webp 等 stdlib 解不了的格式缩略图直接回原图，不引新依赖。
+- webp 等 stdlib 解不了的格式缩略图直接回原图，不引新依赖；超过 2400 万像素的超大图同样跳过缩放直接回原图（避免解码占用几百 MB 内存）。
 
 验证方式：
 
