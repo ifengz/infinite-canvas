@@ -141,7 +141,7 @@ export default function AdminModelPricesPage() {
                         这里维护的是我们付给上游的成本估算，用于生成记录里自动计算每张图片的费用和合计；和「系统设置 → 模型／工作流算力点」是两套独立价格。生成时按「模型 + 分辨率 + 质量档」精确匹配，未匹配到则不显示费用。「用途说明」按模型名全局生效，同一模型在不同渠道共用，新渠道加进来后会自动匹配。
                     </Typography.Text>
                     <Typography.Text type="secondary">
-                        来源为「自动」的行每天 09:00 从 grsai / RelayCore / PriceAI（TokenFree）拉取并覆盖；手动添加或修改的行不会被覆盖。系统设置 → 模型成本价自动同步可关闭或改时间。
+                        来源为「自动」的行每天 09:00 从 grsai / RelayCore 拉取并覆盖；手动添加或修改的行不会被覆盖。TokenFree 价格改为后台手动维护。系统设置 → 模型成本价自动同步可关闭或改时间。
                     </Typography.Text>
                     <Table<Row>
                         rowKey="rowKey"

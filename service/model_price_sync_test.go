@@ -3,15 +3,46 @@ package service
 import "testing"
 
 func TestParseRelayCorePrices(t *testing.T) {
-	body := `{"groups":[
-		{"name":"生图","rate_multiplier":0.055,"models":[
-			{"name":"gpt-image-2","platform":"image","effective_pricing":{"per_request_price":0.055}},
-			{"name":"gpt-image-2","platform":"image","effective_pricing":{"per_request_price":0.055}},
-			{"name":"gpt-5-sol","platform":"openai","effective_pricing":{"per_request_price":0.01}},
-			{"name":"no-price","platform":"image","effective_pricing":{"per_request_price":0}}
-		]},
-		{"name":"其他","models":[{"name":"seedream","platform":"image","effective_pricing":{"per_request_price":0.12}}]}
-	]}`
+	body := `{
+  "groups": [
+    {
+      "name": "生图",
+      "rate_multiplier": 0.055,
+      "models": [
+        {
+          "name": "gpt-image-2",
+          "platform": "image",
+          "effective_pricing": { "per_request_price": 0.055 }
+        },
+        {
+          "name": "gpt-image-2",
+          "platform": "image",
+          "effective_pricing": { "per_request_price": 0.055 }
+        },
+        {
+          "name": "gpt-5-sol",
+          "platform": "openai",
+          "effective_pricing": { "per_request_price": 0.01 }
+        },
+        {
+          "name": "no-price",
+          "platform": "image",
+          "effective_pricing": { "per_request_price": 0 }
+        }
+      ]
+    },
+    {
+      "name": "其他",
+      "models": [
+        {
+          "name": "seedream",
+          "platform": "image",
+          "effective_pricing": { "per_request_price": 0.12 }
+        }
+      ]
+    }
+  ]
+}`
 	prices, err := parseRelayCorePrices(body)
 	if err != nil {
 		t.Fatal(err)

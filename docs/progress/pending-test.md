@@ -10,7 +10,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 - RelayCore 快照结构改为 `groups[].models[].effective_pricing.per_request_price`，同步器改用 JSON 解析，不再依赖失效的正则；解析结果按供应商 + 模型去重。
 - 移除 PriceAI / TokenFree 自动抓取：第三方比价数字与平台实际扣费差 10 倍，TokenFree 价格改为后台手动维护（7 条 manual，¥0.06/张）。
 - RelayCore 12 条 gpt-image 价格交回自动同步（¥0.055/张），同步失败时保留原自动价格。
-- 新增 `TestParseRelayCorePrices`，覆盖重复模型、非图片平台、零价、跨分组和无效输入。
+- 新增 `TestParseRelayCorePrices` 和 `TestParseRelayCorePricesInvalid`：前者样本采用真实快照的缩进/换行形态（旧正则在该样本上 0 命中），覆盖重复模型、非图片平台、零价、跨分组；后者覆盖空串、非 JSON、空分组、无价格模型。
 
 验证方式：
 
