@@ -82,6 +82,7 @@ export default function AdminSettingsPage() {
     const [testResults, setTestResults] = useState<Record<string, { status: "success" | "error"; duration?: string; message: string }>>({});
     const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
+    const [settingsLoaded, setSettingsLoaded] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [measuringProviderIndex, setMeasuringProviderIndex] = useState<number | null>(null);
     const [modelCosts, setModelCosts] = useState<AdminModelCost[]>([]);
@@ -122,6 +123,7 @@ export default function AdminSettingsPage() {
                 public: JSON.stringify(data.public, null, 2),
                 private: JSON.stringify(data.private, null, 2),
             });
+            setSettingsLoaded(true);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "读取设置失败");
         } finally {
@@ -172,6 +174,11 @@ export default function AdminSettingsPage() {
 
     const saveSettings = async () => {
         if (!token) return;
+        // 没读到服务端设置就保存，会把整份公开配置覆盖成空，直接拦住。
+        if (!settingsLoaded) {
+            message.error("设置还没读取成功，请刷新页面后再保存");
+            return;
+        }
         const values = await collectSettings(form, editorMode, jsonText, message);
         if (!values) {
             return;
@@ -1517,8 +1524,11 @@ async function collectSettings(form: any, editorMode: Record<SettingsTabKey, Edi
         }
         values.private = privateSetting;
     }
-    values.public.modelChannel.availableModels = filterModels(values.public.modelChannel.availableModels, collectChannelModels(values.private.channels));
-    values.public.modelChannel.availableWorkflows = filterModels(values.public.modelChannel.availableWorkflows, collectChannelWorkflows(values.private.channels).map((item) => item.value));
+    const channelModelList = collectChannelModels(values.private.channels);
+    const channelWorkflowList = collectChannelWorkflows(values.private.channels).map((item) => item.value);
+    // 只有真的读到渠道模型时才做交集过滤；否则一次没读到渠道列表的保存会把可用模型清空。
+    if (channelModelList.length) values.public.modelChannel.availableModels = filterModels(values.public.modelChannel.availableModels, channelModelList);
+    if (channelWorkflowList.length) values.public.modelChannel.availableWorkflows = filterModels(values.public.modelChannel.availableWorkflows, channelWorkflowList);
     return normalizeSettings(values);
 }
 

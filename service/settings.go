@@ -658,6 +658,10 @@ func uniqueModelNames(models []string) []string {
 
 func repairDefaultModel(current string, models []string, preferred func(string) bool) string {
 	current = strings.TrimSpace(current)
+	// 可用模型为空时保留管理员已设的默认值，避免一次没读到渠道列表的保存把默认模型清空。
+	if len(models) == 0 {
+		return current
+	}
 	for _, item := range models {
 		if item == current {
 			return current
