@@ -5,6 +5,22 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 画布素材较多时的拖拽性能
+
+- 根因是多处「每节点一次全表扫描」的二次复杂度热点，素材越多每帧成本越高：
+  - `visibleNodes` 过滤、框选、连接命中判断里的 `isHiddenBatchChild` 逐个 `nodes.find`；
+  - 渲染时每个节点都 `nodes.some(...)` 判断 `isConvertingDraft`；
+  - 每帧重算 `mentionReferencesByNodeId`、`configInputsById`、`videoFrameOptionsByNodeId`、`videoResourceOptionsByNodeId`、`mediaReferencePanel` 等派生数据。
+- 改法：新增 `hiddenBatchChildIds` 一次遍历算出被折叠的批量子节点集合（O(n) 取代 O(n²)）；`isConvertingDraft` 改为预计算 `Set` 查表；拖拽 mousemove 只在 rAF 内做一次全量计算并用 `Map` 取初始位置；新增 `useDragStableMemo`，拖拽期间复用「只依赖节点内容与连线」的派生数据，位置变化不再触发重算。
+- 功能保持不变，只是去掉了重复计算。
+
+验证方式：
+
+1. 在一个有较多节点（建议 100+）的画布上拖拽单个节点和框选多个节点，确认移动跟手、不再明显掉帧。
+2. 拖拽带连线的节点，确认连线、对齐辅助线、拖入分组的高亮/吸附行为与之前一致。
+3. 折叠图片批次前后拖拽，确认批量子节点显隐、连接线显隐正常。
+4. 拖拽结束后刷新画布，确认节点位置正确保存。
+
 ## 刷新黑屏与后台图片记录提速
 
 - 登录态额外缓存用户信息到独立 key（不放进 zustand 持久化，避免水合首帧与服务端不一致）；刷新后 `hydrateUser` 先用缓存用户放行首屏，`/api/auth/me` 改为后台刷新，失效时仍清空会话与缓存并跳转登录。

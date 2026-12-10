@@ -192,6 +192,23 @@ function createCanvasNode(type: CanvasNodeType, position: Position, metadata?: C
     return initialSize && metadata?.size === undefined ? applyNodeConfigPatch(node, { size: initialSize }) : node;
 }
 
+// 拖拽时节点位置每帧都在变，但很多派生数据只依赖节点内容与连线，结果不变。
+// 用 ref 缓存跳过拖拽期间的重算，避免每帧对全表做 O(n²) 扫描。
+function useDragStableMemo<T>(factory: () => T, deps: unknown[], dragging: boolean) {
+    const cacheRef = useRef<T | null>(null);
+    // 把「是否拖拽中」也放进依赖：松手时 dragging 由 true 变 false 会强制重算一次，
+    // 避免拖拽期间完成生成等节点内容变化被缓存跳过、要等下一次节点变动才刷新。
+    return useMemo(
+        () => {
+            if (dragging && cacheRef.current !== null) return cacheRef.current;
+            const value = factory();
+            cacheRef.current = value;
+            return value;
+        },
+        [...deps, dragging],
+    );
+}
+
 export default function CanvasPage() {
     const params = useParams<{ id: string }>();
     const [mounted, setMounted] = useState(false);
@@ -374,6 +391,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         startY: 0,
         initialSelectedNodes: [],
     });
+    // 拖拽时只记录最新指针坐标，重活统一放到 rAF 里做，避免每次 mousemove 都全量扫描节点。
+    const dragPointerRef = useRef({ x: 0, y: 0 });
 
     const config = useConfigStore((state) => state.config);
     const effectiveConfig = useEffectiveConfig();
@@ -1052,10 +1071,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             let bestNodeId: string | null = null;
             let bestPriority = Number.POSITIVE_INFINITY;
 
+            const hiddenBatchIds = hiddenBatchChildIds(nodesRef.current);
             [...nodesRef.current]
-                .filter((node) => !isHiddenBatchChild(node, nodesRef.current))
                 .reverse()
                 .forEach((node) => {
+                    if (hiddenBatchIds.has(node.id)) return;
                     const anchor = getConnectionTargetAnchor(node, current);
                     const dx = world.x - anchor.x;
                     const dy = world.y - anchor.y;
@@ -1079,6 +1099,18 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [screenToCanvas],
     );
 
+    const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+    // 一次遍历算出被折叠的批量子节点，避免过滤时每个节点再全表 find（原来的 O(n²) 热点）。
+    const hiddenBatchChildIdSet = useMemo(() => hiddenBatchChildIds(nodes, collapsingBatchIds), [collapsingBatchIds, nodes]);
+    const convertingDraftTaskIds = useMemo(() => {
+        const taskIds = new Set<string>();
+        nodes.forEach((node) => {
+            if (node.type !== CanvasNodeType.Video || node.metadata?.videoDraft || !node.metadata?.videoDraftTaskId) return;
+            if (node.metadata?.status === NODE_STATUS_LOADING || node.metadata?.status === "stopping") taskIds.add(node.metadata.videoDraftTaskId);
+        });
+        return taskIds;
+    }, [nodes]);
+
     const visibleNodes = useMemo(() => {
         const padding = 280;
         const rect = containerRef.current?.getBoundingClientRect();
@@ -1089,11 +1121,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const viewRight = viewLeft + width / viewport.k + padding * 2;
         const viewBottom = viewTop + height / viewport.k + padding * 2;
 
-        return nodes.filter((node) => !isHiddenBatchChild(node, nodes, collapsingBatchIds) && node.position.x + node.width > viewLeft && node.position.x < viewRight && node.position.y + node.height > viewTop && node.position.y < viewBottom);
-    }, [collapsingBatchIds, nodes, size.height, size.width, viewport.k, viewport.x, viewport.y]);
+        return nodes.filter((node) => !hiddenBatchChildIdSet.has(node.id) && node.position.x + node.width > viewLeft && node.position.x < viewRight && node.position.y + node.height > viewTop && node.position.y < viewBottom);
+    }, [hiddenBatchChildIdSet, nodes, size.height, size.width, viewport.k, viewport.x, viewport.y]);
     const visibleNodeIds = useMemo(() => new Set(visibleNodes.map((node) => node.id)), [visibleNodes]);
-
-    const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+    const hiddenBatchEndpointIdSet = useMemo(() => hiddenBatchChildIds(nodes), [nodes]);
     const toolbarNode = toolbarNodeId ? nodeById.get(toolbarNodeId) || null : null;
     const infoNode = infoNodeId ? nodeById.get(infoNodeId) || null : null;
     const cropNode = cropNodeId ? nodeById.get(cropNodeId) || null : null;
@@ -1209,15 +1240,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         return { nodeIds, connectionIds };
     }, [activeNodeId, connections]);
 
-    const configInputsById = useMemo(() => {
+    const configInputsById = useDragStableMemo(() => {
         const map = new Map<string, NodeGenerationInput[]>();
         nodes.forEach((node) => {
             if (node.type !== CanvasNodeType.Config) return;
             map.set(node.id, buildNodeGenerationInputs(node.id, nodes, connections));
         });
         return map;
-    }, [connections, nodes]);
-    const directorPanoramasByNodeId = useMemo(() => {
+    }, [connections, nodes], isNodeDragging);
+    const directorPanoramasByNodeId = useDragStableMemo(() => {
         const map = new Map<string, CanvasDirectorPanorama[]>();
         nodes.forEach((node) => {
             if (node.type === CanvasNodeType.Director) map.set(node.id, []);
@@ -1235,13 +1266,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             });
         });
         return map;
-    }, [connections, nodeById, nodes]);
-    const mentionReferencesByNodeId = useMemo(() => {
+    }, [connections, nodeById, nodes], isNodeDragging);
+    const mentionReferencesByNodeId = useDragStableMemo(() => {
         const map = new Map<string, ReturnType<typeof buildNodeMentionReferences>>();
         nodes.forEach((node) => map.set(node.id, buildNodeMentionReferences(node, nodes, connections)));
         return map;
-    }, [connections, nodes]);
-    const mediaReferencePanel = useMemo(() => {
+    }, [connections, nodes], isNodeDragging);
+    const mediaReferencePanel = useDragStableMemo(() => {
         const node = dialogNodeId ? nodeById.get(dialogNodeId) : undefined;
         if (node?.type !== CanvasNodeType.Image && node?.type !== CanvasNodeType.Video && node?.type !== CanvasNodeType.Config) return;
 
@@ -1268,7 +1299,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             .map((item) => ({ ...item, id: item.label }))
             .sort((left, right) => positions.get(left.nodeId)! - positions.get(right.nodeId)!);
         return { connected, movableIds, mentions };
-    }, [connections, dialogNodeId, nodeById, nodes]);
+    }, [connections, dialogNodeId, nodeById, nodes], isNodeDragging);
 
     const connectedNodesByNodeId = useMemo(() => {
         const map = new Map<string, CanvasNodeData[]>();
@@ -1282,7 +1313,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         return map;
     }, [connections, nodeById]);
     const referenceConnectedNodeIds = useMemo(() => new Set([referencePickerNodeId, ...(referencePickerNodeId ? connectedNodesByNodeId.get(referencePickerNodeId)?.map((node) => node.id) || [] : [])].filter((id): id is string => Boolean(id))), [connectedNodesByNodeId, referencePickerNodeId]);
-    const videoFrameOptionsByNodeId = useMemo(() => {
+    const videoFrameOptionsByNodeId = useDragStableMemo(() => {
         const map = new Map<string, CanvasVideoFrameOption[]>();
         nodes.forEach((node) => {
             if (node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Config) return;
@@ -1294,8 +1325,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             map.set(node.id, options);
         });
         return map;
-    }, [connections, nodeById, nodes]);
-    const videoResourceOptionsByNodeId = useMemo(() => {
+    }, [connections, nodeById, nodes], isNodeDragging);
+    const videoResourceOptionsByNodeId = useDragStableMemo(() => {
         const map = new Map<string, CanvasVideoResourceOption[]>();
         nodes.forEach((node) => {
             if (node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Config && node.type !== CanvasNodeType.Audio) return;
@@ -1316,7 +1347,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             map.set(node.id, options);
         });
         return map;
-    }, [connections, nodeById, nodes]);
+    }, [connections, nodeById, nodes], isNodeDragging);
     const createNode = useCallback(
         (type: CanvasNodeType, position?: Position, textContent?: string, nodeId?: string) => {
             const targetPosition = position || getCanvasCenter();
@@ -1511,12 +1542,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
         setNodes((prev) => {
             const { x: startX, y } = next.position;
+            const hiddenBatchIds = hiddenBatchChildIds(prev);
             let x = startX;
             for (;;) {
                 const occupied = prev.find((node) =>
                     node.position.y < y + next.height && y < node.position.y + node.height &&
                     node.position.x < x + next.width + gap && x < node.position.x + node.width + gap &&
-                    !isHiddenBatchChild(node, prev),
+                    !hiddenBatchIds.has(node.id),
                 );
                 if (!occupied) return [...prev, { ...next, position: { x, y } }];
                 x = occupied.position.x + occupied.width + gap;
@@ -1879,8 +1911,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             startY: event.clientY,
             initialSelectedNodes: currentNodes.filter((node) => dragIds.has(node.id)).map((node) => ({ id: node.id, x: node.position.x, y: node.position.y })),
         };
+        const hiddenBatchIds = hiddenBatchChildIds(currentNodes);
         alignmentContextRef.current = createCanvasAlignmentContext(
-            currentNodes.filter((node) => !isHiddenBatchChild(node, currentNodes)),
+            currentNodes.filter((node) => !hiddenBatchIds.has(node.id)),
             dragIds,
         );
         historyPausedRef.current = true;
@@ -1954,34 +1987,33 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     const handleGlobalMouseMove = useCallback(
         (event: MouseEvent) => {
-            const currentViewport = viewportRef.current;
-
             if (dragRef.current.isDraggingNode) {
-                const rawOffset = {
-                    x: (event.clientX - dragRef.current.startX) / currentViewport.k,
-                    y: (event.clientY - dragRef.current.startY) / currentViewport.k,
-                };
-                const initialPositions = dragRef.current.initialSelectedNodes;
+                // 只记录最新指针位置；全量计算合并到每帧一次，避免 mousemove 频率高于帧率时重复扫描所有节点。
+                dragPointerRef.current.x = event.clientX;
+                dragPointerRef.current.y = event.clientY;
                 if (Math.abs(event.clientX - dragRef.current.startX) > 3 || Math.abs(event.clientY - dragRef.current.startY) > 3) {
                     dragRef.current.hasMoved = true;
                 }
-
-                const aligned = calculateCanvasAlignment(
-                    alignmentContextRef.current,
-                    rawOffset,
-                    7 / currentViewport.k,
-                );
-                const { x: dx, y: dy } = aligned.offset;
-                const nextGuides = dragRef.current.hasMoved ? aligned.guides : {};
-                const movedIds = new Set(initialPositions.map((item) => item.id));
-                const previewNodes = nodesRef.current.map((node) => {
-                    const initial = initialPositions.find((item) => item.id === node.id);
-                    return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
-                });
-                setDropTargetGroupId(findGroupDropTarget(movedIds, previewNodes)?.id || null);
-
-                if (rafRef.current) cancelAnimationFrame(rafRef.current);
+                if (rafRef.current) return;
                 rafRef.current = requestAnimationFrame(() => {
+                    rafRef.current = null;
+                    const drag = dragRef.current;
+                    if (!drag.isDraggingNode) return;
+                    const currentViewport = viewportRef.current;
+                    const rawOffset = {
+                        x: (dragPointerRef.current.x - drag.startX) / currentViewport.k,
+                        y: (dragPointerRef.current.y - drag.startY) / currentViewport.k,
+                    };
+                    const aligned = calculateCanvasAlignment(alignmentContextRef.current, rawOffset, 7 / currentViewport.k);
+                    const { x: dx, y: dy } = aligned.offset;
+                    const nextGuides = drag.hasMoved ? aligned.guides : {};
+                    const initialById = new Map(drag.initialSelectedNodes.map((item) => [item.id, item]));
+                    const movedIds = new Set(initialById.keys());
+                    const previewNodes = nodesRef.current.map((node) => {
+                        const initial = initialById.get(node.id);
+                        return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
+                    });
+                    setDropTargetGroupId(findGroupDropTarget(movedIds, previewNodes)?.id || null);
                     setAlignmentGuides((current) =>
                         current.vertical === nextGuides.vertical && current.horizontal === nextGuides.horizontal
                             ? current
@@ -1989,11 +2021,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     );
                     setNodes((prev) =>
                         prev.map((node) => {
-                            const initial = initialPositions.find((item) => item.id === node.id);
+                            const initial = initialById.get(node.id);
                             return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
                         }),
                     );
-                    rafRef.current = null;
                 });
                 return;
             }
@@ -2005,7 +2036,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 setMouseWorld(screenToCanvas(event.clientX, event.clientY));
             }
         },
-        [finishNodeDrag, getConnectionDropTarget, screenToCanvas],
+        [getConnectionDropTarget, screenToCanvas],
     );
 
     const handleGlobalPointerMove = useCallback(
@@ -2026,13 +2057,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const rectH = Math.abs(world.y - currentSelection.startWorldY);
             const nextSelected = new Set<string>(currentSelection.additive ? currentSelection.initialSelectedNodeIds : []);
 
-            nodesRef.current
-                .filter((node) => !isHiddenBatchChild(node, nodesRef.current))
-                .forEach((node) => {
-                    const intersects = rectX < node.position.x + node.width && rectX + rectW > node.position.x && rectY < node.position.y + node.height && rectY + rectH > node.position.y;
+            const hiddenBatchIds = hiddenBatchChildIds(nodesRef.current);
+            nodesRef.current.forEach((node) => {
+                if (hiddenBatchIds.has(node.id)) return;
+                const intersects = rectX < node.position.x + node.width && rectX + rectW > node.position.x && rectY < node.position.y + node.height && rectY + rectH > node.position.y;
 
-                    if (intersects) nextSelected.add(node.id);
-                });
+                if (intersects) nextSelected.add(node.id);
+            });
 
             const nextSelectionBox = { ...currentSelection, currentWorldX: world.x, currentWorldY: world.y };
             selectionBoxRef.current = nextSelectionBox;
@@ -5011,7 +5042,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             .filter((connection) => {
                                 const from = nodeById.get(connection.fromNodeId);
                                 const to = nodeById.get(connection.toNodeId);
-                                return Boolean(from && to && (visibleNodeIds.has(connection.fromNodeId) || visibleNodeIds.has(connection.toNodeId)) && !isHiddenBatchConnectionEndpoint(from, nodes) && !isHiddenBatchConnectionEndpoint(to, nodes));
+                                return Boolean(from && to && (visibleNodeIds.has(connection.fromNodeId) || visibleNodeIds.has(connection.toNodeId)) && !hiddenBatchEndpointIdSet.has(from.id) && !hiddenBatchEndpointIdSet.has(to.id));
                             })
                             .map((connection) => {
                                 const from = nodeById.get(connection.fromNodeId);
@@ -5146,7 +5177,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             onSetBatchPrimary={setBatchPrimary}
                             onRetry={(node) => void handleRetryNode(node)}
                             onConvertDraft={node.type === CanvasNodeType.Video && node.metadata?.videoDraft && !SEEDANCE_25_FLASH.test(modelKey(node.metadata.model || "")) && node.metadata?.status === NODE_STATUS_SUCCESS && node.metadata?.videoDraftTaskId ? (node) => handleGenerateNode(node.id, "video", node.metadata?.prompt || "", node.metadata?.videoDraftTaskId) : undefined}
-                            isConvertingDraft={Boolean(node.metadata?.videoDraft && node.metadata.videoDraftTaskId && nodes.some((item) => item.type === CanvasNodeType.Video && !item.metadata?.videoDraft && item.metadata?.videoDraftTaskId === node.metadata?.videoDraftTaskId && (item.metadata?.status === NODE_STATUS_LOADING || item.metadata?.status === "stopping")))}
+                            isConvertingDraft={Boolean(node.metadata?.videoDraft && node.metadata.videoDraftTaskId && convertingDraftTaskIds.has(node.metadata.videoDraftTaskId))}
                             onViewImage={(node) => setPreviewNodeId(node.id)}
                             onSelectReference={selectNodeReference}
                             onContextMenu={(event, id) => {
@@ -6850,19 +6881,19 @@ function isAudioFile(file: File) {
     return file.type.startsWith("audio/") || /\.(mp3|wav)$/i.test(file.name);
 }
 
-function isHiddenBatchChild(node: CanvasNodeData, nodes: CanvasNodeData[], collapsingBatchIds?: Set<string>) {
-    const rootId = node.metadata?.batchRootId;
-    if (!rootId) return false;
-    const root = nodes.find((item) => item.id === rootId);
-    if (root && collapsingBatchIds?.has(rootId)) return false;
-    return Boolean(root && !root.metadata?.imageBatchExpanded);
-}
-
-function isHiddenBatchConnectionEndpoint(node: CanvasNodeData, nodes: CanvasNodeData[]) {
-    const rootId = node.metadata?.batchRootId;
-    if (!rootId) return false;
-    const root = nodes.find((item) => item.id === rootId);
-    return Boolean(root && !root.metadata?.imageBatchExpanded);
+// 一次遍历算出所有被折叠的批量子节点 id，供可见性、框选、连接线判断复用。
+// 之前每个节点都做一次 nodes.find，n 个节点就是 O(n²)，素材一多拖拽明显掉帧。
+function hiddenBatchChildIds(nodes: CanvasNodeData[], collapsingBatchIds?: Set<string>) {
+    const rootById = new Map(nodes.map((node) => [node.id, node]));
+    const hidden = new Set<string>();
+    for (const node of nodes) {
+        const rootId = node.metadata?.batchRootId;
+        if (!rootId) continue;
+        const root = rootById.get(rootId);
+        if (!root || collapsingBatchIds?.has(rootId)) continue;
+        if (!root.metadata?.imageBatchExpanded) hidden.add(node.id);
+    }
+    return hidden;
 }
 
 function buildAngleLabel(params: CanvasImageAngleParams) {
