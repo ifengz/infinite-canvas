@@ -84,7 +84,7 @@ export default function AdminImageTasksPage() {
         () => [
             { title: "生成图", key: "image", width: 80, render: (_: unknown, item: AdminImageTask) => {
                 const url = imageTaskUrl(item);
-                return url ? <Image src={url} alt={item.prompt || "生成图"} width={56} height={42} style={{ objectFit: "cover", borderRadius: 6 }} /> : <Typography.Text type="secondary">-</Typography.Text>;
+                return url ? <Image src={url} alt="生成图" width={56} height={42} style={{ objectFit: "cover", borderRadius: 6 }} /> : <Typography.Text type="secondary">-</Typography.Text>;
             } },
             { title: "时间", dataIndex: "createdAt", width: 170, render: (value: string) => formatTime(value) },
             { title: "运营", dataIndex: "userDisplayName", width: 140, render: (_: string, item: AdminImageTask) => item.userDisplayName || item.userId || "-" },
