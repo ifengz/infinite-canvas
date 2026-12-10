@@ -573,6 +573,7 @@ export function normalizeLocalChannels(config: Partial<AiConfig>): LocalModelCha
 
 export function channelIdForActiveModel(config: AiConfig) {
     const channels = (config.channelMode === "remote" ? config.publicChannels : normalizeLocalChannels(config)).filter((channel) => !isWorkflowProtocol(channel.protocol || ""));
+    const exists = (id?: string) => Boolean(id) && channels.some((channel) => channel.id === id);
     const selectedChannelId = config.model === config.imageModel ? config.imageChannelId : config.model === config.videoModel ? config.videoChannelId : config.model === config.audioModel ? config.audioChannelId : config.model === config.textModel ? config.textChannelId : "";
     const selectedChannel = channels.find((channel) => channel.id === selectedChannelId);
     if (config.activeChannelId && channels.some((channel) => channel.id === config.activeChannelId && channel.models?.includes(config.model))) return config.activeChannelId;
@@ -591,15 +592,15 @@ export function channelIdForActiveModel(config: AiConfig) {
             modelMatchesCapability(config.model, "image", channel.protocol, channel.modelCapabilities))?.id;
         if (imageChannelId) return imageChannelId;
     }
-    if (modelMatchesCapability(config.model, "image") && config.imageChannelId) return config.imageChannelId;
-    if (modelMatchesCapability(config.model, "video") && config.videoChannelId) return config.videoChannelId;
-    if (modelMatchesCapability(config.model, "audio") && config.audioChannelId) return config.audioChannelId;
-    if (modelMatchesCapability(config.model, "text") && config.textChannelId) return config.textChannelId;
-    if (config.activeChannelId) return config.activeChannelId;
-    if (config.model === config.videoModel) return config.videoChannelId;
-    if (config.model === config.textModel) return config.textChannelId;
-    if (config.model === config.audioModel) return config.audioChannelId;
-    return config.imageChannelId;
+    if (modelMatchesCapability(config.model, "image") && exists(config.imageChannelId)) return config.imageChannelId;
+    if (modelMatchesCapability(config.model, "video") && exists(config.videoChannelId)) return config.videoChannelId;
+    if (modelMatchesCapability(config.model, "audio") && exists(config.audioChannelId)) return config.audioChannelId;
+    if (modelMatchesCapability(config.model, "text") && exists(config.textChannelId)) return config.textChannelId;
+    if (exists(config.activeChannelId)) return config.activeChannelId;
+    if (config.model === config.videoModel && exists(config.videoChannelId)) return config.videoChannelId;
+    if (config.model === config.textModel && exists(config.textChannelId)) return config.textChannelId;
+    if (config.model === config.audioModel && exists(config.audioChannelId)) return config.audioChannelId;
+    return exists(config.imageChannelId) ? config.imageChannelId : "";
 }
 
 export function localChannelForActiveModel(config: AiConfig) {
