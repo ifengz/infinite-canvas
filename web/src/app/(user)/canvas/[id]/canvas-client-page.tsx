@@ -4239,6 +4239,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 }
 
                 if (action.name === "run_canvas_flow") {
+                    if (!resolvedAgentConfig.autoGenerateMedia) return { ok: false, code: "auto_generate_disabled", message: "Agent 自动生成已关闭，无法批量执行；请在 Agent 设置中开启自动生成图片/视频/音频" };
                     const requestedIds = stringValues("nodeIds");
                     const missingNodeId = validateNodeIds(requestedIds);
                     if (missingNodeId) return missingNodeResult(missingNodeId);
@@ -4265,7 +4266,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         }
                         const status = await waitForCanvasNode(nodeId, getNode, Math.max(1000, deadline - Date.now()));
                         executed.push({ nodeId, status });
-                        if (status === "error" || status === "stopped") break;
+                        if (status === "error" || status === "stopped" || status === "not_submitted") break;
                     }
                     return { ok: true, executed, order };
                 }
@@ -4348,7 +4349,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const uploaded = await Promise.all(derived.map((item) => uploadImage(item.dataUrl)));
                     const childNodes = derived.map((item, index) => {
                         const image = uploaded[index];
-                        const child = createCanvasNode(CanvasNodeType.Image, { x: source.position.x + source.width + 96 + index * (item.width + 16), y: source.position.y }, { ...imageMetadata(image), prompt: source.metadata?.prompt });
+                        const child = createCanvasNode(CanvasNodeType.Image, { x: source.position.x + source.width + 96 + index * (item.width + 16) + item.width / 2, y: source.position.y + item.height / 2 }, { ...imageMetadata(image), prompt: source.metadata?.prompt });
                         child.title = item.title;
                         child.width = item.width;
                         child.height = item.height;

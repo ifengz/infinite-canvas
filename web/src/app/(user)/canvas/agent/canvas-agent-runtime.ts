@@ -268,7 +268,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
                 batchErrorRetried = true;
                 protocolMessages = [
                     ...protocolMessages,
-                    assistantToolMessage,
+                    ...(assistantToolMessage.content || assistantToolMessage.reasoningContent || assistantToolMessage.responseItems?.length || assistantToolMessage.toolCalls?.length ? [assistantToolMessage] : []),
                     {
                         role: "user" as const,
                         content: "工具执行结果（只可依据这些真实结果继续）：\n" + JSON.stringify({ ok: false, code: "invalid_action_batch", message: batchError }),
