@@ -200,6 +200,7 @@ export async function storeGeneratedAudio(blob: Blob, format = "mp3"): Promise<U
 }
 
 export async function createCanvasAudioTask(config: AiConfig, prompt: string, options: CanvasAudioTaskOptions = {}, referenceAudio?: ReferenceAudio): Promise<CanvasAudioTask> {
+    if (!useUserStore.getState().token) throw new Error("请先登录后再生成");
     const model = (config.model || config.audioModel).trim();
 	const translation = await findParameterTranslation({...config,model});
 	if (!translation || !translation.accountProxy) {

@@ -85,6 +85,8 @@ const ASSISTANT_NODE_STATUS_COLOR: Record<string, string> = {
     loading: "#f59e0b",
     error: "#ef4444",
 };
+const AGENT_CONFIG_HINT = "创作 Agent 需要文本模型来理解指令并操作画布，但当前没有可用的文本模型渠道。请打开左侧「模型与设置」，选好文本模型和渠道后重试。";
+const AGENT_CONFIG_ERROR_CODES = ["指定模型渠道不可用", "本地渠道不存在", "本地渠道配置不完整", "本地渠道不支持该模型", "缺少模型名称", "缺少模型渠道", "模型未开放", "没有可用模型渠道", "当前账号未开放云端渠道"];
 
 type CanvasAssistantPanelProps = {
     canvasId: string;
@@ -145,6 +147,7 @@ export function CanvasAssistantPanel({
     const effectiveConfig = useEffectiveConfig();
     const actionLog = useCanvasStore((state) => state.projects.find((project) => project.id === canvasId)?.actionLog);
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
+    const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const cleanupImages = useAssetStore((state) => state.cleanupImages);
     const { message: appMessage } = App.useApp();
     const mode = agentConfig.mode || "api";
@@ -497,7 +500,7 @@ export function CanvasAssistantPanel({
         const jsonToolFallbackKey = [requestConfig.apiMode || "chat", requestConfig.textChannelId || requestConfig.activeChannelId || requestConfig.baseUrl, requestConfig.model].join("|");
         if (mode === "api" && !isAiConfigReady(requestConfig, requestConfig.model)) {
             updateMessage(session.id, assistantId, {
-                text: "全局文本模型尚未配置完成。请先从应用原有的全局配置入口选择文本模型和渠道，然后再继续。",
+                text: AGENT_CONFIG_HINT,
                 status: "error",
                 activity: undefined,
             });
@@ -629,8 +632,10 @@ export function CanvasAssistantPanel({
             }));
         } catch (error) {
             const stopped = error instanceof Error && error.name === "AbortError";
+            const rawMessage = error instanceof Error ? error.message : "Agent 执行失败";
+            const configError = AGENT_CONFIG_ERROR_CODES.some((code) => rawMessage.includes(code));
             updateMessage(session.id, assistantId, {
-                ...(stopped || controller.signal.aborted ? {} : { text: error instanceof Error ? error.message : "Agent 执行失败" }),
+                ...(stopped || controller.signal.aborted ? {} : { text: configError ? AGENT_CONFIG_HINT : rawMessage }),
                 status: stopped ? "waiting" : "error",
                 activity: undefined,
             });
@@ -770,7 +775,7 @@ export function CanvasAssistantPanel({
                             onDelete={(id) => setDeleteChatIds([id])}
                         />
                     ) : messages.length ? (
-                        <AssistantMessages messages={displayedMessages} nodeById={nodeById} onFocusNode={onFocusNode} onRetry={retryMessage} onSubmitChoice={!isRunning ? submit : undefined} />
+                        <AssistantMessages messages={displayedMessages} nodeById={nodeById} onFocusNode={onFocusNode} onRetry={retryMessage} onSubmitChoice={!isRunning ? submit : undefined} onOpenConfig={() => openConfigDialog()} />
                     ) : (
                         <div className="flex h-full flex-col items-center justify-center px-8 text-center">
                             <div className="grid size-12 place-items-center rounded-2xl" style={{ background: theme.node.fill }}>
@@ -830,6 +835,27 @@ export function CanvasAssistantPanel({
                     onCancel={() => setSettingsOpen(false)}
                     footer={<Button type="primary" onClick={() => setSettingsOpen(false)}>完成</Button>}
                 >
+                    {mode !== "codex" ? <div className="py-2">
+                        <div className="mb-2 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                                <div className="text-sm font-medium">文本模型</div>
+                                <div className="mt-1 text-xs leading-5 opacity-55">Agent 用它理解指令并操作画布；没有可选项时请先配置渠道</div>
+                            </div>
+                            <Button size="small" type="link" onClick={() => { setSettingsOpen(false); openConfigDialog(true); }}>配置渠道</Button>
+                        </div>
+                        <ModelPicker
+                            config={effectiveConfig}
+                            value={effectiveConfig.textModel || effectiveConfig.model}
+                            channelId={effectiveConfig.textChannelId || effectiveConfig.activeChannelId}
+                            capability="text"
+                            fullWidth
+                            onChange={(model, channelId) => {
+                                updateConfig("textModel", model);
+                                if (channelId) updateConfig("textChannelId", channelId);
+                            }}
+                            onMissingConfig={() => { setSettingsOpen(false); openConfigDialog(true); }}
+                        />
+                    </div> : null}
                     {mode !== "codex" ? <div className="flex items-center justify-between gap-6 py-2">
                         <div className="min-w-0">
                             <div className="text-sm font-medium">文本接口</div>
@@ -978,7 +1004,7 @@ function AssistantChoiceCard({ questions, onSubmit }: { questions: CanvasAssista
     );
 }
 
-function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitChoice }: { messages: CanvasAssistantMessage[]; nodeById: ReadonlyMap<string, CanvasNodeData>; onFocusNode: (nodeId: string) => void; onRetry: (message: CanvasAssistantMessage) => void; onSubmitChoice?: (text: string) => Promise<void> }) {
+function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitChoice, onOpenConfig }: { messages: CanvasAssistantMessage[]; nodeById: ReadonlyMap<string, CanvasNodeData>; onFocusNode: (nodeId: string) => void; onRetry: (message: CanvasAssistantMessage) => void; onSubmitChoice?: (text: string) => Promise<void>; onOpenConfig: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const copyText = useCopyText();
     const markdownComponents = useMemo<Components>(() => ({
@@ -1056,9 +1082,10 @@ function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitC
                             </div>
                         ) : null}
                         {!running && message.text ? (
-                            <div className={cn("flex gap-1", message.role === "assistant" && "-mt-3")}>
+                            <div className={cn("flex items-center gap-1", message.role === "assistant" && "-mt-3")}>
                                 <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<Copy className="size-3.5" />} onClick={() => copyText(message.text, "消息已复制")} title="复制" />
                                 {message.role === "assistant" ? <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<RotateCcw className="size-3.5" />} onClick={() => onRetry(message)} title="重试" /> : null}
+                                {message.role === "assistant" && message.text === AGENT_CONFIG_HINT ? <Button size="small" style={{ borderColor: theme.node.stroke }} icon={<Settings2 className="size-3.5" />} onClick={onOpenConfig}>去配置</Button> : null}
                             </div>
                         ) : null}
                     </div>
