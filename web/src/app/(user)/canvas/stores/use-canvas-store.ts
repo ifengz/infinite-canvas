@@ -165,9 +165,16 @@ const canvasStorage: PersistStorage<CanvasStore> = {
         await waitForUserStoreHydration();
         const localValue = await localForageStorage.getItem(name);
         const token = useUserStore.getState().token;
-        const localParsed = localValue
-            ? (JSON.parse(localValue) as StorageValue<CanvasStore>)
-            : null;
+        let localParsed: StorageValue<CanvasStore> | null = null;
+        try {
+            localParsed = localValue
+                ? (JSON.parse(localValue) as StorageValue<CanvasStore>)
+                : null;
+        } catch (error) {
+            // 本地数据损坏时回退为空，让登录用户仍能走下方远程恢复分支。
+            console.error("Failed to parse local canvas storage", error);
+            localParsed = null;
+        }
         const localProjects =
             (localParsed?.state as PersistedCanvasState)?.projects || [];
         const localHasData =

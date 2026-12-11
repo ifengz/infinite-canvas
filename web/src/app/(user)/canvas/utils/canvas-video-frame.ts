@@ -56,15 +56,19 @@ async function captureFrameDirect(source: string, position: VideoFramePosition, 
 function waitForVideo(video: HTMLVideoElement, eventName: "loadedmetadata" | "loadeddata" | "seeked") {
     return new Promise<void>((resolve, reject) => {
         const finish = () => {
+            window.clearTimeout(timer);
             video.removeEventListener(eventName, finish);
             video.removeEventListener("error", fail);
             resolve();
         };
         const fail = () => {
+            window.clearTimeout(timer);
             video.removeEventListener(eventName, finish);
             video.removeEventListener("error", fail);
             reject(new Error("Failed to read video frame"));
         };
+        // 视频源网络挂起或编码异常时可能既不触发事件也不触发 error，超时兜底避免永久挂起。
+        const timer = window.setTimeout(() => fail(), 15000);
         video.addEventListener(eventName, finish);
         video.addEventListener("error", fail);
     });
