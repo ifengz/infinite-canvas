@@ -4,6 +4,7 @@ import { CloudDownloadOutlined, DeleteOutlined, FormatPainterOutlined, PlusOutli
 import { Button, Card, Flex, Input, InputNumber, Select, Space, Table, Tag, Typography, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
 
+import { ModelPriceComparisonChart } from "@/components/model-price-comparison-chart";
 import { MODEL_DESCRIPTION_SEED } from "@/lib/model-capability-seed";
 import type { AdminModelPrice, AdminSettings } from "@/services/api/admin";
 import { fetchAdminSettings, saveAdminSettings } from "@/services/api/admin";
@@ -29,7 +30,10 @@ export default function AdminModelPricesPage() {
         for (const item of settings?.public.modelChannel.availableModels || []) values.add(item);
         for (const item of settings?.public.modelChannel.modelCosts || []) values.add(item.model);
         for (const item of rows) values.add(item.model);
-        return Array.from(values).filter(Boolean).sort().map((value) => ({ label: value, value }));
+        return Array.from(values)
+            .filter(Boolean)
+            .sort()
+            .map((value) => ({ label: value, value }));
     }, [rows, settings]);
 
     const load = async () => {
@@ -51,7 +55,7 @@ export default function AdminModelPricesPage() {
         void load();
     }, [token]);
 
-    const updateRow = (rowKey: string, patch: Partial<Row>) => setRows((current) => current.map((item) => item.rowKey === rowKey ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item));
+    const updateRow = (rowKey: string, patch: Partial<Row>) => setRows((current) => current.map((item) => (item.rowKey === rowKey ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item)));
 
     const addRow = () => setRows((current) => [...current, { rowKey: `new-${Date.now()}`, model: "", provider: "", resolution: "", quality: "", unitPrice: 0, updatedAt: new Date().toISOString() }]);
 
@@ -86,12 +90,26 @@ export default function AdminModelPricesPage() {
                     ...settings.public,
                     modelChannel: {
                         ...settings.public.modelChannel,
-                        modelDescriptions: Object.fromEntries(Object.entries(descriptions).filter(([model, text]) => model.trim() && text.trim()).map(([model, text]) => [model.trim(), text.trim()])),
+                        modelDescriptions: Object.fromEntries(
+                            Object.entries(descriptions)
+                                .filter(([model, text]) => model.trim() && text.trim())
+                                .map(([model, text]) => [model.trim(), text.trim()]),
+                        ),
                         // 在原自动行上改动即视为人工定价，否则下次定时拉取会覆盖。
                         modelPrices: rows.map(({ rowKey: _rowKey, ...item }) => {
-                            const original = settings.public.modelChannel.modelPrices.find((source) => source.model === item.model && (source.provider || "") === (item.provider || "") && (source.resolution || "") === (item.resolution || "") && (source.quality || "") === (item.quality || ""));
+                            const original = settings.public.modelChannel.modelPrices.find(
+                                (source) => source.model === item.model && (source.provider || "") === (item.provider || "") && (source.resolution || "") === (item.resolution || "") && (source.quality || "") === (item.quality || ""),
+                            );
                             const edited = original && original.unitPrice !== item.unitPrice;
-                            return { ...item, model: item.model.trim(), provider: (item.provider || "").trim(), resolution: (item.resolution || "").trim(), quality: (item.quality || "").trim(), source: edited ? "manual" : item.source, updatedAt: new Date().toISOString() };
+                            return {
+                                ...item,
+                                model: item.model.trim(),
+                                provider: (item.provider || "").trim(),
+                                resolution: (item.resolution || "").trim(),
+                                quality: (item.quality || "").trim(),
+                                source: edited ? "manual" : item.source,
+                                updatedAt: new Date().toISOString(),
+                            };
                         }),
                     },
                 },
@@ -124,25 +142,49 @@ export default function AdminModelPricesPage() {
     };
 
     return (
-        <div className="p-6">
+        <div className="flex flex-col gap-4 p-6">
             <Card
-                title={<Typography.Title level={5} style={{ margin: 0 }}>模型成本价（元 / 张）</Typography.Title>}
+                title={
+                    <Typography.Title level={5} style={{ margin: 0 }}>
+                        供应商成本对比
+                    </Typography.Title>
+                }
+                extra={<Typography.Text type="secondary">点「立即拉取上游价格」后自动更新</Typography.Text>}
+            >
+                <Flex vertical gap={12}>
+                    <Typography.Text type="secondary">按模型对比各上游渠道的单价（元 / 张），只显示被两个以上供应商同时覆盖的模型，方便判断该把流量放在哪家。数据直接来自下方成本价表，手动改价保存后也会同步。</Typography.Text>
+                    <ModelPriceComparisonChart rows={rows} loading={loading} />
+                </Flex>
+            </Card>
+            <Card
+                title={
+                    <Typography.Title level={5} style={{ margin: 0 }}>
+                        模型成本价（元 / 张）
+                    </Typography.Title>
+                }
                 extra={
                     <Space>
-                        <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>刷新</Button>
-                        <Button icon={<FormatPainterOutlined />} onClick={prefillDescriptions}>AI 预填说明</Button>
-                        <Button icon={<CloudDownloadOutlined />} onClick={() => void syncNow()} loading={syncing}>立即拉取上游价格</Button>
-                        <Button type="primary" icon={<SaveOutlined />} onClick={() => void save()} loading={saving}>保存</Button>
+                        <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
+                            刷新
+                        </Button>
+                        <Button icon={<FormatPainterOutlined />} onClick={prefillDescriptions}>
+                            AI 预填说明
+                        </Button>
+                        <Button icon={<CloudDownloadOutlined />} onClick={() => void syncNow()} loading={syncing}>
+                            立即拉取上游价格
+                        </Button>
+                        <Button type="primary" icon={<SaveOutlined />} onClick={() => void save()} loading={saving}>
+                            保存
+                        </Button>
                     </Space>
                 }
             >
                 <Flex vertical gap={12}>
                     <Typography.Text type="secondary">
-                        这里维护的是我们付给上游的成本估算，用于生成记录里自动计算每张图片的费用和合计；和「系统设置 → 模型／工作流算力点」是两套独立价格。生成时按「模型 + 分辨率 + 质量档」精确匹配，未匹配到则不显示费用。「用途说明」按模型名全局生效，同一模型在不同渠道共用，新渠道加进来后会自动匹配。
+                        这里维护的是我们付给上游的成本估算，用于生成记录里自动计算每张图片的费用和合计；和「系统设置 → 模型／工作流算力点」是两套独立价格。生成时按「模型 + 分辨率 +
+                        质量档」精确匹配，未匹配到则不显示费用。「用途说明」按模型名全局生效，同一模型在不同渠道共用，新渠道加进来后会自动匹配。
                     </Typography.Text>
-                    <Typography.Text type="secondary">
-                        来源为「自动」的行每天 09:00 从 grsai / RelayCore 拉取并覆盖；手动添加或修改的行不会被覆盖。TokenFree 价格改为后台手动维护。系统设置 → 模型成本价自动同步可关闭或改时间。
-                    </Typography.Text>
+                    <Typography.Text type="secondary">来源为「自动」的行每天 09:00 从 grsai / RelayCore 拉取并覆盖；手动添加或修改的行不会被覆盖。TokenFree 价格改为后台手动维护。系统设置 → 模型成本价自动同步可关闭或改时间。</Typography.Text>
                     <Table<Row>
                         rowKey="rowKey"
                         size="small"
@@ -160,7 +202,9 @@ export default function AdminModelPricesPage() {
                                 title: "用途说明",
                                 dataIndex: "description",
                                 width: 260,
-                                render: (_, item) => <Input className="!w-full" placeholder="一句话说明适合干嘛" value={descriptions[item.model] || ""} onChange={(event) => setDescriptions((current) => ({ ...current, [item.model]: event.target.value }))} />,
+                                render: (_, item) => (
+                                    <Input className="!w-full" placeholder="一句话说明适合干嘛" value={descriptions[item.model] || ""} onChange={(event) => setDescriptions((current) => ({ ...current, [item.model]: event.target.value }))} />
+                                ),
                             },
                             {
                                 title: "供应商",
@@ -172,7 +216,9 @@ export default function AdminModelPricesPage() {
                                 title: "分辨率",
                                 dataIndex: "resolution",
                                 width: 120,
-                                render: (_, item) => <Select allowClear className="!w-full" placeholder="全部" value={item.resolution || undefined} options={resolutionOptions} onChange={(resolution) => updateRow(item.rowKey, { resolution: resolution || "" })} />,
+                                render: (_, item) => (
+                                    <Select allowClear className="!w-full" placeholder="全部" value={item.resolution || undefined} options={resolutionOptions} onChange={(resolution) => updateRow(item.rowKey, { resolution: resolution || "" })} />
+                                ),
                             },
                             {
                                 title: "质量档",
@@ -206,7 +252,9 @@ export default function AdminModelPricesPage() {
                             },
                         ]}
                     />
-                    <Button type="dashed" block icon={<PlusOutlined />} onClick={addRow}>添加价格</Button>
+                    <Button type="dashed" block icon={<PlusOutlined />} onClick={addRow}>
+                        添加价格
+                    </Button>
                 </Flex>
             </Card>
         </div>
