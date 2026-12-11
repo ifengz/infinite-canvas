@@ -4,40 +4,14 @@ import { Chart } from "chart.js/auto";
 import { Empty, Segmented, Select } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { AdminModelPrice } from "@/services/api/admin";
+import { buildComparison, isCanvasColor, providerColor, PROVIDER_FALLBACK, PROVIDER_LABELS, type Row } from "@/lib/model-price-comparison";
 
-type Row = AdminModelPrice & { rowKey: string };
-
-// 各供应商配色，与 globals.css 里的 --provider-* 变量对应。
-// 十六进制是 Chart.js 的兜底值：canvas 解析不了 oklch()/lab() 这类现代色彩语法。
-const PROVIDER_COLORS: Record<string, string> = {
-    grsai: "--provider-grsai",
-    relaycore: "--provider-relaycore",
-    tokenfree: "--provider-tokenfree",
-    gemiaude: "--provider-gemiaude",
+// 刻度文字、网格线同样走 canvas 渲染，解析失败时退回这些浅色值（现代浏览器下
+// oklch 变量已被 readColor 规范成 rgba()，正常不会落到这里）。
+const SEMANTIC_FALLBACK: Record<string, string> = {
+    "--muted-foreground": "#8b8b8b",
+    "--border": "#e5e5e5",
 };
-
-const PROVIDER_FALLBACK: Record<string, string> = {
-    "--provider-grsai": "#008a39",
-    "--provider-relaycore": "#2389e2",
-    "--provider-tokenfree": "#a17adf",
-    "--provider-gemiaude": "#e96e50",
-    "--provider-other": "#79818d",
-};
-
-const PROVIDER_LABELS: Record<string, string> = {
-    grsai: "grsai",
-    relaycore: "relaycore",
-    tokenfree: "tokenfree",
-    gemiaude: "gemiaude",
-};
-
-// canvas 的 fillStyle 只认 rgb()/rgba()/#hex，解析不了 oklch()/lab()/color()。
-function isCanvasColor(value: string) {
-    const text = value.trim().toLowerCase();
-    if (!text) return false;
-    return /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(text) || text.startsWith("rgb(") || text.startsWith("rgba(");
-}
 
 function readColor(name: string) {
     if (typeof window === "undefined") return "";
@@ -47,67 +21,27 @@ function readColor(name: string) {
     document.body.appendChild(probe);
     const value = getComputedStyle(probe).color;
     probe.remove();
+    // Chart.js 的 @kurkle/color 解析不了 oklch()/lab()（条形会变黑）；借 canvas 让
+    // 浏览器自己的 CSS 解析器把颜色规范成 rgba()，主题变量才能随明暗正确生效。
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (ctx) {
+        ctx.fillStyle = "rgb(1, 2, 3)";
+        ctx.fillStyle = value;
+        if (ctx.fillStyle !== "#010203") return ctx.fillStyle;
+    }
     return value;
 }
 
-// 拿到能直接喂给 canvas 的颜色；解析不了就退回十六进制常量。
 function resolveColor(name: string) {
     const value = readColor(name);
     if (isCanvasColor(value)) return value;
     return PROVIDER_FALLBACK[name] ?? PROVIDER_FALLBACK["--provider-other"];
 }
 
-// 刻度文字、网格线同样走 canvas 渲染，oklch()/lab() 也要换算成可解析格式。
-const SEMANTIC_FALLBACK: Record<string, string> = {
-    "--muted-foreground": "#8b8b8b",
-    "--border": "#e5e5e5",
-    "--foreground": "#1c1c1c",
-};
-
 function resolveSemantic(name: string) {
     const value = readColor(name);
     if (isCanvasColor(value)) return value;
     return SEMANTIC_FALLBACK[name] ?? SEMANTIC_FALLBACK["--muted-foreground"];
-}
-
-function providerColor(provider: string) {
-    const key = (provider || "").trim().toLowerCase();
-    if (PROVIDER_COLORS[key]) return PROVIDER_COLORS[key];
-    // 未登记的供应商按名称稳定取一个色位，避免每次刷新颜色乱跳。
-    const known = Object.keys(PROVIDER_COLORS);
-    const hash = Array.from(key).reduce((acc, char) => acc + char.charCodeAt(0), 0);
-    return known[hash % known.length] ?? "--provider-other";
-}
-
-/** 把价格行按「模型」聚合，同一模型在不同供应商下的价格放在一条上对比。 */
-function buildComparison(rows: Row[]) {
-    const byModel = new Map<string, Map<string, number>>();
-    for (const row of rows) {
-        const model = (row.model || "").trim();
-        if (!model) continue;
-        const provider = (row.provider || "").trim();
-        if (!provider) continue;
-        const price = Number(row.unitPrice);
-        if (!Number.isFinite(price) || price <= 0) continue;
-        const bucket = byModel.get(model) ?? new Map<string, number>();
-        // 同一供应商同一模型有分辨率/质量细分时取最低价，代表「最便宜能做到的规格」。
-        const current = bucket.get(provider);
-        if (current === undefined || price < current) bucket.set(provider, price);
-        byModel.set(model, bucket);
-    }
-
-    const providers = new Set<string>();
-    for (const bucket of byModel.values()) for (const provider of bucket.keys()) providers.add(provider);
-
-    // 只保留两个及以上供应商都有的模型，这些才是真正有对比价值的行。
-    const comparable = Array.from(byModel.entries()).filter(([, bucket]) => bucket.size >= 2);
-    comparable.sort((a, b) => {
-        const minA = Math.min(...a[1].values());
-        const minB = Math.min(...b[1].values());
-        return minA - minB;
-    });
-
-    return { comparable, providers: Array.from(providers).sort() };
 }
 
 export function ModelPriceComparisonChart({ rows, loading }: { rows: Row[]; loading?: boolean }) {
@@ -123,6 +57,8 @@ export function ModelPriceComparisonChart({ rows, loading }: { rows: Row[]; load
         return filtered.slice(0, modelLimit);
     }, [comparable, modelLimit, providerFilter]);
 
+    const chartProviders = useMemo(() => providers.filter((provider) => visible.some(([, bucket]) => bucket.has(provider))), [providers, visible]);
+
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas) return;
@@ -130,7 +66,6 @@ export function ModelPriceComparisonChart({ rows, loading }: { rows: Row[]; load
         chartRef.current = null;
         if (!visible.length) return;
 
-        const chartProviders = providers.filter((provider) => visible.some(([, bucket]) => bucket.has(provider)));
         const chart = new Chart(canvas, {
             type: "bar",
             data: {
@@ -196,19 +131,17 @@ export function ModelPriceComparisonChart({ rows, loading }: { rows: Row[]; load
             chart.destroy();
             chartRef.current = null;
         };
-    }, [visible, providers]);
+    }, [visible, chartProviders]);
 
     if (!comparable.length) {
         return <Empty className="!my-8" description={loading ? "加载中…" : "还没有两个以上供应商都提供的模型，补充供应商后再点「立即拉取上游价格」即可看到对比"} />;
     }
 
-    const activeProviders = providers.filter((provider) => visible.some(([, bucket]) => bucket.has(provider)));
-
     return (
         <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                    {activeProviders.map((provider) => (
+                    {chartProviders.map((provider) => (
                         <span key={provider} className="flex items-center gap-1.5">
                             <span className="size-2.5 rounded-[2px]" style={{ background: `var(${providerColor(provider)})` }} />
                             {PROVIDER_LABELS[provider] ?? provider}
