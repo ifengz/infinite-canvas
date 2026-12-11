@@ -197,11 +197,6 @@ func modelPriceKey(item model.ModelPrice) string {
 }
 
 func syncModelPricesFromUpstream() error {
-	settings, err := repository.GetSettings()
-	if err != nil {
-		return err
-	}
-
 	fetchers := []struct {
 		name string
 		fn   func() ([]model.ModelPrice, error)
@@ -224,6 +219,12 @@ func syncModelPricesFromUpstream() error {
 	}
 	if len(fetched) == 0 {
 		return fmt.Errorf("所有上游均拉取失败，保留原价格")
+	}
+	// 拉上游可能耗时几十秒，读完设置再拉会拿几十秒前的旧快照整份写回，
+	// 覆盖期间管理员保存的渠道等配置；改成拉完再读，覆盖窗口只剩毫秒级。
+	settings, err := repository.GetSettings()
+	if err != nil {
+		return err
 	}
 
 	manual := make([]model.ModelPrice, 0)

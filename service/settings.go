@@ -479,29 +479,58 @@ func hidePrivateAPIKeys(settings model.Settings) model.Settings {
 }
 
 func keepPrivateAPIKeys(settings *model.Settings, saved model.Settings) {
+	savedChannels := saved.Private.Channels
+	claimed := make([]bool, len(savedChannels))
+	// source[i] 指向为第 i 个渠道找回密钥的旧渠道；nil 表示新渠道，密钥留空。
+	source := make([]*model.ModelChannel, len(settings.Private.Channels))
 	for i := range settings.Private.Channels {
-		if !isWorkflowChannelProtocol(settings.Private.Channels[i].Protocol) {
-			if channel, ok := findSavedChannel(settings.Private.Channels[i], saved.Private.Channels, i); ok {
+		if isWorkflowChannelProtocol(settings.Private.Channels[i].Protocol) {
+			continue
+		}
+		// 第一遍：按「名称+BaseURL」精确认领，改过名或换过地址的渠道对不上。
+		for j := range savedChannels {
+			if !claimed[j] && savedChannels[j].Name == settings.Private.Channels[i].Name && savedChannels[j].BaseURL == settings.Private.Channels[i].BaseURL {
+				claimed[j] = true
+				source[i] = &savedChannels[j]
+				break
+			}
+		}
+	}
+	for i := range settings.Private.Channels {
+		if source[i] != nil || isWorkflowChannelProtocol(settings.Private.Channels[i].Protocol) {
+			continue
+		}
+		// 第二遍：没对上的渠道按未被认领的原位置兜底（原地改名）。
+		// 位置已被别的渠道认领时不兜底，避免删除+新增一次保存把别人的密钥串给新渠道。
+		if i < len(savedChannels) && !claimed[i] {
+			claimed[i] = true
+			source[i] = &savedChannels[i]
+		}
+	}
+	for i := range settings.Private.Channels {
+		if isWorkflowChannelProtocol(settings.Private.Channels[i].Protocol) {
+			for _, channel := range savedChannels {
+				if channel.ID != settings.Private.Channels[i].ID || channel.Protocol != settings.Private.Channels[i].Protocol {
+					continue
+				}
 				if strings.TrimSpace(settings.Private.Channels[i].APIKey) == "" {
 					settings.Private.Channels[i].APIKey = channel.APIKey
 				}
-				if len(settings.Private.Channels[i].APIKeys) == 0 {
-					settings.Private.Channels[i].APIKeys = channel.APIKeys
+				if strings.TrimSpace(settings.Private.Channels[i].UploadAPIKey) == "" {
+					settings.Private.Channels[i].UploadAPIKey = channel.UploadAPIKey
 				}
+				break
 			}
 			continue
 		}
-		for _, channel := range saved.Private.Channels {
-			if channel.ID != settings.Private.Channels[i].ID || channel.Protocol != settings.Private.Channels[i].Protocol {
-				continue
-			}
-			if strings.TrimSpace(settings.Private.Channels[i].APIKey) == "" {
-				settings.Private.Channels[i].APIKey = channel.APIKey
-			}
-			if strings.TrimSpace(settings.Private.Channels[i].UploadAPIKey) == "" {
-				settings.Private.Channels[i].UploadAPIKey = channel.UploadAPIKey
-			}
-			break
+		if source[i] == nil {
+			continue
+		}
+		if strings.TrimSpace(settings.Private.Channels[i].APIKey) == "" {
+			settings.Private.Channels[i].APIKey = source[i].APIKey
+		}
+		if len(settings.Private.Channels[i].APIKeys) == 0 {
+			settings.Private.Channels[i].APIKeys = source[i].APIKeys
 		}
 	}
 }
