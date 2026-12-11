@@ -127,6 +127,39 @@ func RefundUserCredits(id string, credits float64, now string) (model.User, bool
 	return refundUserCredits(db, id, credits, now)
 }
 
+// AdjustUserCredits 原子写入新余额并落调整日志，避免用旧快照整行覆盖并发扣点。
+func AdjustUserCredits(id string, credits float64, timestamp string, log model.CreditLog) (model.User, bool, error) {
+	db, err := DB()
+	if err != nil {
+		return model.User{}, false, err
+	}
+	var user model.User
+	adjusted := false
+	err = db.Transaction(func(tx *gorm.DB) error {
+		update := tx.Model(&model.User{}).Where("id = ?", id).Updates(map[string]any{
+			"credits":    gorm.Expr("ROUND(CAST(? AS DECIMAL(20,2)), 2)", credits),
+			"updated_at": timestamp,
+		})
+		if update.Error != nil || update.RowsAffected == 0 {
+			return update.Error
+		}
+		current, found, err := findUser(tx, "id = ?", id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return gorm.ErrRecordNotFound
+		}
+		user, adjusted = current, true
+		log.Balance = user.Credits
+		return tx.Save(&log).Error
+	})
+	if err != nil {
+		return model.User{}, false, err
+	}
+	return user, adjusted, nil
+}
+
 func refundUserCredits(db *gorm.DB, id string, credits float64, now string) (model.User, bool, error) {
 	if credits <= 0 {
 		return findUser(db, "id = ?", id)
@@ -149,6 +182,22 @@ func SaveCreditLog(log model.CreditLog) (model.CreditLog, error) {
 		return log, err
 	}
 	return log, db.Save(&log).Error
+}
+
+// GetCreditLog 按 ID 读取单条算力点流水。
+func GetCreditLog(id string) (model.CreditLog, bool, error) {
+	var log model.CreditLog
+	db, err := DB()
+	if err != nil {
+		return log, false, err
+	}
+	if err := db.First(&log, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return log, false, nil
+		}
+		return log, false, err
+	}
+	return log, true, nil
 }
 
 func ListCreditLogs(q model.Query) ([]model.CreditLog, int64, error) {
@@ -188,6 +237,17 @@ func DeleteCreditLog(id string) error {
 		return err
 	}
 	return db.Delete(&model.CreditLog{}, "id = ?", id).Error
+}
+
+// CountAdmins 统计管理员数量。
+func CountAdmins() (int64, error) {
+	db, err := DB()
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	err = db.Model(&model.User{}).Where("role = ?", model.UserRoleAdmin).Count(&count).Error
+	return count, err
 }
 
 // DeleteUser 删除指定用户。

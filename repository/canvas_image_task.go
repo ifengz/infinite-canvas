@@ -67,6 +67,9 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]mod
 	return tasks, err
 }
 
+// adminImageTaskExportLimit 是导出接口的单次条数上限。
+const adminImageTaskExportLimit = 2000
+
 // adminImageTaskListSelect 是后台列表用的字段集合：不含请求/返回体、失败详情与图片数据。
 // 图片数据常是整段 base64，直接进列表会把响应体撑到几十 MB；列表只给 has_image 标记，缩略图走独立接口。
 var adminImageTaskListSelect = []string{
@@ -158,7 +161,8 @@ func GetAdminCanvasImageTask(id string) (model.CanvasImageTask, bool, error) {
 	return task, true, nil
 }
 
-// ListAdminCanvasImageTasksForExport 返回不分页的全量生成记录，用于导出。
+// ListAdminCanvasImageTasksForExport 返回导出用生成记录：按时间倒序，最多 2000 条。
+// 记录含 request_body/response_body（base64 大图），不设上限一次导出会撑爆内存和响应。
 func ListAdminCanvasImageTasksForExport(q model.Query) ([]model.CanvasImageTask, error) {
 	db, err := DB()
 	if err != nil {
@@ -166,7 +170,7 @@ func ListAdminCanvasImageTasksForExport(q model.Query) ([]model.CanvasImageTask,
 	}
 	tx := applyAdminImageTaskFilters(db.Model(&model.CanvasImageTask{}), q)
 	var tasks []model.CanvasImageTask
-	err = tx.Select(adminImageTaskSelect).Order("created_at DESC").Find(&tasks).Error
+	err = tx.Select(adminImageTaskSelect).Order("created_at DESC").Limit(adminImageTaskExportLimit).Find(&tasks).Error
 	return tasks, err
 }
 

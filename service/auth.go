@@ -299,27 +299,32 @@ func SaveUser(user model.User, password string) (model.User, error) {
 
 func AdjustUserCredits(id string, credits float64) (model.User, error) {
 	credits = normalizeCredits(credits)
-	user, ok, err := repository.GetUserByID(id)
-	if err != nil || !ok {
-		if err != nil {
-			return user, err
-		}
-		return user, safeMessageError{message: "用户不存在"}
+	old, ok, err := repository.GetUserByID(id)
+	if err != nil {
+		return old, err
 	}
-	oldCredits := user.Credits
-	user.Credits = credits
-	user.UpdatedAt = now()
-	user, err = repository.SaveUser(user)
-	if err == nil && oldCredits != credits {
-		_, err = repository.SaveCreditLog(model.CreditLog{
-			ID:        newID("credit"),
-			UserID:    user.ID,
-			Type:      model.CreditLogTypeAdminAdjust,
-			Amount:    credits - oldCredits,
-			Balance:   credits,
-			Remark:    "后台手动调整",
-			CreatedAt: now(),
-		})
+	if !ok {
+		return old, safeMessageError{message: "用户不存在"}
+	}
+	if credits == old.Credits {
+		old.Password = ""
+		return old, nil
+	}
+	// 余额用原子 UPDATE 写入，不能用整行 SaveUser：读-改-写窗口里的并发扣点会被旧余额覆盖。
+	user, adjusted, err := repository.AdjustUserCredits(id, credits, now(), model.CreditLog{
+		ID:        newID("credit"),
+		UserID:    id,
+		Type:      model.CreditLogTypeAdminAdjust,
+		Amount:    normalizeCredits(credits - old.Credits),
+		Balance:   credits,
+		Remark:    "后台手动调整",
+		CreatedAt: now(),
+	})
+	if err != nil {
+		return user, err
+	}
+	if !adjusted {
+		return user, safeMessageError{message: "用户不存在"}
 	}
 	user.Password = ""
 	return user, err
@@ -397,7 +402,24 @@ func SaveCreditLog(log model.CreditLog) (model.CreditLog, error) {
 	if log.ID == "" {
 		log.ID = newID("credit")
 		log.CreatedAt = now()
+		return repository.SaveCreditLog(log)
 	}
+	// 编辑已有流水：金额、用户、余额、类型是账本事实，只允许改备注等描述字段，
+	// 否则流水会和用户真实余额失配，对账时出假账。
+	existing, found, err := repository.GetCreditLog(log.ID)
+	if err != nil {
+		return log, err
+	}
+	if !found {
+		return log, safeMessageError{message: "流水不存在"}
+	}
+	log.UserID = existing.UserID
+	log.Type = existing.Type
+	log.Amount = existing.Amount
+	log.Balance = existing.Balance
+	log.RelatedID = existing.RelatedID
+	log.Extra = existing.Extra
+	log.CreatedAt = existing.CreatedAt
 	return repository.SaveCreditLog(log)
 }
 
@@ -405,7 +427,26 @@ func DeleteCreditLog(id string) error {
 	return repository.DeleteCreditLog(id)
 }
 
-func DeleteUser(id string) error {
+func DeleteUser(id string, operatorID string) error {
+	if operatorID != "" && id == operatorID {
+		return safeMessageError{message: "不能删除当前登录的账号"}
+	}
+	target, ok, err := repository.GetUserByID(id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	if target.Role == model.UserRoleAdmin {
+		admins, err := repository.CountAdmins()
+		if err != nil {
+			return err
+		}
+		if admins <= 1 {
+			return safeMessageError{message: "至少保留一个管理员账号"}
+		}
+	}
 	return repository.DeleteUser(id)
 }
 

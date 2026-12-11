@@ -178,7 +178,8 @@ func loginRedirect(r *http.Request, redirect string, token string, message strin
 }
 
 func AdminDeleteUser(w http.ResponseWriter, r *http.Request, id string) {
-	if err := service.DeleteUser(id); err != nil {
+	operator, _ := service.UserFromContext(r.Context())
+	if err := service.DeleteUser(id, operator.ID); err != nil {
 		FailError(w, err)
 		return
 	}
