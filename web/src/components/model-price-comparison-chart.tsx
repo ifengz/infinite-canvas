@@ -9,11 +9,20 @@ import type { AdminModelPrice } from "@/services/api/admin";
 type Row = AdminModelPrice & { rowKey: string };
 
 // 各供应商配色，与 globals.css 里的 --provider-* 变量对应。
+// 十六进制是 Chart.js 的兜底值：canvas 解析不了 oklch()/lab() 这类现代色彩语法。
 const PROVIDER_COLORS: Record<string, string> = {
     grsai: "--provider-grsai",
     relaycore: "--provider-relaycore",
     tokenfree: "--provider-tokenfree",
     gemiaude: "--provider-gemiaude",
+};
+
+const PROVIDER_FALLBACK: Record<string, string> = {
+    "--provider-grsai": "#008a39",
+    "--provider-relaycore": "#2389e2",
+    "--provider-tokenfree": "#a17adf",
+    "--provider-gemiaude": "#e96e50",
+    "--provider-other": "#79818d",
 };
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -22,6 +31,13 @@ const PROVIDER_LABELS: Record<string, string> = {
     tokenfree: "tokenfree",
     gemiaude: "gemiaude",
 };
+
+// canvas 的 fillStyle 只认 rgb()/rgba()/#hex，解析不了 oklch()/lab()/color()。
+function isCanvasColor(value: string) {
+    const text = value.trim().toLowerCase();
+    if (!text) return false;
+    return /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(text) || text.startsWith("rgb(") || text.startsWith("rgba(");
+}
 
 function readColor(name: string) {
     if (typeof window === "undefined") return "";
@@ -32,6 +48,26 @@ function readColor(name: string) {
     const value = getComputedStyle(probe).color;
     probe.remove();
     return value;
+}
+
+// 拿到能直接喂给 canvas 的颜色；解析不了就退回十六进制常量。
+function resolveColor(name: string) {
+    const value = readColor(name);
+    if (isCanvasColor(value)) return value;
+    return PROVIDER_FALLBACK[name] ?? PROVIDER_FALLBACK["--provider-other"];
+}
+
+// 刻度文字、网格线同样走 canvas 渲染，oklch()/lab() 也要换算成可解析格式。
+const SEMANTIC_FALLBACK: Record<string, string> = {
+    "--muted-foreground": "#8b8b8b",
+    "--border": "#e5e5e5",
+    "--foreground": "#1c1c1c",
+};
+
+function resolveSemantic(name: string) {
+    const value = readColor(name);
+    if (isCanvasColor(value)) return value;
+    return SEMANTIC_FALLBACK[name] ?? SEMANTIC_FALLBACK["--muted-foreground"];
 }
 
 function providerColor(provider: string) {
@@ -94,20 +130,19 @@ export function ModelPriceComparisonChart({ rows, loading }: { rows: Row[]; load
         chartRef.current = null;
         if (!visible.length) return;
 
+        const chartProviders = providers.filter((provider) => visible.some(([, bucket]) => bucket.has(provider)));
         const chart = new Chart(canvas, {
             type: "bar",
             data: {
                 labels: visible.map(([model]) => model),
-                datasets: providers
-                    .filter((provider) => visible.some(([, bucket]) => bucket.has(provider)))
-                    .map((provider) => ({
-                        label: PROVIDER_LABELS[provider] ?? provider,
-                        data: visible.map(([, bucket]) => bucket.get(provider) ?? null),
-                        backgroundColor: readColor(providerColor(provider)),
-                        borderColor: readColor(providerColor(provider)),
-                        borderWidth: 1,
-                        borderRadius: 3,
-                    })),
+                datasets: chartProviders.map((provider) => ({
+                    label: PROVIDER_LABELS[provider] ?? provider,
+                    data: visible.map(([, bucket]) => bucket.get(provider) ?? null),
+                    backgroundColor: resolveColor(providerColor(provider)),
+                    borderColor: resolveColor(providerColor(provider)),
+                    borderWidth: 1,
+                    borderRadius: 3,
+                })),
             },
             options: {
                 indexAxis: "y",
@@ -124,10 +159,14 @@ export function ModelPriceComparisonChart({ rows, loading }: { rows: Row[]; load
                 scales: {
                     x: {
                         beginAtZero: true,
-                        title: { display: true, text: "元 / 张" },
-                        ticks: { callback: (value) => `¥${Number(value).toFixed(3)}` },
+                        title: { display: true, text: "元 / 张", color: resolveSemantic("--muted-foreground") },
+                        ticks: { callback: (value) => `¥${Number(value).toFixed(3)}`, color: resolveSemantic("--muted-foreground") },
+                        grid: { color: resolveSemantic("--border") },
                     },
-                    y: { ticks: { autoSkip: false } },
+                    y: {
+                        ticks: { autoSkip: false, color: resolveSemantic("--muted-foreground") },
+                        grid: { color: resolveSemantic("--border") },
+                    },
                 },
             },
         });
@@ -135,14 +174,14 @@ export function ModelPriceComparisonChart({ rows, loading }: { rows: Row[]; load
 
         const observer = new MutationObserver(() => {
             chart.data.datasets.forEach((dataset, index) => {
-                const provider = providers.filter((item) => visible.some(([, bucket]) => bucket.has(item)))[index];
+                const provider = chartProviders[index];
                 if (!provider) return;
-                const color = readColor(providerColor(provider));
+                const color = resolveColor(providerColor(provider));
                 dataset.backgroundColor = color;
                 dataset.borderColor = color;
             });
-            const foreground = readColor("--muted-foreground");
-            const border = readColor("--border");
+            const foreground = resolveSemantic("--muted-foreground");
+            const border = resolveSemantic("--border");
             Object.values(chart.options.scales ?? {}).forEach((scale) => {
                 if (!scale) return;
                 if (scale.ticks) scale.ticks.color = foreground;
