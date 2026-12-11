@@ -119,10 +119,10 @@ export const imageToolDefinitions: ImageToolDefinition[] = [
     },
     {
         id: "superResolve",
-        defaultVisible: false,
+        defaultVisible: true,
         panelLabel: "超分",
         label: "超分",
-        title: "AI 超分",
+        title: "AI 超分（Topaz 2 倍）",
         icon: () => <Sparkles className="size-4" />,
         run: (node, handlers) => handlers.onSuperResolve(node),
     },

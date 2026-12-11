@@ -46,7 +46,7 @@ import { isGlmTtsModel } from "@/lib/audio-generation";
 import { isGrok2APITtsConfig } from "@/lib/grok-tts";
 import { isGeminiConfig, isGeminiTtsModel } from "@/lib/gemini";
 import { isMiniMaxTtsConfig } from "@/lib/minimax-tts";
-import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
+import { KIE_TOPAZ_UPSCALE_MODEL, isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
 import { IMAGE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
 import { NODE_DEFAULT_SIZE, getNodeSpec } from "../constants";
 import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-connections";
@@ -459,7 +459,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [maskEditChannelId, setMaskEditChannelId] = useState("");
     const [splitNodeId, setSplitNodeId] = useState<string | null>(null);
     const [upscaleNodeId, setUpscaleNodeId] = useState<string | null>(null);
-    const [superResolveNodeId, setSuperResolveNodeId] = useState<string | null>(null);
     const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
     const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
     const [agentPanel, setAgentPanel] = useState(DEFAULT_CANVAS_AGENT_PANEL);
@@ -1188,7 +1187,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const currentMaskEditChannelId = maskEditChannelId || maskEditConfig?.imageChannelId || "";
     const splitNode = splitNodeId ? nodeById.get(splitNodeId) || null : null;
     const upscaleNode = upscaleNodeId ? nodeById.get(upscaleNodeId) || null : null;
-    const superResolveNode = superResolveNodeId ? nodeById.get(superResolveNodeId) || null : null;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
     const contextMenuNode = contextMenu?.type === "node" ? nodeById.get(contextMenu.nodeId) || null : null;
     const previewNode = previewNodeId ? nodeById.get(previewNodeId) || null : null;
@@ -3121,6 +3119,54 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             hideLoading();
         }
     }, [message]);
+
+    const superResolveImageNode = useCallback(
+        async (node: CanvasNodeData) => {
+            if (!node.metadata?.content) return;
+            const channelId = [...effectiveConfig.publicChannels, ...effectiveConfig.localChannels].find((channel) => channel.models?.includes(KIE_TOPAZ_UPSCALE_MODEL))?.id || "";
+            if (!channelId) {
+                message.error(`没有可用的 AI 超分模型，请先在后台为渠道添加 ${KIE_TOPAZ_UPSCALE_MODEL}`);
+                return;
+            }
+            const baseGenerationConfig = buildGenerationConfig(effectiveConfig, node, "image");
+            const generationConfig = { ...baseGenerationConfig, model: KIE_TOPAZ_UPSCALE_MODEL, activeChannelId: channelId, imageChannelId: channelId, count: "1", quality: "auto", size: "auto" };
+            const childId = nanoid();
+            const clientTaskId = `client_image_task_${nanoid()}`;
+            const reference = { id: node.id, name: `image-${node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey };
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [reference]);
+            const startedAt = Date.now();
+            const childNode: CanvasNodeData = {
+                id: childId,
+                type: CanvasNodeType.Image,
+                title: "AI 超分",
+                position: { x: node.position.x + node.width + 96, y: node.position.y },
+                width: node.width,
+                height: node.height,
+                metadata: { status: NODE_STATUS_LOADING, startedAt, progress: 0, clientTaskId, imageTaskId: clientTaskId, ...generationMetadata },
+            };
+            const runningRequest = Symbol();
+            runningRequestRef.current = runningRequest;
+            setRunningNodeId(childId);
+            setNodes((prev) => [...prev, childNode]);
+            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+            setSelectedNodeIds(new Set([childId]));
+            setSelectedConnectionId(null);
+            try {
+                const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, "", [reference], { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId }));
+                if (!isNodeTaskActive(childId, clientTaskId)) return;
+                setNodes((prev) => applyCanvasImageTaskUpdate(prev, childId, task, startedAt, { width: node.width, height: node.height }, clientTaskId));
+                setConnections((prev) => isNodeTaskActive(childId, clientTaskId) ? applyCanvasImageTaskConnections(prev, childId, task) : prev);
+            } catch (error) {
+                if (!isNodeTaskActive(childId, clientTaskId)) return;
+                const errorDetails = error instanceof Error ? error.message : "超分失败";
+                message.error(errorDetails);
+                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
+            } finally {
+                if (runningRequestRef.current === runningRequest) setRunningNodeId(null);
+            }
+        },
+        [effectiveConfig, isNodeTaskActive, message, projectId, submitNodeTask],
+    );
 
     const generateAngleNode = useCallback(
         async (node: CanvasNodeData, params: CanvasImageAngleParams) => {
@@ -5267,7 +5313,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onCrop={(node) => setCropNodeId(node.id)}
                     onSplit={(node) => setSplitNodeId(node.id)}
                     onUpscale={(node) => setUpscaleNodeId(node.id)}
-                    onSuperResolve={(node) => setSuperResolveNodeId(node.id)}
+                    onSuperResolve={(node) => void superResolveImageNode(node)}
                     onAngle={(node) => setAngleNodeId(node.id)}
                     onViewImage={(node) => setPreviewNodeId(node.id)}
                     onReversePrompt={createImageReversePromptNodes}
@@ -5486,10 +5532,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 {splitNode?.metadata?.content ? <CanvasNodeSplitDialog dataUrl={splitNode.metadata.content} open={Boolean(splitNode)} onClose={() => setSplitNodeId(null)} onConfirm={(params) => splitImageNode(splitNode!, params)} /> : null}
 
                 {upscaleNode?.metadata?.content ? <CanvasNodeUpscaleDialog dataUrl={upscaleNode.metadata.content} open={Boolean(upscaleNode)} onClose={() => setUpscaleNodeId(null)} onConfirm={(params) => void upscaleImageNode(upscaleNode!, params)} /> : null}
-
-                <Modal title="AI 超分" open={Boolean(superResolveNode?.metadata?.content)} centered footer={null} onCancel={() => setSuperResolveNodeId(null)}>
-                    <div className="py-8 text-center text-base font-medium">暂未实现</div>
-                </Modal>
 
                 {angleNode?.metadata?.content ? <CanvasNodeAngleDialog dataUrl={angleNode.metadata.content} open={Boolean(angleNode)} onClose={() => setAngleNodeId(null)} onConfirm={(params) => void generateAngleNode(angleNode!, params)} /> : null}
 
