@@ -101,9 +101,10 @@ export default function AdminImageTasksPage() {
     const columns = useMemo(
         () => [
             { title: "生成图", key: "image", width: 80, render: (_: unknown, item: AdminImageTask) => item.hasImage ? (
+                // 外链图直接用原地址由浏览器加载（可命中缓存，不受上游 CDN 是否可达影响）；base64 图走服务端缩略图。
                 <Image
-                    src={adminImageThumbUrl(item.id)}
-                    preview={{ src: adminImageMediaUrl(item.id) }}
+                    src={item.imageUrl || adminImageThumbUrl(item.id)}
+                    preview={{ src: item.imageUrl || adminImageMediaUrl(item.id) }}
                     alt="生成图"
                     width={56}
                     height={42}

@@ -117,7 +117,10 @@ func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, e
 		return nil, 0, err
 	}
 	var tasks []model.CanvasImageTask
-	err = tx.Select(adminImageTaskListSelect).Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	// 外链图（http/https）把原地址带回前端，让浏览器直连（可用缓存、不依赖服务器出网）；
+	// base64 内联图仍返回空，由缩略图接口在服务端缩放，避免整段 base64 进列表。
+	listSelect := append(append([]string{}, adminImageTaskListSelect...), "(CASE WHEN image_url LIKE 'http%' THEN image_url ELSE '' END) AS image_url")
+	err = tx.Select(listSelect).Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, total, err
 }
 
