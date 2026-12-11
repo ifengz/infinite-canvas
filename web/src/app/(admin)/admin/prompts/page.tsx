@@ -1,13 +1,16 @@
 "use client";
 
-import { CopyOutlined, DeleteOutlined, EditOutlined, ExportOutlined, EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, SyncOutlined } from "@ant-design/icons";
+import { CopyOutlined, DeleteOutlined, EditOutlined, ExportOutlined, EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, SettingOutlined, SyncOutlined } from "@ant-design/icons";
 import { ProTable, type ProColumns } from "@ant-design/pro-components";
-import { Button, Card, Col, Flex, Form, Image, Input, Modal, Row, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Button, Card, Col, Flex, Form, Image, Input, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
 import { useEffect, useState } from "react";
 
 import { useCopyText } from "@/hooks/use-copy-text";
 import type { Prompt } from "@/services/api/prompts";
+import type { AdminPromptCategory } from "@/services/api/admin";
 import { useAdminPrompts } from "./use-admin-prompts";
+
+type PromptCategoryForm = Partial<AdminPromptCategory> & { fieldMapText?: string };
 
 export default function AdminPromptsPage() {
     const {
@@ -34,9 +37,12 @@ export default function AdminPromptsPage() {
         savePrompt: saveAdminPrompt,
         deletePrompt,
         deletePrompts,
+        savePromptCategory,
+        deletePromptCategory,
     } = useAdminPrompts();
     const copyText = useCopyText();
     const [form] = Form.useForm<Partial<Prompt> & { tagText?: string }>();
+    const [categoryForm] = Form.useForm<PromptCategoryForm>();
     const [keywordText, setKeywordText] = useState(keyword);
     const [editingPrompt, setEditingPrompt] = useState<Partial<Prompt> | null>(null);
     const [detailPrompt, setDetailPrompt] = useState<Prompt | null>(null);
@@ -44,6 +50,9 @@ export default function AdminPromptsPage() {
     const [selectedPromptIds, setSelectedPromptIds] = useState<string[]>([]);
     const [isBatchDeleteOpen, setIsBatchDeleteOpen] = useState(false);
     const [isSyncOpen, setIsSyncOpen] = useState(false);
+    const [isSourceOpen, setIsSourceOpen] = useState(false);
+    const [editingCategory, setEditingCategory] = useState<PromptCategoryForm | null>(null);
+    const [deletingCategory, setDeletingCategory] = useState<AdminPromptCategory | null>(null);
     const defaultCategory = categories[0]?.category || "";
     const categoryName = (category: string) => categories.find((item) => item.category === category)?.name || category;
     const categoryOptions = [{ label: "全部分类", value: "" }, ...categories.map((item) => ({ label: item.name, value: item.category }))];
@@ -54,6 +63,37 @@ export default function AdminPromptsPage() {
     }, [editingPrompt, form]);
 
     useEffect(() => setKeywordText(keyword), [keyword]);
+
+    useEffect(() => {
+        if (editingCategory) {
+            const map = editingCategory.fieldMap || {};
+            categoryForm.setFieldsValue({
+                ...editingCategory,
+                fieldMapText: Object.entries(map)
+                    .map(([key, value]) => `${key}=${value}`)
+                    .join("\n"),
+            });
+        }
+    }, [categoryForm, editingCategory]);
+
+    const saveCategory = async () => {
+        const value = await categoryForm.validateFields();
+        const fieldMap: Record<string, string> = {};
+        for (const line of String(value.fieldMapText || "")
+            .split("\n")
+            .map((item) => item.trim())
+            .filter(Boolean)) {
+            const index = line.indexOf("=");
+            if (index > 0) fieldMap[line.slice(0, index).trim()] = line.slice(index + 1).trim();
+        }
+        await savePromptCategory({
+            ...editingCategory,
+            ...value,
+            fieldMap,
+            isNew: !editingCategory?.category,
+        });
+        setEditingCategory(null);
+    };
 
     const savePrompt = async () => {
         const value = await form.validateFields();
@@ -198,6 +238,9 @@ export default function AdminPromptsPage() {
                         <Button key="sync-all" icon={<SyncOutlined />} loading={isSyncing} onClick={() => void syncAllCategories()}>
                             全部同步
                         </Button>,
+                        <Button key="sources" icon={<SettingOutlined />} onClick={() => setIsSourceOpen(true)}>
+                            提示词源
+                        </Button>,
                         <Button key="add" type="primary" icon={<PlusOutlined />} onClick={() => setEditingPrompt({ category: defaultCategory, tags: [] })}>
                             新增
                         </Button>,
@@ -269,6 +312,142 @@ export default function AdminPromptsPage() {
                         </Space>
                     </Flex>
                 ) : null}
+            </Modal>
+
+            <Modal
+                title="提示词源"
+                open={isSourceOpen}
+                width={860}
+                onCancel={() => setIsSourceOpen(false)}
+                footer={
+                    <Button onClick={() => setIsSourceOpen(false)}>关闭</Button>
+                }
+            >
+                <Space direction="vertical" size={12} style={{ width: "100%" }}>
+                    <Flex justify="space-between" align="center">
+                        <Typography.Text type="secondary">内置源可停用；自定义源从 JSON 地址拉取提示词。</Typography.Text>
+                        <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => setEditingCategory({ remote: true, enabled: true })}>
+                            新增自定义源
+                        </Button>
+                    </Flex>
+                    <Table
+                        rowKey="category"
+                        dataSource={categories}
+                        pagination={false}
+                        size="small"
+                        columns={[
+                            {
+                                title: "来源",
+                                dataIndex: "name",
+                                render: (_, item) => (
+                                    <Flex vertical gap={2}>
+                                        <Typography.Text strong>{item.name}</Typography.Text>
+                                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                            {item.category}
+                                        </Typography.Text>
+                                    </Flex>
+                                ),
+                            },
+                            {
+                                title: "类型",
+                                dataIndex: "builtIn",
+                                width: 96,
+                                render: (_, item) => <Tag color={item.builtIn ? "blue" : "purple"}>{item.builtIn ? "内置" : "自定义"}</Tag>,
+                            },
+                            {
+                                title: "状态",
+                                dataIndex: "enabled",
+                                width: 88,
+                                render: (_, item) => <Tag color={item.enabled === false ? "default" : "green"}>{item.enabled === false ? "已停用" : "启用"}</Tag>,
+                            },
+                            {
+                                title: "",
+                                key: "action",
+                                width: 140,
+                                render: (_, item) => (
+                                    <Space size={4}>
+                                        <Button
+                                            type="text"
+                                            size="small"
+                                            icon={<EditOutlined />}
+                                            onClick={() => setEditingCategory({ ...item, enabled: item.enabled !== false })}
+                                        >
+                                            编辑
+                                        </Button>
+                                        {!item.builtIn ? (
+                                            <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => setDeletingCategory(item)}>
+                                                删除
+                                            </Button>
+                                        ) : null}
+                                    </Space>
+                                ),
+                            },
+                        ]}
+                    />
+                </Space>
+            </Modal>
+
+            <Modal
+                title={editingCategory?.category ? "编辑提示词源" : "新增提示词源"}
+                open={Boolean(editingCategory)}
+                width={640}
+                onCancel={() => setEditingCategory(null)}
+                onOk={() => void saveCategory()}
+                okText="保存"
+                cancelText="取消"
+                destroyOnHidden
+            >
+                <Form form={categoryForm} layout="vertical" requiredMark={false}>
+                    <Form.Item name="category" label="分类编码" rules={[{ required: true, message: "请输入分类编码" }]}>
+                        <Input placeholder="例如 product-demo" disabled={Boolean(editingCategory?.builtIn)} />
+                    </Form.Item>
+                    <Form.Item name="name" label="来源名称" rules={[{ required: true, message: "请输入来源名称" }]}>
+                        <Input placeholder="例如 产品演示提示词" />
+                    </Form.Item>
+                    <Form.Item name="description" label="来源说明">
+                        <Input placeholder="可选" />
+                    </Form.Item>
+                    {!editingCategory?.builtIn ? (
+                        <>
+                            <Form.Item name="remote" label="从远程 JSON 拉取" valuePropName="checked">
+                                <Switch />
+                            </Form.Item>
+                            <Form.Item noStyle shouldUpdate={(prev, next) => prev.remote !== next.remote}>
+                                {({ getFieldValue }) =>
+                                    getFieldValue("remote") ? (
+                                        <>
+                                            <Form.Item name="sourceUrl" label="JSON 地址" rules={[{ required: true, message: "请输入 JSON 地址" }]}>
+                                                <Input placeholder="https://example.com/prompts.json" />
+                                            </Form.Item>
+                                            <Form.Item name="fieldMapText" label="字段映射" extra="每行一条，格式为 字段=键名，例如 listPath=data.items、title=title、prompt=content">
+                                                <Input.TextArea rows={5} placeholder={"listPath=data.items\ntitle=title\nprompt=content"} />
+                                            </Form.Item>
+                                        </>
+                                    ) : null
+                                }
+                            </Form.Item>
+                        </>
+                    ) : null}
+                    <Form.Item name="enabled" label="启用" valuePropName="checked">
+                        <Switch />
+                    </Form.Item>
+                </Form>
+            </Modal>
+
+            <Modal
+                title="删除提示词源"
+                open={Boolean(deletingCategory)}
+                onCancel={() => setDeletingCategory(null)}
+                onOk={async () => {
+                    if (!deletingCategory) return;
+                    await deletePromptCategory(deletingCategory.category);
+                    setDeletingCategory(null);
+                }}
+                okText="删除"
+                okButtonProps={{ danger: true }}
+                cancelText="取消"
+            >
+                确定删除提示词源「{deletingCategory?.name}」吗？该源下的提示词将不再对外展示。
             </Modal>
 
             <Modal

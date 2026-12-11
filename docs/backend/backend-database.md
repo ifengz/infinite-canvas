@@ -405,11 +405,11 @@ Bridge 持久化请求队列表。普通执行请求由服务端按设备分配�
 
 ### settings
 
-系统配置表。`public` 放前端可读取的公开配置，`private` 放仅后端和管理员可读取的私有配置；`agent-skills-initialized` 是默认 Skill 首次初始化标记，避免管理员删除后被启动流程重新创建。配置值都用 JSON。
+系统配置表。`public` 放前端可读取的公开配置，`private` 放仅后端和管理员可读取的私有配置；`agent-skills-initialized` 是默认 Skill 首次初始化标记，避免管理员删除后被启动流程重新创建；`prompt-sources` 是提示词来源配置（内置分类停用列表 + 自定义来源），未配置时全部内置源默认启用。配置值都用 JSON。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `key` | string | 主键：`public`、`private`、`agent-skills-initialized` |
+| `key` | string | 主键：`public`、`private`、`agent-skills-initialized`、`prompt-sources` |
 | `value` | json | 配置内容 |
 | `created_at` | string | 创建时间 |
 | `updated_at` | string | 更新时间 |

@@ -1,22 +1,45 @@
 package repository
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// PromptCategories 返回内置提示词分类的副本。
+// PromptCategories 返回内置与自定义合并后的提示词分类列表。
 func PromptCategories() []model.PromptCategory {
-	result := make([]model.PromptCategory, len(promptCategories))
-	copy(result, promptCategories)
+	var cfg model.PromptSourcesConfig
+	if db, err := DB(); err == nil {
+		cfg, _ = loadPromptSourcesConfig(db)
+	}
+	result := make([]model.PromptCategory, 0, len(promptCategories)+len(cfg.CustomSources))
+	for _, item := range promptCategories {
+		item.BuiltIn = true
+		item.Enabled = !slices.Contains(cfg.DisabledBuiltIn, item.Category)
+		result = append(result, item)
+	}
+	for _, item := range cfg.CustomSources {
+		item.BuiltIn = false
+		item.Remote = strings.TrimSpace(item.SourceURL) != ""
+		result = append(result, item)
+	}
 	return result
 }
 
-// PromptCategoryByCode 根据分类编码查找内置提示词分类。
+// IsBuiltInPromptCategory 判断分类编码是否为内置分类。
+func IsBuiltInPromptCategory(category string) bool {
+	return slices.ContainsFunc(promptCategories, func(item model.PromptCategory) bool { return item.Category == category })
+}
+
+// PromptCategoryByCode 根据分类编码查找提示词分类。
 func PromptCategoryByCode(category string) (model.PromptCategory, bool) {
-	for _, item := range promptCategories {
+	for _, item := range PromptCategories() {
 		if item.Category == category {
 			return item, true
 		}
@@ -24,45 +47,94 @@ func PromptCategoryByCode(category string) (model.PromptCategory, bool) {
 	return model.PromptCategory{}, false
 }
 
-// ListPromptCategories 返回内置提示词分类，并自动隐藏当前没有任何提示词的分类。
-// 查询数据库失败或库为空时回退返回完整分类列表，避免因异常导致下拉完全空白。
+// ListPromptCategories 返回全部提示词分类。
 func ListPromptCategories() ([]model.PromptCategory, error) {
-	all := PromptCategories()
+	return PromptCategories(), nil
+}
+
+// SavePromptCategory 保存提示词来源配置（内置源仅更新开关，自定义源区分新增与编辑）。
+func SavePromptCategory(item model.PromptCategory, isNew bool) ([]model.PromptCategory, error) {
 	db, err := DB()
 	if err != nil {
-		return all, nil
+		return nil, err
 	}
-	var codes []string
-	if err := db.Model(&model.Prompt{}).Distinct("category").Pluck("category", &codes).Error; err != nil {
-		return all, nil
+	cfg, err := loadPromptSourcesConfig(db)
+	if err != nil {
+		return nil, err
 	}
-	if len(codes) == 0 {
-		return all, nil
-	}
-	nonEmpty := make(map[string]struct{}, len(codes))
-	for _, c := range codes {
-		nonEmpty[c] = struct{}{}
-	}
-	filtered := make([]model.PromptCategory, 0, len(all))
-	for _, item := range all {
-		if _, ok := nonEmpty[item.Category]; ok {
-			filtered = append(filtered, item)
+	if IsBuiltInPromptCategory(item.Category) {
+		cfg.DisabledBuiltIn = slices.DeleteFunc(cfg.DisabledBuiltIn, func(code string) bool { return code == item.Category })
+		if !item.Enabled {
+			cfg.DisabledBuiltIn = append(cfg.DisabledBuiltIn, item.Category)
+		}
+	} else {
+		item.BuiltIn = false
+		item.Remote = strings.TrimSpace(item.SourceURL) != ""
+		idx := slices.IndexFunc(cfg.CustomSources, func(c model.PromptCategory) bool { return c.Category == item.Category })
+		if isNew || idx < 0 {
+			cfg.CustomSources = append(cfg.CustomSources, item)
+		} else {
+			cfg.CustomSources[idx] = item
 		}
 	}
-	if len(filtered) == 0 {
-		return all, nil
+	if err := savePromptSourcesConfig(db, cfg); err != nil {
+		return nil, err
 	}
-	return filtered, nil
+	return PromptCategories(), nil
+}
+
+// DeletePromptCategory 删除自定义提示词来源配置。
+func DeletePromptCategory(category string) ([]model.PromptCategory, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := loadPromptSourcesConfig(db)
+	if err != nil {
+		return nil, err
+	}
+	cfg.CustomSources = slices.DeleteFunc(cfg.CustomSources, func(c model.PromptCategory) bool { return c.Category == category })
+	if err := savePromptSourcesConfig(db, cfg); err != nil {
+		return nil, err
+	}
+	return PromptCategories(), nil
+}
+
+// loadPromptSourcesConfig 读取提示词来源配置。
+func loadPromptSourcesConfig(db *gorm.DB) (model.PromptSourcesConfig, error) {
+	var rows []model.Setting
+	if err := db.Where(map[string]any{"key": model.SettingKeyPromptSources}).Limit(1).Find(&rows).Error; err != nil {
+		return model.PromptSourcesConfig{}, err
+	}
+	var cfg model.PromptSourcesConfig
+	if len(rows) > 0 {
+		_ = json.Unmarshal(rows[0].Value, &cfg)
+	}
+	return cfg, nil
+}
+
+// savePromptSourcesConfig 保存提示词来源配置。
+func savePromptSourcesConfig(db *gorm.DB, cfg model.PromptSourcesConfig) error {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	now := time.Now().Format(time.RFC3339)
+	item := model.Setting{Key: model.SettingKeyPromptSources, Value: raw, CreatedAt: now, UpdatedAt: now}
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+	}).Create(&item).Error
 }
 
 // ListPrompts 按查询条件返回提示词分页列表。
-func ListPrompts(q model.Query) ([]model.Prompt, int64, error) {
+func ListPrompts(q model.Query, categories []model.PromptCategory) ([]model.Prompt, int64, error) {
 	db, err := DB()
 	if err != nil {
 		return nil, 0, err
 	}
 	q.Normalize()
-	tx := applyPromptFilters(db.Model(&model.Prompt{}), q)
+	tx := applyPromptFilters(db.Model(&model.Prompt{}), q, categories)
 
 	var total int64
 	if err := tx.Count(&total).Error; err != nil {
@@ -73,7 +145,6 @@ func ListPrompts(q model.Query) ([]model.Prompt, int64, error) {
 	if err := tx.Order("updated_at desc").Offset(q.Offset()).Limit(q.PageSize).Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
-	categories, _ := ListPromptCategories()
 	githubURLs := map[string]string{}
 	for _, item := range categories {
 		githubURLs[item.Category] = item.GithubURL
@@ -85,14 +156,14 @@ func ListPrompts(q model.Query) ([]model.Prompt, int64, error) {
 }
 
 // ListPromptTags 返回当前提示词查询条件下的全部标签。
-func ListPromptTags(q model.Query) ([]string, error) {
+func ListPromptTags(q model.Query, categories []model.PromptCategory) ([]string, error) {
 	db, err := DB()
 	if err != nil {
 		return nil, err
 	}
 	q.Normalize()
 	q.Tags = nil
-	tx := applyPromptFilters(db.Model(&model.Prompt{}), q)
+	tx := applyPromptFilters(db.Model(&model.Prompt{}), q, categories)
 
 	var items []model.Prompt
 	if err := tx.Select("tags").Find(&items).Error; err != nil {
@@ -156,10 +227,25 @@ func ReplacePromptCategory(category model.PromptCategory, items []model.Prompt) 
 }
 
 // applyPromptFilters 应用提示词列表的搜索条件。
-func applyPromptFilters(tx *gorm.DB, q model.Query) *gorm.DB {
+func applyPromptFilters(tx *gorm.DB, q model.Query, categories []model.PromptCategory) *gorm.DB {
 	if q.Keyword != "" {
 		like := "%" + q.Keyword + "%"
 		tx = tx.Where("title LIKE ? OR prompt LIKE ?", like, like)
+	}
+	if !q.IncludeDisabled {
+		enabled := []string{}
+		for _, item := range categories {
+			if item.Enabled {
+				enabled = append(enabled, item.Category)
+			}
+		}
+		if len(enabled) == 0 {
+			return tx.Where("1 = 0")
+		}
+		tx = tx.Where("category IN ?", enabled)
+	}
+	if len(q.Exclude) > 0 {
+		tx = tx.Where("category NOT IN ?", q.Exclude)
 	}
 	if isActivePromptOption(q.Category) {
 		tx = tx.Where("category = ?", q.Category)

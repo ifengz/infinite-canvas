@@ -59,6 +59,7 @@ func parseQuery(r *http.Request) model.Query {
 		To:       strings.TrimSpace(q.Get("to")),
 		Tags:     q["tag"],
 		Category: q.Get("category"),
+		Exclude:  q["exclude"],
 		Type:     q.Get("type"),
 		Page:     page,
 		PageSize: pageSize,

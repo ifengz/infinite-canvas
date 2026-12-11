@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 
-import { deleteAdminPrompt, deleteAdminPrompts, fetchAdminPrompts, fetchAdminPromptCategories, saveAdminPrompt, syncAdminPromptCategoriesAll, syncAdminPromptCategory, type AdminPromptCategory } from "@/services/api/admin";
+import { deleteAdminPrompt, deleteAdminPrompts, deleteAdminPromptCategory, fetchAdminPrompts, fetchAdminPromptCategories, saveAdminPrompt, saveAdminPromptCategory, syncAdminPromptCategoriesAll, syncAdminPromptCategory, type AdminPromptCategory } from "@/services/api/admin";
 import type { Prompt } from "@/services/api/prompts";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -95,6 +95,32 @@ export function useAdminPrompts() {
         },
     });
 
+    const saveCategoryMutation = useMutation({
+        mutationFn: (category: Partial<AdminPromptCategory> & { isNew?: boolean }) => saveAdminPromptCategory(token, category),
+        onSuccess: async (categories) => {
+            queryClient.setQueryData<AdminPromptCategory[]>(["admin", "prompt-categories", token], categories);
+            await queryClient.invalidateQueries({ queryKey: ["admin", "prompts"] });
+            await queryClient.invalidateQueries({ queryKey: ["prompts"] });
+            message.success("提示词源已保存");
+        },
+        onError: (error) => {
+            message.error(error instanceof Error ? error.message : "保存提示词源失败");
+        },
+    });
+
+    const deleteCategoryMutation = useMutation({
+        mutationFn: (category: string) => deleteAdminPromptCategory(token, category),
+        onSuccess: async (categories) => {
+            queryClient.setQueryData<AdminPromptCategory[]>(["admin", "prompt-categories", token], categories);
+            await queryClient.invalidateQueries({ queryKey: ["admin", "prompts"] });
+            await queryClient.invalidateQueries({ queryKey: ["prompts"] });
+            message.success("提示词源已删除");
+        },
+        onError: (error) => {
+            message.error(error instanceof Error ? error.message : "删除提示词源失败");
+        },
+    });
+
     useEffect(() => {
         const error = categoriesQuery.error || promptsQuery.error;
         if (!error) return;
@@ -142,5 +168,7 @@ export function useAdminPrompts() {
         savePrompt: (prompt: Partial<Prompt>) => saveMutation.mutateAsync(prompt),
         deletePrompt: (id: string) => deleteMutation.mutateAsync(id),
         deletePrompts: (ids: string[]) => batchDeleteMutation.mutateAsync(ids),
+        savePromptCategory: (category: Partial<AdminPromptCategory> & { isNew?: boolean }) => saveCategoryMutation.mutateAsync(category),
+        deletePromptCategory: (category: string) => deleteCategoryMutation.mutateAsync(category),
     };
 }

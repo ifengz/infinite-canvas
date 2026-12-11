@@ -11,7 +11,12 @@ export type AdminPromptCategory = {
     description: string;
     file: string;
     githubUrl: string;
+    sourceUrl?: string;
+    fieldMap?: Record<string, string>;
     remote: boolean;
+    builtIn?: boolean;
+    enabled?: boolean;
+    updatedAt?: string;
 };
 
 export type AdminUser = {
@@ -88,6 +93,16 @@ export async function deleteAdminCreditLog(token: string, id: string) {
 
 export async function fetchAdminPromptCategories(token: string) {
     return apiGet<AdminPromptCategory[]>("/api/admin/prompt-categories", undefined, token);
+}
+
+/** 新增或更新提示词来源配置。 */
+export async function saveAdminPromptCategory(token: string, category: Partial<AdminPromptCategory> & { isNew?: boolean }) {
+    return apiPost<AdminPromptCategory[]>("/api/admin/prompt-categories", category, token);
+}
+
+/** 删除自定义提示词来源配置。 */
+export async function deleteAdminPromptCategory(token: string, category: string) {
+    return apiDelete<AdminPromptCategory[]>(`/api/admin/prompt-categories/${encodeURIComponent(category)}`, token);
 }
 
 export async function syncAdminPromptCategory(token: string, category: string) {
