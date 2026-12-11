@@ -233,7 +233,7 @@ export function CanvasNodeHoverToolbar({
             <div
                 ref={toolbarRef}
                 className={`absolute z-[70] flex flex-wrap -translate-x-1/2 items-center justify-center gap-x-2 overflow-visible rounded-xl border border-white/10 bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)] ${flipBelow ? "" : "-translate-y-full"}`}
-                style={{ left, top, maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
+                style={{ left, top, width: "max-content", maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
                 onMouseEnter={() => onKeep(node.id)}
                 onMouseLeave={() => {
                     if (!imageToolSettingsOpen) onLeave();
