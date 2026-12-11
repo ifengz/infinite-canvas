@@ -104,6 +104,12 @@ export default function AdminSettingsPage() {
     const channelModels = useMemo(() => collectChannelModels(channels), [channels]);
     // 默认模型下拉同时列进渠道里已有的模型：还没发布任何可用模型时也能先把默认值设好。
     const defaultModelOptions = useMemo(() => uniqueModels([...publicModels, ...channelModels]), [channelModels, publicModels]);
+    // 默认模型下拉带上来源渠道名，避免同名模型分不清是哪家渠道提供的。
+    const modelSourceLabel = (model: string) => {
+        const source = channels.find((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol) && (channel.models || []).includes(model));
+        const label = publicModelLabel(model);
+        return source?.name ? `${label} · ${source.name}` : label;
+    };
     const channelWorkflows = useMemo(() => collectChannelWorkflows(channels), [channels]);
     const channelTableData = useMemo(() => channels.map((channel, index) => ({ ...channel, _index: index, _rowKey: `${index}-${channel.name}-${channel.baseUrl}` })), [channels]);
     const activeMode = editorMode[activeTab];
@@ -476,22 +482,22 @@ export default function AdminSettingsPage() {
                                     </Col>
                                     <Col xs={24} md={6}>
                                         <Form.Item name={["public", "modelChannel", "defaultModel"]} label="通用默认模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: publicModelLabel(item), value: item }))} />
+                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
                                         </Form.Item>
                                     </Col>
                                     <Col xs={24} md={6}>
                                         <Form.Item name={["public", "modelChannel", "defaultImageModel"]} label="默认图片模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: publicModelLabel(item), value: item }))} />
+                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
                                         </Form.Item>
                                     </Col>
                                     <Col xs={24} md={6}>
                                         <Form.Item name={["public", "modelChannel", "defaultVideoModel"]} label="默认视频模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: publicModelLabel(item), value: item }))} />
+                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
                                         </Form.Item>
                                     </Col>
                                     <Col xs={24} md={6}>
                                         <Form.Item name={["public", "modelChannel", "defaultTextModel"]} label="默认文本模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: publicModelLabel(item), value: item }))} />
+                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
                                         </Form.Item>
                                     </Col>
                                     <Col span={24}>
