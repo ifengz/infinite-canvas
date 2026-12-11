@@ -46,7 +46,7 @@ import { isGlmTtsModel } from "@/lib/audio-generation";
 import { isGrok2APITtsConfig } from "@/lib/grok-tts";
 import { isGeminiConfig, isGeminiTtsModel } from "@/lib/gemini";
 import { isMiniMaxTtsConfig } from "@/lib/minimax-tts";
-import { KIE_TOPAZ_UPSCALE_MODEL, isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
+import { KIE_RECRAFT_UPSCALE_MODEL, isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
 import { IMAGE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
 import { NODE_DEFAULT_SIZE, getNodeSpec } from "../constants";
 import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-connections";
@@ -3123,13 +3123,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const superResolveImageNode = useCallback(
         async (node: CanvasNodeData) => {
             if (!node.metadata?.content) return;
-            const channelId = [...effectiveConfig.publicChannels, ...effectiveConfig.localChannels].find((channel) => channel.models?.includes(KIE_TOPAZ_UPSCALE_MODEL))?.id || "";
+            const channelId = [...effectiveConfig.publicChannels, ...effectiveConfig.localChannels].find((channel) => channel.models?.includes(KIE_RECRAFT_UPSCALE_MODEL))?.id || "";
             if (!channelId) {
-                message.error(`没有可用的 AI 超分模型，请先在后台为渠道添加 ${KIE_TOPAZ_UPSCALE_MODEL}`);
+                message.error(`没有可用的 AI 超分模型，请先在后台为渠道添加 ${KIE_RECRAFT_UPSCALE_MODEL}`);
                 return;
             }
             const baseGenerationConfig = buildGenerationConfig(effectiveConfig, node, "image");
-            const generationConfig = { ...baseGenerationConfig, model: KIE_TOPAZ_UPSCALE_MODEL, activeChannelId: channelId, imageChannelId: channelId, count: "1", quality: "auto", size: "auto" };
+            const generationConfig = { ...baseGenerationConfig, model: KIE_RECRAFT_UPSCALE_MODEL, activeChannelId: channelId, imageChannelId: channelId, count: "1", quality: "auto", size: "auto" };
             const childId = nanoid();
             const clientTaskId = `client_image_task_${nanoid()}`;
             const reference = { id: node.id, name: `image-${node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey };
