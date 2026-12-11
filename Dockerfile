@@ -34,7 +34,7 @@ COPY repository ./repository
 COPY router ./router
 COPY service ./service
 COPY main.go ./
-RUN go build -o /server .
+RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /server .
 
 FROM --platform=$BUILDPLATFORM alpine:3.22 AS video-ffmpeg-download
 
