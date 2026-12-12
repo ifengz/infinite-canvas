@@ -1,6 +1,6 @@
 "use client";
 
-import { getProxyUrl } from "@/services/image-storage";
+import { getProxyUrl, imageToDataUrl } from "@/services/image-storage";
 
 export type ImageCropRect = {
     x: number;
@@ -177,6 +177,19 @@ function drawResizeCanvas(source: CanvasImageSource, sourceWidth: number, source
     context.imageSmoothingQuality = algorithm === "bilinear" ? "medium" : "high";
     context.drawImage(source, 0, 0, sourceWidth, sourceHeight, 0, 0, width, height);
     return canvas;
+}
+
+/** 把图片自下而上叠成一张 PNG。跨域图先取成 data URL 再画，否则画布被污染后导不出来。 */
+export async function composeDataUrls(images: { dataUrl: string; storageKey?: string }[]) {
+    if (!images.length) throw new Error("没有可合成的图层");
+    const loaded = await Promise.all(images.map(async (image) => loadImage(await imageToDataUrl(image))));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(...loaded.map((image) => image.naturalWidth));
+    canvas.height = Math.max(...loaded.map((image) => image.naturalHeight));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("浏览器不支持图片合成");
+    loaded.forEach((image) => context.drawImage(image, 0, 0));
+    return canvas.toDataURL("image/png");
 }
 
 function loadImage(dataUrl: string) {

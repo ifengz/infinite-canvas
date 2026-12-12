@@ -570,6 +570,64 @@ export async function setImageBlob(storageKey: string, blob: Blob) {
     return url;
 }
 
+/**
+ * 一次事务批量读取。localforage 没有批量接口，逐条 getItem 每条都是一个事务：
+ * 打开项目时上千张图各读一次预览和原图，光排队就要好几秒。
+ */
+async function bulkGetStored(instance: LocalForage, keys: string[]) {
+    const uniqueKeys = [...new Set(keys.filter(Boolean))];
+    if (!uniqueKeys.length) return new Map<string, unknown>();
+    await instance.ready();
+    const name = instance.config("name") as string;
+    const storeName = instance.config("storeName") as string;
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(name);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    try {
+        return await new Promise<Map<string, unknown>>((resolve, reject) => {
+            const transaction = database.transaction(storeName, "readonly");
+            const objectStore = transaction.objectStore(storeName);
+            const values = new Map<string, unknown>();
+            uniqueKeys.forEach((key) => {
+                const request = objectStore.get(key);
+                request.onsuccess = () => values.set(key, request.result);
+            });
+            transaction.oncomplete = () => resolve(values);
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error);
+        });
+    } finally {
+        database.close();
+    }
+}
+
+/** 打开项目前批量预热图片预览，之后逐个 ensureImagePreview 直接命中内存缓存。 */
+export async function preloadImagePreviews(entries: { key: string; source: string }[]) {
+    const remote = entries.filter((entry) => !isLocalImageSource(entry.source) && !isComfyImageSource(entry.source));
+    const stored = await bulkGetStored(previewStore, remote.map((entry) => entry.key)).catch(() => null);
+    remote.forEach((entry) => {
+        const preview = stored?.get(entry.key) as StoredImagePreview | undefined;
+        if (previewSources.get(entry.key) !== entry.source) {
+            previewEpochs.set(entry.key, (previewEpochs.get(entry.key) || 0) + 1);
+            previewRequests.delete(entry.key);
+        }
+        previewSources.set(entry.key, entry.source);
+        if (preview?.version === IMAGE_PREVIEW_VERSION && preview.source === entry.source && preview.blob) cacheImagePreview(entry.key, entry.source, preview.blob);
+    });
+}
+
+/** 打开项目前批量读取本地图片并生成地址，之后 resolveImageUrl 直接命中缓存。 */
+export async function preloadLocalImages(storageKeys: string[]) {
+    const missing = [...new Set(storageKeys.filter((key) => key && !objectUrls.has(key)))];
+    const blobs = await bulkGetStored(store, missing).catch(() => null);
+    missing.forEach((key) => {
+        const blob = blobs?.get(key);
+        if (blob instanceof Blob) objectUrls.set(key, URL.createObjectURL(blob));
+    });
+}
+
 export async function imageToDataUrl(image: { url?: string; dataUrl?: string; storageKey?: string }) {
     const serverObjectId = image.storageKey?.startsWith("server:") ? image.storageKey.slice("server:".length) : "";
     const directGuestObject = image.storageKey?.startsWith("server:webdav:");

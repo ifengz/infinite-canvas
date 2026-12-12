@@ -1,14 +1,14 @@
 "use client";
 
-import { useState, useSyncExternalStore, type HTMLAttributes } from "react";
+import { useState, type HTMLAttributes } from "react";
 import { useParams } from "next/navigation";
 import { FileText, Image as ImageIcon, Music2, Plus, Video, X } from "lucide-react";
 import { Popover } from "antd";
 
 import { canvasThemes } from "@/lib/canvas-theme";
-import { getImagePreviewRevision, previewUrlFor, subscribeImagePreviews } from "@/services/image-storage";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { buildAllCanvasResourceReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
+import { useImagePreview } from "../utils/use-image-preview";
 import type { CanvasNodeData } from "../types";
 
 export function CanvasNodeReferenceBar({ nodeId, connectedNodes, onDisconnect, onStartSelection, movableIds, onMove }: { nodeId: string; connectedNodes: CanvasNodeData[]; onDisconnect?: (fromNodeId: string, toNodeId: string) => void; onStartSelection?: (nodeId: string) => void; movableIds?: ReadonlySet<string>; onMove?: (nodeId: string, movedId: string, targetId: string) => void }) {
@@ -16,7 +16,6 @@ export function CanvasNodeReferenceBar({ nodeId, connectedNodes, onDisconnect, o
     const references = buildAllCanvasResourceReferences(connectedNodes);
     const [drag, setDrag] = useState<{ sourceId: string; targetId?: string } | null>(null);
     const dragType = `application/x-canvas-reference-${nodeId.toLowerCase()}`;
-    useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision, getImagePreviewRevision);
     return (
         <div className="mb-2">
             <div className="mb-1.5 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容</div>
@@ -69,7 +68,7 @@ function ReferenceItem({ reference, onRemove, dragProps }: { reference: CanvasRe
     const projectId = useParams<{ id: string }>().id;
     const Icon = reference.kind === "image" ? ImageIcon : reference.kind === "video" ? Video : reference.kind === "audio" ? Music2 : FileText;
     const isMedia = reference.kind === "image" || reference.kind === "video";
-    const previewUrl = reference.kind === "image" ? previewUrlFor(`canvas-node:${projectId}:${reference.nodeId}`, reference.previewSource) || reference.previewUrl : reference.previewUrl;
+    const previewUrl = useImagePreview(`canvas-node:${projectId}:${reference.nodeId}`, reference.kind === "image" ? reference.previewSource : undefined) || reference.previewUrl;
     return (
         <Popover placement="topLeft" mouseEnterDelay={0.15} content={<ReferencePreview reference={reference} previewUrl={previewUrl} />} arrow={!isMedia} destroyOnHidden={reference.kind === "video"} styles={isMedia ? { container: { padding: 0, background: "transparent", boxShadow: "none" } } : undefined}>
             <div {...dragProps} className={`group relative grid size-12 shrink-0 place-items-center rounded-xl border [&[draggable=true]]:cursor-grab [&[draggable=true]:active]:opacity-50 ${dragProps?.className ?? ""}`} style={{ background: theme.toolbar.activeBg, borderColor: theme.toolbar.border, outlineColor: theme.node.text }}>

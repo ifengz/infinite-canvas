@@ -32,6 +32,17 @@ export type CameraControlOptions = {
     aperture: number;
 };
 
+// 拆层得到的一层。图层组节点仍是图片节点：content 保留原图供缩略图、下载和助手上下文使用，layers 自下而上叠放显示
+export type CanvasNodeLayer = {
+    id: string;
+    title: string;
+    content: string;
+    storageKey?: string;
+    visible: boolean;
+    naturalWidth?: number;
+    naturalHeight?: number;
+};
+
 export type CanvasNodeMetadata = {
     content?: string;
     groupId?: string;
@@ -119,6 +130,9 @@ export type CanvasNodeMetadata = {
     panoramaSourcePrompt?: string;
     panoramaFinalPrompt?: string;
     panoramaProjection?: "equirectangular";
+    layers?: CanvasNodeLayer[];
+    // 该节点的图片任务是拆层任务：多图结果落为图层组，而不是平铺的批量子节点
+    layerDecomposition?: boolean;
     directorProject?: unknown;
 };
 

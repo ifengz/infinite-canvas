@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useParams } from "next/navigation";
 import { Empty, Input, Pagination, Select, Spin } from "antd";
 import { useQuery } from "@tanstack/react-query";
@@ -14,12 +14,12 @@ import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { cn } from "@/lib/utils";
 import { fetchAssetLibrary, type AssetLibraryItem } from "@/services/api/assets";
 import { fetchPrompts, type Prompt } from "@/services/api/prompts";
-import { getImagePreviewRevision, previewUrlFor, subscribeImagePreviews } from "@/services/image-storage";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
+import { useImagePreview } from "../utils/use-image-preview";
 import type { InsertAssetPayload } from "./asset-picker-modal";
 
 export const CANVAS_ASSET_DRAG_TYPE = "application/x-infinite-canvas-asset";
@@ -93,7 +93,8 @@ const STATUS_COLOR: Record<string, string> = {
     error: "#ef4444",
 };
 
-export function CanvasSidePanel({ nodes, selectedNodeIds, open, width, onWidthChange, onFocusNode, onAssetDragStart, onAssetDragEnd, onInsertAsset }: Props) {
+// 页面传入的回调都是稳定引用，面板只在节点、选中或自身状态变化时重渲染。
+export const CanvasSidePanel = memo(function CanvasSidePanel({ nodes, selectedNodeIds, open, width, onWidthChange, onFocusNode, onAssetDragStart, onAssetDragEnd, onInsertAsset }: Props) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const [tab, setTab] = useState<PanelTab>("canvas");
     const [mounted, setMounted] = useState(open);
@@ -165,7 +166,7 @@ export function CanvasSidePanel({ nodes, selectedNodeIds, open, width, onWidthCh
             </motion.aside>
         </motion.div>
     );
-}
+});
 
 function PanelTabButton({ label, active, theme, onClick }: { label: string; active: boolean; theme: CanvasTheme; onClick: () => void }) {
     return (
@@ -176,13 +177,30 @@ function PanelTabButton({ label, active, theme, onClick }: { label: string; acti
     );
 }
 
+// 行高固定：40px 缩略图加上下内边距共 56px，行距 6px。按序号直接算位置，只渲染滚动窗口里的行。
+const ROW_PITCH = 62;
+
 function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme }: { nodes: CanvasNodeData[]; selectedNodeIds: Set<string>; onFocusNode: (nodeId: string) => void; theme: CanvasTheme }) {
     const projectId = useParams<{ id: string }>().id;
     const [keyword, setKeyword] = useState("");
     const [typeFilter, setTypeFilter] = useState<string>("all");
     const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
     const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-    useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision, getImagePreviewRevision);
+    const registerRow = useCallback((nodeId: string, element: HTMLButtonElement | null) => {
+        rowRefs.current[nodeId] = element;
+    }, []);
+    const listRef = useRef<HTMLDivElement>(null);
+    const [visibleRange, setVisibleRange] = useState({ start: 0, end: 30 });
+    const syncVisibleRange = useCallback(() => {
+        const list = listRef.current;
+        if (!list) return;
+        const start = Math.max(0, Math.floor(list.scrollTop / ROW_PITCH) - 6);
+        const end = start + Math.ceil(list.clientHeight / ROW_PITCH) + 12;
+        setVisibleRange((current) => (current.start === start && current.end === end ? current : { start, end }));
+    }, []);
+    const toggleGroup = useCallback((groupId: string) => {
+        setCollapsedGroups((current) => (current.has(groupId) ? new Set([...current].filter((id) => id !== groupId)) : new Set(current).add(groupId)));
+    }, []);
 
     const filtered = useMemo(() => {
         const query = keyword.trim().toLowerCase();
@@ -208,9 +226,18 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme }: { nodes:
         });
     }, [collapsedGroups, filtered, nodes]);
 
+    // 挂载时和行数变化后各取一次窗口：筛选后滚动位置会被浏览器收回到新高度内。
+    useEffect(syncVisibleRange, [syncVisibleRange, treeRows]);
+
     useEffect(() => {
         const selectedId = Array.from(selectedNodeIds)[0];
-        if (selectedId) rowRefs.current[selectedId]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        if (!selectedId) return;
+        const row = rowRefs.current[selectedId];
+        if (row) return void row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        // 选中的行还没挂载：先把列表滚到它附近，滚动时窗口会跟着更新。
+        const index = treeRows.findIndex(({ node }) => node.id === selectedId);
+        const list = listRef.current;
+        if (index >= 0 && list) list.scrollTop = index * ROW_PITCH - (list.clientHeight - ROW_PITCH) / 2;
     }, [selectedNodeIds]);
 
     return (
@@ -223,54 +250,27 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme }: { nodes:
             <div className="px-3 pb-2.5">
                 <Input size="small" allowClear prefix={<Search className="size-3.5 text-stone-400" />} placeholder="搜索节点" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+            <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" onScroll={syncVisibleRange}>
                 {treeRows.length ? (
-                    <div className="space-y-1.5">
-                        {treeRows.map(({ node, depth, hasChildren }) => {
-                            const Icon = NODE_TYPE_ICON[node.type] || FileText;
-                            const hasImage = isCanvasImageNodeType(node.type) && node.metadata?.content;
-                            const active = selectedNodeIds.has(node.id);
-                            return (
-                                <div key={node.id} className={cn("relative flex items-center rounded-lg transition", depth && "ml-5", active ? "" : "hover:bg-black/5 dark:hover:bg-white/5")} style={active ? { background: theme.toolbar.activeBg } : undefined}>
-                                    {depth ? <span className="pointer-events-none absolute -left-3 top-[calc(-50%-0.4rem)] h-[calc(100%+0.4rem)] w-3 rounded-bl-md border-b border-l opacity-45" style={{ borderColor: theme.node.stroke }} /> : null}
-                                    {node.type === CanvasNodeType.Group && hasChildren ? (
-                                        <button type="button" onClick={() => setCollapsedGroups((current) => (current.has(node.id) ? new Set([...current].filter((id) => id !== node.id)) : new Set(current).add(node.id)))} className="ml-1 grid size-6 shrink-0 place-items-center opacity-55 transition hover:opacity-100" aria-label={node.title}>
-                                            <ChevronRight className={cn("size-3.5 transition-transform", !collapsedGroups.has(node.id) && "rotate-90")} />
-                                        </button>
-                                    ) : null}
-                                    <button
-                                        ref={(element) => {
-                                            rowRefs.current[node.id] = element;
-                                        }}
-                                        type="button"
-                                        onClick={() => onFocusNode(node.id)}
-                                        className={cn("flex min-w-0 flex-1 items-center gap-3 py-2 pr-2 text-left", node.type === CanvasNodeType.Group && hasChildren ? "pl-0" : "pl-2")}
-                                    >
-                                        <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md">
-                                            {hasImage ? (
-                                                <img
-                                                    src={
-                                                        previewUrlFor(
-                                                            `canvas-node:${projectId}:${node.id}`,
-                                                            `${node.metadata?.primaryImageId || ""}:${node.metadata?.imageTaskResultId || ""}:${node.metadata?.storageKey || node.metadata?.content}`,
-                                                        ) || node.metadata?.content
-                                                    }
-                                                    alt={node.title}
-                                                    className="size-full object-cover"
-                                                />
-                                            ) : (
-                                                <Icon className="size-5 opacity-60" />
-                                            )}
-                                        </span>
-                                        <span className="min-w-0 flex-1 space-y-0.5">
-                                            <span className="block truncate text-sm font-medium leading-snug">{node.title || NODE_TYPE_LABEL[node.type] || "未命名节点"}</span>
-                                            <span className="block truncate text-xs leading-snug opacity-50">{node.type === CanvasNodeType.Text ? node.metadata?.content || node.metadata?.prompt || "" : NODE_TYPE_LABEL[node.type] || node.type}</span>
-                                        </span>
-                                        {node.metadata?.status && node.metadata.status !== "idle" ? <span className="size-1.5 shrink-0 rounded-full" style={{ background: STATUS_COLOR[node.metadata.status] || "transparent" }} /> : null}
-                                    </button>
-                                </div>
-                            );
-                        })}
+                    <div style={{ height: treeRows.length * ROW_PITCH }}>
+                        <div className="space-y-1.5" style={{ transform: `translateY(${visibleRange.start * ROW_PITCH}px)` }}>
+                            {/* 行是 memo 组件：节点或选中变化时只有受影响的行重渲染，素材多也不会整表重建。 */}
+                            {treeRows.slice(visibleRange.start, visibleRange.end).map(({ node, depth, hasChildren }) => (
+                                <NodeRow
+                                    key={node.id}
+                                    node={node}
+                                    depth={depth}
+                                    hasChildren={hasChildren}
+                                    active={selectedNodeIds.has(node.id)}
+                                    collapsed={collapsedGroups.has(node.id)}
+                                    projectId={projectId}
+                                    theme={theme}
+                                    onFocusNode={onFocusNode}
+                                    onToggleGroup={toggleGroup}
+                                    registerRow={registerRow}
+                                />
+                            ))}
+                        </div>
                     </div>
                 ) : (
                     <div className="pt-16 text-center text-sm opacity-40">{nodes.length ? "无匹配节点" : "画布暂无节点"}</div>
@@ -279,6 +279,52 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme }: { nodes:
         </div>
     );
 }
+
+const NodeRow = memo(function NodeRow({ node, depth, hasChildren, active, collapsed, projectId, theme, onFocusNode, onToggleGroup, registerRow }: { node: CanvasNodeData; depth: number; hasChildren: boolean; active: boolean; collapsed: boolean; projectId: string; theme: CanvasTheme; onFocusNode: (nodeId: string) => void; onToggleGroup: (groupId: string) => void; registerRow: (nodeId: string, element: HTMLButtonElement | null) => void }) {
+    return (
+        <div className={cn("relative flex items-center rounded-lg transition", depth && "ml-5", active ? "" : "hover:bg-black/5 dark:hover:bg-white/5")} style={active ? { background: theme.toolbar.activeBg } : undefined}>
+            {depth ? <span className="pointer-events-none absolute -left-3 top-[calc(-50%-0.4rem)] h-[calc(100%+0.4rem)] w-3 rounded-bl-md border-b border-l opacity-45" style={{ borderColor: theme.node.stroke }} /> : null}
+            {node.type === CanvasNodeType.Group && hasChildren ? (
+                <button type="button" onClick={() => onToggleGroup(node.id)} className="ml-1 grid size-6 shrink-0 place-items-center opacity-55 transition hover:opacity-100" aria-label={node.title}>
+                    <ChevronRight className={cn("size-3.5 transition-transform", !collapsed && "rotate-90")} />
+                </button>
+            ) : null}
+            <button
+                ref={(element) => registerRow(node.id, element)}
+                type="button"
+                onClick={() => onFocusNode(node.id)}
+                className={cn("flex min-w-0 flex-1 items-center gap-3 py-2 pr-2 text-left", node.type === CanvasNodeType.Group && hasChildren ? "pl-0" : "pl-2")}
+            >
+                <NodeThumbnail node={node} projectId={projectId} />
+                <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="block truncate text-sm font-medium leading-snug">{node.title || NODE_TYPE_LABEL[node.type] || "未命名节点"}</span>
+                    <span className="block truncate text-xs leading-snug opacity-50">{node.type === CanvasNodeType.Text ? node.metadata?.content || node.metadata?.prompt || "" : NODE_TYPE_LABEL[node.type] || node.type}</span>
+                </span>
+                {node.metadata?.status && node.metadata.status !== "idle" ? <span className="size-1.5 shrink-0 rounded-full" style={{ background: STATUS_COLOR[node.metadata.status] || "transparent" }} /> : null}
+            </button>
+        </div>
+    );
+});
+
+/** 每个缩略图只订阅自己这张图的预览更新：一张图就绪不会让其他行重渲染。 */
+const NodeThumbnail = memo(function NodeThumbnail({ node, projectId }: { node: CanvasNodeData; projectId: string }) {
+    const hasImage = isCanvasImageNodeType(node.type) && node.metadata?.content;
+    const previewUrl = useImagePreview(`canvas-node:${projectId}:${node.id}`, hasImage ? `${node.metadata?.primaryImageId || ""}:${node.metadata?.imageTaskResultId || ""}:${node.metadata?.storageKey || node.metadata?.content}` : undefined);
+    const Icon = NODE_TYPE_ICON[node.type] || FileText;
+    return (
+        <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md">
+            {hasImage ? (
+                <img
+                    src={previewUrl || node.metadata?.content}
+                    alt={node.title}
+                    className="size-full object-cover"
+                />
+            ) : (
+                <Icon className="size-5 opacity-60" />
+            )}
+        </span>
+    );
+});
 
 const CanvasAssetsTab = memo(function CanvasAssetsTab({ theme, onAssetDragStart, onAssetDragEnd }: { theme: CanvasTheme; onAssetDragStart: (payload: InsertAssetPayload) => void; onAssetDragEnd: () => void }) {
     const [source, setSource] = useState<"mine" | "library">("mine");

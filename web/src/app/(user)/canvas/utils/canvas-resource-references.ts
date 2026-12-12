@@ -40,10 +40,6 @@ export function buildAllCanvasResourceReferences(nodes: CanvasNodeData[]) {
     return labelResourceNodes(nodes.filter(isCanvasReferenceNode), true);
 }
 
-export function buildNodeMentionReferences(node: CanvasNodeData, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    return labelResourceNodes(getMentionResourceNodes(node.id, nodes, connections), true);
-}
-
 export function getMentionResourceNodes(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
     const configInputs = getConnectedConfigResourceNodes(nodeId, nodes, connections);
     if (configInputs.length) return configInputs;
@@ -81,6 +77,39 @@ export function getConnectedConfigResourceNodes(nodeId: string, nodes: CanvasNod
     const configConnection = connections.find((connection) => connection.fromNodeId === nodeId && nodes.find((node) => node.id === connection.toNodeId)?.type === CanvasNodeType.Config);
     if (!configConnection) return [];
     return getContextResourceNodes(configConnection.toNodeId, nodes, connections).filter((node) => node.id !== nodeId);
+}
+
+/**
+ * 逐节点算出输入资源节点（规则同 getGenerationResourceNodes）。
+ * 先把入边按目标节点建索引再查：每个节点都全表扫描连线的话，节点上千时一次节点变化就要几百毫秒。
+ */
+export function buildInputResourceNodesByNodeId(nodes: CanvasNodeData[], connections: CanvasConnection[]) {
+    const nodeById = new Map(nodes.map((node) => [node.id, node]));
+    const incoming = new Map<string, CanvasConnection[]>();
+    const configTargetByNodeId = new Map<string, string>();
+    connections.forEach((connection) => {
+        const list = incoming.get(connection.toNodeId);
+        if (list) list.push(connection);
+        else incoming.set(connection.toNodeId, [connection]);
+        if (!configTargetByNodeId.has(connection.fromNodeId) && nodeById.get(connection.toNodeId)?.type === CanvasNodeType.Config) configTargetByNodeId.set(connection.fromNodeId, connection.toNodeId);
+    });
+    incoming.forEach((list) => list.sort((left, right) => (left.referenceOrder ?? Number.MAX_SAFE_INTEGER) - (right.referenceOrder ?? Number.MAX_SAFE_INTEGER)));
+    const contextByNodeId = new Map<string, CanvasNodeData[]>();
+    const contextNodes = (nodeId: string) => {
+        let context = contextByNodeId.get(nodeId);
+        if (!context) {
+            context = (incoming.get(nodeId) || []).map((connection) => nodeById.get(connection.fromNodeId)).filter((node): node is CanvasNodeData => Boolean(node && isCanvasReferenceNode(node)));
+            contextByNodeId.set(nodeId, context);
+        }
+        return context;
+    };
+    const map = new Map<string, CanvasNodeData[]>();
+    nodes.forEach((node) => {
+        const configTargetId = configTargetByNodeId.get(node.id);
+        const configInputs = configTargetId ? contextNodes(configTargetId).filter((item) => item.id !== node.id) : [];
+        map.set(node.id, configInputs.length ? configInputs : contextNodes(node.id));
+    });
+    return map;
 }
 
 function labelResourceNodes(nodes: CanvasNodeData[], active: boolean) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, type CSSProperties, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
     History,
     Bot,
@@ -48,6 +48,7 @@ import { useUserStore } from "@/stores/use-user-store";
 import { createCanvasAgentState, runCanvasAgent } from "../agent/canvas-agent-runtime";
 import { useCodexAgent } from "../agent/use-codex-agent";
 import { useCanvasStore } from "../stores/use-canvas-store";
+import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
 import type { CanvasAgentContext } from "../agent/canvas-agent-context";
 import type { CanvasAgentAction, CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import {
@@ -93,7 +94,6 @@ type CanvasAssistantPanelProps = {
     nodes: CanvasNodeData[];
     selectedNodeIds: Set<string>;
     referenceNodeClick: { nodeId: string | null; version: number };
-    sessions: CanvasAssistantSession[];
     activeSessionId: string | null;
     agentConfig: CanvasAgentConfig;
     width: number;
@@ -120,12 +120,12 @@ type PendingDeleteConfirmation = {
 type PanelCardAction = { label: string; onClick: () => void | Promise<void>; danger?: boolean };
 type CodexConfirmation = { id: string; title: string; content: ReactNode; actions: PanelCardAction[] };
 
-export function CanvasAssistantPanel({
+// 页面每次渲染传入的回调都是稳定引用，面板只在真正的输入变化时重渲染。
+export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     canvasId,
     nodes,
     selectedNodeIds,
     referenceNodeClick,
-    sessions,
     activeSessionId,
     agentConfig,
     width,
@@ -144,6 +144,7 @@ export function CanvasAssistantPanel({
     onInitialRequestConsumed,
 }: CanvasAssistantPanelProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const sessions = useCanvasChatStore((state) => state.sessions);
     const effectiveConfig = useEffectiveConfig();
     const actionLog = useCanvasStore((state) => state.projects.find((project) => project.id === canvasId)?.actionLog);
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
@@ -897,7 +898,7 @@ export function CanvasAssistantPanel({
             </motion.aside>
         </motion.div>
     );
-}
+});
 
 function AssistantPanelCard({ title, children, actions }: { title: string; children: ReactNode; actions: PanelCardAction[] }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -916,7 +917,10 @@ const ASSISTANT_MARKDOWN_COMPONENTS: Components = {
     a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-4" />,
 };
 
-function AssistantMarkdown({ children, components }: { children: string; components: Components }) {
+// 消息里的节点卡片通过 context 读最新节点：节点变化时只有这些卡片重渲染，消息不必重新解析。
+const AssistantNodeMapContext = createContext<ReadonlyMap<string, CanvasNodeData>>(new Map());
+
+const AssistantMarkdown = memo(function AssistantMarkdown({ children, components }: { children: string; components: Components }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
 
     return (
@@ -948,7 +952,7 @@ function AssistantMarkdown({ children, components }: { children: string; compone
             </ReactMarkdown>
         </div>
     );
-}
+});
 
 function getAssistantCanvasNode(node: ExtraProps["node"], text: string, nodeById: ReadonlyMap<string, CanvasNodeData>) {
     return node?.position?.start.line === node?.position?.end.line ? nodeById.get(text.trim()) : undefined;
@@ -996,7 +1000,7 @@ function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitC
     const markdownComponents = useMemo<Components>(() => ({
         ...ASSISTANT_MARKDOWN_COMPONENTS,
         code: ({ node, className, children, ...props }) => {
-            const canvasNode = getAssistantCanvasNode(node, String(children), nodeById);
+            const canvasNode = getAssistantCanvasNode(node, String(children), useContext(AssistantNodeMapContext));
             if (canvasNode) {
                 const { Icon, label: typeLabel } = ASSISTANT_NODE_TYPE_META[canvasNode.type];
                 const hasImage = isCanvasImageNodeType(canvasNode.type) && canvasNode.metadata?.content;
@@ -1017,11 +1021,11 @@ function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitC
             }
             return <code {...props} className={className}>{children}</code>;
         },
-    }), [nodeById, onFocusNode, theme]);
+    }), [onFocusNode, theme]);
     let previousUserSkills: CanvasAgentSkillSelection[] = [];
 
     return (
-        <>
+        <AssistantNodeMapContext.Provider value={nodeById}>
             {messages.map((message) => {
                 const submitChoice = message.role === "assistant" && message === messages.at(-1) && message.status === "success" ? onSubmitChoice : undefined;
                 const questions = submitChoice ? message.questions : undefined;
@@ -1077,7 +1081,7 @@ function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitC
                     </div>
                 );
             })}
-        </>
+        </AssistantNodeMapContext.Provider>
     );
 }
 
@@ -1135,10 +1139,10 @@ function AssistantHistory({
     );
 }
 
-function UserMessageContent({ message, showSkills }: { message: CanvasAssistantMessage; showSkills: boolean }) {
+const UserMessageContent = memo(function UserMessageContent({ message, showSkills }: { message: CanvasAssistantMessage; showSkills: boolean }) {
     const references = useMemo(() => message.references?.map(assistantToPromptReference) || [], [message.references]);
     return <CanvasPromptChipInput value={message.text} references={references} skills={showSkills ? message.skills : undefined} onChange={ignorePromptChange} readOnly />;
-}
+});
 
 function ignorePromptChange() {}
 

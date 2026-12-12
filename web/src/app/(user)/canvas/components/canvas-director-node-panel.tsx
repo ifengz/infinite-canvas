@@ -1,11 +1,12 @@
 "use client";
 
+import { memo } from "react";
 import { Layers3 } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 
-export function CanvasDirectorNodePanel({ onOpen }: { onOpen: () => void }) {
+export const CanvasDirectorNodePanel = memo(function CanvasDirectorNodePanel({ nodeId, onOpen }: { nodeId: string; onOpen: (nodeId: string) => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
 
     return (
@@ -19,11 +20,11 @@ export function CanvasDirectorNodePanel({ onOpen }: { onOpen: () => void }) {
                 onMouseDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                     event.stopPropagation();
-                    onOpen();
+                    onOpen(nodeId);
                 }}
             >
                 打开导演台
             </button>
         </div>
     );
-}
+});

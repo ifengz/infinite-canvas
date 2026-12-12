@@ -515,7 +515,15 @@ func isAIProtocolVideoID(modelName string, id string) bool {
 	return false
 }
 
+// Nano Banana 3 的拆层由提示词触发，无法从模型判断；它平时只返回一张图，一律全量收集没有副作用。
+func isNanoBanana3Model(modelName string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(modelName)), "nano-banana-3")
+}
+
 func allAIProtocolImageResults(modelName string) bool {
+	if isNanoBanana3Model(modelName) {
+		return true
+	}
 	for _, adapter := range builtinAIProtocols {
 		if adapter.allImages != nil && adapter.allImages(modelName) {
 			return true

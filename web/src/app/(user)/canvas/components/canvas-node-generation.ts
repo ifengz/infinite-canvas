@@ -196,7 +196,11 @@ function inputToElementReference(input: NodeGenerationInput | undefined): VideoE
 }
 
 export function buildNodeGenerationInputs(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
-    return getGenerationResourceNodes(nodeId, nodes, connections).flatMap((node): NodeGenerationInput[] => {
+    return resourceNodesToGenerationInputs(getGenerationResourceNodes(nodeId, nodes, connections));
+}
+
+export function resourceNodesToGenerationInputs(resourceNodes: CanvasNodeData[]): NodeGenerationInput[] {
+    return resourceNodes.flatMap((node): NodeGenerationInput[] => {
         const image = readReferenceImage(node);
         if (image) return [{ nodeId: node.id, type: "image" as const, title: node.title, image }];
         const video = readReferenceVideo(node);

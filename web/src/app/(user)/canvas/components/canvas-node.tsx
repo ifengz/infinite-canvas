@@ -1,17 +1,20 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { Tooltip } from "antd";
-import { ChevronRight, Image as ImageIcon, Maximize2, Music2, Pause, Play, RefreshCw, Star, Video } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, Maximize2, Music2, Pause, Play, RefreshCw, Settings, Star, Video } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
-import { pickImageSource } from "@/lib/image-thumbnail";
+import { imagePreviewLongEdge } from "@/lib/image-thumbnail";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
-import { getImagePreviewRevision, previewUrlFor, subscribeImagePreviews } from "@/services/image-storage";
 import { useThemeStore } from "@/stores/use-theme-store";
+import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
+import { useImagePreview } from "../utils/use-image-preview";
+import { LayerStackContent } from "./canvas-layer-node-content";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
 import { CanvasNodeType, type CanvasNodeData, type Position, type ViewportTransform } from "../types";
 import { clampOverlayCenter, useOverlaySize } from "../utils/canvas-overlay";
@@ -24,21 +27,21 @@ const CanvasPanoramaViewer = dynamic(() => import("./canvas-panorama-viewer"), {
 
 type CanvasNodeProps = {
     data: CanvasNodeData;
-    scale: number;
-    viewport: ViewportTransform;
     viewportSize: { width: number; height: number };
     isSelected: boolean;
     isRelated: boolean;
     isFocusRelated: boolean;
+    /** 每个节点连着的节点，用来算悬停高亮。 */
+    relatedIdsByNodeId: ReadonlyMap<string, ReadonlySet<string>>;
     isConnectionTarget: boolean;
     isConnecting: boolean;
     referenceSelectionState?: "target" | "disabled" | "available";
     showPanel: boolean;
     showImageInfo: boolean;
     mentionReferences?: CanvasResourceReference[];
-    now?: number;
-    renderPanel?: (node: CanvasNodeData) => ReactNode;
-    renderNodeContent?: (node: CanvasNodeData) => ReactNode;
+    /** 面板打开时由页面算好的内容；每次页面渲染都是新元素，所以只有这一个节点跟着重渲染。 */
+    panel?: ReactNode;
+    nodeContent?: ReactNode;
     batchCount?: number;
     groupChildCount?: number;
     isGroupDropTarget?: boolean;
@@ -66,7 +69,6 @@ type CanvasNodeProps = {
 
 type NodeContentRendererProps = {
     node: CanvasNodeData;
-    scale: number;
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
     isSelected: boolean;
     isEditingContent: boolean;
@@ -76,8 +78,9 @@ type NodeContentRendererProps = {
     batchExpanded: boolean;
     batchOpening: boolean;
     batchRecovering: boolean;
-    now?: number;
-    renderNodeContent?: (node: CanvasNodeData) => ReactNode;
+    nodeContent?: ReactNode;
+    // 低缩放下且未悬停/选中：只渲染轻量内容
+    compact?: boolean;
     onResize: CanvasNodeProps["onResize"];
     onContentChange: (nodeId: string, content: string) => void;
     onStopEditing: () => void;
@@ -93,21 +96,19 @@ type NodeContentRendererProps = {
 
 export const CanvasNode = React.memo(function CanvasNode({
     data,
-    scale,
-    viewport,
     viewportSize,
     isSelected,
-    isRelated,
+    isRelated: isSelectionRelated,
     isFocusRelated,
+    relatedIdsByNodeId,
     isConnectionTarget,
     isConnecting,
     referenceSelectionState,
     showPanel,
     showImageInfo,
     mentionReferences = [],
-    now,
-    renderPanel,
-    renderNodeContent,
+    panel,
+    nodeContent,
     batchCount = 0,
     groupChildCount = 0,
     isGroupDropTarget = false,
@@ -134,6 +135,19 @@ export const CanvasNode = React.memo(function CanvasNode({
 }: CanvasNodeProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { ref: panelRef, size: panelSize } = useOverlaySize<HTMLDivElement>(showPanel ? data.id : false);
+    // 拖拽和调整大小中的位置来自舞台 store：每帧只有当前节点重渲染，页面不用跟着渲染。
+    const dragPosition = useCanvasStageStore((state) => state.dragPositions[data.id]);
+    const resizePreview = useCanvasStageStore((state) => (state.resizePreview?.nodeId === data.id ? state.resizePreview : null));
+    const position = resizePreview?.position ?? dragPosition ?? data.position;
+    const nodeWidth = resizePreview?.width ?? data.width;
+    const nodeHeight = resizePreview?.height ?? data.height;
+    // 面板贴边收拢的位置依赖视口。平移期间沿用平移开始前的视口：跟着每帧改 left 会让浏览器每帧重算整页的合成层，开销和节点数成正比；平移结束后再收拢。
+    const settledPanelViewport = useRef<ViewportTransform | null>(null);
+    const panelViewport = useCanvasStageStore((state) => {
+        if (!showPanel) return null;
+        if (!state.panning) settledPanelViewport.current = state.viewport;
+        return settledPanelViewport.current;
+    });
     const [hovered, setHovered] = useState(false);
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -144,7 +158,14 @@ export const CanvasNode = React.memo(function CanvasNode({
     const hasAudioContent = data.type === CanvasNodeType.Audio && Boolean(data.metadata?.content);
     const isBatchRoot = isCanvasImageNodeType(data.type) && Boolean(data.metadata?.isBatchRoot) && batchCount > 1;
     const isBatchChild = isCanvasImageNodeType(data.type) && Boolean(data.metadata?.batchRootId);
-    const isActive = isConnectionTarget || isSelected || isFocusRelated;
+    // 悬停高亮在节点内部订阅舞台 store：悬停换节点时只有相关的几个节点重渲染，页面不跟着重渲染。
+    const isHoverFocus = useCanvasStageStore((state) => state.hoveredNodeId === data.id);
+    const isHoverRelated = useCanvasStageStore((state) => relatedIdsByNodeId.get(state.hoveredNodeId ?? "")?.has(data.id) === true);
+    const isRelated = isSelectionRelated || isHoverRelated;
+    const isActive = isConnectionTarget || isSelected || isFocusRelated || isHoverFocus;
+    // 缩得很小时节点上的文字和手柄都看不清：没被悬停或选中的节点只保留内容本身，上千个节点同屏时轻得多。
+    const compactViewport = useCanvasStageStore((state) => state.viewport.k < 0.4);
+    const compact = compactViewport && !hovered && !isActive && !isConnecting && !isEditingContent && !isEditingTitle && !referenceSelectionState && !showPanel;
     const imageBorderColor = isActive ? selectionBlue : isRelated && !isBatchChild ? theme.node.muted : "transparent";
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const titleInputRef = useRef<HTMLInputElement>(null);
@@ -224,52 +245,76 @@ export const CanvasNode = React.memo(function CanvasNode({
         return () => window.removeEventListener("pointerdown", handleOutsidePointerDown, true);
     }, [isEditingContent]);
 
+    const resizeFrameRef = useRef<number | null>(null);
+    const resizePointerRef = useRef({ x: 0, y: 0 });
+    const resizeResultRef = useRef<{ width: number; height: number; position: Position } | null>(null);
+    // 调整大小过程中只更新舞台 store 里的预览（本节点和相连的连线重渲染），松手才写回 nodes。
+    const applyResize = useCallback(() => {
+        resizeFrameRef.current = null;
+        if (!resizeRef.current.isResizing) return;
+
+        const scale = useCanvasStageStore.getState().viewport.k;
+        const dx = (resizePointerRef.current.x - resizeRef.current.startX) / scale;
+        const dy = (resizePointerRef.current.y - resizeRef.current.startY) / scale;
+        const minWidth = 220;
+        const minHeight = 160;
+        const startRight = resizeRef.current.startLeft + resizeRef.current.startWidth;
+        const startBottom = resizeRef.current.startTop + resizeRef.current.startHeight;
+        const fromLeft = resizeRef.current.corner.includes("left");
+        const fromTop = resizeRef.current.corner.includes("top");
+        const rawWidth = Math.max(minWidth, resizeRef.current.startWidth + (fromLeft ? -dx : dx));
+        const rawHeight = Math.max(minHeight, resizeRef.current.startHeight + (fromTop ? -dy : dy));
+        let width = rawWidth;
+        let height = rawHeight;
+        if (resizeRef.current.keepRatio) {
+            const ratio = resizeRef.current.ratio;
+            if (Math.abs(dx) >= Math.abs(dy)) {
+                height = width / ratio;
+            } else {
+                width = height * ratio;
+            }
+            if (height < minHeight) {
+                height = minHeight;
+                width = height / ratio;
+            }
+            if (width < minWidth) {
+                width = minWidth;
+                height = width / ratio;
+            }
+        }
+
+        resizeResultRef.current = { width, height, position: { x: fromLeft ? startRight - width : resizeRef.current.startLeft, y: fromTop ? startBottom - height : resizeRef.current.startTop } };
+        useCanvasStageStore.getState().setResizePreview({ nodeId: data.id, ...resizeResultRef.current });
+    }, [data.id]);
+
+    // 高回报率鼠标的 mousemove 远多于帧数，按帧合并后再写尺寸。
     const handleResizeMove = useCallback(
         (event: MouseEvent) => {
             if (!resizeRef.current.isResizing) return;
-
-            const dx = (event.clientX - resizeRef.current.startX) / scale;
-            const dy = (event.clientY - resizeRef.current.startY) / scale;
-            const minWidth = 220;
-            const minHeight = 160;
-            const startRight = resizeRef.current.startLeft + resizeRef.current.startWidth;
-            const startBottom = resizeRef.current.startTop + resizeRef.current.startHeight;
-            const fromLeft = resizeRef.current.corner.includes("left");
-            const fromTop = resizeRef.current.corner.includes("top");
-            const rawWidth = Math.max(minWidth, resizeRef.current.startWidth + (fromLeft ? -dx : dx));
-            const rawHeight = Math.max(minHeight, resizeRef.current.startHeight + (fromTop ? -dy : dy));
-            let width = rawWidth;
-            let height = rawHeight;
-            if (resizeRef.current.keepRatio) {
-                const ratio = resizeRef.current.ratio;
-                if (Math.abs(dx) >= Math.abs(dy)) {
-                    height = width / ratio;
-                } else {
-                    width = height * ratio;
-                }
-                if (height < minHeight) {
-                    height = minHeight;
-                    width = height * ratio;
-                }
-                if (width < minWidth) {
-                    width = minWidth;
-                    height = width / ratio;
-                }
-            }
-
-            onResize(data.id, width, height, {
-                x: fromLeft ? startRight - width : resizeRef.current.startLeft,
-                y: fromTop ? startBottom - height : resizeRef.current.startTop,
-            });
+            resizePointerRef.current = { x: event.clientX, y: event.clientY };
+            if (resizeFrameRef.current == null) resizeFrameRef.current = requestAnimationFrame(applyResize);
         },
-        [data.id, onResize, scale],
+        [applyResize],
     );
 
     const handleResizeUp = useCallback(() => {
+        // 松手前补上最后一帧，尺寸停在指针最终位置。
+        if (resizeFrameRef.current != null) {
+            cancelAnimationFrame(resizeFrameRef.current);
+            applyResize();
+        }
         resizeRef.current.isResizing = false;
         window.removeEventListener("mousemove", handleResizeMove);
         window.removeEventListener("mouseup", handleResizeUp);
-    }, [handleResizeMove]);
+        const result = resizeResultRef.current;
+        resizeResultRef.current = null;
+        if (!result) return;
+        // 写回 nodes 和清掉预览放在同一次提交里，节点不会闪回旧尺寸。
+        flushSync(() => {
+            onResize(data.id, result.width, result.height, result.position);
+            useCanvasStageStore.getState().setResizePreview(null);
+        });
+    }, [applyResize, data.id, handleResizeMove, onResize]);
 
     const handleResizeMouseDown = (event: React.MouseEvent, corner: ResizeCorner) => {
         event.stopPropagation();
@@ -279,8 +324,8 @@ export const CanvasNode = React.memo(function CanvasNode({
             corner,
             startX: event.clientX,
             startY: event.clientY,
-            startLeft: data.position.x,
-            startTop: data.position.y,
+            startLeft: position.x,
+            startTop: position.y,
             startWidth: data.width,
             startHeight: data.height,
             keepRatio: (isCanvasImageNodeType(data.type) && !data.metadata?.freeResize) || data.type === CanvasNodeType.Video,
@@ -290,21 +335,21 @@ export const CanvasNode = React.memo(function CanvasNode({
         window.addEventListener("mouseup", handleResizeUp);
     };
 
-    useEffect(() => {
-        return () => {
-            window.removeEventListener("mousemove", handleResizeMove);
-            window.removeEventListener("mouseup", handleResizeUp);
-        };
-    }, [handleResizeMove, handleResizeUp]);
+    useEffect(() => () => {
+        if (resizeFrameRef.current != null) cancelAnimationFrame(resizeFrameRef.current);
+        window.removeEventListener("mousemove", handleResizeMove);
+        window.removeEventListener("mouseup", handleResizeUp);
+        if (useCanvasStageStore.getState().resizePreview?.nodeId === data.id) useCanvasStageStore.getState().setResizePreview(null);
+    }, [data.id, handleResizeMove, handleResizeUp]);
 
     return (
         <div
             data-node-id={data.id}
             className={`node-element absolute flex select-none flex-col transition-shadow duration-200 ${isGroup ? "z-[5]" : isSelected ? "z-50" : "z-10"} ${referenceSelectionState === "available" ? "cursor-pointer" : referenceSelectionState ? "cursor-not-allowed" : ""}`}
             style={{
-                transform: `translate(${data.position.x}px, ${data.position.y}px)`,
-                width: data.width,
-                height: data.height,
+                transform: `translate(${position.x}px, ${position.y}px)`,
+                width: nodeWidth,
+                height: nodeHeight,
                 transition: "box-shadow 200ms ease",
                 contain: "layout style",
             }}
@@ -327,7 +372,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 else onContextMenu(event, data.id);
             }}
         >
-            {!referenceSelectionState ? <div
+            {!compact && !referenceSelectionState ? <div
                 className="absolute left-3 top-[-28px] z-[65] max-w-[calc(100%-24px)]"
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
@@ -364,7 +409,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     </button>
                 )}
             </div> : null}
-            {isGroup && !referenceSelectionState ? (
+            {isGroup && !compact && !referenceSelectionState ? (
                 <div className="pointer-events-none absolute right-3 top-[-28px] z-[65] text-xs opacity-75" style={{ color: theme.node.text }}>
                     {groupChildCount} 个节点
                 </div>
@@ -417,10 +462,9 @@ export const CanvasNode = React.memo(function CanvasNode({
                     {!isGroup ? (
                         <NodeContent
                             node={data}
-                            scale={scale}
                             theme={theme}
                             isSelected={isSelected}
-                            now={now}
+                            compact={compact}
                             isEditingContent={isEditingContent}
                             textareaRef={textareaRef}
                             isBatchRoot={isBatchRoot}
@@ -428,7 +472,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                             batchExpanded={batchExpanded}
                             batchOpening={batchOpening}
                             batchRecovering={batchRecovering}
-                            renderNodeContent={renderNodeContent}
+                            nodeContent={nodeContent}
                             mentionReferences={mentionReferences}
                             onResize={onResize}
                             onContentChange={onContentChange}
@@ -446,7 +490,7 @@ export const CanvasNode = React.memo(function CanvasNode({
 
                 {showImageInfo && hasImageContent ? <ImageInfoBar node={data} /> : null}
 
-                {!isGroup && !hasImageContent && !hasVideoContent && !hasAudioContent ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12" style={{ background: `linear-gradient(to top, ${theme.canvas.background}66, transparent)` }} /> : null}
+                {!compact && !isGroup && !hasImageContent && !hasVideoContent && !hasAudioContent ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12" style={{ background: `linear-gradient(to top, ${theme.canvas.background}66, transparent)` }} /> : null}
 
                 {referenceSelectionState && (referenceSelectionState !== "available" || hovered) ? (
                     <div className="pointer-events-none absolute inset-0 z-[60] grid place-items-center rounded-[inherit]" style={{ background: `color-mix(in srgb, ${theme.canvas.background} ${referenceSelectionState === "target" ? 78 : referenceSelectionState === "disabled" ? 60 : 34}%, transparent)`, boxShadow: referenceSelectionState === "available" ? `inset 0 0 0 2px ${selectionBlue}` : undefined }}>
@@ -454,26 +498,26 @@ export const CanvasNode = React.memo(function CanvasNode({
                     </div>
                 ) : null}
 
-                {!referenceSelectionState ? <ResizeHandle corner="top-left" onMouseDown={handleResizeMouseDown} /> : null}
-                {!referenceSelectionState ? <ResizeHandle corner="top-right" onMouseDown={handleResizeMouseDown} /> : null}
-                {!referenceSelectionState ? <ResizeHandle corner="bottom-left" onMouseDown={handleResizeMouseDown} /> : null}
-                {!referenceSelectionState ? <ResizeHandle corner="bottom-right" onMouseDown={handleResizeMouseDown} /> : null}
+                {!compact && !referenceSelectionState ? <ResizeHandle corner="top-left" onMouseDown={handleResizeMouseDown} /> : null}
+                {!compact && !referenceSelectionState ? <ResizeHandle corner="top-right" onMouseDown={handleResizeMouseDown} /> : null}
+                {!compact && !referenceSelectionState ? <ResizeHandle corner="bottom-left" onMouseDown={handleResizeMouseDown} /> : null}
+                {!compact && !referenceSelectionState ? <ResizeHandle corner="bottom-right" onMouseDown={handleResizeMouseDown} /> : null}
             </div>
 
-            {!referenceSelectionState && !isGroup ? (
+            {!compact && !referenceSelectionState && !isGroup ? (
                 <>
                     <ConnectionHandleDot side="left" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "target")} />
                     <ConnectionHandleDot side="right" visible={data.type !== CanvasNodeType.Config && (hovered || isSelected || isConnecting)} onMouseDown={(event) => onConnectStart(event, data.id, "source")} />
                 </>
             ) : null}
 
-            {!referenceSelectionState && showPanel && !isGroup && renderPanel ? (
+            {!referenceSelectionState && showPanel && !isGroup && panel ? (
                 <div
                     ref={panelRef}
-                    className={"absolute top-full z-[70] max-w-[calc(100vw-24px)] -translate-x-1/2 pt-4 " + (isCanvasImageNodeType(data.type) || data.type === CanvasNodeType.Video || data.type === CanvasNodeType.Audio ? "w-[682px]" : "w-[500px]")}
-                    style={{ left: panelSize.width ? (clampOverlayCenter(viewport.x + (data.position.x + data.width / 2) * scale, panelSize.width, viewportSize.width) - viewport.x) / scale - data.position.x : "50%", transform: "scale(var(--canvas-inverse-scale))", transformOrigin: "top center" }}
+                    className={"absolute top-full z-[70] max-w-[calc(100vw-24px)] -translate-x-1/2 pt-4 " + (data.metadata?.layers?.length ? "w-[420px]" : isCanvasImageNodeType(data.type) || data.type === CanvasNodeType.Video || data.type === CanvasNodeType.Audio ? "w-[682px]" : "w-[500px]")}
+                    style={{ left: panelViewport && panelSize.width ? (clampOverlayCenter(panelViewport.x + (position.x + nodeWidth / 2) * panelViewport.k, panelSize.width, viewportSize.width) - panelViewport.x) / panelViewport.k - position.x : "50%", transform: panelViewport ? `scale(${1 / panelViewport.k})` : undefined, transformOrigin: "top center" }}
                 >
-                    {renderPanel(data)}
+                    {panel}
                 </div>
             ) : null}
         </div>
@@ -482,7 +526,7 @@ export const CanvasNode = React.memo(function CanvasNode({
 
 function NodeContent(props: NodeContentRendererProps) {
     if (props.node.type === CanvasNodeType.Group) return null;
-    if ((props.node.type === CanvasNodeType.Config || props.node.type === CanvasNodeType.Director) && props.renderNodeContent) return props.renderNodeContent(props.node);
+    if ((props.node.type === CanvasNodeType.Config || props.node.type === CanvasNodeType.Director) && props.nodeContent) return props.compact ? <CompactPanelContent node={props.node} theme={props.theme} /> : props.nodeContent;
     if (props.isBatchRoot) return props.node.type === CanvasNodeType.Panorama ? <PanoramaNodeContent {...props} /> : <ImageNodeContent {...props} />;
     if (props.node.metadata?.status === "stopped") return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: props.theme.node.muted }}>
@@ -490,9 +534,11 @@ function NodeContent(props: NodeContentRendererProps) {
             <button type="button" className="rounded-full border px-3 py-1.5 text-xs" style={{ color: props.theme.node.text, background: props.theme.toolbar.panel, borderColor: props.theme.toolbar.border }} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); props.onRetry?.(props.node); }}>重新生成</button>
         </div>
     );
-    if ((props.node.metadata?.status === "loading" || props.node.metadata?.status === "stopping") && (props.node.type !== CanvasNodeType.Text || !props.node.metadata.content)) return <LoadingContent node={props.node} theme={props.theme} now={props.now} />;
+    if ((props.node.metadata?.status === "loading" || props.node.metadata?.status === "stopping") && (props.node.type !== CanvasNodeType.Text || !props.node.metadata.content)) return <LoadingContent node={props.node} theme={props.theme} />;
     if (props.node.metadata?.status === "error") return <ErrorContent node={props.node} theme={props.theme} onRetry={props.onRetry} />;
 
+    // 图层组用叠放渲染，而不是单张图
+    if (props.node.metadata?.layers?.length) return <LayerStackContent node={props.node} />;
     const Renderer = nodeContentRenderers[props.node.type];
     return Renderer ? <Renderer {...props} /> : <UnknownNodeContent theme={props.theme} />;
 }
@@ -507,15 +553,15 @@ const nodeContentRenderers = {
     [CanvasNodeType.Director]: EmptyImageContent,
 } satisfies Partial<Record<CanvasNodeType, (props: NodeContentRendererProps) => ReactNode>>;
 
-function LoadingContent({ node, theme, now }: Pick<NodeContentRendererProps, "node" | "theme" | "now">) {
+// 计时只在加载中的节点内部走，不再由页面每秒统一刷新（那会让整个画布每秒重渲染一次）。
+function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" | "theme">) {
     const startTimeRef = useRef(Date.now());
     const [localNow, setLocalNow] = useState(Date.now());
     useEffect(() => {
-        if (now !== undefined) return;
         const timer = window.setInterval(() => setLocalNow(Date.now()), 1000);
         return () => window.clearInterval(timer);
-    }, [now]);
-    const currentNow = now ?? localNow;
+    }, []);
+    const currentNow = localNow;
     const startedAt = typeof node.metadata?.startedAt === "number" ? node.metadata.startedAt : startTimeRef.current;
     const elapsedMs = Math.max(0, currentNow - startedAt);
     const realProgress = Math.max(0, Math.min(100, Math.round(node.metadata?.progress || 0)));
@@ -592,6 +638,19 @@ function ErrorContent({ node, theme, onRetry }: Pick<NodeContentRendererProps, "
     );
 }
 
+/** 配置/导演节点在低缩放下的简化内容：不挂载表单控件，一个节点只占几个元素。 */
+function CompactPanelContent({ node, theme }: Pick<NodeContentRendererProps, "node" | "theme">) {
+    return (
+        <div className="flex h-full w-full flex-col items-start gap-2 overflow-hidden p-4" style={{ color: theme.node.text }}>
+            <span className="flex items-center gap-1.5 text-xs font-semibold opacity-60">
+                <Settings className="size-3.5" />
+                {node.type === CanvasNodeType.Director ? "导演台" : "生成配置"}
+            </span>
+            {node.metadata?.prompt ? <span className="line-clamp-4 text-xs leading-5 opacity-80">{node.metadata.prompt}</span> : null}
+        </div>
+    );
+}
+
 function UnknownNodeContent({ theme }: Pick<NodeContentRendererProps, "theme">) {
     return (
         <div className="flex h-full w-full items-center justify-center text-sm" style={{ color: theme.node.placeholder }}>
@@ -640,7 +699,7 @@ function ImageNodeContent(props: NodeContentRendererProps) {
     if (!props.node.metadata?.content && props.isBatchRoot) {
         const content =
             props.node.metadata?.status === "loading" ? (
-                <LoadingContent node={props.node} theme={props.theme} now={props.now} />
+                <LoadingContent node={props.node} theme={props.theme} />
             ) : props.node.metadata?.status === "error" ? (
                 <ErrorContent node={props.node} theme={props.theme} onRetry={props.onRetry} />
             ) : (
@@ -657,7 +716,6 @@ function ImageNodeContent(props: NodeContentRendererProps) {
     return (
         <ImageContent
             node={props.node}
-            scale={props.scale}
             isBatchRoot={props.isBatchRoot}
             batchCount={props.batchCount}
             batchExpanded={props.batchExpanded}
@@ -678,7 +736,6 @@ function PanoramaNodeContent(props: NodeContentRendererProps) {
     return (
         <ImageContent
             node={props.node}
-            scale={props.scale}
             isBatchRoot={props.isBatchRoot}
             batchCount={props.batchCount}
             batchExpanded={props.batchExpanded}
@@ -808,7 +865,6 @@ function AudioNodeContent({ node, theme }: NodeContentRendererProps) {
 
 function ImageContent({
     node,
-    scale,
     isBatchRoot,
     batchCount,
     batchExpanded,
@@ -820,7 +876,6 @@ function ImageContent({
     media,
 }: {
     node: CanvasNodeData;
-    scale: number;
     isBatchRoot: boolean;
     batchCount: number;
     batchExpanded: boolean;
@@ -840,17 +895,10 @@ function ImageContent({
     const previewSource = `${node.metadata?.primaryImageId || ""}:${node.metadata?.imageTaskResultId || ""}:${storageKey || content}`;
     const hasNaturalSize = Boolean(node.metadata?.naturalWidth && node.metadata?.naturalHeight);
 
-    useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision, getImagePreviewRevision);
-
-    const imageSource = pickImageSource({
-        previewUrl: hasNaturalSize ? previewUrlFor(previewKey, previewSource) : undefined,
-        originalUrl: content,
-        naturalWidth: node.metadata?.naturalWidth,
-        naturalHeight: node.metadata?.naturalHeight,
-        renderedWidth: node.width,
-        renderedHeight: node.height,
-        scale,
-    });
+    const previewUrl = useImagePreview(previewKey, hasNaturalSize ? previewSource : undefined);
+    // 选择器只返回布尔值：缩放跨过“缩略图不够清晰”的阈值时节点才重渲染，不跟随每一帧缩放。
+    const useOriginal = useCanvasStageStore((state) => !previewUrl || Math.max(node.width, node.height) * state.viewport.k * (globalThis.devicePixelRatio || 1) > imagePreviewLongEdge(node.metadata?.naturalWidth, node.metadata?.naturalHeight));
+    const imageSource = useOriginal ? content : previewUrl;
 
     return (
         <BatchFrame batchCount={isBatchRoot ? batchCount : 0} batchExpanded={batchExpanded} batchOpening={batchOpening} batchRecovering={batchRecovering} onToggleBatch={onToggleBatch}>

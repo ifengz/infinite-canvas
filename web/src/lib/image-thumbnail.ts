@@ -1,22 +1,9 @@
 const CANVAS_IMAGE_PREVIEW_MAX_EDGE = 768;
 
-type ImageSourceChoice = {
-    previewUrl?: string;
-    originalUrl: string;
-    naturalWidth?: number;
-    naturalHeight?: number;
-    renderedWidth: number;
-    renderedHeight: number;
-    scale: number;
-    devicePixelRatio?: number;
-};
-
-export function pickImageSource({ previewUrl, originalUrl, naturalWidth, naturalHeight, renderedWidth, renderedHeight, scale, devicePixelRatio = globalThis.devicePixelRatio || 1 }: ImageSourceChoice) {
-    if (!previewUrl) return originalUrl;
+/** 缩略图的长边；原图本身不足 768 时不放大。 */
+export function imagePreviewLongEdge(naturalWidth?: number, naturalHeight?: number) {
     const naturalLongEdge = Math.max(naturalWidth || 0, naturalHeight || 0);
-    const previewLongEdge = naturalLongEdge > 0 ? Math.min(CANVAS_IMAGE_PREVIEW_MAX_EDGE, naturalLongEdge) : CANVAS_IMAGE_PREVIEW_MAX_EDGE;
-    const requiredLongEdge = Math.max(renderedWidth, renderedHeight) * scale * devicePixelRatio;
-    return requiredLongEdge > previewLongEdge ? originalUrl : previewUrl;
+    return naturalLongEdge > 0 ? Math.min(CANVAS_IMAGE_PREVIEW_MAX_EDGE, naturalLongEdge) : CANVAS_IMAGE_PREVIEW_MAX_EDGE;
 }
 
 export async function createImageThumbnail(blob: Blob) {

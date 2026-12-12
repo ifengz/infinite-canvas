@@ -1,19 +1,18 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
+import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import type { ViewportTransform } from "../types";
 import type { CanvasAlignmentGuides } from "../utils/canvas-alignment";
 
 type InfiniteCanvasProps = {
     containerRef: React.RefObject<HTMLDivElement | null>;
-    viewport: ViewportTransform;
     tool: "select" | "pan";
     backgroundMode?: CanvasBackgroundMode;
     alignmentGuides?: CanvasAlignmentGuides;
-    onViewportChange: (viewport: ViewportTransform) => void;
     onCanvasMouseDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
     onCanvasDeselect?: () => void;
     onCanvasDoubleClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
@@ -22,7 +21,11 @@ type InfiniteCanvasProps = {
     children: React.ReactNode;
 };
 
-export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = "lines", alignmentGuides = {}, onViewportChange, onCanvasMouseDown, onCanvasDeselect, onCanvasDoubleClick, onContextMenu, onDrop, children }: InfiniteCanvasProps) {
+// 平移用滚动位置实现：滚动范围从 0 起算，世界原点挪到滚动区域内。原点固定不动，缩放只改世界层的 scale。
+const SCROLL_SIZE = 16_000_000;
+const WORLD_ORIGIN = 1_536_000;
+
+export function InfiniteCanvas({ containerRef, tool, backgroundMode = "lines", alignmentGuides = {}, onCanvasMouseDown, onCanvasDeselect, onCanvasDoubleClick, onContextMenu, onDrop, children }: InfiniteCanvasProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const panState = useRef({
         isPanning: false,
@@ -33,15 +36,29 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
         hasMoved: false,
         startedOnBackground: false,
     });
-    const scaleRef = useRef(viewport.k);
     const frameRef = useRef<number | null>(null);
     const nextViewportRef = useRef<ViewportTransform | null>(null);
-    const [isSpacePressed, setIsSpacePressed] = useState(false);
-    const [isPanning, setIsPanning] = useState(false);
+    const scrollRef = useRef<HTMLDivElement>(null);
+    // 平移、拖动、框选、调整大小期间用一层透明遮罩接住指针：指针下面换一个节点不该触发悬停（每次都整页重渲染）。
+    const gesture = useCanvasStageStore((state) => state.panning || state.selectionBox !== null || state.resizePreview !== null || Object.keys(state.dragPositions).length > 0);
 
-    useEffect(() => {
-        scaleRef.current = viewport.k;
-    }, [viewport.k]);
+    // 平移只改滚动位置：滚动偏移由合成器直接接管，主线程不用重算合成层（改 transform 的话那一重的开销和节点数成正比）。
+    // 浏览器把滚动位置取整到整像素，所以视口的 x、y 实际落在整像素上。
+    const syncScroll = useCallback((viewport: ViewportTransform) => {
+        const scroller = scrollRef.current;
+        if (!scroller) return;
+        const left = WORLD_ORIGIN - viewport.x;
+        const top = WORLD_ORIGIN - viewport.y;
+        if (scroller.scrollLeft !== left) scroller.scrollLeft = left;
+        if (scroller.scrollTop !== top) scroller.scrollTop = top;
+    }, []);
+
+    useLayoutEffect(() => {
+        syncScroll(useCanvasStageStore.getState().viewport);
+        return useCanvasStageStore.subscribe((state) => syncScroll(state.viewport));
+    }, [syncScroll]);
+    const [isSpacePressed, setIsSpacePressed] = useState(false);
+    const isPanning = useCanvasStageStore((state) => state.panning);
 
     useEffect(
         () => () => {
@@ -70,7 +87,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
         const handleBlur = () => {
             setIsSpacePressed(false);
             panState.current.isPanning = false;
-            setIsPanning(false);
+            useCanvasStageStore.getState().setPanning(false);
             document.body.style.cursor = "";
         };
 
@@ -84,31 +101,33 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
         };
     }, []);
 
-    const handleWheel = (event: React.WheelEvent<HTMLDivElement> | WheelEvent) => {
-        const target = event.target instanceof Element ? event.target : null;
-        if (event instanceof WheelEvent) {
-            if (!event.ctrlKey || !containerRef.current?.contains(target)) return;
-            event.preventDefault();
-            event.stopPropagation();
-        } else if (target?.closest("[data-canvas-no-zoom],.ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown")) return;
+    const handleWheel = useCallback(
+        (event: React.WheelEvent<HTMLDivElement> | WheelEvent) => {
+            const target = event.target instanceof Element ? event.target : null;
+            if (event instanceof WheelEvent) {
+                if (!event.ctrlKey || !containerRef.current?.contains(target)) return;
+                event.preventDefault();
+                event.stopPropagation();
+            } else if (target?.closest("[data-canvas-no-zoom],.ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown")) return;
 
-        const delta = -event.deltaY;
-        const factor = Math.pow(1.1, delta / 100);
-        const newScale = Math.min(Math.max(viewport.k * factor, 0.05), 5);
-        const rect = containerRef.current?.getBoundingClientRect();
-        if (!rect) return;
+            const viewport = useCanvasStageStore.getState().viewport;
+            const newScale = Math.min(Math.max(viewport.k * Math.pow(1.1, -event.deltaY / 100), 0.05), 5);
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (!rect) return;
 
-        const mouseX = event.clientX - rect.left;
-        const mouseY = event.clientY - rect.top;
-        const worldX = (mouseX - viewport.x) / viewport.k;
-        const worldY = (mouseY - viewport.y) / viewport.k;
+            const mouseX = event.clientX - rect.left;
+            const mouseY = event.clientY - rect.top;
+            const worldX = (mouseX - viewport.x) / viewport.k;
+            const worldY = (mouseY - viewport.y) / viewport.k;
 
-        onViewportChange({
-            x: mouseX - worldX * newScale,
-            y: mouseY - worldY * newScale,
-            k: newScale,
-        });
-    };
+            useCanvasStageStore.getState().setViewport({
+                x: mouseX - worldX * newScale,
+                y: mouseY - worldY * newScale,
+                k: newScale,
+            });
+        },
+        [containerRef],
+    );
 
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
         const target = event.target instanceof Element ? event.target : null;
@@ -125,6 +144,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
             event.preventDefault();
             if (activeTool === "pan") event.stopPropagation();
             event.currentTarget.setPointerCapture(event.pointerId);
+            const viewport = useCanvasStageStore.getState().viewport;
             panState.current = {
                 isPanning: true,
                 startX: event.clientX,
@@ -134,7 +154,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
                 hasMoved: false,
                 startedOnBackground: isBackgroundClick,
             };
-            setIsPanning(true);
+            useCanvasStageStore.getState().setPanning(true);
             document.body.style.cursor = "grabbing";
             return;
         }
@@ -157,7 +177,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
             if (!panState.current.isPanning) return;
             if (event.buttons === 0) {
                 panState.current.isPanning = false;
-                setIsPanning(false);
+                useCanvasStageStore.getState().setPanning(false);
                 document.body.style.cursor = "";
                 return;
             }
@@ -170,13 +190,24 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
             nextViewportRef.current = {
                 x: panState.current.initialX + dx,
                 y: panState.current.initialY + dy,
-                k: scaleRef.current,
+                k: useCanvasStageStore.getState().viewport.k,
             };
             if (frameRef.current) return;
             frameRef.current = requestAnimationFrame(() => {
                 frameRef.current = null;
-                if (nextViewportRef.current) onViewportChange(nextViewportRef.current);
+                const next = nextViewportRef.current;
+                if (next) useCanvasStageStore.getState().setViewport(next);
             });
+        };
+
+        // 自己写滚动位置也会触发 scroll 事件：位置和 store 对得上就跳过，对不上说明是浏览器发起的滚动。
+        const handleScroll = () => {
+            const scroller = scrollRef.current;
+            const viewport = useCanvasStageStore.getState().viewport;
+            if (!scroller) return;
+            const x = WORLD_ORIGIN - scroller.scrollLeft;
+            const y = WORLD_ORIGIN - scroller.scrollTop;
+            if (Math.abs(x - viewport.x) > 0.5 || Math.abs(y - viewport.y) > 0.5) useCanvasStageStore.getState().setViewport({ x, y, k: viewport.k });
         };
 
         const handlePointerUp = () => {
@@ -186,20 +217,43 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
                 onCanvasDeselect?.();
             }
             panState.current.isPanning = false;
-            setIsPanning(false);
+            useCanvasStageStore.getState().setPanning(false);
             document.body.style.cursor = "";
         };
 
         window.addEventListener("pointermove", handlePointerMove);
         window.addEventListener("pointerup", handlePointerUp);
         window.addEventListener("pointercancel", handlePointerUp);
+        scrollRef.current?.addEventListener("scroll", handleScroll);
         return () => {
             window.removeEventListener("pointermove", handlePointerMove);
             window.removeEventListener("pointerup", handlePointerUp);
             window.removeEventListener("pointercancel", handlePointerUp);
+            scrollRef.current?.removeEventListener("scroll", handleScroll);
             document.body.style.cursor = "";
         };
-    }, [onCanvasDeselect, onViewportChange]);
+    }, [onCanvasDeselect]);
+
+    // 滚动容器必须“用户可滚动”才能走合成器滚动（见 CanvasScroller），代价是点过画布之后方向键、翻页键会原生滚动它。在这里挡掉，画布的键盘行为和以前一样。
+    useEffect(() => {
+        let pointerInCanvas = false;
+        const trackPointer = (event: PointerEvent) => {
+            pointerInCanvas = Boolean(containerRef.current?.contains(event.target as Node | null));
+        };
+        const keepCanvasScrollKeys = (event: KeyboardEvent) => {
+            const target = event.target;
+            if (!CANVAS_SCROLL_KEYS.has(event.key) || !(target instanceof HTMLElement) || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable) return;
+            const inCanvas = Boolean(containerRef.current?.contains(target)) || ((target === document.body || target === document.documentElement) && pointerInCanvas);
+            if (inCanvas) event.preventDefault();
+        };
+
+        document.addEventListener("pointerdown", trackPointer, true);
+        window.addEventListener("keydown", keepCanvasScrollKeys, true);
+        return () => {
+            document.removeEventListener("pointerdown", trackPointer, true);
+            window.removeEventListener("keydown", keepCanvasScrollKeys, true);
+        };
+    }, []);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -223,8 +277,10 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
     const cursor = isPanning ? "grabbing" : activeTool === "pan" ? "grab" : undefined;
 
     return (
+        // tabIndex=-1：点画布时焦点落在这个容器上（它自己不可滚动）。否则焦点在 body 上，浏览器会让方向键去滚动下面的滚动容器。
         <div
             ref={containerRef}
+            tabIndex={-1}
             className={`relative h-full w-full select-none overflow-hidden ${activeTool === "pan" || isPanning ? "[&_*]:!cursor-[inherit]" : ""}`}
             style={{ background: theme.canvas.background, cursor }}
             onPointerDown={activeTool === "pan" ? undefined : handlePointerDown}
@@ -235,54 +291,85 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
             onDragOver={(event) => event.preventDefault()}
             onDrop={onDrop}
         >
-            <CanvasGrid viewport={viewport} mode={backgroundMode} />
-            {typeof alignmentGuides.vertical === "number" ? (
-                <div
-                    className="pointer-events-none absolute inset-y-0 z-[90] w-px opacity-[.48]"
-                    style={{
-                        left: viewport.x + alignmentGuides.vertical * viewport.k,
-                        backgroundImage: `repeating-linear-gradient(to bottom, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)`,
-                    }}
-                />
-            ) : null}
-            {typeof alignmentGuides.horizontal === "number" ? (
-                <div
-                    className="pointer-events-none absolute inset-x-0 z-[90] h-px opacity-[.48]"
-                    style={{
-                        top: viewport.y + alignmentGuides.horizontal * viewport.k,
-                        backgroundImage: `repeating-linear-gradient(to right, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)`,
-                    }}
-                />
-            ) : null}
-            <div
-                className="absolute origin-top-left"
-                style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.k})`, "--canvas-inverse-scale": 1 / viewport.k } as React.CSSProperties}
-            >
-                {children}
-            </div>
+            <CanvasScroller ref={scrollRef} mode={backgroundMode}>
+                <CanvasWorld>{children}</CanvasWorld>
+            </CanvasScroller>
+            {gesture ? <div data-canvas-gesture-shield="" className="absolute inset-0 z-[80]" /> : null}
+            {typeof alignmentGuides.vertical === "number" || typeof alignmentGuides.horizontal === "number" ? <CanvasAlignmentGuides guides={alignmentGuides} /> : null}
         </div>
     );
 }
 
-function CanvasGrid({ viewport, mode }: { viewport: ViewportTransform; mode: CanvasBackgroundMode }) {
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    if (mode === "blank") return null;
+/** 世界层自己订阅视口：平移缩放不经过页面渲染树，节点不参与，只有网格、悬停工具栏、小地图视口框等少数订阅者跟着更新。 */
+function CanvasWorld({ children }: { children: React.ReactNode }) {
+    const scale = useCanvasStageStore((state) => state.viewport.k);
+    return (
+        // 平移不经过这一层（见 CanvasScroller），它只管缩放。缩放倍数的倒数也不放在这里：自定义属性会继承给全部节点，每缩放一格都要重算整棵子树的样式。
+        // 手势期间也不用在这里切换节点的 pointer-events：那会让整棵子树重算样式（开销和节点数成正比），悬停由上面的透明遮罩挡住。
+        <div data-canvas-world="" className="absolute origin-top-left will-change-transform" style={{ left: WORLD_ORIGIN, top: WORLD_ORIGIN, transform: `scale(${scale})` }}>
+            {children}
+        </div>
+    );
+}
 
-    const gridSize = 48 * viewport.k;
-    const x = viewport.x % gridSize;
-    const y = viewport.y % gridSize;
-    const dotSize = viewport.k < 0.12 ? 0.8 : 1.15;
+/**
+ * 平移用滚动实现：视口的 x、y 对应滚动位置（见 InfiniteCanvas 的 syncScroll）。
+ * 容器必须是“用户可滚动”的（overflow: auto）：浏览器只给这种容器走合成器滚动，overflow: hidden 的滚动在主线程完成，每帧都要重画并重算合成层。
+ * 滚动条隐藏、触摸和方向键的原生滚动都挡掉，画布上的滚轮仍然由 InfiniteCanvas 处理成缩放。
+ * 网格画在滚动容器自己的背景上（background-attachment: local），随内容一起滚；缩放才换格子尺寸，
+ * 同时用 background-position 把格子挪回世界坐标的整线上（世界原点不在滚动区域的 0 点）。
+ */
+const CANVAS_SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]);
+
+const CanvasScroller = forwardRef<HTMLDivElement, { mode: CanvasBackgroundMode; children: React.ReactNode }>(function CanvasScroller({ mode, children }, ref) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const scale = useCanvasStageStore((state) => state.viewport.k);
+    const gridSize = 48 * scale;
+    const dotSize = scale < 0.12 ? 0.8 : 1.15;
     const backgroundImage =
-        mode === "dots" ? `radial-gradient(circle, ${theme.canvas.dot} ${dotSize}px, transparent ${dotSize + 0.2}px)` : `linear-gradient(${theme.canvas.line} 1px, transparent 1px), linear-gradient(90deg, ${theme.canvas.line} 1px, transparent 1px)`;
+        mode === "blank"
+            ? undefined
+            : mode === "dots"
+              ? `radial-gradient(circle, color-mix(in srgb, ${theme.canvas.dot} 40%, transparent) ${dotSize}px, transparent ${dotSize + 0.2}px)`
+              : `linear-gradient(color-mix(in srgb, ${theme.canvas.line} 40%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, ${theme.canvas.line} 40%, transparent) 1px, transparent 1px)`;
+    const gridOffset = `${WORLD_ORIGIN % gridSize}px`;
 
     return (
         <div
-            className="pointer-events-none absolute inset-0 opacity-40"
-            style={{
-                backgroundImage,
-                backgroundSize: `${gridSize}px ${gridSize}px`,
-                backgroundPosition: `${x}px ${y}px`,
-            }}
-        />
+            ref={ref}
+            className="absolute inset-0 overflow-auto"
+            style={{ overflowAnchor: "none", scrollbarWidth: "none", touchAction: "none", backgroundImage, backgroundSize: `${gridSize}px ${gridSize}px`, backgroundPosition: backgroundImage ? `${gridOffset} ${gridOffset}` : undefined, backgroundAttachment: backgroundImage ? "local" : undefined }}
+        >
+            <div className="relative" style={{ width: SCROLL_SIZE, height: SCROLL_SIZE }}>
+                {children}
+            </div>
+        </div>
+    );
+});
+
+function CanvasAlignmentGuides({ guides }: { guides: CanvasAlignmentGuides }) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const viewport = useCanvasStageStore((state) => state.viewport);
+    return (
+        <>
+            {typeof guides.vertical === "number" ? (
+                <div
+                    className="pointer-events-none absolute inset-y-0 z-[90] w-px opacity-[.48]"
+                    style={{
+                        left: viewport.x + guides.vertical * viewport.k,
+                        backgroundImage: `repeating-linear-gradient(to bottom, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)`,
+                    }}
+                />
+            ) : null}
+            {typeof guides.horizontal === "number" ? (
+                <div
+                    className="pointer-events-none absolute inset-x-0 z-[90] h-px opacity-[.48]"
+                    style={{
+                        top: viewport.y + guides.horizontal * viewport.k,
+                        backgroundImage: `repeating-linear-gradient(to right, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)`,
+                    }}
+                />
+            ) : null}
+        </>
     );
 }

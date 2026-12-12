@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 /** Keep a floating layer's center inside the visible canvas/window. */
 export function clampOverlayCenter(center: number, size: number, viewportSize: number, margin = 8) {
@@ -17,7 +17,10 @@ export function useOverlaySize<T extends HTMLElement>(key?: string | boolean | o
     const ref = useRef<T>(null);
     const [size, setSize] = useState({ width: 0, height: 0 });
 
-    useEffect(() => {
+    // Measure in a layout effect: the corrected position is then committed in the same task as
+    // the DOM. A passive effect's state update is flushed in a later task, so the browser can
+    // paint the stale position first (size 0, or the previous layer's) and the layer jumps.
+    useLayoutEffect(() => {
         const element = ref.current;
         if (!element) return;
         const update = () => {

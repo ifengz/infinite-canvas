@@ -75,7 +75,23 @@ export type CanvasImageTask = {
     error?: { message?: string };
     error_detail?: string;
 };
-export type CanvasImageTaskOptions = { nodeId?: string; source?: "canvas" | "image-workbench" | "workflow"; sourceId?: string; clientTaskId?: string; signal?: AbortSignal; onServerTask?: () => void };
+// 仅在发起请求时挂在配置副本上，不写入设置
+type LayerDecompositionConfig = { layerDecomposition?: boolean };
+
+// layerDecomposition：拆层请求，需保留透明通道并全量保留多图；KIE 拆层模型无需传，按模型识别
+export type CanvasImageTaskOptions = { nodeId?: string; source?: "canvas" | "image-workbench" | "workflow"; sourceId?: string; clientTaskId?: string; signal?: AbortSignal; onServerTask?: () => void; layerDecomposition?: boolean };
+
+/** 拆层提示词：自后向前返回，首张为补全后的不透明背景板，其余为透明前景层。 */
+export function buildLayerDecompositionPrompt(subjects = "") {
+    return [
+        "Decompose this image into separate raster layers in back-to-front order.",
+        "First return one opaque inpainted background plate with all foreground subjects removed, then return each foreground subject as its own layer with a fully transparent background, ordered from back to front (bottom to top).",
+        "Keep every layer exactly the same size and canvas position as the input image so they stay perfectly aligned when stacked.",
+        subjects ? `Subjects, in bottom-to-top order: ${subjects}.` : "",
+    ]
+        .filter(Boolean)
+        .join(" ");
+}
 
 type ParsedImageResponse = {
     images: GeneratedImage[];
@@ -1028,7 +1044,7 @@ async function requestAndParseImages(config: AiConfig, endpoint: string, request
     }
 }
 
-async function requestImages(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[], signal?: AbortSignal): Promise<GeneratedImage[]> {
+async function requestImages(config: AiConfig & { seedIndex?: number; seedCount?: number } & LayerDecompositionConfig, prompt: string, references: ReferenceImage[], signal?: AbortSignal): Promise<GeneratedImage[]> {
 	if (!useUserStore.getState().token) throw new Error("请先登录后再生成");
 	const translation = await findParameterTranslation(config);
 	if (translation) {
@@ -1127,28 +1143,29 @@ export async function requestEdit(config: AiConfig & { seedIndex?: number; seedC
 
 export async function createCanvasImageTask(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[], options: CanvasImageTaskOptions = {}): Promise<CanvasImageTask> {
 	const translation = await findParameterTranslation(config);
-    if (!usesAccountProxy(config)) {
-        const images = await requestImages({ ...config, count: "1" }, prompt, references, options.signal);
-        options.signal?.throwIfAborted();
-        const [image] = images;
-        if (!image) throw new Error("接口没有返回图片");
-        return syncCanvasImageTask({
-            id: options.clientTaskId || nanoid(),
-            source: options.source || "canvas",
-            source_id: options.sourceId || "",
-            node_id: options.nodeId || "",
-            model: config.model,
-            prompt,
-            status: "completed",
-            progress: 100,
-            image_url: image.dataUrl,
-            mimeType: image.mimeType || imageMime(image.dataUrl),
-            ...(translation || isKIESeedreamLayerDecompositionModel(config.model) ? { image_urls: images.map((item) => item.dataUrl) } : {}),
+	const layerDecomposition = Boolean(options.layerDecomposition) || isKIESeedreamLayerDecompositionModel(config.model);
+	if (!usesAccountProxy(config)) {
+		const images = await requestImages({ ...config, count: "1", layerDecomposition }, prompt, references, options.signal);
+		options.signal?.throwIfAborted();
+		const [image] = images;
+		if (!image) throw new Error("接口没有返回图片");
+		return syncCanvasImageTask({
+			id: options.clientTaskId || nanoid(),
+			source: options.source || "canvas",
+			source_id: options.sourceId || "",
+			node_id: options.nodeId || "",
+			model: config.model,
+			prompt,
+			status: "completed",
+			progress: 100,
+			image_url: image.dataUrl,
+			mimeType: image.mimeType || imageMime(image.dataUrl),
+			...(translation || layerDecomposition ? { image_urls: images.map((item) => item.dataUrl) } : {}),
         }, image.id);
     }
     if (!translation && (config.imageOutputFormat === "gif" || config.imageOutputFormat === "svg")) config = { ...config, streamImages: "" };
     const params = createImageRequestParams({ ...config, count: "1" });
-    const request: RequestInit = translation ? {method:"POST",headers:translationHeaders(config,translation),body:JSON.stringify({endpoint:references.length ? "/images/edits" : "/images/generations",nodeId:options.nodeId || "",source:options.source || "canvas",sourceId:options.sourceId || "",clientTaskId:options.clientTaskId || "",prompt,request:translationBody(config,await imageTranslationInput(config,prompt,references,params))})} : await createCanvasImageTaskRequest({ ...config, count: "1" }, prompt, references, params, options);
+    const request: RequestInit = translation ? {method:"POST",headers:translationHeaders(config,translation),body:JSON.stringify({endpoint:references.length ? "/images/edits" : "/images/generations",nodeId:options.nodeId || "",source:options.source || "canvas",sourceId:options.sourceId || "",clientTaskId:options.clientTaskId || "",prompt,request:translationBody(config,await imageTranslationInput(config,prompt,references,params))})} : await createCanvasImageTaskRequest({ ...config, count: "1", layerDecomposition }, prompt, references, params, options);
     options.signal?.throwIfAborted();
     options.onServerTask?.();
     const response = await fetch("/api/v1/canvas/image-tasks", request);
@@ -1178,7 +1195,7 @@ export async function pollCanvasImageTaskStatus(taskId: string, signal?: AbortSi
     return syncCanvasImageTask(payload.data);
 }
 
-async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[], params: ImageRequestParams, options: CanvasImageTaskOptions): Promise<RequestInit> {
+async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: number; seedCount?: number } & LayerDecompositionConfig, prompt: string, references: ReferenceImage[], params: ImageRequestParams, options: CanvasImageTaskOptions): Promise<RequestInit> {
     assertImageReferencesSupported(config.model, references);
     const taskChannelId = channelIdForActiveModel(config);
     const taskChannelHeader: Record<string, string> = config.channelMode === "remote" && taskChannelId ? { "X-Model-Channel-ID": taskChannelId } : {};
@@ -1428,8 +1445,11 @@ async function requestGeminiImageSingle(config: AiConfig, prompt: string, refere
     );
 }
 
-async function createGeminiImageBody(config: AiConfig, prompt: string, references: ReferenceImage[], params: ImageRequestParams) {
+async function createGeminiImageBody(config: AiConfig & LayerDecompositionConfig, prompt: string, references: ReferenceImage[], params: ImageRequestParams) {
     const image = geminiImageSettings(config.model, config.quality, config.size, params.size);
+    const layerDecomposition = Boolean(config.layerDecomposition);
+    // 拆层多层同时返回时 4K 容易超时，统一压到 2K
+    if (layerDecomposition && image.imageSize !== "1K") image.imageSize = "2K";
     const parts: Array<Record<string, unknown>> = [{ text: withPromptGuard(config, prompt) }];
     const dataUrls = await Promise.all(references.map(imageToDataUrl));
     parts.push(...dataUrls.map(dataUrlToGeminiInlineData));
@@ -1439,8 +1459,11 @@ async function createGeminiImageBody(config: AiConfig, prompt: string, reference
         ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
         contents: [{ role: "user", parts }],
         generationConfig: {
-            responseModalities: ["TEXT", "IMAGE"], imageConfig: image,
-            ...(config.imageOutputFormat === "jpeg" ? { responseFormat: { image: { mimeType: "IMAGE_JPEG" } } } : {}),
+            responseModalities: ["TEXT", "IMAGE"],
+            // 拆层必须输出 PNG 才能保留透明通道；HIGH 思考让各层对位更稳
+            ...(layerDecomposition ? { thinkingConfig: { thinkingLevel: "HIGH", includeThoughts: false } } : {}),
+            imageConfig: { ...image, ...(layerDecomposition ? { imageOutputOptions: { mimeType: "image/png" } } : {}) },
+            ...(config.imageOutputFormat === "jpeg" && !layerDecomposition ? { responseFormat: { image: { mimeType: "IMAGE_JPEG" } } } : {}),
         },
     };
 }

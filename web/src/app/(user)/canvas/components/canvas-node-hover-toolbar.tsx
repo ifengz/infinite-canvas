@@ -8,7 +8,8 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { formatBytes, getDataUrlByteSize } from "@/lib/image-utils";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "../types";
+import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
+import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
 import { clampOverlayCenter, useOverlaySize } from "../utils/canvas-overlay";
 import { ImageToolSettingsModal, type ImageToolbarSettingsTool } from "./canvas-image-toolbar-settings-modal";
@@ -16,7 +17,6 @@ import { IMAGE_QUICK_TOOLS_STORAGE_KEY, PANORAMA_QUICK_TOOLS_STORAGE_KEY, buildI
 
 type CanvasNodeHoverToolbarProps = {
     node: CanvasNodeData | null;
-    viewport: ViewportTransform;
     viewportSize: { width: number; height: number };
     onKeep: (nodeId: string) => void;
     onLeave: () => void;
@@ -37,6 +37,7 @@ type CanvasNodeHoverToolbarProps = {
     onSplit: (node: CanvasNodeData) => void;
     onUpscale: (node: CanvasNodeData) => void;
     onSuperResolve: (node: CanvasNodeData) => void;
+    onDecomposeLayers: (node: CanvasNodeData) => void;
     onAngle: (node: CanvasNodeData) => void;
     onViewImage: (node: CanvasNodeData) => void;
     onReversePrompt: (node: CanvasNodeData) => void;
@@ -57,7 +58,6 @@ type ToolbarTool = {
 
 export function CanvasNodeHoverToolbar({
     node,
-    viewport,
     viewportSize,
     onKeep,
     onLeave,
@@ -78,6 +78,7 @@ export function CanvasNodeHoverToolbar({
     onSplit,
     onUpscale,
     onSuperResolve,
+    onDecomposeLayers,
     onAngle,
     onViewImage,
     onReversePrompt,
@@ -94,6 +95,12 @@ export function CanvasNodeHoverToolbar({
     const [imageToolSettingsOpen, setImageToolSettingsOpen] = useState(false);
     const { message } = App.useApp();
     const copyText = useCopyText();
+    // 工具栏跟着节点走，自己订阅视口，平移缩放时不需要页面重渲染。
+    const viewport = useCanvasStageStore((state) => state.viewport);
+    // 平移期间冻结位置并隐藏：跟着视口每帧改 left/top 会让浏览器每帧重算整页的合成层，开销和节点数成正比。平移结束后再回到节点上。
+    const panning = useCanvasStageStore((state) => state.panning);
+    // 调整大小过程中节点的新位置和尺寸只在舞台 store 里，松手才写回节点。
+    const resizePreview = useCanvasStageStore((state) => (state.resizePreview?.nodeId === node?.id ? state.resizePreview : null));
     const isPanorama = isPanoramaNodeType(node?.type);
     const quickToolsStorageKey = isPanorama ? PANORAMA_QUICK_TOOLS_STORAGE_KEY : IMAGE_QUICK_TOOLS_STORAGE_KEY;
     const { ids: quickImageToolIds, showLabels: showImageToolLabels } = quickToolsConfigs[quickToolsStorageKey];
@@ -129,11 +136,14 @@ export function CanvasNodeHoverToolbar({
 
     if (!node) return null;
 
-    const rawLeft = viewport.x + (node.position.x + node.width / 2) * viewport.k;
+    const nodePosition = resizePreview?.position ?? node.position;
+    const nodeWidth = resizePreview?.width ?? node.width;
+    const rawLeft = viewport.x + (nodePosition.x + nodeWidth / 2) * viewport.k;
     const left = toolbarSize.width ? clampOverlayCenter(rawLeft, toolbarSize.width, viewportSize.width) : rawLeft;
-    const aboveTop = viewport.y + node.position.y * viewport.k - 14;
+    const aboveTop = viewport.y + nodePosition.y * viewport.k - 14;
     const flipBelow = toolbarSize.height > 0 && aboveTop - toolbarSize.height < 8;
-    const top = flipBelow ? viewport.y + (node.position.y + node.height) * viewport.k + 14 : aboveTop;
+    // 翻到节点下方后也要留在画布内，节点贴底时工具栏不会伸出画布被裁掉。
+    const top = flipBelow ? Math.min(viewport.y + (nodePosition.y + (resizePreview?.height ?? node.height)) * viewport.k + 14, viewportSize.height - toolbarSize.height - 8) : aboveTop;
     const isImage = isCanvasImageNodeType(node.type);
     const isVideo = node.type === CanvasNodeType.Video;
     const isAudio = node.type === CanvasNodeType.Audio;
@@ -153,7 +163,7 @@ export function CanvasNodeHoverToolbar({
         }
         copyText(prompt, "提示词已复制");
     };
-    const imageTools = buildImageToolbarTools(node, { onUpload, onToggleFreeResize, onMaskEdit, onCrop, onSplit, onUpscale, onSuperResolve, onAngle, onViewImage, onCopyPrompt: copyImagePrompt, onReversePrompt }).filter((tool) => !isPanorama || tool.id !== "replace");
+    const imageTools = buildImageToolbarTools(node, { onUpload, onToggleFreeResize, onMaskEdit, onCrop, onSplit, onUpscale, onSuperResolve, onDecomposeLayers, onAngle, onViewImage, onCopyPrompt: copyImagePrompt, onReversePrompt }).filter((tool) => !isPanorama || tool.id !== "replace");
 
     function openImageToolSettings() {
         onKeep(node!.id);
@@ -233,7 +243,7 @@ export function CanvasNodeHoverToolbar({
             <div
                 ref={toolbarRef}
                 className={`absolute z-[70] flex flex-wrap -translate-x-1/2 items-center justify-center gap-x-2 overflow-visible rounded-xl border border-white/10 bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)] ${flipBelow ? "" : "-translate-y-full"}`}
-                style={{ left, top, width: "max-content", maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
+                style={{ left: panning ? undefined : left, top: panning ? undefined : top, visibility: panning ? "hidden" : undefined, width: "max-content", maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
                 onMouseEnter={() => onKeep(node.id)}
                 onMouseLeave={() => {
                     if (!imageToolSettingsOpen) onLeave();
@@ -335,8 +345,9 @@ export function CanvasNodeInfoModal({ node, open, onClose }: { node: CanvasNodeD
 
 function ToolbarAction({ title, label, icon, onClick, showLabel, active = false, danger = false }: ToolbarTool & { showLabel: boolean }) {
     const hasText = showLabel && Boolean(label);
+    // 工具栏常折成两排，下排按钮的气泡会盖住上排按钮；气泡不接收指针事件，按钮才能直接悬停和点击。
     return (
-        <Tooltip title={title} placement="top" mouseEnterDelay={0.2} color="#ffffff">
+        <Tooltip title={title} placement="top" mouseEnterDelay={0.2} color="#ffffff" classNames={{ root: "pointer-events-none" }}>
             <button type="button" className={`group relative flex h-12 items-center whitespace-nowrap ${danger ? "text-[#ef4444]" : ""}`} onClick={onClick} aria-label={title}>
                 <span className={`flex h-8 items-center ${hasText ? "gap-2 px-2.5" : "justify-center px-2"} rounded-lg transition group-hover:bg-white/10 ${active ? "bg-white/10" : ""}`}>
                     {icon}

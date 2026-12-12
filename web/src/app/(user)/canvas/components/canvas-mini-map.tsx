@@ -1,13 +1,15 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "../types";
+import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
+import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
 
-export function Minimap({ nodes, viewport, viewportSize, onViewportChange }: { nodes: CanvasNodeData[]; viewport: ViewportTransform; viewportSize: { width: number; height: number }; onViewportChange: (viewport: ViewportTransform) => void }) {
+// 视口框单独订阅舞台 store：平移缩放时只有它重渲染，节点方块和页面都不参与。
+export const Minimap = memo(function Minimap({ nodes, viewportSize }: { nodes: CanvasNodeData[]; viewportSize: { width: number; height: number } }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const containerRef = useRef<HTMLDivElement>(null);
     const [isDragging, setIsDragging] = useState(false);
@@ -69,31 +71,16 @@ export function Minimap({ nodes, viewport, viewportSize, onViewportChange }: { n
         [offset.x, offset.y, scale, worldBounds.x, worldBounds.y],
     );
 
-    const viewportRect = useMemo(() => {
-        const vx = -viewport.x / viewport.k;
-        const vy = -viewport.y / viewport.k;
-        const vw = viewportSize.width / viewport.k;
-        const vh = viewportSize.height / viewport.k;
-        const p1 = toMinimap(vx, vy);
-        const p2 = toMinimap(vx + vw, vy + vh);
-
-        return {
-            x: p1.x,
-            y: p1.y,
-            w: Math.max(p2.x - p1.x, 4),
-            h: Math.max(p2.y - p1.y, 4),
-        };
-    }, [toMinimap, viewport.k, viewport.x, viewport.y, viewportSize.height, viewportSize.width]);
-
     const updateViewportFromEvent = (event: React.PointerEvent) => {
         const rect = containerRef.current?.getBoundingClientRect();
         if (!rect) return;
 
         const world = toWorld(event.clientX - rect.left, event.clientY - rect.top);
-        onViewportChange({
-            x: viewportSize.width / 2 - world.x * viewport.k,
-            y: viewportSize.height / 2 - world.y * viewport.k,
-            k: viewport.k,
+        const { k } = useCanvasStageStore.getState().viewport;
+        useCanvasStageStore.getState().setViewport({
+            x: viewportSize.width / 2 - world.x * k,
+            y: viewportSize.height / 2 - world.y * k,
+            k,
         });
     };
 
@@ -132,8 +119,19 @@ export function Minimap({ nodes, viewport, viewportSize, onViewportChange }: { n
                         />
                     );
                 })}
-                <div className="pointer-events-none absolute border" style={{ left: viewportRect.x, top: viewportRect.y, width: viewportRect.w, height: viewportRect.h, borderColor: theme.node.activeStroke, background: `${theme.node.activeStroke}18` }} />
+                <MinimapViewportRect toMinimap={toMinimap} viewportSize={viewportSize} />
             </div>
         </div>
     );
+});
+
+function MinimapViewportRect({ toMinimap, viewportSize }: { toMinimap: (worldX: number, worldY: number) => { x: number; y: number }; viewportSize: { width: number; height: number } }) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const { x, y, k } = useCanvasStageStore((state) => state.viewport);
+    const vx = -x / k;
+    const vy = -y / k;
+    const p1 = toMinimap(vx, vy);
+    const p2 = toMinimap(vx + viewportSize.width / k, vy + viewportSize.height / k);
+
+    return <div className="pointer-events-none absolute border" style={{ left: p1.x, top: p1.y, width: Math.max(p2.x - p1.x, 4), height: Math.max(p2.y - p1.y, 4), borderColor: theme.node.activeStroke, background: `${theme.node.activeStroke}18` }} />;
 }
