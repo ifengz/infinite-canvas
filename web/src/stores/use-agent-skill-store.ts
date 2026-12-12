@@ -22,7 +22,7 @@ type AgentSkillStore = {
     userSkills: AgentSkill[];
     isLoading: boolean;
     loadSkills: () => Promise<void>;
-    importSkill: (file: File) => Promise<{ skill: AgentSkill; reused: boolean }>;
+    importSkill: (file: File | AgentSkillCreateInput) => Promise<{ skill: AgentSkill; reused: boolean }>;
     draftSkill: (prompt: string, records?: string[]) => Promise<AgentSkillDraft>;
     createSkill: (draft: AgentSkillCreateInput) => Promise<AgentSkill>;
     updateSkill: (id: string, patch: Pick<AgentSkill, "name" | "description" | "coverUrl" | "coverStorageKey" | "content">) => Promise<AgentSkill>;
@@ -91,7 +91,8 @@ export const useAgentSkillStore = create<AgentSkillStore>((set, get) => ({
     },
     importSkill: async (file) => {
         const token = useUserStore.getState().token;
-        const parsed = await readSkillFile(file);
+        const parsed = file instanceof File ? await readSkillFile(file) : { ...file, name: file.name.trim(), content: file.content.trim(), files: [] };
+        if (!parsed.name) throw new Error("请输入 Skill 名称");
         if (!parsed.content) throw new Error("Skill 内容不能为空");
         if (Array.from(parsed.content).length > AGENT_SKILL_CONTENT_MAX_LENGTH) throw new Error("Skill 内容不能超过 20000 字");
         const checkUser = () => {
@@ -109,13 +110,24 @@ export const useAgentSkillStore = create<AgentSkillStore>((set, get) => ({
                 if (!parsed.files.every((entry) => contents.get(entry.path) === entry.content)) continue;
                 checkUser();
                 set({ userSkills: items });
+                if (!(file instanceof File)) {
+                    const description = file.description?.trim() || item.description;
+                    const hasCover = file.coverUrl?.trim() || file.coverStorageKey?.trim();
+                    const coverUrl = hasCover ? file.coverUrl?.trim() || "" : item.coverUrl;
+                    const coverStorageKey = hasCover ? file.coverStorageKey?.trim() || "" : item.coverStorageKey;
+                    if (description !== item.description || coverUrl !== item.coverUrl || coverStorageKey !== item.coverStorageKey) {
+                        const skill = await get().updateSkill(item.id, { name: item.name, content: item.content, description, coverUrl, coverStorageKey });
+                        checkUser();
+                        return { skill, reused: false };
+                    }
+                }
                 return { skill: item, reused: true };
             }
             checkUser();
             const now = new Date().toISOString();
             const skill = token
                 ? await saveUserAgentSkill(token, parsed)
-                : { ...parsed, id: `local-skill-${nanoid()}`, ownerUserId: "", source: "user" as const, description: "", coverUrl: "", coverStorageKey: "", hasFiles: parsed.files.length > 0, enabled: true, sort: 0, createdAt: now, updatedAt: now };
+                : { description: "", coverUrl: "", coverStorageKey: "", ...parsed, id: `local-skill-${nanoid()}`, ownerUserId: "", source: "user" as const, hasFiles: parsed.files.length > 0, enabled: true, sort: 0, createdAt: now, updatedAt: now };
             const userSkills = [skill, ...items];
             if (!token) await localSkillStore.setItem(localSkillKey, userSkills);
             checkUser();

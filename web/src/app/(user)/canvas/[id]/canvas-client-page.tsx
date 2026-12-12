@@ -90,6 +90,8 @@ import { buildCanvasNodeLayers, canvasLayerPreviewKey, moveCanvasNodeLayer, togg
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
 import { canvasConnectionCreatesCycle, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import { agentActionToLog } from "../utils/canvas-action-log";
+import { isReviewImage, traceCanvasSkill } from "../utils/canvas-skill-review";
+import { CanvasSkillReview, type SkillReview } from "../components/canvas-skill-review";
 import {
     CanvasNodeType,
     type CanvasAgentConfig,
@@ -507,6 +509,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
     const [agentPanel, setAgentPanel] = useState(DEFAULT_CANVAS_AGENT_PANEL);
     const [assistantMounted, setAssistantMounted] = useState(false);
+    const [skillReview, setSkillReview] = useState<SkillReview | null>(null);
     const [titleEditing, setTitleEditing] = useState(false);
     const [titleDraft, setTitleDraft] = useState("");
     const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
@@ -2514,6 +2517,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     useEffect(() => {
         const handleShortcut = (event: KeyboardEvent | ClipboardEvent) => {
+            if (skillReview) return;
             if (useCanvasGuide.getState().open) return;
             const isClipboard = event instanceof ClipboardEvent;
             const eventTarget = isClipboard ? document.activeElement : event.target;
@@ -2595,7 +2599,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const shortcutEvents = ["keydown", "copy", "paste"] as const;
         shortcutEvents.forEach((type) => window.addEventListener(type, handleShortcut));
         return () => shortcutEvents.forEach((type) => window.removeEventListener(type, handleShortcut));
-    }, [copySelectedNodes, createGroupFromSelection, deleteConnection, deleteNodes, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, undoCanvas]);
+    }, [copySelectedNodes, createGroupFromSelection, deleteConnection, deleteNodes, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, skillReview, undoCanvas]);
 
     const handleConnectStart = useCallback(
         (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {
@@ -5377,6 +5381,14 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
     const collapseAgentPanel = useCallback(() => setAgentPanel((current) => ({ ...current, open: false })), []);
     const unmountAssistant = useCallback(() => setAssistantMounted(false), []);
+    const reviewSkill = useCallback((nodeId: string, intent?: string, onSaved?: SkillReview["onSaved"]) => {
+        setContextMenu(null);
+        if (!isReviewImage(nodesRef.current.find((node) => node.id === nodeId))) {
+            message.warning("请选择一张已完成的图片");
+            return;
+        }
+        setSkillReview({ ...traceCanvasSkill(nodeId, nodesRef.current, connectionsRef.current), intent, onSaved });
+    }, [message]);
     const clearInitialAgentRequest = useCallback(() => setInitialAgentRequest(null), []);
     const executeAgentAction = useCallback(
         async (action: CanvasAgentAction, messageReferenceNodeIds: string[]) => {
@@ -5738,6 +5750,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 {contextMenu ? (
                     <CanvasNodeContextMenu
                         menu={contextMenu}
+                        onReviewSkill={contextMenuNode && isReviewImage(contextMenuNode) ? () => reviewSkill(contextMenuNode.id) : undefined}
                         canCaptureVideoFrame={contextMenuNode?.type === CanvasNodeType.Video && Boolean(contextMenuNode.metadata?.content)}
                         onClose={() => setContextMenu(null)}
                         onCaptureVideoFrame={(position) => {
@@ -5960,9 +5973,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 <CanvasDeleteProjectsDialog onDeleted={() => router.replace("/canvas")} />
                 <CanvasHistoryModal open={historyOpen} projectId={projectId} onClose={() => setHistoryOpen(false)} onRestore={(project) => void applyRestoredProject(project)} />
             </section>
+            {skillReview && <CanvasSkillReview review={skillReview} apiMode={resolvedAgentConfig.textApiMode} onClose={() => setSkillReview(null)} />}
             {assistantMounted ? (
                 <CanvasAssistantPanel
                     canvasId={projectId}
+                    onReviewSkill={reviewSkill}
                     nodes={nodes}
                     selectedNodeIds={selectedNodeIds}
                     referenceNodeClick={agentReferenceNodeClick}

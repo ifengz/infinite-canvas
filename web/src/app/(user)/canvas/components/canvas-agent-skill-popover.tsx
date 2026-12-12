@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { FileUp, Pencil, Search, Sparkles, Trash2, Wrench } from "lucide-react";
 import { App, Button, Empty, Form, Input, Modal, Popover, Spin } from "antd";
 
@@ -86,8 +86,6 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, actionLog
         setSelectedActionIds(defaultActionIds);
         setAiOpen(true);
     };
-    const editingCoverUrl = Form.useWatch("coverUrl", form);
-    const editingCoverStorageKey = Form.useWatch("coverStorageKey", form);
 
     useEffect(() => {
         if (open) void loadSkills().catch((error) => message.error(error instanceof Error ? error.message : "Skill 加载失败"));
@@ -257,23 +255,7 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, actionLog
             </Popover>
             <Modal title={editingSkill ? "编辑 Skill" : "新建 Skill"} open={editorOpen} width={920} footer={null} destroyOnHidden onCancel={() => { setEditorOpen(false); setEditingSkill(null); }}>
                 <Form form={form} layout="vertical" requiredMark={false}>
-                    <Form.Item name="coverUrl" hidden><Input /></Form.Item>
-                    <Form.Item name="coverStorageKey" hidden><Input /></Form.Item>
-                    <div className="grid gap-5 md:grid-cols-[300px_minmax(0,1fr)]">
-                        <div>
-                            <Form.Item name="name" label="名称" rules={[{ required: true, message: "请输入 Skill 名称" }]}><Input /></Form.Item>
-                            <Form.Item name="description" label="描述"><Input.TextArea rows={3} /></Form.Item>
-                            <Form.Item label="封面图片">
-                                <AgentSkillCoverEditor name={editingSkill?.name || "Skill"} coverUrl={editingCoverUrl} coverStorageKey={editingCoverStorageKey} borderColor={theme.node.stroke} background={theme.node.fill} onChange={(value) => form.setFieldsValue(value)} />
-                            </Form.Item>
-                            <div className="flex justify-end">
-                                <Button type="primary" loading={isSaving} onClick={() => void saveEditingSkill()}>保存</Button>
-                            </div>
-                        </div>
-                        <Form.Item name="content" label="Skill 内容" style={{ marginBottom: 16 }} rules={[{ required: true, message: "请输入 Skill 内容" }]}>
-                            <Input.TextArea count={{ max: AGENT_SKILL_CONTENT_MAX_LENGTH, strategy: (value) => Array.from(value).length, show: ({ count, maxLength }) => `${count} / ${maxLength}`, exceedFormatter: (value, { max }) => Array.from(value).slice(0, max).join("") }} style={{ height: "min(480px, calc(100vh - 250px))", resize: "none" }} />
-                        </Form.Item>
-                    </div>
+                    <CanvasSkillFields><Button type="primary" loading={isSaving} onClick={() => void saveEditingSkill()}>保存</Button></CanvasSkillFields>
                 </Form>
             </Modal>
             <Modal
@@ -309,5 +291,30 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, actionLog
                 />
             </Modal>
         </>
+    );
+}
+
+export function CanvasSkillFields({ children }: { children?: ReactNode }) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const form = Form.useFormInstance();
+    const coverUrl = Form.useWatch("coverUrl", form);
+    const coverStorageKey = Form.useWatch("coverStorageKey", form);
+    const name = Form.useWatch("name", form);
+    return (
+        <div className="grid gap-5 md:grid-cols-[300px_minmax(0,1fr)]">
+            <Form.Item name="coverUrl" hidden><Input /></Form.Item>
+            <Form.Item name="coverStorageKey" hidden><Input /></Form.Item>
+            <div>
+                <Form.Item name="name" label="名称" rules={[{ required: true, whitespace: true, message: "请输入 Skill 名称" }]}><Input /></Form.Item>
+                <Form.Item name="description" label="描述"><Input.TextArea rows={3} /></Form.Item>
+                <Form.Item label="封面图片">
+                    <AgentSkillCoverEditor name={name || "Skill"} coverUrl={coverUrl} coverStorageKey={coverStorageKey} borderColor={theme.node.stroke} background={theme.node.fill} onChange={(value) => form.setFieldsValue(value)} />
+                </Form.Item>
+                <div className="flex justify-end">{children}</div>
+            </div>
+            <Form.Item name="content" label="Skill 内容" style={{ marginBottom: 16 }} rules={[{ required: true, whitespace: true, message: "请输入 Skill 内容" }]}>
+                <Input.TextArea count={{ max: AGENT_SKILL_CONTENT_MAX_LENGTH, strategy: (value) => Array.from(value).length, show: ({ count, maxLength }) => `${count} / ${maxLength}`, exceedFormatter: (value, { max }) => Array.from(value).slice(0, max).join("") }} style={{ height: "min(480px, calc(100vh - 250px))", resize: "none" }} />
+            </Form.Item>
+        </div>
     );
 }

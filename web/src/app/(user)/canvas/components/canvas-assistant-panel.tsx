@@ -65,6 +65,7 @@ import {
     type CanvasNodeData,
 } from "../types";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
+import { isReviewImage, wantsSkillReview } from "../utils/canvas-skill-review";
 import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
 import { assistantToPromptReference, CanvasAssistantComposer } from "./canvas-assistant-composer";
 import { CanvasCodexConnectView } from "./canvas-codex-connect-view";
@@ -92,6 +93,7 @@ const AGENT_CONFIG_ERROR_CODES = ["指定模型渠道不可用", "本地渠道�
 
 type CanvasAssistantPanelProps = {
     canvasId: string;
+    onReviewSkill: (nodeId: string, intent?: string, onSaved?: (skill: CanvasAgentSkillSelection) => void) => void;
     nodes: CanvasNodeData[];
     selectedNodeIds: Set<string>;
     referenceNodeClick: { nodeId: string | null; version: number };
@@ -124,6 +126,7 @@ type CodexConfirmation = { id: string; title: string; content: ReactNode; action
 // 页面每次渲染传入的回调都是稳定引用，面板只在真正的输入变化时重渲染。
 export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     canvasId,
+    onReviewSkill,
     nodes,
     selectedNodeIds,
     referenceNodeClick,
@@ -162,6 +165,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const [view, setView] = useState<"chat" | "history" | "connect">("chat");
     const [prompt, setPrompt] = useState("");
     const [isRunning, setIsRunning] = useState(false);
+    const [lastOutputs, setLastOutputs] = useState<{ sessionId: string; ids: string[] }>();
     const [pendingPastes, setPendingPastes] = useState(0);
     const pasting = pendingPastes > 0;
     const [replyPreview, setReplyPreview] = useState<{ id: string; text: string } | null>(null);
@@ -215,6 +219,9 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         return reference ? [reference] : [];
     }), [nodeById, resourceReferenceById]);
     const composerReferences = useMemo(() => resolveReferences(composerReferenceIds), [composerReferenceIds, resolveReferences]);
+    const finishedImages = lastOutputs && lastOutputs.sessionId === activeSession?.id ? lastOutputs.ids.map((id) => nodeById.get(id)).filter(isReviewImage) : [];
+    const selectedImages = Array.from(selectedNodeIds, (id) => nodeById.get(id)).filter(isReviewImage);
+    const reviewTargets = selectedImages.length ? selectedImages : finishedImages;
     const pendingReferences = useMemo(() => {
         const pendingClickNodeId = referenceNodeClick.version > consumedReferenceNodeClickVersionRef.current ? referenceNodeClick.nodeId : null;
         return resourceReferences.filter(
@@ -446,6 +453,18 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
 
     const sendMessage = async (text: string, savedReferences?: CanvasAssistantReference[], skillOverride?: CanvasAgentSkillSelection[] | null, showSelectedSkills = skillOverride === undefined && selectedSkills.length > 0) => {
         if (abortRef.current) return;
+        const references = savedReferences || composerReferences;
+        if (wantsSkillReview(text)) {
+            const targets = references.length ? references.map(({ id }) => nodeById.get(id)).filter(isReviewImage) : reviewTargets;
+            if (targets.length !== 1) return void appMessage.info("请只引用一张已完成的图片，再提炼 Skill");
+            onReviewSkill(targets[0].id, text, (skill) => {
+                selectComposerSkill(skill);
+                setPrompt("");
+                setComposerReferenceIds([]);
+                setRemovedReferenceIds(new Set(selectedNodeIds));
+            });
+            return;
+        }
         if (mode === "codex" && codex.status !== "ready") { setView("connect"); appMessage.info("请先连接本地 Codex 服务"); return; }
         const session = activeSession || createSession(mode);
         const activeSkills = skillOverride !== undefined ? skillOverride || [] : selectedSkills.length ? selectedSkills : session.activeSkills || [];
@@ -478,10 +497,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             updatedAt: new Date().toISOString(),
         }));
 
-        const references = savedReferences || composerReferences;
         const messageReferenceNodeIds = references.map((reference) => reference.id);
         const userMessage: CanvasAssistantMessage = { id: nanoid(), role: "user", text, references, skills: activeSkills, skillsSelected: showSelectedSkills, status: "success" };
         const assistantId = nanoid();
+        const outputs = new Set<string>();
         let reasoning = "";
         let questions: CanvasAssistantQuestion[] | undefined;
         followMessagesRef.current = true;
@@ -555,7 +574,11 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         return { ok: true };
                     }
                     if (mode !== "api" || action.name !== "analyze_video") {
-                        return executeCanvasTool(action, messageReferenceNodeIds, activeSkills, mode, signal);
+                        const result = await executeCanvasTool(action, messageReferenceNodeIds, activeSkills, mode, signal);
+                        if (result.ok && Array.isArray(result.createdNodeIds)) {
+                            for (const id of result.createdNodeIds) if (typeof id === "string") outputs.add(id);
+                        }
+                        return result;
                     }
                     signal.throwIfAborted();
                     const { nodeId, question, startMs, endMs, detailed } = action.arguments as {
@@ -613,6 +636,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         updatedAt: new Date().toISOString(),
                     })),
             });
+            if (outputs.size && !controller.signal.aborted) setLastOutputs({ sessionId: session.id, ids: [...outputs] });
             updateSession(session.id, (current) => ({
                 ...current,
                 agentState: result.state,
@@ -783,8 +807,14 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             <div className="grid size-12 place-items-center rounded-2xl" style={{ background: theme.node.fill }}>
                                 <Sparkles className="size-5" />
                             </div>
-                            <div className="mt-4 text-base font-medium">从一个想法开始</div>
-                            <div className="mt-2 max-w-[260px] text-sm leading-6 opacity-55">描述故事、宣传片或现有素材，Agent 会与你沟通并直接操作当前画布</div>
+                            <div className="mt-4 text-base font-medium">{selectedImages.length ? `已选 ${selectedImages.length} 张图片` : "从一个想法开始"}</div>
+                            {selectedImages.length ? (
+                                <Button type="text" className="mt-2" icon={<Sparkles className="size-4" />} onClick={() => {
+                                    const ids = [...new Set([...composerReferenceIds, ...selectedNodeIds])];
+                                    setComposerReferenceIds(ids);
+                                    setPrompt([prompt, ...resolveReferences(ids).filter((ref) => !composerReferenceIds.includes(ref.id)).map((ref) => `@${ref.label}`), "请为所选素材规划三种设计方向，先给方案，不要生成。"].filter(Boolean).join(" "));
+                                }}>规划设计方案</Button>
+                            ) : <div className="mt-2 max-w-[260px] text-sm leading-6 opacity-55">描述故事、宣传片或现有素材，Agent 会与你沟通并直接操作当前画布</div>}
                         </div>
                     )}
                 </div>
@@ -798,6 +828,15 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         {mode === "codex" ? codexConfirmations.map((confirmation) => <AssistantPanelCard key={confirmation.id} title={confirmation.title} actions={confirmation.actions}>{confirmation.content}</AssistantPanelCard>) : null}
                     </div>
                 ) : null}
+                {view === "chat" && !showCodexConnection && !isRunning && reviewTargets.length > 0 && (
+                    <div className="thin-scrollbar mx-3 flex gap-2 overflow-x-auto py-1">
+                        {reviewTargets.length > 1 ? <span className="text-xs opacity-65">选择一张成品图，提炼为 Skill</span> : reviewTargets.map((node) => (
+                            <button type="button" key={node.id} title={node.title} className="flex shrink-0 items-center gap-2 rounded-md p-1 text-xs hover:opacity-75" style={{ color: theme.node.text }} onClick={() => onReviewSkill(node.id, undefined, selectComposerSkill)}>
+                                <img src={node.metadata?.content} alt={node.title} className="size-7 rounded object-contain" />提炼为 Skill
+                            </button>
+                        ))}
+                    </div>
+                )}
                 {view === "chat" && !showCodexConnection ? (
                     <CanvasAssistantComposer
                         quickInsert
