@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Camera, ChevronDown, ChevronUp, X } from "lucide-react";
 import { Button, Switch, Tooltip } from "antd";
@@ -23,6 +23,8 @@ type CanvasCameraControlProps = {
     value?: CameraControlOptions;
     onChange: (value: CameraControlOptions) => void;
     buttonClassName?: string;
+    dockRef?: RefObject<HTMLDivElement | null>;
+    onClose?: () => void;
 };
 
 const DEFAULT_CAMERA_CONTROL: CameraControlOptions = {
@@ -36,11 +38,11 @@ const DEFAULT_CAMERA_CONTROL: CameraControlOptions = {
 const CAMERA_IDS = CAMERA_PROFILES.map((item) => item.id);
 const LENS_IDS = LENS_PROFILES.map((item) => item.id);
 
-export function CanvasCameraControl({ value, onChange, buttonClassName }: CanvasCameraControlProps) {
+export function CanvasCameraControl({ value, onChange, buttonClassName, dockRef, onClose }: CanvasCameraControlProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const buttonRef = useRef<HTMLSpanElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
-    const [open, setOpen] = useState(false);
+    const [open, setOpen] = useState(Boolean(dockRef));
     const [buttonRect, setButtonRect] = useState<DOMRect | null>(null);
     const cameraControl = value || DEFAULT_CAMERA_CONTROL;
     const camera = CAMERA_PROFILES.find((item) => item.id === cameraControl.camera) || CAMERA_PROFILES[0];
@@ -52,10 +54,10 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
     useEffect(() => {
         if (!open) return;
 
-        const trigger = buttonRef.current;
+        const trigger = dockRef?.current ?? buttonRef.current;
         const node = trigger?.closest<HTMLElement>("[data-node-id]");
         const canvasLayer = node?.parentElement;
-        if (!trigger || !node || !canvasLayer) return;
+        if (!trigger) return;
 
         const syncPosition = () => {
             const next = trigger.getBoundingClientRect();
@@ -72,13 +74,15 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
 
         const closeOnOutsidePointer = (event: PointerEvent) => {
             const target = event.target;
-            if (!(target instanceof Node) || buttonRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+            if (dockRef || !(target instanceof Node) || trigger.contains(target) || panelRef.current?.contains(target)) return;
             setOpen(false);
         };
 
         const observer = new MutationObserver(syncPosition);
-        observer.observe(node, { attributes: true, attributeFilter: ["style"] });
-        observer.observe(canvasLayer, { attributes: true, attributeFilter: ["style"] });
+        if (node) observer.observe(node, { attributes: true, attributeFilter: ["style"] });
+        if (canvasLayer) observer.observe(canvasLayer, { attributes: true, attributeFilter: ["style"] });
+        const resize = new ResizeObserver(syncPosition);
+        resize.observe(trigger.closest("[data-prompt-panel]") || trigger);
 
         syncPosition();
         window.addEventListener("resize", syncPosition);
@@ -87,19 +91,21 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
 
         return () => {
             observer.disconnect();
+            resize.disconnect();
             window.removeEventListener("resize", syncPosition);
             window.removeEventListener("scroll", syncPosition, true);
             window.removeEventListener("pointerdown", closeOnOutsidePointer, true);
         };
-    }, [open]);
+    }, [open, dockRef]);
 
     const panelStyle = buttonRect
         ? {
             position: "fixed",
             zIndex: 1200,
-            width: 900,
-            left: buttonRect.left + buttonRect.width / 2,
-            bottom: window.innerHeight - buttonRect.top + 8,
+            width: "min(900px, (100vw - 24px) / .75)",
+            maxHeight: "calc((100dvh - 36px) / .75)",
+            left: `clamp(min(50vw, 350px), ${buttonRect.left + buttonRect.width / 2}px, max(50vw, 100vw - 350px))`,
+            bottom: Math.min(Math.max(12, window.innerHeight - buttonRect.top + 8), Math.max(12, window.innerHeight - 396)),
             transform: "translateX(-50%) scale(0.75)",
             transformOrigin: "center bottom",
             overflowY: "auto",
@@ -113,7 +119,7 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
 
     return (
         <>
-            <span ref={buttonRef} className="inline-flex min-w-0" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+            {!dockRef && <span ref={buttonRef} className="inline-flex min-w-0" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
                 <Button
                     icon={<Camera className="size-4" />}
                     className={buttonClassName || "!h-10 !min-w-[92px] !justify-start !rounded-full !px-3"}
@@ -125,14 +131,15 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
                     aria-expanded={open}
                     onClick={() => setOpen((current) => !current)}
                 >
-                    摄像机
+                    镜头风格
                 </Button>
-            </span>
+            </span>}
 
             {open && buttonRect && panelStyle
                 ? createPortal(
                       <div
                           ref={panelRef}
+                          data-camera-panel
                           style={panelStyle}
                           onPointerDown={(event) => event.stopPropagation()}
                           onMouseDown={(event) => event.stopPropagation()}
@@ -140,15 +147,15 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
                           onWheel={(event) => event.stopPropagation()}
                       >
                           <div className="flex items-center justify-between border-b px-6 py-4" style={{ borderColor: theme.toolbar.border }}>
-                              <h2 className="text-base font-semibold">摄像机</h2>
-                              <button type="button" className="grid size-8 place-items-center rounded-lg transition hover:opacity-70" style={{ color: theme.node.muted }} aria-label="关闭" onClick={() => setOpen(false)}>
+                              <h2 className="text-base font-semibold">镜头风格</h2>
+                              <button type="button" className="grid size-8 place-items-center rounded-lg transition hover:opacity-70" style={{ color: theme.node.muted }} aria-label="关闭镜头风格" onClick={onClose ?? (() => setOpen(false))}>
                                   <X className="size-5" />
                               </button>
                           </div>
 
                           <div className="px-6 py-5">
                               <div className="overflow-x-auto">
-                                  <div className="grid min-w-[840px] grid-cols-4">
+                                  <div className="grid grid-cols-[repeat(auto-fit,minmax(min(190px,100%),1fr))]">
                                       <SettingColumn
                                           theme={theme}
                                           label="相机"
@@ -213,7 +220,7 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
 
                               <div className="mt-6 flex items-center justify-end gap-2">
                                   <span className="text-sm" style={{ color: cameraControl.enabled ? theme.node.text : theme.node.muted }}>{cameraControl.enabled ? "开启" : "关闭"}</span>
-                                  <Switch size="small" checked={cameraControl.enabled} aria-label="摄像机控制" onChange={(enabled) => updateCameraControl({ enabled })} />
+                                  <Switch size="small" checked={cameraControl.enabled} aria-label="开启镜头风格" onChange={(enabled) => updateCameraControl({ enabled })} />
                               </div>
                           </div>
                       </div>,

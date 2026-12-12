@@ -7,6 +7,7 @@ import { SYSTEM, Viewer } from "@photo-sphere-viewer/core";
 import "@photo-sphere-viewer/core/index.css";
 
 import { canvasThemes } from "@/lib/canvas-theme";
+import { markGuideStep } from "../stores/use-canvas-guide";
 import { getProxyUrl } from "@/services/image-storage";
 import { useThemeStore } from "@/stores/use-theme-store";
 
@@ -79,6 +80,7 @@ function PanoramaSurface({ src, alt, proxyGeneratedPanorama, viewerEntry }: Pano
 
         function handleReady() {
             setStatus("ready");
+            markGuideStep("used:panorama");
         }
 
         function handleError() {

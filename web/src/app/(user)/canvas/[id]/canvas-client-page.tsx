@@ -482,7 +482,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const initialNodesRef = useRef<CanvasNodeData[] | null>(null);
     const [historyOpen, setHistoryOpen] = useState(false);
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
-    const [nodeImageSettingsOpen, setNodeImageSettingsOpen] = useState(false);
     const [dialogNodeId, setDialogNodeId] = useState<string | null>(null);
     const [openDirectorNodeId, setOpenDirectorNodeId] = useState<string | null>(null);
     const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
@@ -988,10 +987,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
 
     useEffect(() => {
-        if (!dialogNodeId) setNodeImageSettingsOpen(false);
-    }, [dialogNodeId]);
-
-    useEffect(() => {
         if (!projectLoaded) return;
         const unsubscribe = useCanvasStageStore.subscribe((state, previous) => {
             if (state.viewport === previous.viewport) return;
@@ -1100,10 +1095,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     const keepNodeToolbar = useCallback(
         (nodeId: string) => {
-            if (nodeDraggingRef.current || nodeImageSettingsOpen || !selectedNodeIdsRef.current.has(nodeId)) return;
+            if (nodeDraggingRef.current || !selectedNodeIdsRef.current.has(nodeId)) return;
             setToolbarNodeId(nodeId);
         },
-        [nodeImageSettingsOpen],
+        [],
     );
 
     const hideNodeToolbar = useCallback(() => { }, []);
@@ -2791,6 +2786,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 setConnections((prev) => [...prev, ...imageNodes.map((node) => ({ id: nanoid(), fromNodeId: director.id, toNodeId: node.id }))]);
                 setSelectedNodeIds(new Set(imageNodes.map((node) => node.id)));
                 setSelectedConnectionId(null);
+                markGuideStep("used:director");
                 message.success(captures.length > 1 ? "已发送 " + captures.length + " 张截图到画布" : "截图已发送到画布");
             } catch (error) {
                 console.error("Send director captures to canvas failed:", error);
@@ -3543,6 +3539,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             try {
                 const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId }));
                 if (!isNodeTaskActive(childId, clientTaskId)) return;
+                if (!canvasTaskFailed(task.status)) markGuideStep("used:director");
                 setNodes((prev) => applyCanvasImageTaskUpdate(prev, childId, task, startedAt, { width: imageConfig.width, height: imageConfig.height }, clientTaskId));
                 setConnections((prev) => isNodeTaskActive(childId, clientTaskId) ? applyCanvasImageTaskConnections(prev, childId, task) : prev);
             } catch (error) {
@@ -4174,6 +4171,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                     ? await workflowImageTask(await submitCanvasWorkflowTask(workflowRef, generationConfig, "image", requestPrompt, referenceImages, [], [], targetId, projectId, targetTaskIds[targetId], () => onServerTask("workflow"), signal))
                                     : await createCanvasImageTask({ ...generationConfig, count: "1" }, requestPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId] }), overwriteExisting && targetId === nodeId ? runningRequest : undefined);
                                 if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return true;
+                                if (sourceNode?.metadata?.cameraControl?.enabled && !canvasTaskFailed(task.status)) markGuideStep("used:camera");
                                 if (task.image_url || task.url) {
                                     setNodes((prev) => {
                                         if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return prev;
@@ -4258,6 +4256,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         ? await workflowVideoTask(await submitCanvasWorkflowTask(workflowRef, videoGenerationConfig, "video", requestPrompt, [firstFrame, ...videoReferenceImages, lastFrame].filter((image): image is ReferenceImage => Boolean(image)), generationContext.referenceVideos, generationContext.referenceAudios, videoId, projectId, clientTaskId, () => onServerTask("workflow"), signal))
                         : (await createVideoGenerationTask(videoGenerationConfig, requestPrompt, { references: videoReferenceImages, firstFrame, lastFrame, videoReferences: generationContext.referenceVideos, audioReferences: generationContext.referenceAudios }, undefined, { signal, onServerTask, clientTaskId, source: "canvas", sourceId: videoId, draftTaskId })).task, overwriteExisting ? runningRequest : undefined);
                     if (!isNodeTaskActive(videoId, clientTaskId)) return;
+                    if (sourceNode?.metadata?.cameraControl?.enabled && !canvasTaskFailed(videoTask.status)) markGuideStep("used:camera");
                     setNodes((prev) => applyCanvasVideoTaskUpdate(prev, videoId, videoTask, videoGenerationConfig, generationStartedAt, spec, clientTaskId));
                     return;
                 }
@@ -5506,10 +5505,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 onStop={handleStopNode}
                 onDisconnectReference={disconnectNodeReference}
                 onStartReferenceSelection={startNodeReferenceSelection}
-                onImageSettingsOpenChange={(open) => {
-                    setNodeImageSettingsOpen(open);
-                    if (open) setToolbarNodeId(null);
-                }}
             />
         );
 
@@ -5719,7 +5714,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 ) : null}
 
                 <CanvasNodeHoverToolbar
-                    node={nodeImageSettingsOpen ? null : toolbarNode}
+                    node={toolbarNode}
                     viewportSize={size}
                     onKeep={keepNodeToolbar}
                     onLeave={hideNodeToolbar}
@@ -5755,6 +5750,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 />
 
                 <CanvasToolbar
+                    viewportWidth={size.width}
+                    selectedNode={activeNodeId ? nodeById.get(activeNodeId) : undefined}
+                    onCameraChange={handleConfigNodeChange}
                     selectedCount={selectedNodeIds.size}
                     canvasTool={canvasTool}
                     canUndo={historyState.canUndo}
@@ -5766,7 +5764,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onAddAudio={() => createNode(CanvasNodeType.Audio)}
                     onAddText={() => createNode(CanvasNodeType.Text)}
                     onAddPanorama={() => createNode(CanvasNodeType.Panorama)}
-                    onAddDirector={() => createNode(CanvasNodeType.Director)}
+                    onAddDirector={() => {
+                        const selected = activeNodeId ? nodeById.get(activeNodeId) : undefined;
+                        if (selected?.type === CanvasNodeType.Image && selected.metadata?.content && !selected.metadata.layers?.length) setAngleNodeId(selected.id);
+                        else openDirector(selected?.type === CanvasNodeType.Director ? selected.id : createNode(CanvasNodeType.Director));
+                    }}
                     onAddConfig={() => createNode(CanvasNodeType.Config)}
                     onUndo={undoCanvas}
                     onRedo={redoCanvas}

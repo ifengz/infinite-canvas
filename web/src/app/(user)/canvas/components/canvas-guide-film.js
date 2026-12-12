@@ -57,8 +57,8 @@ export function createFilm(host, kind, targets) {
     group('copy', poster(true) + group('focus', frame(0, 0, 250)) + group('badge', icon(0, -34, stack) + text(34, -15, '3 层'))) +
     group('panel', layerPanel());
 
-  const angle = () => group('start', photo('front', 195, 85, 250) + toolbar('多角度', orbit)) +
-    group('dialog', raised(box(33, 35, 574, 290)) + text(64, 78, 'AI 多角度', 23, ink, 650) +
+  const angle = () => group('start', photo('front', 195, 85, 250) + toolbar('换视角', orbit)) +
+    group('dialog', raised(box(33, 35, 574, 290)) + text(64, 78, '导演台 · 产品模式', 23, ink, 650) +
       icon(555, 58, 'M5 5l14 14M5 19L19 5', muted) +
       group('preview', photo('front', 81, 99, 178)) +
       `<ellipse cx="170" cy="278" rx="65" ry="10" fill="none" stroke="${muted}" opacity=".55"/>` +
@@ -68,7 +68,7 @@ export function createFilm(host, kind, targets) {
       text(310, 210, '俯仰角度', 18, muted) + text(537, 210, '0°', 18, muted) +
       group('generate', button(425, 248, 140, 'AI 生成', spark))) +
     group('pair', source('front') + text(50, 61, '原图', 18, muted) + icon(270, 190, 'M0 0h96', blue) + port(270, 190) +
-      text(370, 61, '多角度 · 45°', 18, muted) + result('side') + port(366, 190));
+      text(370, 61, '新视角 · 45°', 18, muted) + result('side') + port(366, 190));
 
   const centered = (left, top, value, color = ink, size = 19) => `<g text-anchor="middle">${text(left, top+7, value, size, color)}</g>`;
   const control = (left, top, width, value, active = false) => box(left-width/2, top-22, width, 44, active ? ink : panel, 9, 'var(--line)') + centered(left, top, value, active ? panel : ink);
@@ -99,9 +99,12 @@ export function createFilm(host, kind, targets) {
   const prompt = '棚拍相机，浅蓝背景，柔和侧光';
   const library = found => panelBox(68, 28, 504, 304) + control(320, 90, 420, found ? '相机' : '按标题查询') + (found ? card('front', 206, 219, 154) + centered(460, 166, '产品摄影 · 相机') + control(460, 230, 200, '使用此提示词', true) : card('mint', 206, 219, 154) + card('side', 421, 219, 154));
   const chat = filled => panelBox(309, 33, 306, 290) + text(338, 83, 'Agent', 22) + box(332, 141, 260, 86, 'var(--paper)', 8) + (filled ? text(346, 178, '新建一个文本节点，') + text(346, 207, '内容是「相机脚本」') : text(346, 191, '描述要做的事…', 18, muted)) + submit('发送 ↑');
+  const optics = blur => `<g style="filter:blur(${blur}px)">${landscape}</g>` + product('front', 230, 88, 180);
+  const lensPanel = blur => `<g transform="translate(-132 0)">${optics(blur)}</g>` + panelBox(356, 64, 222, 230) + centered(467, 105, '镜头风格 · 开启') + control(467, 160, 172, blur ? '光圈  f/1.8' : '光圈  f/8', !!blur) + control(467, 225, 172, '焦距  50 mm');
   const scenes = {
+    camera: () => [optics(0) + bottom('镜头风格'), lensPanel(0), lensPanel(7), group('focus', optics(8)) + control(320, 318, 250, '细节特写 · 100 mm', true)],
     director: () => [panelBox(162, 64, 316, 236) + centered(320, 142, '3D 导演台', ink, 26) + control(320, 240, 182, '打开导演台', true), stage(112, 88, 1.3) + control(480, 48, 200, '当前视角截图', true), stage(34, 90, 1) + centered(480, 66, '相机截图') + stage(384, 102, .6) + submit('发送到画布'), control(134, 180, 164, '导演台') + wire(216, 180, 308, 180) + stage(308, 99, .9) + centered(452, 290, '截图 · 图片节点', muted)],
-    panorama: () => [bottom('上传素材'), centered(320, 54, '全景照片 · 4096 × 2048') + landscape, landscape + panelBox(122, 183, 396, 139) + centered(320, 216, '检测到 2:1 图片') + control(320, 266, 224, '作为全景图导入', true), centered(320, 56, '全景图节点') + landscape + box(156, 89, 328, 168, 'none', 9, blue) + port(484, 173)],
+    panorama: () => [bottom('上传素材'), centered(320, 54, '全景照片 · 4096 × 2048') + landscape, landscape + panelBox(122, 183, 396, 139) + centered(320, 216, '检测到 2:1 图片') + control(320, 266, 224, '作为全景图导入', true), group('horizon', landscape) + control(320, 309, 206, '拖动环视 · 360°', true)],
     video: () => [bottom('视频'), composer('视频', '描述要生成的视频内容', '选择模型'), composer('视频', '镜头缓慢推向橙色复古相机', '视频模型'), stage(112, 55, 1.3) + box(132, 257, 376, 6, panel, 3) + box(132, 257, 164, 6, blue, 3) + centered(320, 318, '视频预览')],
     saveAsset: () => [original(), selectedTool('存素材'), card('front', 320, 148, 164) + centered(320, 40, '已加入我的素材', blue) + bottom('我的素材'), centered(320, 58, '我的素材') + card('front', 142, 184, 154, true) + card('side', 320, 184, 154) + card('mint', 498, 184, 154)],
     prompts: () => [composer('图片节点', '描述要生成的图片内容', '提示词库'), library(false), library(true), composer('图片节点', prompt, '提示词库')],
@@ -160,11 +163,16 @@ export function createFilm(host, kind, targets) {
     };
     const finish = ease(.82,.93);
     if (frames) {
+      if (kind === 'camera') {
+        const zoom = 1 + 1.4 * ease(.78, 1);
+        show('focus', 1, 320 * (1 - zoom), 172 * (1 - zoom), zoom);
+      }
+      if (kind === 'panorama') show('horizon', 1, -605 - 340 * ease(.68, .92), -330 - 145 * ease(.87, 1), 3.4);
       const stops = [[0, 418, 264]], clicks = [];
       let previous = 1;
       show('gesture', 0);
       targets.forEach(([left, top, , , endLeft, endTop], index) => {
-        const base = index * .32, hit = base + .13, release = base + .24;
+        const base = index * (kind === 'panorama' || kind === 'camera' ? .24 : .32), hit = base + .13, release = base + .24;
         const amount = ease(release, release+.065);
         show(`scene${index}`, previous-amount, 0, 4*(1-previous));
         previous = amount;

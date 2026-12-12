@@ -23,9 +23,12 @@ const lessons = {
     layers: lesson("拆图层", "单独隐藏海报文字", Layers,
         ["点击「拆图层」", "选中右边的图层组", "点击文字层的眼睛，隐藏文字"],
         [[320, 43, 140, 44], [460, 182, 220, 220], [540, 145, 46, 44]], 6, [0, 0.53, 0.76]),
-    angle: lesson("多角度", "给商品换个机位", Camera,
-        ["点击「多角度」", "把左右角度调至 45°", "点击「AI 生成」查看侧面"],
-        [[320, 43, 140, 44], [434, 160, 248, 28], [495, 270, 140, 44]], 7, [0, 0.36, 0.71]),
+    angle: lesson("换视角", "导演台 · 产品模式", Camera,
+        ["选中产品图，点击「换视角」", "把左右角度调至 45°", "点击「AI 生成」查看侧面"],
+        [[320, 43, 140, 44], [434, 160, 248, 28], [495, 270, 140, 44]], 8, [0, 0.36, 0.71]),
+    camera: lesson("镜头风格", "调整光圈与焦距", Camera,
+        ["选中图片，打开「镜头风格」", "开启镜头风格，调大光圈", "调长焦距，突出产品细节"],
+        [[320, 290, 164, 46], [467, 160, 172, 46], [467, 225, 172, 46]], 6, [0, .32, .58]),
     maskEdit: lesson("局部编辑", "只改涂抹的区域", Brush,
         ["打开「局部编辑」", "向右涂抹相机上沿", "填好修改要求，点击「AI 修改」"],
         [tool, [97, 125, 48, 48, 260, 125], submit]),
@@ -62,9 +65,9 @@ const lessons = {
     director: lesson("3D 导演台", "将场景截图送回画布", Box,
         ["在导演台节点点击「打开导演台」", "布置场景后选择「当前视角截图」", "将截图发送到画布"],
         [[320, 240, 182, 46], [480, 48, 200, 46], submit], 8),
-    panorama: lesson("全景图", "导入 2:1 环境图", View,
+    panorama: lesson("360° 全景", "导入 2:1 环境图", View,
         ["在底栏点击「上传素材」", "选择宽高比正好为 2:1 的全景图片", "选择「作为全景图导入」"],
-        [[320, 290, 164, 46], [320, 173, 320, 160], [320, 266, 224, 46]]),
+        [[320, 290, 164, 46], [320, 173, 320, 160], [320, 266, 224, 46]], 7, [0, .32, .58]),
     video: lesson("视频生成", "用文字描述镜头运动", Video,
         ["在底栏添加视频节点", "选择视频模型并填入示例镜头描述", "点击生成，在节点内预览视频"],
         [[320, 290, 164, 46], input, submit], 8),
@@ -84,17 +87,17 @@ const groups: Record<string, CanvasLesson[]> = {
     画布操作: ["link", "select", "group", "connect", "copy"],
     图片编辑: ["layers", "angle", "maskEdit", "crop", "split", "superResolve"],
     "AI 创作": ["references", "reversePrompt", "batch"],
-    进阶工具: ["director", "panorama", "video"],
+    进阶工具: ["camera", "director", "panorama", "video"],
     素材与助手: ["saveAsset", "prompts", "agent"],
 };
 
 const lessonIds = Object.keys(lessons) as CanvasLesson[];
 
-export default function CanvasGuide({ preview }: { preview?: CanvasLesson }) {
+export default function CanvasGuide({ preview, onWatched }: { preview?: CanvasLesson; onWatched?: () => void }) {
     const [current, setCurrent] = useState<CanvasLesson>("link");
     const progress = useGuideProgress(lessonIds);
     const { token } = theme.useToken();
-    if (preview) return <Film key={preview} lesson={preview} compact />;
+    if (preview) return <Film key={preview} lesson={preview} compact onWatched={onWatched} />;
     const activeGroup = Object.values(groups).find((ids) => ids.includes(current))!;
     return (
         <div className="grid gap-3 sm:grid-cols-[202px_minmax(0,1fr)]">
@@ -121,7 +124,7 @@ export default function CanvasGuide({ preview }: { preview?: CanvasLesson }) {
     );
 }
 
-function Film({ lesson, compact = false }: { lesson: CanvasLesson; compact?: boolean }) {
+function Film({ lesson, compact = false, onWatched }: { lesson: CanvasLesson; compact?: boolean; onWatched?: () => void }) {
     const item = lessons[lesson];
     const canvas = canvasThemes[useThemeStore((state) => state.theme)];
     const { token } = theme.useToken();
@@ -174,6 +177,10 @@ function Film({ lesson, compact = false }: { lesson: CanvasLesson; compact?: boo
             document.removeEventListener("visibilitychange", pause);
         };
     }, [playing, item, status]);
+
+    useEffect(() => {
+        if (time === 1) onWatched?.();
+    }, [time, onWatched]);
 
     function advance() {
         if (step === 2) markGuideStep(lesson);
@@ -243,7 +250,7 @@ function Film({ lesson, compact = false }: { lesson: CanvasLesson; compact?: boo
                             else advance();
                         }} />
                 ))}
-                {compact && status === "ready" && <Button className="!absolute right-2 bottom-2" size="small" shape="circle" aria-label={playing ? "暂停演示" : "播放演示"} icon={playing ? <Pause size={14} /> : <Play size={14} />} onClick={() => time === 1 ? replay() : setPlaying(!playing)} />}
+                {compact && status === "ready" && <Button className="!absolute right-2 bottom-2" size="small" shape="circle" aria-label={time === 1 ? "重新播放" : playing ? "暂停演示" : "播放演示"} icon={time === 1 ? <RotateCcw size={14} /> : playing ? <Pause size={14} /> : <Play size={14} />} onClick={() => time === 1 ? replay() : setPlaying(!playing)} />}
             </div>
             {!compact && <div className={status === "ready" ? undefined : "invisible"}>
                 {practice === null && <div className="my-2 flex items-center gap-2 text-xs tabular-nums">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { App, Dropdown, Modal, Segmented, Tooltip } from "antd";
 import { Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, Trash2, Upload, Video } from "lucide-react";
 
@@ -11,7 +11,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
-import { clampOverlayCenter, layoutImageTools, useOverlaySize } from "../utils/canvas-overlay";
+import { canvasDockSpace, clampOverlayCenter, layoutImageTools, useOverlaySize } from "../utils/canvas-overlay";
 import { ImageToolSettingsModal, type ImageToolbarSettingsTool } from "./canvas-image-toolbar-settings-modal";
 import { IMAGE_QUICK_TOOLS_STORAGE_KEY, PANORAMA_QUICK_TOOLS_STORAGE_KEY, buildImageToolbarTools, defaultImageQuickToolIds, defaultPanoramaQuickToolIds, readImageQuickToolsConfig, type ImageQuickToolId } from "./canvas-image-toolbar-tools";
 
@@ -278,20 +278,27 @@ function ToolbarPosition({ node, viewportSize, onKeep, onLeave, imageToolSetting
     // 调整大小过程中节点的新位置和尺寸只在舞台 store 里，松手才写回节点。
     const resizePreview = useCanvasStageStore((state) => (state.resizePreview?.nodeId === node?.id ? state.resizePreview : null));
     const { ref: toolbarRef, size: toolbarSize } = useOverlaySize<HTMLDivElement>(node?.id);
-
+    const [panelHeight, setPanelHeight] = useState(0);
+    useLayoutEffect(() => {
+        const editor = toolbarRef.current?.parentElement?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(node.id)}"] [data-prompt-panel]`);
+        if (!editor) { setPanelHeight(0); return; }
+        const measure = () => setPanelHeight(editor.offsetHeight);
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(editor);
+        return () => observer.disconnect();
+    }, [node.id, toolbarRef]);
 
     const nodePosition = resizePreview?.position ?? node.position;
     const nodeWidth = resizePreview?.width ?? node.width;
     const rawLeft = viewport.x + (nodePosition.x + nodeWidth / 2) * viewport.k;
     const left = toolbarSize.width ? clampOverlayCenter(rawLeft, toolbarSize.width, viewportSize.width) : rawLeft;
     const aboveTop = viewport.y + (nodePosition.y - 28) * viewport.k - 8;
-    const flipBelow = toolbarSize.height > 0 && aboveTop - toolbarSize.height < 8;
-    // 翻到节点下方后也要留在画布内，节点贴底时工具栏不会伸出画布被裁掉。
-    const top = flipBelow ? Math.min(viewport.y + (nodePosition.y + (resizePreview?.height ?? node.height)) * viewport.k + 14, viewportSize.height - toolbarSize.height - 8) : aboveTop;
+    const top = Math.max(60, Math.min(aboveTop - toolbarSize.height, viewportSize.height - toolbarSize.height - panelHeight - canvasDockSpace(viewportSize.width) - 8));
     return (
         <div
             ref={toolbarRef}
-            className={`absolute z-[70] flex -translate-x-1/2 items-center justify-center rounded-lg border p-1 text-xs shadow-sm ${isCanvasImageNodeType(node.type) ? "" : "flex-wrap"} ${flipBelow ? "" : "-translate-y-full"}`}
+            className={`absolute z-[70] flex -translate-x-1/2 items-center justify-center rounded-lg border p-1 text-xs shadow-sm ${isCanvasImageNodeType(node.type) ? "" : "flex-wrap"}`}
             style={{ background: toolbar.panel, borderColor: toolbar.border, color: toolbar.item, left: panning ? undefined : left, top: panning ? undefined : top, visibility: panning ? "hidden" : undefined, width: "max-content", maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
             onMouseEnter={() => onKeep(node.id)}
             onMouseLeave={() => {

@@ -18,7 +18,7 @@ import { useImagePreview } from "../utils/use-image-preview";
 import { LayerStackContent } from "./canvas-layer-node-content";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
 import { CanvasNodeType, type CanvasNodeData, type Position, type ViewportTransform } from "../types";
-import { clampOverlayCenter, useOverlaySize } from "../utils/canvas-overlay";
+import { clampOverlayCenter, editorOffset, useOverlaySize } from "../utils/canvas-overlay";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
 
@@ -167,6 +167,9 @@ export const CanvasNode = React.memo(function CanvasNode({
         if (!state.panning) settledPanelViewport.current = state.viewport;
         return settledPanelViewport.current;
     }, () => null);
+    const promptPanel = !data.metadata?.layers?.length && data.type !== CanvasNodeType.Config;
+    const panelBottom = panelViewport ? panelViewport.y + (position.y + nodeHeight) * panelViewport.k : 0;
+    const panelOffset = promptPanel && panelViewport ? editorOffset(panelBottom, viewportSize) : "0px";
     const [hovered, setHovered] = useState(false);
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -564,8 +567,8 @@ export const CanvasNode = React.memo(function CanvasNode({
             {!referenceSelectionState && showPanel && !isGroup && panel ? (
                 <div
                     ref={panelRef}
-                    className={"absolute top-full z-[70] max-w-[calc(100vw-24px)] -translate-x-1/2 pt-4 " + (data.metadata?.layers?.length ? "w-[420px]" : isCanvasImageNodeType(data.type) || data.type === CanvasNodeType.Video || data.type === CanvasNodeType.Audio ? "w-[682px]" : "w-[500px]")}
-                    style={{ left: panelViewport && panelSize.width ? (clampOverlayCenter(panelViewport.x + (position.x + nodeWidth / 2) * panelViewport.k, panelSize.width, viewportSize.width) - panelViewport.x) / panelViewport.k - position.x : "50%", transform: panelViewport ? `scale(${1 / panelViewport.k})` : undefined, transformOrigin: "top center" }}
+                    className={"absolute top-full z-[70] -translate-x-1/2 pt-4 " + (promptPanel ? "w-max" : data.metadata?.layers?.length ? "w-[420px]" : "w-[500px]")}
+                    style={{ maxWidth: Math.max(0, viewportSize.width - 24), left: panelViewport && panelSize.width ? (clampOverlayCenter(panelViewport.x + (position.x + nodeWidth / 2) * panelViewport.k, panelSize.width, viewportSize.width) - panelViewport.x) / panelViewport.k - position.x : "50%", transform: panelViewport ? `scale(${1 / panelViewport.k}) translateY(${panelOffset})` : undefined, transformOrigin: "top center" }}
                 >
                     {panel}
                 </div>

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { clampOverlayCenter, clampOverlayStart, controlPanelPosition, layoutImageTools } = await import(new URL("./canvas-overlay.ts", import.meta.url).href);
+const { canvasDockSpace, clampOverlayCenter, clampOverlayStart, controlPanelPosition, layoutImageTools } = await import(new URL("./canvas-overlay.ts", import.meta.url).href);
+
+test("prompt panel leaves room for the selected tools and both bottom rows", () => {
+    for (const width of [390, 879, 880, 1280]) {
+        assert.equal(canvasDockSpace(width), width < 880 ? 152 : 88);
+    }
+});
 
 test("canvas controls share the trigger gap, flip and keep a 12px viewport margin", () => {
     const button = { left: 530, top: 16, bottom: 48 };

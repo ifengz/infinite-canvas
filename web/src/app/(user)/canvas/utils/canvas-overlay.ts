@@ -1,6 +1,15 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-const imageToolPriority = ["retry", "maskEdit", "crop", "split", "superResolve", "layers", "angle", "download", "saveAsset", "uploadImageToCloud"];
+const imageToolPriority = ["retry", "maskEdit", "crop", "angle", "split", "superResolve", "layers", "download", "saveAsset", "uploadImageToCloud"];
+
+export function canvasDockSpace(width: number) {
+    return width < 880 ? 152 : 88;
+}
+
+export function editorOffset(nodeBottom: number, viewport: { width: number; height: number }) {
+    const available = viewport.height - canvasDockSpace(viewport.width) - nodeBottom;
+    return `max(${104 - nodeBottom}px, min(0px, ${available}px - 100%))`;
+}
 
 export function layoutImageTools<T extends { id: string; label: string }>(tools: T[], selected: string[], showLabels: boolean, viewportWidth: number) {
     const rank = (tool: T) => imageToolPriority.includes(tool.id) ? imageToolPriority.indexOf(tool.id) : imageToolPriority.length;
