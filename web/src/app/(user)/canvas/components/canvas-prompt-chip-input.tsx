@@ -5,10 +5,10 @@ import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "rea
 import { createPortal } from "react-dom";
 import { Image } from "antd";
 import { FileText, Image as ImageIcon, Music2, Video, Wrench } from "lucide-react";
-import { canvasThemes } from "@/lib/canvas-theme";
+import type { canvasThemes } from "@/lib/canvas-theme";
 import { fetchPrompts, type Prompt } from "@/services/api/prompts";
 import { useAgentSkillStore, visualSkills } from "@/stores/use-agent-skill-store";
-import { useThemeStore } from "@/stores/use-theme-store";
+import { useCreationTheme } from "@/stores/use-theme-store";
 import { MAX_CANVAS_AGENT_SKILLS, type CanvasAgentSkillSelection } from "../types";
 import { remapPromptReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
 
@@ -47,7 +47,7 @@ type PromptToken =
     | { type: "reference"; label: string };
 
 export function CanvasPromptChipInput({ value, references, canvasPicker, onChange, onReferenceIdsChange, onSubmit, submitShortcut = "enter", onPasteImage, pendingReferences, skills, quickInsert, onSkillSelect, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const theme = useCreationTheme();
     const editorRef = useRef<HTMLDivElement>(null);
     const caretRangeRef = useRef<Range | null>(null);
     const skillIconRef = useRef<SVGSVGElement>(null);

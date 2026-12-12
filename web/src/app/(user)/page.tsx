@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 
 import { PromptDetailDialog } from "@/components/prompts/prompt-detail-dialog";
 import { useCopyText } from "@/hooks/use-copy-text";
-import { MobileNavDrawer } from "@/components/layout/mobile-nav-drawer";
+import { MobileNavDrawer, ToolLinkLabel } from "@/components/layout/mobile-nav-drawer";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { navigationHref, navigationTools } from "@/constant/navigation-tools";
 import { ALL_PROMPTS_OPTION, fetchPrompts, type Prompt } from "@/services/api/prompts";
@@ -425,7 +425,7 @@ export default function IndexPage() {
                     <a href="#home" className="hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground" aria-current={view === "home" ? "page" : undefined}>首页</a>
                     {tools.map(tool => tool.slug === "gallery" || tool.slug === "prompts" ? (
                         <a key={tool.slug} href={navigationHref(tool.slug)} className="hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground" aria-current={view === tool.slug ? "page" : undefined}>{tool.label}</a>
-                    ) : <Link key={tool.slug} href={navigationHref(tool.slug)} className="hover:text-foreground">{tool.label}</Link>)}
+                    ) : <Link key={tool.slug} href={navigationHref(tool.slug)} className="hover:text-foreground"><ToolLinkLabel label={tool.label} /></Link>)}
                 </nav>
                 <div className="ml-auto flex items-center gap-2">
                     <Tooltip title={waveLabel} placement="bottom">

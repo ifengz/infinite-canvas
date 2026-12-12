@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { ThemeConfig } from "antd";
 import { theme as antdTheme } from "antd";
+import { workbenchTheme } from "./canvas-theme";
 
 const neutral = {
     light: {
@@ -37,12 +38,14 @@ export const adminLayoutStyle = {
     menuItem: { height: 44, lineHeight: "44px", marginBlock: 4, borderRadius: 8 } satisfies CSSProperties,
 };
 
-export function getAntThemeConfig(dark: boolean): ThemeConfig {
+export function getAntThemeConfig(dark: boolean, pathname = ""): ThemeConfig {
     const color = dark ? neutral.dark : neutral.light;
+    const mode = dark ? "dark" : "light";
+    const workspace = workbenchTheme(pathname, mode);
 
     return {
         algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
-        cssVar: { key: dark ? "infinite-canvas-dark" : "infinite-canvas-light" },
+        cssVar: { key: workspace ? `workbench-${pathname.slice(1)}-${mode}` : `infinite-canvas-${mode}` },
         token: {
             colorPrimary: color.primary,
             colorInfo: color.primary,
@@ -70,6 +73,28 @@ export function getAntThemeConfig(dark: boolean): ThemeConfig {
                 controlItemBgActive: color.selectSelectedBg,
                 controlOutline: "rgba(201,201,201,.14)",
                 motionDurationMid: "0.15s",
+            }),
+            ...(workspace && {
+                colorBgBase: workspace.canvas.background,
+                colorBgLayout: workspace.canvas.background,
+                colorBgContainer: workspace.node.panel,
+                colorBgElevated: workspace.node.panel,
+                colorFillSecondary: workspace.node.fill,
+                colorFillTertiary: workspace.node.fill,
+                colorText: workspace.node.text,
+                colorTextHeading: workspace.node.text,
+                colorTextSecondary: workspace.node.muted,
+                colorTextPlaceholder: workspace.node.placeholder,
+                colorBorder: workspace.node.stroke,
+                colorBorderSecondary: workspace.node.stroke,
+                colorPrimary: workspace.node.activeStroke,
+                colorPrimaryHover: workspace.node.activeStroke,
+                colorPrimaryActive: workspace.node.activeStroke,
+                colorPrimaryBg: workspace.toolbar.activeBg,
+                colorLink: workspace.node.activeStroke,
+                colorInfo: workspace.node.activeStroke,
+                controlItemBgHover: workspace.node.fill,
+                controlItemBgActive: workspace.toolbar.activeBg,
             }),
         },
         components: {
@@ -102,6 +127,13 @@ export function getAntThemeConfig(dark: boolean): ThemeConfig {
                 rowSelectedBg: color.tableSelectedBg,
                 rowSelectedHoverBg: color.tableSelectedHoverBg,
             },
+            ...(workspace && {
+                Input: { colorBgContainer: workspace.node.fill, hoverBorderColor: workspace.node.activeStroke, activeBorderColor: workspace.node.activeStroke },
+                InputNumber: { colorBgContainer: workspace.node.fill, hoverBorderColor: workspace.node.activeStroke, activeBorderColor: workspace.node.activeStroke },
+                Select: { selectorBg: workspace.node.fill, optionActiveBg: workspace.node.fill, optionSelectedBg: workspace.toolbar.activeBg, optionSelectedColor: workspace.toolbar.activeText },
+                Menu: { itemHoverBg: workspace.node.fill, itemSelectedBg: workspace.toolbar.activeBg, itemSelectedColor: workspace.toolbar.activeText },
+                Button: { primaryShadow: "none", defaultHoverBg: workspace.node.fill, defaultHoverBorderColor: workspace.node.activeStroke, defaultHoverColor: workspace.node.activeStroke },
+            }),
         },
     };
 }

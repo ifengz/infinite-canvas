@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import axios from "axios";
+import { fetchUserConfig } from "@/services/api/user-config";
 import { channelIdForActiveModel, defaultConfig, useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { CanvasNodeType } from "../types";
@@ -56,6 +57,27 @@ test("text node overrides stay separate from creative assistant defaults", () =>
     const assistant = canvasModelConfig(config, "text");
     assert.deepEqual([node.model, node.activeChannelId], ["gpt-4o", "new"]);
     assert.deepEqual([assistant.model, assistant.activeChannelId], ["deepseek-chat", "old"]);
+});
+
+test("only concurrent startup reads for the same session share a request", async () => {
+    const adapter = axios.defaults.adapter;
+    let reads = 0;
+    try {
+        axios.defaults.adapter = async (request) => {
+            const revision = ++reads;
+            return { status: 200, statusText: "OK", headers: {}, config: request, data: { code: revision === 4 ? 1 : 0, msg: "读取失败", data: { modelConfig: { imageModel: String(revision) } } } };
+        };
+        const first = fetchUserConfig("first", "startup");
+        const same = fetchUserConfig("first", "startup");
+        const explicit = fetchUserConfig("first");
+        const other = fetchUserConfig("second", "startup");
+        const results = await Promise.all([first, same, explicit, other]);
+        assert.deepEqual(results.map((result) => result.modelConfig?.imageModel), ["1", "1", "2", "3"]);
+        await assert.rejects(fetchUserConfig("second", "startup"), /读取失败/);
+        assert.equal((await fetchUserConfig("second", "startup")).modelConfig?.imageModel, "5");
+    } finally {
+        axios.defaults.adapter = adapter;
+    }
 });
 
 test("default save preserves account fields, clears old workflow and rejects failed or stale writes", async () => {

@@ -3,7 +3,6 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
-@custom-variant sidebar-collapsed (&:is(.sidebar-collapsed *));
 
 @theme inline {
     --color-background: var(--background);
@@ -87,9 +86,6 @@
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
 }
-.sidebar-collapsed {
-    --app-sidebar-width: 4rem;
-}
 
 .dark {
     --background: #1d1d1d;
@@ -162,6 +158,23 @@
     html {
         @apply font-sans;
     }
+}
+
+:is(.workbench-image-light, .workbench-image-dark, .workbench-video-light, .workbench-video-dark) {
+    --background: var(--ant-color-bg-container);
+    --foreground: var(--ant-color-text);
+    --border: var(--ant-color-border);
+    --card: var(--background);
+    --card-foreground: var(--foreground);
+    --popover: var(--ant-color-bg-elevated);
+    --popover-foreground: var(--foreground);
+    --muted: var(--ant-color-fill-tertiary);
+    --muted-foreground: var(--ant-color-text-secondary);
+    --secondary: var(--muted);
+    --accent: var(--ant-color-primary-bg);
+    --primary: var(--ant-color-primary);
+    --ring: var(--primary);
+    --input: var(--border);
 }
 
 @layer utilities {

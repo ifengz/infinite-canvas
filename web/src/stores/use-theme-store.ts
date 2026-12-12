@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { usePathname } from "next/navigation";
+import { canvasThemes, workbenchTheme } from "@/lib/canvas-theme";
 
 export type ThemeName = "light" | "dark";
 
@@ -17,3 +19,8 @@ export const useThemeStore = create<ThemeStore>()(
         { name: "infinite-canvas:theme_store" },
     ),
 );
+
+export function useCreationTheme() {
+    const mode = useThemeStore((state) => state.theme);
+    return workbenchTheme(usePathname(), mode) ?? canvasThemes[mode];
+}

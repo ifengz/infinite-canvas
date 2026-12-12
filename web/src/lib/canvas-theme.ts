@@ -4,6 +4,7 @@ export const DEFAULT_CANVAS_BACKGROUND: CanvasBackgroundMode = "dots";
 
 export const canvasThemes = {
     light: {
+        selectedOption: { background: "#292524", color: "#fbfaf7" },
         canvas: {
             background: "#f4f2ed",
             dot: "rgba(68,64,60,.28)",
@@ -32,6 +33,7 @@ export const canvasThemes = {
         },
     },
     dark: {
+        selectedOption: { background: "var(--sidebar-accent)", color: "var(--foreground)", boxShadow: "inset 0 0 0 1px var(--color-stone-600)" },
         canvas: {
             background: "#201e1b",
             dot: "rgba(224,224,224,.20)",
@@ -59,6 +61,31 @@ export const canvasThemes = {
             activeText: "#e0e0e0",
         },
     },
-} as const;
+};
 
 export type CanvasTheme = (typeof canvasThemes)[CanvasColorTheme];
+
+function workbench(mode: CanvasColorTheme, background: string, panel: string, fill: string, border: string, text: string, muted: string, accent: string, active: string): CanvasTheme {
+    const base = canvasThemes[mode];
+    return {
+        selectedOption: mode === "dark" ? { background: active, color: text, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${accent} 40%, transparent)` } : { background: text, color: panel },
+        canvas: { ...base.canvas, background, selectionStroke: accent, selectionFill: active },
+        node: { label: muted, fill, panel, stroke: border, activeStroke: accent, text, muted, faint: muted, placeholder: muted },
+        toolbar: { panel, border, item: text, itemHover: fill, activeBg: active, activeText: accent },
+    };
+}
+
+const workbenchThemes = {
+    "/image": {
+        light: workbench("light", "#eff6f1", "#f8fcf9", "#e9f3ed", "#ccdcd2", "#1b3026", "#576e60", "#206346", "#d7ecdf"),
+        dark: workbench("dark", "#191f1c", "#212b26", "#2b3932", "#405348", "#e4f0e9", "#a6bcaf", "#9dd9b6", "#324e3f"),
+    },
+    "/video": {
+        light: workbench("light", "#eef3f9", "#f7faff", "#e7eff9", "#c8d7e9", "#1c3049", "#536a84", "#265a99", "#d7e7fa"),
+        dark: workbench("dark", "#191c21", "#212832", "#2b3543", "#414f63", "#e2ebf8", "#a8bad2", "#a3c9fa", "#304765"),
+    },
+};
+
+export function workbenchTheme(pathname: string, mode: CanvasColorTheme) {
+    return pathname === "/image" || pathname === "/video" ? workbenchThemes[pathname][mode] : undefined;
+}

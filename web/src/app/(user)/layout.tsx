@@ -1,31 +1,42 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { App } from "antd";
+import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 
-import { AppConfigModal } from "@/components/layout/app-config-modal";
-import { AppSidebar } from "@/components/layout/app-sidebar";
+import { UserPageHeader } from "@/components/layout/user-page-header";
 import { fetchUserConfig } from "@/services/api/user-config";
+import { useConfigStore } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useCanvasStore } from "./canvas/stores/use-canvas-store";
 
 const publicPaths = ["/", "/login", "/tokendance/callback"];
+const AppConfigModal = dynamic(() => import("@/components/layout/app-config-modal").then((module) => module.AppConfigModal), { ssr: false });
 
 export default function UserLayout({ children }: { children: ReactNode }) {
     const pathname = usePathname();
     const router = useRouter();
-    const user = useUserStore((state) => state.user);
+    const userId = useUserStore((state) => state.user?.id);
+    const signedIn = useUserStore((state) => Boolean(state.user));
+    const token = useUserStore((state) => state.token);
     const isReady = useUserStore((state) => state.isReady);
+    const configOpen = useConfigStore((state) => state.isConfigOpen);
+    const [configMounted, setConfigMounted] = useState(false);
     const { message } = App.useApp();
     const canvasError = useCanvasStore((state) => Object.values(state.errors).find(Boolean));
     const isCanvasEditor = /^\/canvas\/[^/]+/.test(pathname);
+    const isWorkbench = pathname === "/image" || pathname === "/video";
     const isProtectedPage = !publicPaths.includes(pathname);
 
     useEffect(() => {
-        if (!isReady || !isProtectedPage || user) return;
+        if (configOpen) setConfigMounted(true);
+    }, [configOpen]);
+
+    useEffect(() => {
+        if (!isReady || !isProtectedPage || signedIn) return;
         router.replace(`/login?redirect=${encodeURIComponent(pathname)}`);
-    }, [isProtectedPage, isReady, pathname, router, user]);
+    }, [isProtectedPage, isReady, pathname, router, signedIn]);
 
     useEffect(() => {
         if (!canvasError) return;
@@ -34,30 +45,30 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     }, [canvasError, message]);
 
     useEffect(() => {
-        if (!isReady || !user) return;
-        const token = useUserStore.getState().token;
-        if (!token) return;
-        fetchUserConfig(token).then(async (config) => {
+        if (!isReady || !userId || !token) return;
+        let canceled = false;
+        fetchUserConfig(token, "startup").then(async (config) => {
+            if (canceled) return;
             const syncEnabled = config.syncCapabilities?.userData === true;
             const { useAssetStore } = await import("@/stores/use-asset-store");
-            if (token !== useUserStore.getState().token) return;
+            if (canceled || token !== useUserStore.getState().token) return;
             void useAssetStore.getState().hydrateAccountAssets(token, syncEnabled);
         }).catch(() => { });
-    }, [isReady, user]);
+        return () => { canceled = true; };
+    }, [isReady, token, userId]);
 
     return (
         <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-                {pathname !== "/" && !isCanvasEditor && <AppSidebar />}
-                <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-                    {isProtectedPage && (!isReady || !user) ? (
-                        <div className="flex h-full items-center justify-center">
-                            <div className="size-6 animate-spin rounded-full border-2 border-stone-200 border-t-stone-500 dark:border-stone-800 dark:border-t-stone-400" />
-                        </div>
-                    ) : children}
-                </div>
+            {pathname !== "/" && !isCanvasEditor && !isWorkbench && <UserPageHeader pathname={pathname} />}
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                {isProtectedPage && (!isReady || !signedIn) ? (
+                    <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+                        <span className="size-4 animate-spin rounded-full border-2 border-border border-t-current" />
+                        {isReady ? "正在前往登录页" : "正在加载"}
+                    </div>
+                ) : children}
             </div>
-            <AppConfigModal />
+            {(configOpen || configMounted) && <AppConfigModal />}
         </div>
     );
 }

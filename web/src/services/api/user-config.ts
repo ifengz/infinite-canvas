@@ -27,8 +27,16 @@ export type StorageCapacityResult = {
     providerName: string;
 };
 
-export async function fetchUserConfig(token: string) {
-    return apiGet<UserConfigPayload>("/api/v1/user-config", undefined, token);
+let startingConfig: { token: string; request: Promise<UserConfigPayload> } | undefined;
+
+export function fetchUserConfig(token: string, purpose?: "startup") {
+    if (purpose !== "startup") return apiGet<UserConfigPayload>("/api/v1/user-config", undefined, token);
+    if (startingConfig?.token === token) return startingConfig.request;
+    const request = apiGet<UserConfigPayload>("/api/v1/user-config", undefined, token).finally(() => {
+        if (startingConfig?.request === request) startingConfig = undefined;
+    });
+    startingConfig = { token, request };
+    return request;
 }
 
 export async function syncUserModelConfig(token: string, config: Partial<AiConfig>, workflowChannels?: WorkflowChannelData[], channelTranslations?: ChannelTranslation[]) {

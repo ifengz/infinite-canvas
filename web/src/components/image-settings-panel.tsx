@@ -127,7 +127,7 @@ export function ImageSettingsPanel({ config, onConfigChange, onOutputFormatChang
                                         aria-pressed={active}
                                         title={item.width ? `${item.width} × ${item.height}` : "自动尺寸"}
                                         className={compact ? "flex h-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md bg-current/5 !text-xs tabular-nums transition-colors hover:bg-current/10" : "flex h-[72px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border bg-transparent text-sm transition hover:opacity-80"}
-                                        style={compact ? active ? { background: theme.node.text, color: theme.node.panel } : undefined : { borderColor: active ? theme.node.text : theme.node.stroke, color: theme.node.text }}
+                                        style={compact ? active ? theme.selectedOption : undefined : { borderColor: active ? theme.node.text : theme.node.stroke, color: theme.node.text }}
                                         onMouseDown={(event) => event.stopPropagation()}
                                         onClick={() => selectAspect(item.value)}
                                     >
@@ -211,7 +211,7 @@ function OptionPill({ compact, selected, theme, onClick, children }: { compact: 
             type="button"
             aria-pressed={selected}
             className={compact ? "h-7 cursor-pointer rounded-md !text-xs transition-colors hover:bg-current/5 aria-pressed:font-semibold" : "h-9 cursor-pointer rounded-full border px-2 text-sm transition hover:opacity-80"}
-            style={compact ? selected ? { background: theme.node.text, color: theme.node.panel } : undefined : { background: "transparent", borderColor: selected ? theme.node.text : theme.node.stroke, color: theme.node.text }}
+            style={compact ? selected ? theme.selectedOption : undefined : { background: "transparent", borderColor: selected ? theme.node.text : theme.node.stroke, color: theme.node.text }}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={onClick}
         >

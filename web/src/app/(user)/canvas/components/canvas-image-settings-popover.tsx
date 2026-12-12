@@ -6,9 +6,8 @@ import { ChevronDown, Settings2, X } from "lucide-react";
 import { Button } from "antd";
 
 import { ImageSettingsPanel, imageQualityLabel, imageSizeLabel } from "@/components/image-settings-panel";
-import { canvasThemes } from "@/lib/canvas-theme";
 import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
-import { useThemeStore } from "@/stores/use-theme-store";
+import { useCreationTheme } from "@/stores/use-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import { controlPanelPosition } from "../utils/canvas-overlay";
 
@@ -25,7 +24,7 @@ type CanvasImageSettingsPopoverProps = {
 };
 
 export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChange, buttonClassName, placement = "topLeft", showSize = true, showCount = true, buttonIcon, toolbarScope }: CanvasImageSettingsPopoverProps) {
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const theme = useCreationTheme();
     const buttonRef = useRef<HTMLSpanElement>(null);
     const [open, setOpen] = useState(false);
     const quality = config.quality || "auto";
@@ -73,7 +72,7 @@ export function CanvasControlPanel({ trigger, placement, title, scope, onClose, 
     onClose: () => void;
     children: ReactNode;
 }) {
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const theme = useCreationTheme();
     const panelRef = useRef<HTMLDivElement>(null);
     const [buttonRect, setButtonRect] = useState<DOMRect | null>(null);
     useLayoutEffect(() => {
