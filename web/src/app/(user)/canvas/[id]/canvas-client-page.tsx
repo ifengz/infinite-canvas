@@ -33,7 +33,7 @@ import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { captureVideoFrame, type VideoFramePosition } from "../utils/canvas-video-frame";
 import { PANORAMA_IMAGE_SIZE, PANORAMA_NODE_SIZE, buildPanoramaPrompt, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
 import { applyCameraPrompt } from "../utils/canvas-camera";
-import { GROUP_PADDING, findContainingGroupId, findGroupDropTarget, getNodeBounds, snapNodesIntoGroup } from "../utils/canvas-group";
+import { GROUP_PADDING, findContainingGroupId, findGroupDropTarget, getNodeBounds, placeImageResults, snapNodesIntoGroup } from "../utils/canvas-group";
 import { canvasVisibleNodeIds } from "../utils/canvas-viewport";
 import {
     calculateCanvasAlignment,
@@ -3901,7 +3901,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         || (!preparingRun.controller.signal.aborted
                             && !canvasTaskCompleted(preparingRun.task?.status) && !canvasTaskFailed(preparingRun.task?.status))) return;
                 }
-                if (overwriteExisting && !nodesRef.current.some((node) => node.id === nodeId && !node.metadata?.isBatchRoot)) return;
+                if ((mode === "image" || overwriteExisting) && !nodesRef.current.some((node) => node.id === nodeId && (!overwriteExisting || !node.metadata?.isBatchRoot))) return;
                 if (mode !== "audio" && preparingRun?.preparing === runningRequest) delete preparingRun.preparing;
                 if (markSourceStatus) setNodes((prev) => prev.map((node) => node.id === nodeId ? {
                     ...node,
@@ -3924,25 +3924,18 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const count = getGenerationCount(panoramaGenerationConfig.count);
                     const isEmptyPanoramaNode = !sourceNode?.metadata?.content;
                     const panoramaNodeConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Panorama];
-                    const parentPosition = sourceNode?.position || { x: 0, y: 0 };
-                    const gap = 96;
-                    const rowGap = 36;
                     const rootId = isEmptyPanoramaNode ? nodeId : nanoid();
                     const childIds = count > 1 ? Array.from({ length: count }, () => nanoid()) : [];
                     const targetIds = count > 1 ? childIds : [rootId];
                     const targetTaskIds = Object.fromEntries(targetIds.map((id) => [id, "client_image_task_" + nanoid()]));
                     const primaryTargetId = targetIds[0];
                     pendingChildIds = isEmptyPanoramaNode ? childIds : [rootId, ...childIds];
-                    const rootNode: CanvasNodeData = {
+                    const rootNode: Omit<CanvasNodeData, "position"> = {
                         id: rootId,
                         type: CanvasNodeType.Panorama,
                         title: sourceNode?.title || "全景图",
-                        position: {
-                            x: isEmptyPanoramaNode ? parentPosition.x : parentPosition.x + panoramaNodeConfig.width + gap,
-                            y: parentPosition.y + panoramaNodeConfig.height / 2 - panoramaNodeConfig.height / 2,
-                        },
-                        width: isEmptyPanoramaNode ? sourceNode?.width || panoramaNodeConfig.width : panoramaNodeConfig.width,
-                        height: isEmptyPanoramaNode ? sourceNode?.height || panoramaNodeConfig.height : panoramaNodeConfig.height,
+                        width: panoramaNodeConfig.width,
+                        height: panoramaNodeConfig.height,
                         metadata: {
                             ...buildImageGenerationMetadata(referenceImages.length ? "edit" : "generation", panoramaGenerationConfig, count, referenceImages),
                             workflowRef,
@@ -3962,14 +3955,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             imageBatchExpanded: count > 1 ? true : undefined,
                         },
                     };
-                    const childNodes: CanvasNodeData[] = childIds.map((id, index) => ({
+                    const childNodes: Omit<CanvasNodeData, "position">[] = childIds.map((id) => ({
                         id,
                         type: CanvasNodeType.Panorama,
                         title: sourceNode?.title || "全景图",
-                        position: {
-                            x: rootNode.position.x + rootNode.width + 120 + (index % 2) * (panoramaNodeConfig.width + 36),
-                            y: rootNode.position.y + Math.floor(index / 2) * (panoramaNodeConfig.height + rowGap),
-                        },
                         width: panoramaNodeConfig.width,
                         height: panoramaNodeConfig.height,
                         metadata: {
@@ -3994,17 +3983,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                 ? isEmptyPanoramaNode
                                     ? {
                                         ...node,
-                                        position: rootNode.position,
-                                        width: rootNode.width,
-                                        height: rootNode.height,
                                         title: rootNode.title,
                                         metadata: { ...node.metadata, ...rootNode.metadata, errorDetails: undefined },
                                     }
                                     : { ...node, metadata: { ...node.metadata, status: NODE_STATUS_SUCCESS, errorDetails: undefined } }
                                 : node,
                         ),
-                        ...(isEmptyPanoramaNode ? [] : [rootNode]),
-                        ...childNodes,
+                        ...placeImageResults(prev, nodeId, isEmptyPanoramaNode ? undefined : rootNode, childNodes),
                     ]);
                     setConnections((prev) => [...prev, ...batchConnections]);
                     setSelectedNodeIds(new Set([nodeId]));
@@ -4086,12 +4071,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         ...buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages),
                         retryWithCurrentImageInputs: true,
                     };
-                    const parentConfig = NODE_DEFAULT_SIZE[isConfigNode ? CanvasNodeType.Config : isImageNode ? CanvasNodeType.Image : CanvasNodeType.Text];
                     const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
-                    const imageSize = nodeSizeFromRatio(generationConfig.size, imageConfig.width, imageConfig.height) || imageConfig;
-                    const parentPosition = sourceNode?.position || { x: 0, y: 0 };
-                    const gap = 96;
-                    const rowGap = 36;
+                    const imageSize = nodeSizeFromRatio(generationConfig.size, imageConfig.width, imageConfig.width) || imageConfig;
                     const rootId = isEmptyImageNode ? nodeId : nanoid();
                     const displayRootId = batchRoot?.id || rootId;
                     const childIds = Array.from({ length: createBatchRoot ? count : batchRoot ? count - 1 : 0 }, () => nanoid());
@@ -4099,16 +4080,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const targetTaskIds = Object.fromEntries(targetIds.map((id) => [id, `client_image_task_${nanoid()}`]));
                     const primaryTargetId = targetIds[0];
                     pendingChildIds = isEmptyImageNode ? childIds : [rootId, ...childIds];
-                    const rootNode: CanvasNodeData = {
+                    const rootNode: Omit<CanvasNodeData, "position"> = {
                         id: rootId,
                         type: CanvasNodeType.Image,
                         title: effectivePrompt.slice(0, 32) || "Generated Image",
-                        position: {
-                            x: isEmptyImageNode ? parentPosition.x : parentPosition.x + parentConfig.width + gap,
-                            y: parentPosition.y + parentConfig.height / 2 - imageSize.height / 2,
-                        },
-                        width: isEmptyImageNode ? sourceNode?.width || imageSize.width : imageSize.width,
-                        height: isEmptyImageNode ? sourceNode?.height || imageSize.height : imageSize.height,
+                        width: imageSize.width,
+                        height: imageSize.height,
                         metadata: {
                             prompt: effectivePrompt,
                             cameraControl: sourceNode?.metadata?.cameraControl,
@@ -4127,14 +4104,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             imageBatchExpanded: createBatchRoot ? true : undefined,
                         },
                     };
-                    const childNodes: CanvasNodeData[] = childIds.map((id, index) => ({
+                    const childNodes: Omit<CanvasNodeData, "position">[] = childIds.map((id) => ({
                         id,
                         type: CanvasNodeType.Image,
                         title: effectivePrompt.slice(0, 32) || "Generated Image",
-                        position: {
-                            x: rootNode.position.x + rootNode.width + 120 + (index % 2) * (imageSize.width + 36),
-                            y: rootNode.position.y + Math.floor(index / 2) * (imageSize.height + rowGap),
-                        },
                         width: imageSize.width,
                         height: imageSize.height,
                         metadata: { prompt: effectivePrompt, cameraControl: sourceNode?.metadata?.cameraControl, status: NODE_STATUS_LOADING, startedAt: generationStartedAt, progress: 0, clientTaskId: targetTaskIds[id], imageTaskId: targetTaskIds[id], batchRootId: batchRoot?.id || (createBatchRoot ? rootId : undefined), ...generationMetadata, workflowRef },
@@ -4175,9 +4148,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                     : isEmptyImageNode
                                         ? {
                                             ...node,
-                                            position: overwriteExisting ? node.position : rootNode.position,
-                                            width: overwriteExisting ? node.width : rootNode.width,
-                                            height: overwriteExisting ? node.height : rootNode.height,
                                             title: rootNode.title,
                                             metadata: { ...node.metadata, ...rootNode.metadata, ...(overwriteExisting ? { content: undefined, storageKey: "", imageTaskResultId: undefined, taskBackend: undefined, durationMs: undefined } : {}), errorDetails: undefined },
                                         }
@@ -4190,18 +4160,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                                 ...node,
                                                 type: CanvasNodeType.Text,
                                                 title: prompt.slice(0, 32) || "Prompt",
-                                                width: parentConfig.width,
-                                                height: parentConfig.height,
                                                 metadata: { ...node.metadata, content: prompt, prompt, status: NODE_STATUS_SUCCESS, fontSize: 14, errorDetails: undefined },
                                             }
                                 : node,
                         ),
-                        ...(isEmptyImageNode ? [] : [rootNode]),
-                        ...childNodes.map((child, index) => {
-                            const parent = prev.find((node) => node.id === (batchRoot?.id || (overwriteExisting ? rootId : "")));
-                            const slot = (batchRoot ? parent?.metadata?.batchChildIds?.length || 0 : 0) + index;
-                            return parent ? { ...child, position: { x: parent.position.x + parent.width + 120 + (slot % 2) * (imageSize.width + 36), y: parent.position.y + Math.floor(slot / 2) * (imageSize.height + rowGap) } } : child;
-                        }),
+                        ...placeImageResults(prev, batchRoot?.id || nodeId, isEmptyImageNode ? undefined : rootNode, childNodes),
                     ]);
                     setConnections((prev) => [...prev, ...batchConnections]);
                     setSelectedNodeIds(new Set([nodeId]));
@@ -6918,12 +6881,11 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
         const mediaSize = !isPanorama && urls.length === 1 && !node.metadata?.isBatchRoot && !node.metadata?.batchRootId && task.mediaSize?.content === url ? task.mediaSize : undefined;
         const naturalWidth = mediaSize?.width || task.width || requestedSize?.width || fallbackSize.width || node.width;
         const naturalHeight = mediaSize?.height || task.height || requestedSize?.height || fallbackSize.height || node.height;
-        const imageSize = isPanorama ? PANORAMA_NODE_SIZE : fitNodeSize(naturalWidth, naturalHeight, NODE_DEFAULT_SIZE[CanvasNodeType.Image].width, NODE_DEFAULT_SIZE[CanvasNodeType.Image].width);
+        const imageSize = isPanorama ? PANORAMA_NODE_SIZE : fitNodeSize(naturalWidth, naturalHeight, node.width, node.height);
         return {
             ...node,
             width: imageSize.width,
             height: imageSize.height,
-            position: { x: node.position.x + node.width / 2 - imageSize.width / 2, y: node.position.y + node.height / 2 - imageSize.height / 2 },
             metadata: {
                 ...metadata,
                 ...clearedImageOrigin,
@@ -7012,23 +6974,11 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
                 },
             };
         });
-        const childIndex = new Map(batchChildIds.map((id, index) => [id, index]));
-        const flatNodes = updated
-            .flatMap((node): CanvasNodeData[] => {
-                if (node.id === nodeId) return [targetNode, ...extraNodes];
-                return node.id.startsWith(resultPrefix) ? [] : [node];
-            })
-            .map((node) => {
-                const index = childIndex.get(node.id);
-                if (index === undefined || node.metadata?.batchRootId !== batchRootId) return node;
-                return {
-                    ...node,
-                    position: {
-                        x: batchRoot.position.x + batchRoot.width + 120 + (index % 2) * (fallbackSize.width + 36),
-                        y: batchRoot.position.y + Math.floor(index / 2) * (fallbackSize.height + 36),
-                    },
-                };
-            });
+        const placed = placeImageResults(updated, batchRootId, undefined, extraNodes);
+        const flatNodes = updated.flatMap((node): CanvasNodeData[] => {
+            if (node.id === nodeId) return [targetNode, ...placed];
+            return node.id.startsWith(resultPrefix) ? [] : [node];
+        });
         const flatNodeById = new Map(flatNodes.map((node) => [node.id, node]));
         let primaryImageId = batchChildIds.includes(batchRoot.metadata?.primaryImageId || "") ? batchRoot.metadata?.primaryImageId : batchChildIds[0];
         let primaryNode = primaryImageId ? flatNodeById.get(primaryImageId) : undefined;
@@ -7084,10 +7034,6 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
         return {
             ...root,
             id,
-            position: {
-                x: root.position.x + root.width + 120 + (index % 2) * (root.width + 36),
-                y: root.position.y + Math.floor(index / 2) * (root.height + 36),
-            },
             metadata: {
                 ...root.metadata,
                 content: url,
@@ -7114,7 +7060,7 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
             if (node.metadata?.batchRootId === nodeId) return { ...node, metadata: { ...node.metadata, batchRootId: undefined } };
             return node;
         }),
-        ...childNodes,
+        ...placeImageResults(updated, nodeId, undefined, childNodes),
     ];
 }
 

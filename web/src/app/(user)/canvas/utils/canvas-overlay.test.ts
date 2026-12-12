@@ -3,10 +3,45 @@ import test from "node:test";
 
 const { canvasDockSpace, clampOverlayCenter, clampOverlayStart, controlPanelPosition, editorMaxHeight, layoutImageTools } = await import(new URL("./canvas-overlay.ts", import.meta.url).href);
 const { alignResize, calculateCanvasAlignment, createCanvasAlignmentContext } = await import(new URL("./canvas-alignment.ts", import.meta.url).href);
+const { placeImageResults } = await import(new URL("./canvas-group.ts", import.meta.url).href);
 
 function rectangle(id: string, left: number, top: number, width = 300, height = 200) {
     return { id, position: { x: left, y: top }, width, height };
 }
+
+test("image placement uses the current source bounds and the nearest free vertical interval", () => {
+    const source = rectangle("source", -800, -100, 704, 400);
+    const result = rectangle("result", 999, 999);
+    const place = (...nodes: ReturnType<typeof rectangle>[]) => placeImageResults([source, ...nodes], source.id, result)[0].position;
+    assert.deepEqual(place(), { x: 0, y: 0 });
+    const first = rectangle("loading", 299, 0);
+    const second = rectangle("lower", 0, 472);
+    assert.deepEqual(place(second, first, rectangle("outside", 300, 210)), { x: 0, y: 236 });
+    assert.deepEqual(place(rectangle("tight", 0, 471), first), { x: 0, y: 707 });
+    const moved = rectangle("source", 120, 35, 460, 460);
+    assert.deepEqual(placeImageResults([moved], source.id, result)[0].position, { x: 676, y: 165 });
+});
+
+test("collapsed batches reserve their children's positions until expanded again", () => {
+    const root = { ...rectangle("root", 0, 0), metadata: { isBatchRoot: true, imageBatchExpanded: false, batchChildIds: ["first", "second"] } };
+    const children = ["first", "second"].map((id, index) => ({ ...rectangle(id, 420 + index * 336, 0), metadata: { batchRootId: root.id } }));
+    const [result] = placeImageResults([root, ...children], root.id, rectangle("new", 0, 0));
+    assert.deepEqual(result.position, { x: 396, y: 236 });
+});
+
+test("image batches clear obstacles in both columns and keep manual positions on replay", () => {
+    const source = rectangle("source", 0, 0);
+    const root = rectangle("root", 0, 0);
+    const children = Array.from({ length: 4 }, (_, index) => rectangle(`child-${index}`, 0, 0));
+    const blocker = rectangle("blocker", 1400, 220);
+    const placed = placeImageResults([source, blocker], source.id, root, children);
+    assert.deepEqual(placed.map((node: typeof root) => node.position), [
+        { x: 396, y: 0 }, { x: 816, y: 456 }, { x: 1152, y: 456 }, { x: 816, y: 692 }, { x: 1152, y: 692 },
+    ]);
+    placed[1] = rectangle(children[0].id, 2000, -400, 170, 110);
+    assert.deepEqual(placeImageResults(placed, root.id, undefined, children), placed.slice(1));
+    assert.deepEqual(placeImageResults(placed, root.id), []);
+});
 
 test("opposing edges snap at seven screen pixels and release beyond the threshold", () => {
     const context = createCanvasAlignmentContext([rectangle("a", 0, 0), rectangle("b", 500, 500)], new Set(["a"]));
