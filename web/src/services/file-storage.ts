@@ -5,7 +5,7 @@ import { nanoid } from "nanoid";
 
 import { deleteAnonymousStorageFile, uploadAnonymousStorageFile } from "@/services/anonymous-storage";
 import { apiGet } from "@/services/api/request";
-import { autoSyncToCloud, canUseGlobalStorage, clearAutoSyncCache, getProxyUrl, loadUserStorageProvider, localFileKey, toProviderPayload, unusedLocalFiles, type StorageConfig, type UserWebDAVStorageProvider } from "@/services/image-storage";
+import { autoSyncToCloud, canUseGlobalStorage, clearAutoSyncCache, getProxyUrl, loadUserStorageProvider, localFileKey, toProviderPayload, type StorageConfig, type UserWebDAVStorageProvider } from "@/services/image-storage";
 import { useUserStore } from "@/stores/use-user-store";
 
 export type UploadedFile = { url: string; storageKey: string; bytes: number; mimeType: string; width?: number; height?: number; durationMs?: number };
@@ -230,13 +230,6 @@ export async function deleteStoredMedia(keys: Iterable<string>) {
             clearAutoSyncCache(key);
         }),
     );
-}
-
-export async function cleanupUnusedMedia(usedData: unknown, ownerToken = useUserStore.getState().token) {
-    const usedKeys = collectMediaStorageKeys(usedData);
-    const unused = await unusedLocalFiles(store, usedKeys, ownerToken);
-    if (ownerToken !== useUserStore.getState().token) return;
-    await Promise.all(unused.map((key) => store.removeItem(key)));
 }
 
 export function collectMediaStorageKeys(value: unknown, keys = new Set<string>()) {

@@ -9,9 +9,10 @@ let remote = [];
 let loseResponse = false;
 
 mock.module("@/stores/use-user-store", () => ({ useUserStore: user }));
-mock.module("@/stores/use-asset-store", () => ({ useAssetStore: createStore(() => ({ assets: [] })) }));
+mock.module("@/lib/localforage-storage", () => ({ localForageStorage: { getItem: async () => null } }));
+mock.module("@/stores/use-agent-skill-store", () => ({ loadLocalAgentSkills: async () => [], useAgentSkillStore: createStore(() => ({ loadSkills: async () => {}, userSkills: [], systemSkills: [] })) }));
 mock.module("./use-canvas-ui-store", () => ({ useCanvasUiStore: createStore(() => ({})) }));
-mock.module("@/services/api/user-config", () => ({ fetchUserConfig: async () => ({ syncCapabilities: { userData: true } }) }));
+mock.module("@/services/api/user-config", () => ({ fetchUserConfig: async () => ({ syncCapabilities: { userData: true } }), fetchUserAssetData: async () => [], syncUserAssetData: async () => {} }));
 mock.module("localforage", () => ({ default: { createInstance: ({ storeName }) => {
     const entries = storeName === "projects" ? cache : new Map();
     if (storeName !== "projects") files.set(storeName, entries);
@@ -37,8 +38,8 @@ mock.module("@/services/api/canvas-tasks", () => ({
     },
 }));
 
-const { cleanupUnusedImages, localFileKey } = await import("@/services/image-storage");
-const { cleanupUnusedMedia } = await import("@/services/file-storage");
+const { localFileKey } = await import("@/services/image-storage");
+const { useAssetStore } = await import("@/stores/use-asset-store");
 globalThis.window = {};
 const { useCanvasStore } = await import("./use-canvas-store");
 delete globalThis.window;
@@ -73,15 +74,40 @@ test("a remote edit keeps the unsent draft as a separate project across reloads"
     expect(writes).toHaveLength(0);
 });
 
-test("local cleanup keeps foreign, unowned and referenced images and media", async () => {
+test("an acknowledgement from another tab cannot remove later edits", async () => {
+    cache.clear();
+    remote = [original];
     await reload();
-    for (const [storeName, prefix, cleanup] of [["image_files", "image", cleanupUnusedImages], ["media_files", "audio", cleanupUnusedMedia]]) {
-        const storage = files.get(storeName);
-        const keep = [localFileKey(prefix, "other"), `${prefix}:unknown`, localFileKey(prefix, "active")];
-        for (const key of [...keep, localFileKey(prefix, "active")]) storage.set(key, true);
-        await cleanup({ nodes: [{ metadata: { storageKey: keep[2] } }] });
-        expect([...storage.keys()]).toEqual(keep);
+    state().renameProject(original.id, "first");
+    const first = [...cache.keys()].find((key) => key.startsWith("draft:"));
+    const recovered = structuredClone(cache.get(first).project);
+    state().renameProject(original.id, "newer");
+    remote = [recovered];
+    cache.delete(first);
+    await reload();
+    expect(state().projects.some((project) => project.title.startsWith("newer"))).toBe(true);
+});
+
+test("stale tab cleanup keeps another tab's local files and all referenced or foreign files", async () => {
+    await reload();
+    const expected = new Map();
+    const nodes = [];
+    for (const [storeName, prefix] of [["image_files", "image"], ["media_files", "audio"]]) {
+        const keys = [localFileKey(prefix, "other"), `${prefix}:unknown`, localFileKey(prefix, "active"), localFileKey(prefix, "active")];
+        nodes.push({ metadata: { storageKey: keys[2] } });
+        for (const key of keys) files.get(storeName).set(key, true);
+        expected.set(storeName, keys);
     }
+    let cleanup;
+    globalThis.window = { setTimeout: (run) => { cleanup = run(); } };
+    try {
+        useAssetStore.getState().cleanupImages({ nodes }, new Map([["candidate", localFileKey("image", "active")]]));
+        expect(cleanup).toBeDefined();
+        await cleanup;
+    } finally {
+        delete globalThis.window;
+    }
+    for (const [name, keys] of expected) expect([...files.get(name).keys()]).toEqual(keys);
 });
 
 for (const refresh of [false, true]) {

@@ -72,9 +72,12 @@ function removeCache(owner: Session, key: string) {
 
 function cacheProject(owner: Session, save: Save) {
     const { project, baseUpdatedAt, pending } = save;
-    if (project.updatedAt !== baseUpdatedAt) save.draftKey ??= `draft:${nanoid()}`;
+    const previous = save.draftKey;
+    if (project.updatedAt !== baseUpdatedAt) save.draftKey = `draft:${nanoid()}`;
     const key = save.draftKey ?? project.id;
-    void owner.cache.setItem(key, { project, baseUpdatedAt, pending }).catch((error) => {
+    void owner.cache.setItem(key, { project, baseUpdatedAt, pending }).then(() => {
+        if (previous && previous !== key) removeCache(owner, previous);
+    }).catch((error) => {
         console.error("Canvas cache write failed", error);
         if (session === owner) reportError(project.id, "画布本地保存失败，请勿关闭页面");
     });

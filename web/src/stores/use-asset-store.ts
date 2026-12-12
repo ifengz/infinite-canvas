@@ -6,7 +6,7 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 import { nanoid } from "nanoid";
 import { localForageStorage } from "@/lib/localforage-storage";
 import { cleanupUnusedImages, resolveImageUrl, uploadImage } from "@/services/image-storage";
-import { cleanupUnusedMedia, resolveMediaUrl } from "@/services/file-storage";
+import { resolveMediaUrl } from "@/services/file-storage";
 import { fetchUserAssetData, syncUserAssetData } from "@/services/api/user-config";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -210,6 +210,7 @@ export const useAssetStore = create<AssetStore>()(
                 syncTimer = null;
             },
             cleanupImages: (extra, storageKeys, ownerToken = useUserStore.getState().token) => {
+                if (!storageKeys?.size) return;
                 window.setTimeout(async () => {
                     const { useCanvasStore } = await import("@/app/(user)/canvas/stores/use-canvas-store");
                     if (!ownerToken || ownerToken !== useUserStore.getState().token || !useCanvasStore.getState().hydrated) return;
@@ -247,6 +248,7 @@ export const useAssetStore = create<AssetStore>()(
                         });
                     } catch (e) {
                         console.error("Error gathering log keys in cleanupImages", e);
+                        return;
                     }
 
                     try {
@@ -257,7 +259,6 @@ export const useAssetStore = create<AssetStore>()(
                     } catch (error) {
                         console.error("Error gathering Skill keys in cleanupImages", error);
                     }
-                    await cleanupUnusedMedia({ assets: get().assets, projects: useCanvasStore.getState().projects, extra, logKeys }, ownerToken);
                 }, 0);
             },
         }),
