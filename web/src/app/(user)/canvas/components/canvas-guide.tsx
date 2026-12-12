@@ -97,13 +97,14 @@ export default function CanvasGuide({ preview, onWatched }: { preview?: CanvasLe
     const [current, setCurrent] = useState<CanvasLesson>(() => useCanvasGuide.getState().lesson ?? "link");
     const progress = useGuideProgress(lessonIds);
     const { token } = theme.useToken();
+    const selected = useThemeStore((state) => state.theme) === "dark" ? canvasThemes.dark.selectedOption : { background: token.colorText, color: token.colorBgElevated };
     if (preview) return <Film key={preview} lesson={preview} compact onWatched={onWatched} />;
     const activeGroup = Object.values(groups).find((ids) => ids.includes(current))!;
     return (
         <div className="grid gap-3 sm:grid-cols-[202px_minmax(0,1fr)]">
             <div className="flex flex-wrap items-center gap-1 sm:col-span-2" role="group" aria-label="演示分类">
                 {Object.entries(groups).map(([name, ids]) => (
-                    <button key={name} type="button" aria-pressed={ids === activeGroup} className="rounded-md px-2.5 py-1.5 text-sm hover:opacity-80" style={{ background: ids === activeGroup ? token.colorText : undefined, color: ids === activeGroup ? token.colorBgElevated : token.colorTextSecondary }} onClick={() => { if (ids !== activeGroup) setCurrent(ids[0]); }}>{name}</button>
+                    <button key={name} type="button" aria-pressed={ids === activeGroup} className="rounded-md px-2.5 py-1.5 text-sm hover:opacity-80" style={ids === activeGroup ? selected : { color: token.colorTextSecondary }} onClick={() => { if (ids !== activeGroup) setCurrent(ids[0]); }}>{name}</button>
                 ))}
                 <span className="ml-auto text-xs tabular-nums" style={{ color: token.colorTextSecondary }}>已完成 {lessonIds.filter((id) => progress?.[id]).length} / {lessonIds.length}</span>
             </div>

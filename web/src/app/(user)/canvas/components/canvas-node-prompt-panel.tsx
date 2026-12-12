@@ -345,7 +345,7 @@ export const CanvasModelPicker = memo(function CanvasModelPicker({ mode, node, o
             entries.sort((first, second) => rank(first) - rank(second));
         }
         const tabs = ["推荐", "全部", "收藏", "最近"];
-        const selected = { background: theme.node.text, color: theme.node.panel };
+        const selected = theme.selectedOption;
         const filtered = task !== "精选" || Boolean(channel);
         const comparison = expanded === "compare-version";
         return (
