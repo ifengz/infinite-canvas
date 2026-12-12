@@ -1,8 +1,8 @@
 "use client";
 
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { DeleteOutlined, EditOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons";
 import { ProTable, type ProColumns } from "@ant-design/pro-components";
-import { Avatar, Button, Card, Col, Divider, Flex, Form, Input, InputNumber, Modal, Row, Select, Space, Tag, Tooltip, Typography } from "antd";
+import { Avatar, Button, Col, Divider, Flex, Form, Input, InputNumber, Modal, Row, Select, Space, Tag, Tooltip, Typography } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useState } from "react";
 
@@ -114,44 +114,19 @@ export default function AdminUsersPage() {
     ];
 
     return (
-        <main style={{ padding: 24 }}>
-            <Flex vertical gap={16}>
-                <Card variant="borderless">
-                    <Form layout="vertical">
-                        <Row gutter={16} align="bottom">
-                            <Col flex="360px">
-                                <Form.Item label="关键词">
-                                    <Input.Search
-                                        value={keywordText}
-                                        placeholder="搜索用户名、昵称、邮箱或 Linux.do ID"
-                                        allowClear
-                                        enterButton={<SearchOutlined />}
-                                        onSearch={() => searchUsers(keywordText)}
-                                        onChange={(event) => setKeywordText(event.target.value)}
-                                    />
-                                </Form.Item>
-                            </Col>
-                            <Col flex="none">
-                                <Form.Item>
-                                    <Space>
-                                        <Button
-                                            onClick={() => {
-                                                setKeywordText("");
-                                                resetFilters();
-                                            }}
-                                        >
-                                            重置
-                                        </Button>
-                                        <Button type="primary" icon={<ReloadOutlined />} onClick={() => searchUsers(keywordText)}>
-                                            查询
-                                        </Button>
-                                    </Space>
-                                </Form.Item>
-                            </Col>
-                        </Row>
-                    </Form>
-                </Card>
+        <main className="p-3 md:px-6">
+            <Flex vertical gap={12}>
+                <Form layout="inline" className="gap-y-2" onFinish={() => searchUsers(keywordText)}>
+                    <Form.Item label="关键词" htmlFor="user-search" className="w-[400px] max-w-full">
+                        <Input id="user-search" value={keywordText} placeholder="搜索用户名、昵称、邮箱或 Linux.do ID" allowClear onClear={() => searchUsers("")} onChange={(event) => setKeywordText(event.target.value)} />
+                    </Form.Item>
+                    <Space>
+                        <Button type="primary" htmlType="submit" icon={<SearchOutlined />}>查询</Button>
+                        <Button onClick={() => { setKeywordText(""); resetFilters(); }}>重置</Button>
+                    </Space>
+                </Form>
                 <ProTable<AdminUser>
+                    scroll={{ x: 966 }}
                     rowKey="id"
                     columns={columns}
                     dataSource={users}

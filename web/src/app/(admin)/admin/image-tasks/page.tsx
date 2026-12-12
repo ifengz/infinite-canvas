@@ -1,7 +1,7 @@
 "use client";
 
 import { DownloadOutlined, EyeOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
-import { App, Button, Card, DatePicker, Flex, Form, Image, Input, Modal, Table, Tag, Tooltip, Typography } from "antd";
+import { App, Button, DatePicker, Flex, Form, Image, Input, Modal, Table, Tag, Tooltip, Typography } from "antd";
 import { useMemo, useRef, useState } from "react";
 import { costAmount, formatAmount, useAdminTasks } from "../use-admin-tasks";
 
@@ -111,11 +111,10 @@ export default function AdminImageTasksPage() {
     );
 
     return (
-        <main className="p-3 md:p-6">
-            <Card variant="borderless">
+        <main className="p-3 md:px-6">
                 <Form layout="vertical" onFinish={() => apply(keyword, range)}>
-                    <div className="flex flex-wrap items-center gap-3">
-                        <Input className="min-w-[280px] flex-1 lg:max-w-[460px]" value={keyword} placeholder="搜索 prompt、运营、模型或渠道" onChange={(event) => setKeyword(event.target.value)} />
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Input className="min-w-[240px] flex-1 lg:max-w-[460px]" value={keyword} placeholder="搜索 prompt、运营、模型或渠道" onChange={(event) => setKeyword(event.target.value)} />
                         <DatePicker value={range?.[0].isSame(range[1], "day") ? range[0] : null} onChange={(day) => apply(keyword, day ? [day, day] : null)} placeholder="按日期筛选" />
                         <DatePicker.RangePicker value={range} onChange={(value) => apply(keyword, value?.[0] && value?.[1] ? [value[0], value[1]] : null)} placeholder={["开始日期", "结束日期"]} />
                         <Button htmlType="submit" type="primary" icon={<SearchOutlined />}>查询</Button>
@@ -135,7 +134,6 @@ export default function AdminImageTasksPage() {
                         pagination={{ current: page, pageSize, total, showSizeChanger: true, onChange: (nextPage, nextPageSize) => { setPage(nextPage); setPageSize(nextPageSize); } }}
                     />
                 </div>
-            </Card>
             <Modal title="生成详情" open={Boolean(detail)} width="min(900px, 92vw)" footer={null} onCancel={() => setDetail(null)} destroyOnHidden>
                 {detail && (
                     <Flex vertical gap={12}>

@@ -1,8 +1,8 @@
 "use client";
 
-import { CopyOutlined, DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { CopyOutlined, DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons";
 import { ProTable, type ProColumns } from "@ant-design/pro-components";
-import { Button, Card, Col, Flex, Form, Image, Input, Modal, Row, Select, Space, Tag, Tooltip, Typography } from "antd";
+import { Button, Flex, Form, Image, Input, Modal, Select, Space, Tag, Tooltip, Typography } from "antd";
 import { useEffect, useState } from "react";
 
 import { useCopyText } from "@/hooks/use-copy-text";
@@ -127,47 +127,25 @@ export default function AdminAssetsPage() {
     ];
 
     return (
-        <main style={{ padding: 24 }}>
-            <Flex vertical gap={16}>
-                <Card variant="borderless">
-                    <Form layout="vertical">
-                        <Row gutter={16} align="bottom">
-                            <Col flex="360px">
-                                <Form.Item label="关键词">
-                                    <Input.Search value={keywordText} placeholder="搜索标题、内容或标签" allowClear enterButton={<SearchOutlined />} onSearch={() => searchAssets(keywordText)} onChange={(event) => setKeywordText(event.target.value)} />
-                                </Form.Item>
-                            </Col>
-                            <Col flex="180px">
-                                <Form.Item label="类型">
-                                    <Select value={kind} onChange={changeKind} options={typeOptions} />
-                                </Form.Item>
-                            </Col>
-                            <Col flex="220px">
-                                <Form.Item label="标签">
-                                    <Select mode="multiple" allowClear maxTagCount="responsive" value={tag} onChange={changeTag} options={tagOptions} placeholder="全部标签" />
-                                </Form.Item>
-                            </Col>
-                            <Col flex="none">
-                                <Form.Item>
-                                    <Space>
-                                        <Button
-                                            onClick={() => {
-                                                setKeywordText("");
-                                                resetFilters();
-                                            }}
-                                        >
-                                            重置
-                                        </Button>
-                                        <Button type="primary" icon={<ReloadOutlined />} onClick={() => searchAssets(keywordText)}>
-                                            查询
-                                        </Button>
-                                    </Space>
-                                </Form.Item>
-                            </Col>
-                        </Row>
-                    </Form>
-                </Card>
+        <main className="p-3 md:px-6">
+            <Flex vertical gap={12}>
+                <Form layout="inline" className="gap-y-2" onFinish={() => searchAssets(keywordText)}>
+                    <Form.Item label="关键词" htmlFor="asset-search" className="w-72 max-w-full">
+                        <Input id="asset-search" value={keywordText} placeholder="搜索标题、内容或标签" allowClear onClear={() => searchAssets("")} onChange={(event) => setKeywordText(event.target.value)} />
+                    </Form.Item>
+                    <Form.Item label="类型" htmlFor="asset-kind" className="w-44">
+                        <Select id="asset-kind" value={kind} onChange={changeKind} options={typeOptions} />
+                    </Form.Item>
+                    <Form.Item label="标签" htmlFor="asset-tags" className="w-52">
+                        <Select id="asset-tags" mode="multiple" allowClear maxTagCount="responsive" value={tag} onChange={changeTag} options={tagOptions} placeholder="全部标签" />
+                    </Form.Item>
+                    <Space>
+                        <Button type="primary" htmlType="submit" icon={<SearchOutlined />}>查询</Button>
+                        <Button onClick={() => { setKeywordText(""); resetFilters(); }}>重置</Button>
+                    </Space>
+                </Form>
                 <ProTable<AdminAsset>
+                    scroll={{ x: 844 }}
                     rowKey="id"
                     columns={columns}
                     dataSource={assets}

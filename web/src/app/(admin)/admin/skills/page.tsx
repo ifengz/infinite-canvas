@@ -1,9 +1,9 @@
 "use client";
 
-import { CaretDownFilled, DeleteOutlined, EditOutlined, FileAddOutlined, FileTextOutlined, FolderAddOutlined, FolderOpenOutlined, FolderOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { CaretDownFilled, DeleteOutlined, EditOutlined, FileAddOutlined, FileTextOutlined, FolderAddOutlined, FolderOpenOutlined, FolderOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { ProTable, type ProColumns } from "@ant-design/pro-components";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Card, Col, ConfigProvider, Flex, Form, Input, InputNumber, Modal, Row, Space, Switch, Tag, Tree, theme, Tooltip, Typography } from "antd";
+import { App, Button, ConfigProvider, Flex, Form, Input, InputNumber, Modal, Space, Switch, Tag, Tree, theme, Tooltip, Typography } from "antd";
 import { type DragEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { AgentSkillCover, AgentSkillCoverEditor } from "@/components/agent-skill-cover";
@@ -261,21 +261,16 @@ export default function AdminSkillsPage() {
     ];
 
     return (
-        <main style={{ padding: 24 }}>
-            <Flex vertical gap={16}>
-                <Card variant="borderless">
-                    <Form layout="vertical">
-                        <Row gutter={16} align="bottom">
-                            <Col flex="420px">
-                                <Form.Item label="关键词"><Input.Search value={keyword} allowClear enterButton={<SearchOutlined />} placeholder="搜索名称、描述或内容" onChange={(event) => setKeyword(event.target.value)} /></Form.Item>
-                            </Col>
-                            <Col flex="none">
-                                <Form.Item><Button icon={<ReloadOutlined />} onClick={() => void query.refetch()}>刷新</Button></Form.Item>
-                            </Col>
-                        </Row>
-                    </Form>
-                </Card>
+        <main className="p-3 md:px-6">
+            <Flex vertical gap={12}>
+                <Form layout="inline" className="gap-y-2">
+                    <Form.Item label="关键词" htmlFor="skill-search" className="w-[400px] max-w-full">
+                        <Input id="skill-search" value={keyword} allowClear placeholder="搜索名称、描述或内容" onChange={(event) => setKeyword(event.target.value)} />
+                    </Form.Item>
+                    <Button icon={<ReloadOutlined />} onClick={() => void query.refetch()}>刷新</Button>
+                </Form>
                 <ProTable<AgentSkill>
+                    scroll={{ x: 900 }}
                     rowKey="id"
                     columns={columns}
                     dataSource={skills}

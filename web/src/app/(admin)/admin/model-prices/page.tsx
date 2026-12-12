@@ -1,7 +1,7 @@
 "use client";
 
 import { CloudDownloadOutlined, DeleteOutlined, FormatPainterOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
-import { Button, Card, Flex, Input, InputNumber, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Button, Flex, Input, InputNumber, Select, Space, Table, Tag, Typography, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
 
 import { ModelPriceComparisonChart } from "@/components/model-price-comparison-chart";
@@ -142,28 +142,12 @@ export default function AdminModelPricesPage() {
     };
 
     return (
-        <div className="flex flex-col gap-4 p-6">
-            <Card
-                title={
-                    <Typography.Title level={5} style={{ margin: 0 }}>
-                        供应商成本对比
-                    </Typography.Title>
-                }
-                extra={<Typography.Text type="secondary">点「立即拉取上游价格」后自动更新</Typography.Text>}
-            >
-                <Flex vertical gap={12}>
-                    <Typography.Text type="secondary">按模型对比各上游渠道的单价（元 / 张），只显示被两个以上供应商同时覆盖的模型，方便判断该把流量放在哪家。数据直接来自下方成本价表，手动改价保存后也会同步。</Typography.Text>
-                    <ModelPriceComparisonChart rows={rows} loading={loading} />
-                </Flex>
-            </Card>
-            <Card
-                title={
+        <main className="flex flex-col gap-3 p-3 md:px-6">
+                <Flex justify="space-between" align="center" gap={8} wrap>
                     <Typography.Title level={5} style={{ margin: 0 }}>
                         模型成本价（元 / 张）
                     </Typography.Title>
-                }
-                extra={
-                    <Space>
+                    <Space wrap>
                         <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
                             刷新
                         </Button>
@@ -177,15 +161,20 @@ export default function AdminModelPricesPage() {
                             保存
                         </Button>
                     </Space>
-                }
-            >
-                <Flex vertical gap={12}>
-                    <Typography.Text type="secondary">
-                        这里维护的是我们付给上游的成本估算，用于生成记录里自动计算每张图片的费用和合计；和「系统设置 → 模型／工作流算力点」是两套独立价格。生成时按「模型 + 分辨率 +
-                        质量档」精确匹配，未匹配到则不显示费用。「用途说明」按模型名全局生效，同一模型在不同渠道共用，新渠道加进来后会自动匹配。
-                    </Typography.Text>
-                    <Typography.Text type="secondary">来源为「自动」的行每天 09:00 从 grsai / RelayCore 拉取并覆盖；手动添加或修改的行不会被覆盖。TokenFree 价格改为后台手动维护。系统设置 → 模型成本价自动同步可关闭或改时间。</Typography.Text>
+                </Flex>
+                <Typography.Text type="secondary">仅估算上游成本，不影响算力点。拉取价格只覆盖自动来源，手动价格保留。</Typography.Text>
+                <details>
+                    <summary className="cursor-pointer font-medium">供应商成本对比</summary>
+                    <Typography.Paragraph type="secondary">仅比较至少两家供应商提供的模型。拉取价格或保存后更新。</Typography.Paragraph>
+                    <ModelPriceComparisonChart rows={rows} loading={loading} />
+                </details>
+                <details>
+                    <summary className="cursor-pointer font-medium">计价与同步规则</summary>
+                    <Typography.Paragraph type="secondary">按模型、分辨率和质量档精确匹配，未匹配时不显示费用。同名模型跨渠道共用用途说明。</Typography.Paragraph>
+                    <Typography.Text type="secondary">默认每天 09:00 从 grsai / RelayCore 拉取，可在系统设置 → 私有配置 → 定时同步中调整。TokenFree 价格需手动维护。</Typography.Text>
+                </details>
                     <Table<Row>
+                        scroll={{ x: 1390 }}
                         rowKey="rowKey"
                         size="small"
                         loading={loading}
@@ -255,8 +244,6 @@ export default function AdminModelPricesPage() {
                     <Button type="dashed" block icon={<PlusOutlined />} onClick={addRow}>
                         添加价格
                     </Button>
-                </Flex>
-            </Card>
-        </div>
+        </main>
     );
 }

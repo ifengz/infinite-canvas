@@ -2,7 +2,7 @@
 
 import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
 import { ProTable, type ProColumns } from "@ant-design/pro-components";
-import { Button, Card, Col, DatePicker, Form, Input, InputNumber, Modal, Row, Space, Tag, theme, Tooltip, Typography } from "antd";
+import { Button, Col, DatePicker, Form, Input, InputNumber, Modal, Row, Space, Tag, Tooltip, Typography } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useState } from "react";
 
@@ -18,7 +18,6 @@ const creditLogTypeLabels: Record<string, string> = {
 };
 
 export default function AdminCreditLogsPage() {
-    const { token } = theme.useToken();
     const { logs, keyword, date, page, pageSize, total, isLoading, searchLogs, changePage, changePageSize, resetFilters, refreshLogs, saveLog: saveAdminLog, deleteLog } = useAdminCreditLogs();
     const [form] = Form.useForm<CreditLogFormValues>();
     const [keywordText, setKeywordText] = useState(keyword);
@@ -97,40 +96,22 @@ export default function AdminCreditLogsPage() {
     ];
 
     return (
-        <main style={{ padding: 24 }}>
-            <Space direction="vertical" size={16} style={{ width: "100%" }}>
-                <Card variant="borderless">
-                    <Form layout="vertical">
-                        <Row gutter={16} align="bottom">
-                            <Col flex="360px">
-                                <Form.Item label="关键词">
-                                    <Space.Compact block>
-                                        <Input style={{ flex: 1, minWidth: 0 }} value={keywordText} placeholder="搜索用户名、用户 ID、类型、备注或关联 ID" allowClear onPressEnter={() => searchLogs(keywordText)} onChange={(event) => setKeywordText(event.target.value)} />
-                                        <DatePicker style={{ width: 46, height: token.controlHeight, padding: 0, cursor: "pointer", background: token.colorPrimary, borderColor: token.colorPrimary }} styles={{ input: { opacity: 0, cursor: "pointer" }, suffix: { position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", marginInlineStart: 0, color: token.colorTextLightSolid } }} value={date ? dayjs(date) : null} format={() => ""} placeholder="" inputReadOnly allowClear={false} title={date || "选择日期"} onChange={(value) => searchLogs(keywordText, value?.format("YYYY-MM-DD") || "")} />
-                                    </Space.Compact>
-                                </Form.Item>
-                            </Col>
-                            <Col flex="none">
-                                <Form.Item>
-                                    <Space>
-                                        <Button
-                                            onClick={() => {
-                                                setKeywordText("");
-                                                resetFilters();
-                                            }}
-                                        >
-                                            重置
-                                        </Button>
-                                        <Button type="primary" onClick={() => searchLogs(keywordText)}>
-                                            查询
-                                        </Button>
-                                    </Space>
-                                </Form.Item>
-                            </Col>
-                        </Row>
-                    </Form>
-                </Card>
+        <main className="p-3 md:px-6">
+            <Space orientation="vertical" size={12} style={{ width: "100%" }}>
+                <Form layout="inline" className="gap-y-2" onFinish={() => searchLogs(keywordText)}>
+                    <Form.Item label="关键词" htmlFor="credit-search" className="w-[400px] max-w-full">
+                        <Input id="credit-search" value={keywordText} placeholder="搜索用户名、用户 ID、类型、备注或关联 ID" allowClear onChange={(event) => setKeywordText(event.target.value)} />
+                    </Form.Item>
+                    <Form.Item label="日期" htmlFor="credit-date">
+                        <DatePicker id="credit-date" value={date ? dayjs(date) : null} inputReadOnly onChange={(value) => searchLogs(keywordText, value?.format("YYYY-MM-DD") || "")} />
+                    </Form.Item>
+                    <Space>
+                        <Button type="primary" htmlType="submit">查询</Button>
+                        <Button onClick={() => { setKeywordText(""); resetFilters(); }}>重置</Button>
+                    </Space>
+                </Form>
                 <ProTable<AdminCreditLog>
+                    scroll={{ x: 940 }}
                     rowKey="id"
                     columns={columns}
                     dataSource={logs}

@@ -1,10 +1,10 @@
 "use client";
 
-import { CheckCircleOutlined, DeleteOutlined, DownOutlined, FormatPainterOutlined, LoadingOutlined, PlusOutlined, ReloadOutlined, SaveOutlined, SearchOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, DeleteOutlined, DownOutlined, FormatPainterOutlined, LoadingOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SaveOutlined, SearchOutlined } from "@ant-design/icons";
 import { json } from "@codemirror/lang-json";
 import { App, Button, Card, Col, Drawer, Dropdown, Empty, Flex, Form, Input, InputNumber, Modal, Row, Segmented, Select, Space, Switch, Table, Tabs, Tag, Typography } from "antd";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { EditorView } from "@uiw/react-codemirror";
 
 import { ChannelModelSelectorModal } from "@/components/channel-model-selector-modal";
@@ -80,6 +80,18 @@ function channelModelRows(channel: AdminModelChannel, keyword: string, capabilit
 
 function modelGroups(rows: ReturnType<typeof channelModelRows>) {
     return [...modelTypes, unclassified].map((type) => ({ ...type, count: rows.filter((row) => row.type === type).length }));
+}
+
+function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
+    return (
+        <details className="group border-t border-[var(--ant-color-border-secondary)] open:pb-4">
+            <summary className="!flex cursor-pointer list-none items-center justify-between gap-2 py-4 text-[15px] font-semibold hover:text-[var(--ant-color-text-secondary)]">
+                {title}
+                <RightOutlined className="text-xs group-open:rotate-90" />
+            </summary>
+            {children}
+        </details>
+    );
 }
 
 export default function AdminSettingsPage() {
@@ -453,43 +465,41 @@ export default function AdminSettingsPage() {
     }
 
     return (
-        <main className="p-3 md:p-6">
-            <Flex vertical gap={16}>
-                <Card variant="borderless">
-                    <Flex justify="space-between" align="center" gap={16} wrap>
+        <main className="min-h-full bg-[var(--ant-color-bg-container)] text-[var(--ant-color-text)]">
+            <div className="sticky top-0 z-10 border-b border-[var(--ant-color-border-secondary)] bg-[var(--ant-color-bg-container)]">
+                    <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-x-2 px-3 md:px-6">
                         <Tabs
+                            className="min-w-0 [&_.ant-tabs-nav]:!mb-0 [&_.ant-tabs-nav]:before:!border-0"
                             activeKey={activeTab}
                             onChange={(key) => changeTab(key as SettingsTabKey)}
                             items={[
-                                { key: "public", label: "公开配置（对外暴露）" },
-                                { key: "private", label: "私有配置（不会对外暴露）" },
+                                { key: "public", label: "公开配置" },
+                                { key: "private", label: "私有配置" },
                             ]}
                         />
-                        <Space>
-                            <Button icon={<ReloadOutlined />} loading={isLoading} onClick={() => void loadSettings()}>
-                                刷新
-                            </Button>
+                        <div className="flex flex-wrap items-center gap-2 py-1.5">
+                            <Segmented
+                                aria-label="编辑模式"
+                                value={activeMode}
+                                onChange={(value) => toggleMode(activeTab, value as EditorMode)}
+                                options={[
+                                    { label: "表单", value: "visual" },
+                                    { label: "JSON", value: "json" },
+                                ]}
+                            />
+                            <Button type="text" aria-label="刷新" title="刷新" icon={<ReloadOutlined />} loading={isLoading} onClick={() => void loadSettings()} />
                             <Button type="primary" icon={<SaveOutlined />} loading={isSaving} onClick={() => void saveSettings()}>
                                 保存设置
                             </Button>
-                        </Space>
-                    </Flex>
-                </Card>
+                        </div>
+                    </div>
+            </div>
 
-                <Card variant="borderless">
-                    <Flex justify="space-between" align="center" gap={16} wrap style={{ marginBottom: 16 }}>
-                        <Segmented
-                            value={activeMode}
-                            onChange={(value) => toggleMode(activeTab, value as EditorMode)}
-                            options={[
-                                { label: "可视化编辑", value: "visual" },
-                                { label: "手动编辑 JSON", value: "json" },
-                            ]}
-                        />
+                <div className="mx-auto max-w-[1360px] px-3 py-5 md:px-6">
                         {activeMode === "json" ? (
-                            <Space>
+                            <Flex align="center" gap={8} wrap className="mb-4">
                                 {jsonError ? (
-                                    <Tag color="error">{jsonError}</Tag>
+                                    <Typography.Text type="danger" className="break-all">{jsonError}</Typography.Text>
                                 ) : (
                                     <Tag color="success" icon={<CheckCircleOutlined />}>
                                         JSON 格式正确
@@ -498,74 +508,88 @@ export default function AdminSettingsPage() {
                                 <Button icon={<FormatPainterOutlined />} onClick={() => formatJson(activeTab)}>
                                     格式化
                                 </Button>
-                            </Space>
+                            </Flex>
                         ) : null}
-                    </Flex>
 
                     {activeTab === "public" ? (
                         activeMode === "visual" ? (
                             <Form form={form} layout="vertical" initialValues={emptySettings} requiredMark={false}>
                                 <Row gutter={16}>
                                     <Col span={24}>
-                                        <Form.Item name={["public", "modelChannel", "availableModels"]} label="系统可用模型" extra="仅列出已启用渠道中勾选的模型">
-                                            <Select mode="multiple" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="请选择系统可用模型" options={channelModels.map((item) => ({ label: publicModelLabel(item), value: item }))} />
-                                        </Form.Item>
-                                        <Form.Item name={["public", "modelChannel", "availableWorkflows"]} label="系统可用工作流" extra="仅列出已启用渠道中开放的工作流">
-                                            <Select mode="multiple" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="请选择系统可用工作流" options={channelWorkflows} />
+                                        <Typography.Title level={5}>模型与工作流</Typography.Title>
+                                        <Typography.Paragraph type="secondary">仅列出已启用渠道中开放的选项。</Typography.Paragraph>
+                                    </Col>
+                                    <Col xs={24} lg={12}>
+                                        <Form.Item name={["public", "modelChannel", "availableModels"]} label="可用模型">
+                                            <Select mode="multiple" maxTagCount="responsive" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="选择模型" options={channelModels.map((item) => ({ label: publicModelLabel(item), value: item }))} />
                                         </Form.Item>
                                     </Col>
-                                    <Col span={24}>
+                                    <Col xs={24} lg={12}>
+                                        <Form.Item name={["public", "modelChannel", "availableWorkflows"]} label="可用工作流">
+                                            <Select mode="multiple" maxTagCount="responsive" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="选择工作流" options={channelWorkflows} />
+                                        </Form.Item>
+                                    </Col>
+                                    <Col span={24} className="border-t border-[var(--ant-color-border-secondary)] pt-5">
                                         <Typography.Title level={5}>默认模型</Typography.Title>
-                                        <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>用户没有自行选择时使用这些模型。修改后前台自动跟随，已经自行选择过的用户不受影响。</Typography.Paragraph>
+                                        <Typography.Paragraph type="secondary">仅对未自行选择模型的用户生效。</Typography.Paragraph>
                                         {defaultModelOptions.length === 0 ? (
-                                            <Typography.Paragraph type="warning">没有可选模型。请先在上方「系统可用模型」里勾选渠道模型；如果上方也是空的，说明设置没有读取成功，重新登录后再试。</Typography.Paragraph>
+                                            <Typography.Paragraph type="warning">{settingsLoaded ? "暂无可选模型，请在私有配置中启用渠道并选择模型。" : isLoading ? "正在读取设置…" : "设置未读取成功，请刷新或重新登录。"}</Typography.Paragraph>
                                         ) : null}
                                     </Col>
-                                    <Col xs={24} md={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultModel"]} label="通用默认模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col xs={24} md={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultImageModel"]} label="默认图片模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col xs={24} md={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultVideoModel"]} label="默认视频模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col xs={24} md={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultTextModel"]} label="默认文本模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
-                                        </Form.Item>
+                                    {[
+                                        ["defaultModel", "通用"], ["defaultImageModel", "图片"],
+                                        ["defaultVideoModel", "视频"], ["defaultTextModel", "文本"],
+                                    ].map(([field, label]) => (
+                                        <Col key={field} xs={24} md={12} xl={6}>
+                                            <Form.Item name={["public", "modelChannel", field]} label={label}>
+                                                <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
+                                            </Form.Item>
+                                        </Col>
+                                    ))}
+                                    <Col span={24} className="border-t border-[var(--ant-color-border-secondary)] pt-5 pb-3">
+                                        <Typography.Title level={5}>用户权限</Typography.Title>
+                                        {[
+                                            { path: ["modelChannel", "allowCustomChannel"], label: "允许用户自定义渠道" },
+                                            { path: ["modelChannel", "allowUserRemoteChannel"], label: "允许普通用户使用云端渠道", note: "关闭后仅可本地直连，管理员不受影响。" },
+                                            { path: ["auth", "allowRegister"], label: "允许用户注册", note: "关闭后隐藏注册入口并拒绝新用户注册。" },
+                                        ].map(({ path, label, note }) => (
+                                            <div key={label} className="flex items-center justify-between gap-3 py-2">
+                                                <div>
+                                                    <label htmlFor={`public_${path.join("_")}`}>{label}</label>
+                                                    {note && <Typography.Text type="secondary" className="block text-xs">{note}</Typography.Text>}
+                                                </div>
+                                                <Form.Item name={["public", ...path]} noStyle valuePropName="checked">
+                                                    <Switch aria-label={label} />
+                                                </Form.Item>
+                                            </div>
+                                        ))}
                                     </Col>
                                     <Col span={24}>
-                                        <Typography.Title level={5}>内置/系统提示词</Typography.Title>
+                                      <SettingsGroup title="系统提示词">
+                                        <Typography.Paragraph type="secondary">提示词属于公开配置，请勿填写密钥等敏感信息。</Typography.Paragraph>
                                         <Row gutter={16}>
                                             <Col xs={24} md={12}>
-                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "image"]} label="生图系统提示词" extra="自动追加到生图提示词前，用户不可见">
+                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "image"]} label="生图" extra="自动添加到生图提示词前">
                                                     <Input.TextArea rows={4} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
                                             <Col xs={24} md={12}>
-                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "video"]} label="视频系统提示词" extra="自动追加到视频提示词前">
+                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "video"]} label="视频" extra="自动添加到视频提示词前">
                                                     <Input.TextArea rows={4} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
                                             <Col xs={24} md={12}>
-                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "text"]} label="文本/问答系统提示词">
+                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "text"]} label="文本 / 问答">
                                                     <Input.TextArea rows={4} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
                                             <Col xs={24} md={12}>
-                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "workflow"]} label="工作流运行系统提示词">
+                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "workflow"]} label="工作流运行">
                                                     <Input.TextArea rows={4} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
                                             <Col xs={24}>
-                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "workflowAgent"]} label="工作流创建 Agent 系统提示词">
+                                                <Form.Item name={["public", "modelChannel", "systemPrompts", "workflowAgent"]} label="工作流创建 Agent">
                                                     <Input.TextArea rows={6} placeholder="输入提示词" />
                                                 </Form.Item>
                                             </Col>
@@ -573,26 +597,11 @@ export default function AdminSettingsPage() {
                                         <Form.Item name={["public", "modelChannel", "systemPrompt"]} hidden>
                                             <Input />
                                         </Form.Item>
-                                    </Col>
-                                    <Col span={24}>
-                                        <Form.Item name={["public", "modelChannel", "allowCustomChannel"]} label="是否允许用户自定义渠道" valuePropName="checked">
-                                            <Switch />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col span={24}>
-                                        <Form.Item name={["public", "modelChannel", "allowUserRemoteChannel"]} label="是否允许普通用户使用云端渠道" extra="关闭后普通用户只能用本地直连，管理员不受影响" valuePropName="checked">
-                                            <Switch />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col span={24}>
-                                        <Form.Item name={["public", "auth", "allowRegister"]} label="是否允许用户注册" extra="关闭后隐藏注册入口并拒绝新用户" valuePropName="checked">
-                                            <Switch />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col span={24}>
-                                        <Typography.Title level={5}>模型／工作流算力点</Typography.Title>
+                                      </SettingsGroup>
+                                      <SettingsGroup title="模型与工作流算力点">
                                         <Table
                                             rowKey="key"
+                                            scroll={{ x: 540 }}
                                             pagination={false}
                                             size="small"
                                             dataSource={[
@@ -669,6 +678,7 @@ export default function AdminSettingsPage() {
                                                 indentSize: 16,
                                             }}
                                         />
+                                      </SettingsGroup>
                                     </Col>
                                 </Row>
                             </Form>
@@ -687,16 +697,84 @@ export default function AdminSettingsPage() {
                         )
                     ) : activeMode === "visual" ? (
                         <Form form={form} layout="vertical" initialValues={emptySettings} requiredMark={false}>
-                            <Flex vertical gap={12}>
-                                <Card
+                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                    <Typography.Title level={5} className="!mb-0">模型与工作流渠道</Typography.Title>
+                                    <Flex gap={8} wrap>
+                                        <Input allowClear prefix={<SearchOutlined />} placeholder="跨渠道搜索模型名称" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} style={{ width: 230 }} />
+                                        <Button icon={<PlusOutlined />} onClick={() => openChannelDrawer(null)}>新增渠道</Button>
+                                    </Flex>
+                                </div>
+                                <Table
+                                    className="mb-5"
+                                    rowKey="_rowKey"
                                     size="small"
-                                    title={
-                                        <Space>
-                                            <img src="/icons/linuxdo.svg" alt="" width={18} height={18} />
-                                            Linux.do 登录
-                                        </Space>
-                                    }
-                                >
+                                    scroll={{ x: 1020 }}
+                                    locale={{ emptyText: modelSearch.trim() ? "没有匹配的模型" : "暂无渠道" }}
+                                    pagination={false}
+                                    dataSource={channelTableData}
+                                    columns={[
+                                        { title: "名称", dataIndex: "name", width: 164, ellipsis: true, render: (value) => value || "未命名渠道" },
+                                        { title: "协议", dataIndex: "protocol", width: 112, render: (value) => <Tag>{value || "openai"}</Tag> },
+                                        { title: "状态", dataIndex: "enabled", width: 120, render: (value, item) => isWorkflowProtocol(item.protocol) ? <Tag>{`启用 ${(item.workflows || []).filter((entry) => entry.enabled).length} / ${(item.workflows || []).length} 条`}</Tag> : <Tag color={value ? "success" : "default"}>{value ? "已启用" : "已停用"}</Tag> },
+                                        {
+                                            title: "模型 / 工作流",
+                                            dataIndex: "models",
+                                            ellipsis: true,
+                                            render: (_, item) => {
+                                                if (isWorkflowProtocol(item.protocol)) return (item.workflows || []).map((entry) => entry.title || entry.workflowId).join("、") || "未配置工作流";
+                                                const { matches } = item;
+                                                if (!matches.length) return "未配置模型";
+                                                const open = (tab: string) => setModelDrawer({ index: item._index, tab });
+                                                if (modelSearch.trim()) {
+                                                    const match = matches.find(({ model }) => model.toLowerCase() === modelSearch.trim().toLowerCase()) ?? matches[0];
+                                                    return (
+                                                        <button type="button" className="flex w-full cursor-pointer items-center gap-2 hover:underline" onClick={() => open("all")}>
+                                                            <Tag color={match.type.color}>{match.type.label}</Tag>
+                                                            <span className="truncate" title={match.model}>{match.model}</span>
+                                                            {matches.length > 1 && <Typography.Text type="secondary">另 {matches.length - 1} 个</Typography.Text>}
+                                                        </button>
+                                                    );
+                                                }
+                                                return (
+                                                    <Flex gap={6} align="center">
+                                                        {modelGroups(matches).filter(({ count }) => count).map(({ key, color, label, count }) => (
+                                                            <button key={key} type="button" className="cursor-pointer hover:underline" onClick={() => open(key)}>
+                                                                <Tag color={color}>{label} {count}</Tag>
+                                                            </button>
+                                                        ))}
+                                                    </Flex>
+                                                );
+                                            },
+                                        },
+                                        { title: "权重", dataIndex: "weight", width: 68 },
+                                        { title: "超时", dataIndex: "timeout", width: 80, render: (value) => `${value || 600}s` },
+                                        {
+                                            title: "操作",
+                                            key: "actions",
+                                            width: 160,
+                                            render: (_, item) => (
+                                                <Space size={4}>
+                                                    {!isWorkflowProtocol(item.protocol) ? <Button size="small" onClick={() => openTestDialog(item._index)}>测试</Button> : null}
+                                                    <Button size="small" onClick={() => openChannelDrawer(item._index)}>
+                                                        编辑
+                                                    </Button>
+                                                    <Button
+                                                        danger
+                                                        size="small"
+                                                        aria-label={`删除渠道 ${item.name}`}
+                                                        icon={<DeleteOutlined />}
+                                                        onClick={() => {
+                                                            const nextChannels = [...channels];
+                                                            nextChannels.splice(item._index, 1);
+                                                            void persistChannels(nextChannels);
+                                                        }}
+                                                    />
+                                                </Space>
+                                            ),
+                                        },
+                                    ]}
+                                />
+                                <SettingsGroup title="Linux.do 登录">
                                     <Flex vertical gap={14}>
                                         <Typography.Text type="secondary">
                                             回调地址 /api/auth/linux-do/callback（需自行拼接站点前缀）。
@@ -722,11 +800,11 @@ export default function AdminSettingsPage() {
                                             </Col>
                                         </Row>
                                     </Flex>
-                                </Card>
-                                <Card size="small" title="提示词定时同步">
-                                    <Row gutter={16} align="middle">
+                                </SettingsGroup>
+                                <SettingsGroup title="定时同步">
+                                    <Row gutter={16}>
                                         <Col xs={24} md={8}>
-                                            <Form.Item name={["private", "promptSync", "enabled"]} label="开启定时同步" valuePropName="checked">
+                                            <Form.Item name={["private", "promptSync", "enabled"]} label="提示词同步" valuePropName="checked">
                                                 <Switch />
                                             </Form.Item>
                                         </Col>
@@ -736,11 +814,9 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                     </Row>
-                                </Card>
-                                <Card size="small" title="模型成本价自动同步">
-                                    <Row gutter={16} align="middle">
+                                    <Row gutter={16}>
                                         <Col xs={24} md={8}>
-                                            <Form.Item name={["private", "modelPriceSync", "enabled"]} label="开启定时拉取" valuePropName="checked">
+                                            <Form.Item name={["private", "modelPriceSync", "enabled"]} label="模型成本价同步" valuePropName="checked">
                                                 <Switch />
                                             </Form.Item>
                                         </Col>
@@ -750,8 +826,8 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                     </Row>
-                                </Card>
-                                <Card size="small" title="AI 调用日志">
+                                </SettingsGroup>
+                                <SettingsGroup title="AI 调用日志">
                                     <Row gutter={16}>
                                         <Col xs={24} md={6}>
                                             <Form.Item name={["private", "aiLog", "localDirectReportEnabled"]} label="本地直连日志上报" valuePropName="checked">
@@ -774,8 +850,8 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                     </Row>
-                                </Card>
-                                <Card size="small" title="数据存储">
+                                </SettingsGroup>
+                                <SettingsGroup title="数据存储">
                                     <Row gutter={16}>
                                         <Col xs={24} md={6}>
                                             <Form.Item label="存储模式">
@@ -816,12 +892,14 @@ export default function AdminSettingsPage() {
                                     <Form.List name={["private", "storage", "providers"]}>
                                         {(fields, { add, remove }) => (
                                             <Flex vertical gap={12}>
-                                                <Button icon={<PlusOutlined />} onClick={() => add(newAdminStorageProvider("s3", storageProviders))}>
-                                                    新增 S3/R2 配置
-                                                </Button>
-                                                <Button icon={<PlusOutlined />} onClick={() => add(newAdminStorageProvider("webdav", storageProviders))}>
-                                                    新增 WebDAV 配置
-                                                </Button>
+                                                <Flex gap={8} wrap>
+                                                    <Button icon={<PlusOutlined />} onClick={() => add(newAdminStorageProvider("s3", storageProviders))}>
+                                                        新增 S3/R2 配置
+                                                    </Button>
+                                                    <Button icon={<PlusOutlined />} onClick={() => add(newAdminStorageProvider("webdav", storageProviders))}>
+                                                        新增 WebDAV 配置
+                                                    </Button>
+                                                </Flex>
                                                 {fields.map((field) => {
                                                     const provider = storageProviders[field.name] || emptyS3StorageProvider;
                                                     const isWebDAV = provider.type === "webdav";
@@ -969,84 +1047,7 @@ export default function AdminSettingsPage() {
                                             </Flex>
                                         )}
                                     </Form.List>
-                                </Card>
-                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                                    <Typography.Title level={5} className="!mb-0">模型与工作流渠道</Typography.Title>
-                                    <Flex gap={8} wrap>
-                                        <Input allowClear prefix={<SearchOutlined />} placeholder="跨渠道搜索模型名称" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} style={{ width: 230 }} />
-                                        <Button icon={<PlusOutlined />} onClick={() => openChannelDrawer(null)}>新增渠道</Button>
-                                    </Flex>
-                                </div>
-                                <Table
-                                    className="mb-5"
-                                    rowKey="_rowKey"
-                                    size="small"
-                                    scroll={{ x: 1020 }}
-                                    locale={{ emptyText: modelSearch.trim() ? "没有匹配的模型" : "暂无渠道" }}
-                                    pagination={false}
-                                    dataSource={channelTableData}
-                                    columns={[
-                                        { title: "名称", dataIndex: "name", width: 164, ellipsis: true, render: (value) => value || "未命名渠道" },
-                                        { title: "协议", dataIndex: "protocol", width: 96, render: (value) => <Tag>{value || "openai"}</Tag> },
-                                        { title: "状态", dataIndex: "enabled", width: 120, render: (value, item) => isWorkflowProtocol(item.protocol) ? <Tag>{`启用 ${(item.workflows || []).filter((entry) => entry.enabled).length} / ${(item.workflows || []).length} 条`}</Tag> : <Tag color={value ? "success" : "default"}>{value ? "已启用" : "已停用"}</Tag> },
-                                        {
-                                            title: "模型 / 工作流",
-                                            dataIndex: "models",
-                                            ellipsis: true,
-                                            render: (_, item) => {
-                                                if (isWorkflowProtocol(item.protocol)) return (item.workflows || []).map((entry) => entry.title || entry.workflowId).join("、") || "未配置工作流";
-                                                const { matches } = item;
-                                                if (!matches.length) return "未配置模型";
-                                                const open = (tab: string) => setModelDrawer({ index: item._index, tab });
-                                                if (modelSearch.trim()) {
-                                                    const match = matches.find(({ model }) => model.toLowerCase() === modelSearch.trim().toLowerCase()) ?? matches[0];
-                                                    return (
-                                                        <button type="button" className="flex w-full cursor-pointer items-center gap-2 hover:underline" onClick={() => open("all")}>
-                                                            <Tag color={match.type.color}>{match.type.label}</Tag>
-                                                            <span className="truncate" title={match.model}>{match.model}</span>
-                                                            {matches.length > 1 && <Typography.Text type="secondary">另 {matches.length - 1} 个</Typography.Text>}
-                                                        </button>
-                                                    );
-                                                }
-                                                return (
-                                                    <Flex gap={6} align="center">
-                                                        {modelGroups(matches).filter(({ count }) => count).map(({ key, color, label, count }) => (
-                                                            <button key={key} type="button" className="cursor-pointer hover:underline" onClick={() => open(key)}>
-                                                                <Tag color={color}>{label} {count}</Tag>
-                                                            </button>
-                                                        ))}
-                                                    </Flex>
-                                                );
-                                            },
-                                        },
-                                        { title: "权重", dataIndex: "weight", width: 88 },
-                                        { title: "超时", dataIndex: "timeout", width: 96, render: (value) => `${value || 600}s` },
-                                        {
-                                            title: "操作",
-                                            key: "actions",
-                                            width: 220,
-                                            render: (_, item) => (
-                                                <Space size={4}>
-                                                    {!isWorkflowProtocol(item.protocol) ? <Button size="small" onClick={() => openTestDialog(item._index)}>测试</Button> : null}
-                                                    <Button size="small" onClick={() => openChannelDrawer(item._index)}>
-                                                        编辑
-                                                    </Button>
-                                                    <Button
-                                                        danger
-                                                        size="small"
-                                                        icon={<DeleteOutlined />}
-                                                        onClick={() => {
-                                                            const nextChannels = [...channels];
-                                                            nextChannels.splice(item._index, 1);
-                                                            void persistChannels(nextChannels);
-                                                        }}
-                                                    />
-                                                </Space>
-                                            ),
-                                        },
-                                    ]}
-                                />
-                            </Flex>
+                                </SettingsGroup>
                         </Form>
                     ) : (
                         <div style={{ overflow: "hidden", border: "1px solid var(--ant-color-border)", borderRadius: 6 }}>
@@ -1061,7 +1062,7 @@ export default function AdminSettingsPage() {
                             />
                         </div>
                     )}
-                </Card>
+                </div>
                 {modelDrawer && channels[modelDrawer.index] && (
                     <ModelTypeDrawer channel={channels[modelDrawer.index]} initialTab={modelDrawer.tab} initialSearch={modelSearch}
                         onClose={() => setModelDrawer(null)} onSave={(draft) => saveModelTypes(modelDrawer.index, draft)} />
@@ -1317,7 +1318,6 @@ export default function AdminSettingsPage() {
                         />
                     </Flex>
                 </Modal>
-            </Flex>
         </main>
     );
 }
