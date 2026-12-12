@@ -5,9 +5,11 @@ import { useRouter } from "next/navigation";
 import { App, Button } from "antd";
 import { Download, FileUp, Plus } from "lucide-react";
 
+import { canvasThemes } from "@/lib/canvas-theme";
 import { readZip } from "@/lib/zip";
 import { setMediaBlob } from "@/services/file-storage";
 import { setImageBlob } from "@/services/image-storage";
+import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasDeleteProjectsDialog } from "./components/canvas-delete-projects-dialog";
 import { CanvasProjectCard } from "./components/canvas-project-card";
 import type { CanvasExportFile } from "./export-types";
@@ -18,6 +20,7 @@ import { exportCanvasProjects } from "./utils/canvas-export";
 export default function CanvasPage() {
     const { message } = App.useApp();
     const router = useRouter();
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const inputRef = useRef<HTMLInputElement>(null);
     const hydrated = useCanvasStore((state) => state.hydrated);
     const projects = useCanvasStore((state) => state.projects);
@@ -61,7 +64,7 @@ export default function CanvasPage() {
     };
 
     return (
-        <main className="h-full overflow-auto bg-background text-stone-950 dark:text-stone-100">
+        <main className="workspace-dots h-full overflow-auto text-stone-950 dark:text-stone-100" style={{ backgroundColor: theme.canvas.background }}>
             <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-10">
                 <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-6 dark:border-stone-800">
                     <div>

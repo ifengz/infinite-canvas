@@ -1,5 +1,6 @@
 export type CanvasColorTheme = "light" | "dark";
 export type CanvasBackgroundMode = "dots" | "lines" | "blank";
+export const DEFAULT_CANVAS_BACKGROUND: CanvasBackgroundMode = "dots";
 
 export const canvasThemes = {
     light: {
@@ -32,7 +33,7 @@ export const canvasThemes = {
     },
     dark: {
         canvas: {
-            background: "#1d1d1d",
+            background: "#201e1b",
             dot: "rgba(224,224,224,.20)",
             line: "rgba(224,224,224,.09)",
             selectionStroke: "#bcbcbc",

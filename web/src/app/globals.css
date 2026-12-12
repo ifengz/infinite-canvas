@@ -165,6 +165,11 @@
 }
 
 @layer utilities {
+    .workspace-dots {
+        background-image: radial-gradient(circle, color-mix(in srgb, var(--foreground) 9%, transparent) 1px, transparent 1.2px);
+        background-size: 32px 32px;
+    }
+
     .page-dot-grid {
         background-image: radial-gradient(#e5e7eb 1px, transparent 1px);
         background-size: 16px 16px;

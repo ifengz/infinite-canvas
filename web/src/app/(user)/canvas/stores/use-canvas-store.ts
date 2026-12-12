@@ -5,7 +5,7 @@ import { deleteImagePreviews } from "@/services/image-storage";
 import { listCanvasProjects, saveCanvasProject } from "@/services/api/canvas-tasks";
 import { fetchUserConfig } from "@/services/api/user-config";
 import { useUserStore } from "@/stores/use-user-store";
-import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
+import { DEFAULT_CANVAS_BACKGROUND, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { CanvasAction, CanvasAgentConfig, CanvasAssistantSession, CanvasConnection, CanvasNodeData, CanvasPendingAgentRequest, ViewportTransform } from "../types";
 import { useCanvasUiStore } from "./use-canvas-ui-store";
 import { useCanvasChatStore } from "./use-canvas-chat-store";
@@ -209,7 +209,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
             autoTitlePending: creating,
             pendingAgentRequest: creating ? source.pendingAgentRequest : undefined,
             actionLog: source.actionLog || [],
-            backgroundMode: source.backgroundMode || "lines",
+            backgroundMode: source.backgroundMode || DEFAULT_CANVAS_BACKGROUND,
             showImageInfo: source.showImageInfo || false,
             viewport: source.viewport || { x: 0, y: 0, k: 1 },
             sidePanel: source.sidePanel || DEFAULT_CANVAS_SIDE_PANEL,

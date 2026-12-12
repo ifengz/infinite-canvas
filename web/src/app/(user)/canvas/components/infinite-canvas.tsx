@@ -3,7 +3,7 @@
 import React, { forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { theme as antdTheme } from "antd";
 
-import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
+import { canvasThemes, DEFAULT_CANVAS_BACKGROUND, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import type { ViewportTransform } from "../types";
@@ -24,7 +24,7 @@ type InfiniteCanvasProps = {
 const SCROLL_SIZE = 16_000_000;
 const WORLD_ORIGIN = 1_536_000;
 
-export function InfiniteCanvas({ containerRef, tool, backgroundMode = "lines", onCanvasMouseDown, onCanvasDeselect, onCanvasDoubleClick, onContextMenu, onDrop, children }: InfiniteCanvasProps) {
+export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CANVAS_BACKGROUND, onCanvasMouseDown, onCanvasDeselect, onCanvasDoubleClick, onContextMenu, onDrop, children }: InfiniteCanvasProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const panState = useRef({
         isPanning: false,

@@ -23,7 +23,7 @@ import { storeCanvasInspiration } from "@/services/image-storage";
 import { downloadRemoteMedia, readVideoMeta, resolveMediaUrl, uploadMediaFile, uploadRemoteMediaToServer, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { clearedImageOrigin, clipboardSourceUrl, getDataUrlByteSize, matchesImageImport, MAX_IMPORTED_IMAGE_BYTES, readImageMeta, safeWebUrl, webSource } from "@/lib/image-utils";
-import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
+import { canvasThemes, DEFAULT_CANVAS_BACKGROUND, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { isKIEKlingV3Config, kieKlingOmniVariant } from "@/components/video-settings-panel";
 import { useAssetStore } from "@/stores/use-asset-store";
@@ -476,7 +476,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
     const [runningNodeId, setRunningNodeId] = useState<string | null>(null);
     const [isMiniMapOpen, setIsMiniMapOpen] = useState(false);
-    const [backgroundMode, setBackgroundMode] = useState<CanvasBackgroundMode>("lines");
+    const [backgroundMode, setBackgroundMode] = useState<CanvasBackgroundMode>(DEFAULT_CANVAS_BACKGROUND);
     const [showImageInfo, setShowImageInfo] = useState(false);
     const [sidePanel, setSidePanel] = useState(() => DEFAULT_CANVAS_SIDE_PANEL);
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -797,7 +797,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const restoredNodes = await hydrateCanvasImages(resetInterruptedGeneration(project.nodes || []));
             const restoredConnections = project.connections || [];
             const restoredSessions = syncAssistantReferences(project.chatSessions || [], restoredNodes, true);
-            const nextBackgroundMode = project.backgroundMode || "lines";
+            const nextBackgroundMode = project.backgroundMode || DEFAULT_CANVAS_BACKGROUND;
             const nextShowImageInfo = project.showImageInfo || false;
             setNodes(restoredNodes);
             setConnections(restoredConnections);
