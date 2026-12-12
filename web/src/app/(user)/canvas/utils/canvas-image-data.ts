@@ -1,6 +1,7 @@
 "use client";
 
 import { getProxyUrl, imageToDataUrl } from "@/services/image-storage";
+import type { CanvasNodeData } from "../types";
 
 export type ImageCropRect = {
     x: number;
@@ -190,6 +191,106 @@ export async function composeDataUrls(images: { dataUrl: string; storageKey?: st
     if (!context) throw new Error("浏览器不支持图片合成");
     loaded.forEach((image) => context.drawImage(image, 0, 0));
     return canvas.toDataURL("image/png");
+}
+
+function surface(width: number, height: number) {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("浏览器无法创建图像");
+    return context;
+}
+
+export type CanvasExportFormat = "png" | "jpeg" | "webp" | "psd";
+
+export type ImageLayout = { width?: number; height?: number; background: string; scale: number; shadowOpacity: number };
+
+export async function layoutImage(dataUrl: string, options: ImageLayout) {
+    const image = await loadImage(dataUrl);
+    const { width = image.naturalWidth, height = image.naturalHeight, background, scale, shadowOpacity } = options;
+    if (Math.max(width, height) > 4096) throw new Error("排版尺寸过大，请指定不超过 4096 的宽度和高度");
+    const ratio = Math.min(width / image.naturalWidth, height / image.naturalHeight) * scale;
+    const placedWidth = Math.max(1, Math.round(image.naturalWidth * ratio));
+    const placedHeight = Math.max(1, Math.round(image.naturalHeight * ratio));
+    const left = Math.floor((width - placedWidth) / 2);
+    const top = Math.floor((height - placedHeight) / 2);
+    const merged = surface(width, height);
+    merged.fillStyle = background;
+    merged.fillRect(0, 0, width, height);
+    const layers = [{ title: "底色", dataUrl: merged.canvas.toDataURL() }];
+    const foreground = surface(width, height);
+    if (shadowOpacity > 0) {
+        foreground.save();
+        foreground.translate(width / 2, top + placedHeight);
+        foreground.scale(placedWidth * 0.48, placedHeight * 0.06);
+        const gradient = foreground.createRadialGradient(0, 0, 0, 0, 0, 1);
+        gradient.addColorStop(0, `rgba(0,0,0,${shadowOpacity})`);
+        gradient.addColorStop(1, "rgba(0,0,0,0)");
+        foreground.fillStyle = gradient;
+        foreground.fillRect(-1, -1, 2, 2);
+        foreground.restore();
+        layers.push({ title: "底部柔影", dataUrl: foreground.canvas.toDataURL() });
+        merged.drawImage(foreground.canvas, 0, 0);
+        foreground.clearRect(0, 0, width, height);
+    }
+    foreground.imageSmoothingQuality = "high";
+    foreground.drawImage(image, left, top, placedWidth, placedHeight);
+    layers.push({ title: "原图", dataUrl: foreground.canvas.toDataURL() });
+    merged.drawImage(foreground.canvas, 0, 0);
+    const percent = (value: number) => `${Number((value * 100).toFixed(4))}%`;
+    return { width, height, dataUrl: merged.canvas.toDataURL(), layers, prompt: `本地分层排版 layout_image：${width}×${height}，底色 ${background}，等比居中 ${percent(scale)}（${placedWidth}×${placedHeight}），底部柔影 ${percent(shadowOpacity)}` };
+}
+
+async function renderCanvasImage(node: CanvasNodeData, format: CanvasExportFormat) {
+    const meta = node.metadata;
+    const layers = meta?.layers?.length ? meta.layers : [{ title: node.title, content: meta?.content, storageKey: meta?.storageKey, visible: true }];
+    const children = [];
+    let width = 0;
+    let height = 0;
+    let pixels = 0;
+    for (const layer of layers) {
+        if (!layer.visible && format !== "psd") continue;
+        const url = layer.content?.startsWith("blob:") ? layer.content : await imageToDataUrl({ dataUrl: layer.content, storageKey: layer.storageKey });
+        if (!url) throw new Error(`无法读取图层：${layer.title}`);
+        const image = await loadImage(url);
+        width = Math.max(width, image.naturalWidth);
+        height = Math.max(height, image.naturalHeight);
+        pixels += image.naturalWidth * image.naturalHeight;
+        if (pixels > 64000000 || width * height > 32000000 || Math.max(width, height) > 16384) throw new Error("图片或图层总尺寸过大，请缩小后导出");
+        const context = surface(image.naturalWidth, image.naturalHeight);
+        context.drawImage(image, 0, 0);
+        children.push({ name: layer.title, hidden: !layer.visible, canvas: context.canvas });
+    }
+    if (!children.length) throw new Error("没有可见的图层");
+    const merged = surface(width, height);
+    if (format === "jpeg") {
+        merged.fillStyle = "#ffffff";
+        merged.fillRect(0, 0, width, height);
+    }
+    for (const layer of children) if (!layer.hidden) merged.drawImage(layer.canvas, 0, 0);
+    return { width, height, canvas: merged.canvas, children };
+}
+
+export async function visibleCanvasImage(node: CanvasNodeData) {
+    if (!node.metadata?.layers?.length) return imageToDataUrl({ dataUrl: node.metadata?.content, storageKey: node.metadata?.storageKey });
+    const { canvas } = await renderCanvasImage(node, "png");
+    const url = canvas.toDataURL();
+    if (!url.startsWith("data:image/png")) throw new Error("无法合成可见图层");
+    return url;
+}
+
+export async function canvasImageFile(node: CanvasNodeData, format: CanvasExportFormat) {
+    const image = await renderCanvasImage(node, format);
+    if (format === "psd") {
+        const { writePsd } = await import("ag-psd");
+        return new Blob([writePsd(image, { noBackground: true })], { type: "image/vnd.adobe.photoshop" });
+    }
+    const mime = `image/${format}`;
+    return new Promise<Blob>((resolve, reject) => image.canvas.toBlob((blob) => {
+        if (blob?.type === mime) resolve(blob);
+        else reject(new Error(`浏览器无法导出 ${format.toUpperCase()}`));
+    }, mime, 0.95));
 }
 
 function loadImage(dataUrl: string) {

@@ -30,6 +30,7 @@ export const CANVAS_AGENT_ACTION_NAMES = [
     "generate_image",
     "edit_image",
     "crop_image",
+    "layout_image",
     "upscale_image",
     "split_image",
     "angle_image",
@@ -220,6 +221,16 @@ export const CANVAS_AGENT_TOOLS: CanvasAgentToolDefinition[] = [
         "裁剪已有图片节点，生成一个新的图片子节点并连线。crop 为归一化比例（0-1），省略时居中裁成正方形。",
         { nodeId: STRING, crop: IMAGE_RECT, title: STRING },
         ["nodeId"],
+    ),
+    defineTool(
+        "layout_image",
+        "本地排版：将一张图片等比缩放、居中放到纯色底板，可加底部椭圆柔影，创建分层子节点，不重绘、不抠图。scale 是图片相对适配尺寸的比例；不透明图片只能添加留白，不能替换图内背景。",
+        {
+            nodeId: STRING, title: STRING, background: { type: "string", description: "#RRGGBB" },
+            width: { type: "integer", minimum: 1, maximum: 4096 }, height: { type: "integer", minimum: 1, maximum: 4096 },
+            scale: { type: "number", minimum: 0.01, maximum: 1 }, shadowOpacity: { type: "number", minimum: 0, maximum: 1 },
+        },
+        ["nodeId", "background"],
     ),
     defineTool(
         "upscale_image",
@@ -438,6 +449,20 @@ export function normalizeCanvasAgentAction(name: unknown, args: unknown, id = na
             normalized = { nodeId: requiredString(input.nodeId, "nodeId"), ...(input.crop !== undefined ? { crop: imageRect(input.crop, "crop") } : {}), ...(optionalString(input.title) ? { title: optionalString(input.title) } : {}) };
             break;
         }
+        case "layout_image": {
+            const background = requiredString(input.background, "background");
+            if (!/^#[\da-f]{6}$/i.test(background)) throw new Error("底色必须是 #RRGGBB");
+            const width = boundedInteger(input.width, 1, 4096);
+            const height = boundedInteger(input.height, 1, 4096);
+            if (Boolean(width) !== Boolean(height)) throw new Error("请同时指定宽度和高度");
+            normalized = {
+                nodeId: requiredString(input.nodeId, "nodeId"), background, width, height,
+                scale: boundedNumber(input.scale, 0.01, 1) ?? 1,
+                shadowOpacity: boundedNumber(input.shadowOpacity, 0, 1) ?? 0,
+                title: optionalString(input.title),
+            };
+            break;
+        }
         case "upscale_image": {
             const algorithm = optionalString(input.algorithm);
             if (algorithm && !UPSCALE_ALGORITHMS.includes(algorithm)) throw new Error("无效的放大算法");
@@ -624,6 +649,7 @@ export function canvasAgentActionLabel(action: CanvasAgentAction) {
         generate_image: "正在创建图片节点",
         edit_image: "正在创建图片编辑节点",
         crop_image: "正在裁剪图片",
+        layout_image: "正在分层排版",
         upscale_image: "正在放大图片",
         split_image: "正在切分图片",
         angle_image: "正在生成新视角",

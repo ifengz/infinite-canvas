@@ -5,12 +5,12 @@ import { App, Button, Checkbox, Form, Input, Modal } from "antd";
 import { FileText, Save, Sparkles } from "lucide-react";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { requestCanvasSkillReview } from "@/services/api/canvas-agent";
-import { imageToDataUrl } from "@/services/image-storage";
 import { useAgentSkillStore, type AgentSkillCreateInput } from "@/stores/use-agent-skill-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { CanvasAgentConfig, CanvasAgentContent, CanvasAgentSkillSelection } from "../types";
+import { visibleCanvasImage } from "../utils/canvas-image-data";
 import { canvasModelConfig } from "../utils/canvas-model-selection";
 import { isReviewImage, reviewRecords, type traceCanvasSkill } from "../utils/canvas-skill-review";
 import { CanvasSkillFields } from "./canvas-agent-skill-popover";
@@ -49,7 +49,7 @@ export function CanvasSkillReview({ review, apiMode, onClose }: { review: SkillR
             if (vision) {
                 for (const { node, index } of images) {
                     abort.signal.throwIfAborted();
-                    const url = await imageToDataUrl({ dataUrl: node.metadata?.content, storageKey: node.metadata?.storageKey });
+                    const url = await visibleCanvasImage(node);
                     if (!url.startsWith("data:image/")) throw new Error(`无法读取第 ${index} 项图片，请检查素材`);
                     content.push({ type: "text", text: `步骤 ${index} 的图片` }, { type: "image_url", image_url: { url } });
                 }

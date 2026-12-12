@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, type CSSProperties, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, type CSSProperties, memo, type ReactNode, type Ref, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
     History,
     Bot,
@@ -65,6 +65,7 @@ import {
     type CanvasNodeData,
 } from "../types";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
+import { visibleCanvasImage } from "../utils/canvas-image-data";
 import { isReviewImage, wantsSkillReview } from "../utils/canvas-skill-review";
 import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
 import { assistantToPromptReference, CanvasAssistantComposer } from "./canvas-assistant-composer";
@@ -88,10 +89,11 @@ const ASSISTANT_NODE_STATUS_COLOR: Record<string, string> = {
     loading: "#f59e0b",
     error: "#ef4444",
 };
-const AGENT_CONFIG_HINT = "创作 Agent 需要文本模型来理解指令并操作画布，但当前没有可用的文本模型渠道。请打开左侧「模型与设置」，选好文本模型和渠道后重试。";
+const AGENT_CONFIG_HINT = "AI设计师需要文本模型来理解指令并操作画布。请在「模型与设置」中选择可用的文本模型和渠道后重试。";
 const AGENT_CONFIG_ERROR_CODES = ["指定模型渠道不可用", "本地渠道不存在", "本地渠道配置不完整", "本地渠道不支持该模型", "缺少模型名称", "缺少模型渠道", "模型未开放", "没有可用模型渠道", "当前账号未开放云端渠道"];
 
 type CanvasAssistantPanelProps = {
+    openDesignerRef: Ref<() => boolean>;
     canvasId: string;
     onReviewSkill: (nodeId: string, intent?: string, onSaved?: (skill: CanvasAgentSkillSelection) => void) => void;
     nodes: CanvasNodeData[];
@@ -125,6 +127,7 @@ type CodexConfirmation = { id: string; title: string; content: ReactNode; action
 
 // 页面每次渲染传入的回调都是稳定引用，面板只在真正的输入变化时重渲染。
 export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
+    openDesignerRef,
     canvasId,
     onReviewSkill,
     nodes,
@@ -230,7 +233,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const pendingReferences = useMemo(() => {
         const pendingClickNodeId = referenceNodeClick.version > consumedReferenceNodeClickVersionRef.current ? referenceNodeClick.nodeId : null;
         return resourceReferences.filter(
-            (reference) => selectedNodeIds.has(reference.nodeId) && ((!composerReferenceIds.includes(reference.nodeId) && !removedReferenceIds.has(reference.nodeId)) || reference.nodeId === pendingClickNodeId),
+            (reference) => selectedNodeIds.has(reference.nodeId) && !composerReferenceIds.includes(reference.nodeId) && (!removedReferenceIds.has(reference.nodeId) || reference.nodeId === pendingClickNodeId),
         );
     }, [composerReferenceIds, referenceNodeClick, removedReferenceIds, resourceReferences, selectedNodeIds]);
     const iconButtonStyle = { color: theme.node.muted };
@@ -430,6 +433,12 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         setCheckedChatIds([]);
         setDeleteChatIds([]);
     };
+    useImperativeHandle(openDesignerRef, () => () => {
+        if (isRunning || abortRef.current || pasting || closing) return false;
+        if (mode === "codex") switchMode();
+        else setView("chat");
+        return true;
+    });
     const codexModel = codex.models.find((item) => item.model === agentConfig.codexModel) || codex.models.find((item) => item.isDefault) || codex.models[0];
     const effortLabels: Record<string, string> = { none: "不推理", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大", ultra: "超高" };
     const codexEffort = agentConfig.codexEffort || codexModel?.defaultReasoningEffort;
@@ -544,6 +553,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         try {
             const modelReferences = await Promise.all(
                 references.map(async (reference) => {
+                    const node = nodeById.get(reference.id);
+                    if (node?.metadata?.layers?.length) {
+                        return { ...reference, dataUrl: await visibleCanvasImage(node), storageKey: undefined, url: undefined, mimeType: "image/png" };
+                    }
                     if (!reference.dataUrl) return reference;
                     try {
                         return { ...reference, dataUrl: await imageToDataUrl(reference) };
@@ -662,7 +675,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             }));
         } catch (error) {
             const stopped = error instanceof Error && error.name === "AbortError";
-            const rawMessage = error instanceof Error ? error.message : "Agent 执行失败";
+            const rawMessage = error instanceof Error ? error.message : "执行失败";
             const configError = AGENT_CONFIG_ERROR_CODES.some((code) => rawMessage.includes(code));
             updateMessage(session.id, assistantId, {
                 ...(stopped || controller.signal.aborted ? {} : { text: configError ? AGENT_CONFIG_HINT : rawMessage }),
@@ -739,9 +752,9 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3" style={{ borderColor: theme.node.stroke }}>
                     <div className="flex items-center gap-2 text-sm font-medium">
                         <Bot className="size-4" />
-                        {view === "history" ? "历史记录" : mode === "codex" ? "Codex" : "创作 Agent"}
-                        <Tooltip title={mode === "codex" ? "切换回创作 Agent" : "切换到 Codex"}>
-                            <Button size="small" className="!h-7 !rounded-md !px-2.5 !shadow-none" style={{ font: "inherit", color: theme.node.text, background: "transparent", borderColor: theme.node.stroke }} icon={<ArrowLeftRight className="size-3.5" />} disabled={isRunning || pasting} onClick={switchMode}>{mode === "codex" ? "创作 Agent" : "Codex"}</Button>
+                        {view === "history" ? "历史记录" : mode === "codex" ? "Codex" : "AI设计师"}
+                        <Tooltip title={mode === "codex" ? "切换回AI设计师" : "切换到 Codex"}>
+                            <Button size="small" className="!h-7 !rounded-md !px-2.5 !shadow-none" style={{ font: "inherit", color: theme.node.text, background: "transparent", borderColor: theme.node.stroke }} icon={<ArrowLeftRight className="size-3.5" />} disabled={isRunning || pasting} onClick={switchMode}>{mode === "codex" ? "AI设计师" : "Codex"}</Button>
                         </Tooltip>
                     </div>
                     <div className="flex items-center gap-1">
@@ -773,7 +786,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                                 }}
                             />
                         </Tooltip>
-                        <Tooltip title="Agent 设置">
+                        <Tooltip title="AI设计师设置">
                             <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<Settings2 className="size-4" />} onClick={() => setSettingsOpen(true)} />
                         </Tooltip>
                         <Tooltip title="收起对话">
@@ -819,7 +832,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                                     setComposerReferenceIds(ids);
                                     setPrompt([prompt, ...resolveReferences(ids).filter((ref) => !composerReferenceIds.includes(ref.id)).map((ref) => `@${ref.label}`), "请为所选素材规划三种设计方向，先给方案，不要生成。"].filter(Boolean).join(" "));
                                 }}>规划设计方案</Button>
-                            ) : <div className="mt-2 max-w-[260px] text-sm leading-6 opacity-55">描述故事、宣传片或现有素材，Agent 会与你沟通并直接操作当前画布</div>}
+                            ) : <div className="mt-2 max-w-[260px] text-sm leading-6 opacity-55">描述故事、宣传片或现有素材，AI设计师会与你沟通并直接操作当前画布</div>}
                         </div>
                     )}
                 </div>
@@ -889,7 +902,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 ) : null}
 
                 <Modal
-                    title="Agent 设置"
+                    title="AI设计师设置"
                     open={settingsOpen}
                     centered
                     width={520}
@@ -899,7 +912,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     {mode !== "codex" ? <div className="flex items-center justify-between gap-6 py-2">
                         <div className="min-w-0">
                             <div className="text-sm font-medium">文本模型</div>
-                            <div className="mt-1 text-xs leading-5 opacity-55">Agent 用它理解指令并操作画布，请在「模型与设置」中配置</div>
+                            <div className="mt-1 text-xs leading-5 opacity-55">AI设计师用它理解指令并操作画布，请在「模型与设置」中配置</div>
                         </div>
                         <Button size="small" type="link" onClick={() => { setSettingsOpen(false); openConfigDialog(); }}>去配置</Button>
                     </div> : null}
@@ -924,7 +937,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     <div className="flex items-center justify-between gap-6 py-2">
                         <div className="min-w-0">
                             <div className="text-sm font-medium">自动生成图片/视频/音频</div>
-                            <div className="mt-1 text-xs leading-5 opacity-55">开启后，Agent 可直接提交图片/视频/音频生成，无需再次确认</div>
+                            <div className="mt-1 text-xs leading-5 opacity-55">开启后，AI设计师可直接提交图片/视频/音频生成，无需再次确认</div>
                         </div>
                         <Switch checked={agentConfig.autoGenerateMedia} onChange={(autoGenerateMedia) => onAgentConfigChange({ autoGenerateMedia })} />
                     </div>

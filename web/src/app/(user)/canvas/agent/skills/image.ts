@@ -23,12 +23,13 @@ export const IMAGE_SKILL = String.raw`
 画布内已有的图片处理工具：
 
 - crop_image：裁剪单张图片，crop 用 0-1 归一化坐标，不传则居中裁成正方形。
+- layout_image：优先用于无需重绘的居中、留白、铺底色和底部柔影。background 为 #RRGGBB，宽高一起指定（不填则沿用图片像素，最大 4096），scale 按适配后的整张图片计算，85% 传 0.85，shadowOpacity 默认 0。保留原图并创建分层子节点，可右键导出 PSD。它不会抠图；要替换照片内部背景时，先让用户提供透明主体或选择已分离的主体图层，不要擅自付费生成。
 - upscale_image：按长边像素放大，targetLongEdge 不超过 4096，algorithm 默认 high。
 - split_image：按归一化切分线切成多张，自动生成子节点和来源连线。
 - angle_image：基于已有图片重新生成新视角；prompt 描述机位变化，角度参数与画布界面一致。
 - edit_image_region：局部改图，传入一个或多个 0-1 归一化矩形框住要改的位置，prompt 只描述区域里的变化。
 
-crop_image / upscale_image / split_image 是本地处理，不消耗生成任务；angle_image / edit_image_region 与 edit_image 一样按 Agent 自动生成设置决定是否提交。
+crop_image / layout_image / upscale_image / split_image 是本地处理，不消耗生成任务；angle_image / edit_image_region 与 edit_image 一样按 Agent 自动生成设置决定是否提交。
 
 所有结果使用当前项目真实 image 节点和来源连线。只使用上述工具提供的字段。
 

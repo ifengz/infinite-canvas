@@ -6,6 +6,7 @@ import type { CanvasAction, CanvasActionType } from "../types";
 const AGENT_ACTION_TYPES: Partial<Record<CanvasAgentAction["name"], CanvasActionType>> = {
     generate_image: "generate", edit_image: "generate", generate_video: "generate", generate_audio: "generate",
     create_text_node: "create_node", create_primary_script_node: "create_node",
+    crop_image: "create_node", layout_image: "create_node", upscale_image: "create_node", split_image: "create_node",
     update_text_node: "update_prompt", update_node: "update_prompt",
     delete_node: "delete_node", create_connection: "create_connection", delete_connection: "delete_connection",
     create_group: "group", arrange_nodes: "arrange",

@@ -29,7 +29,7 @@ import { isKIEKlingV3Config, kieKlingOmniVariant } from "@/components/video-sett
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { buildRegionMarkedDataUrl, composeDataUrls, cropDataUrl, splitDataUrl, upscaleDataUrl } from "../utils/canvas-image-data";
+import { buildRegionMarkedDataUrl, canvasImageFile, composeDataUrls, cropDataUrl, layoutImage, splitDataUrl, upscaleDataUrl, visibleCanvasImage, type ImageLayout } from "../utils/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { captureVideoFrame, type VideoFramePosition } from "../utils/canvas-video-frame";
 import { PANORAMA_IMAGE_SIZE, PANORAMA_NODE_SIZE, buildPanoramaPrompt, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
@@ -60,7 +60,7 @@ import { CanvasDirector } from "../components/canvas-director";
 import { CanvasImageSettingsPopover } from "../components/canvas-image-settings-popover";
 import { CanvasDirectorNodePanel } from "../components/canvas-director-node-panel";
 import { CanvasAssistantPanel } from "../components/canvas-assistant-panel";
-import { CanvasNodeContextMenu } from "../components/canvas-context-menu";
+import { CanvasNodeContextMenu, type ImageMenuAction } from "../components/canvas-context-menu";
 import type { CanvasImageAngleParams, ProductShot } from "../components/canvas-node-angle-dialog";
 import { CanvasNodeCropDialog, type CanvasImageCropRect } from "../components/canvas-node-crop-dialog";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "../components/canvas-node-mask-edit-dialog";
@@ -511,6 +511,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
     const [agentPanel, setAgentPanel] = useState(DEFAULT_CANVAS_AGENT_PANEL);
     const [assistantMounted, setAssistantMounted] = useState(false);
+    const openDesignerRef = useRef<(() => boolean) | null>(null);
     const [skillReview, setSkillReview] = useState<SkillReview | null>(null);
     const [titleEditing, setTitleEditing] = useState(false);
     const [titleDraft, setTitleDraft] = useState("");
@@ -3496,6 +3497,39 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         },
         [nodeById],
     );
+    const handleImageMenu = async (action: ImageMenuAction) => {
+        const node = contextMenuNode;
+        setContextMenu(null);
+        if (!node) return;
+        if (action === "designer") {
+            if (openDesignerRef.current) {
+                if (!openDesignerRef.current()) return message.info("当前操作尚未完成，请稍后再交给AI设计师");
+            } else if (resolvedAgentConfig.mode === "codex") {
+                handleAgentConfigChange({ mode: "api" });
+            }
+            setSelectedNodeIds(new Set([node.id]));
+            setSelectedConnectionId(null);
+            setAgentReferenceNodeClick((current) => ({ nodeId: node.id, version: current.version + 1 }));
+            setAssistantMounted(true);
+            setAgentPanel((current) => ({ ...current, open: true }));
+            return;
+        }
+        if (action === "asset") return saveNodeAsset(node);
+        if (action === "save" && !node.metadata?.layers?.length) return downloadNodeImage(node);
+        try {
+            if (action === "copy") {
+                if (!navigator.clipboard?.write || !window.ClipboardItem) throw new Error("浏览器不支持复制图片，请保存图片");
+                await navigator.clipboard.write([new ClipboardItem({ "image/png": canvasImageFile(node, "png") })]);
+                message.success("图片已复制");
+                return;
+            }
+            const format = action === "save" ? "png" : action;
+            const name = node.title.replace(/\.(png|jpe?g|webp|psd)$/i, "").replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "画布图片";
+            saveAs(await canvasImageFile(node, format), `${name}.${format === "jpeg" ? "jpg" : format}`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "图片导出失败");
+        }
+    };
     const exportLayerNode = useCallback(
         async (nodeId: string) => {
             const node = nodeById.get(nodeId);
@@ -4756,29 +4790,39 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     return { ok: true, deletedConnectionId: connectionId };
                 }
 
-                if (action.name === "crop_image" || action.name === "upscale_image" || action.name === "split_image") {
+                if (action.name === "crop_image" || action.name === "layout_image" || action.name === "upscale_image" || action.name === "split_image") {
                     const nodeId = stringValue("nodeId");
                     const source = getNode(nodeId);
                     if (!source) return missingNodeResult(nodeId);
                     if (!isCanvasImageNodeType(source.type) || !source.metadata?.content) return { ok: false, code: "image_reference_required", message: "需要一个已有内容的图片节点" };
                     const title = stringValue("title");
-                    let derived: Array<{ dataUrl: string; title: string; width: number; height: number }> = [];
-                    if (action.name === "crop_image") {
+                    const input = source.metadata.layers?.length ? await visibleCanvasImage(source) : source.metadata.content;
+                    let derived: Array<{ dataUrl: string; title: string; width: number; height: number; prompt: string; layers?: CanvasNodeMetadata["layers"] }>;
+                    if (action.name === "layout_image") {
+                        const layout = await layoutImage(input, args as ImageLayout);
+                        const images = await Promise.all(layout.layers.map(async (layer) => {
+                            const image = await uploadImage(layer.dataUrl);
+                            return { ...image, content: image.url };
+                        }));
+                        const layers = buildCanvasNodeLayers(images, layout.layers.map(layer => layer.title));
+                        const preview = Math.min(640, Math.max(320, source.width, source.height));
+                        derived = [{ dataUrl: layout.dataUrl, title: title || "分层排版", ...fitNodeSize(layout.width, layout.height, preview, preview), prompt: layout.prompt, layers }];
+                    } else if (action.name === "crop_image") {
                         const cropArg = args.crop;
                         const crop = cropArg && typeof cropArg === "object" ? cropArg as { x: number; y: number; width: number; height: number } : undefined;
-                        const cropped = await cropDataUrl(source.metadata.content, crop);
+                        const cropped = await cropDataUrl(input, crop);
                         const dimensions = await readImageMeta(cropped);
                         const width = Math.min(source.width, Math.max(220, dimensions.width));
-                        derived = [{ dataUrl: cropped, title: title || "裁剪图片", width, height: width * (dimensions.height / dimensions.width) }];
+                        derived = [{ dataUrl: cropped, title: title || "裁剪图片", width, height: width * (dimensions.height / dimensions.width), prompt: `本地裁剪 crop_image：${crop ? JSON.stringify(crop) : "居中正方形"}，输出 ${dimensions.width}×${dimensions.height}` }];
                     } else if (action.name === "upscale_image") {
                         const targetLongEdge = typeof args.targetLongEdge === "number" ? args.targetLongEdge : 2048;
                         const algorithm = typeof args.algorithm === "string" ? args.algorithm : "high";
-                        const upscaled = await upscaleDataUrl(source.metadata.content, { targetLongEdge, algorithm: algorithm as CanvasImageUpscaleParams["algorithm"] });
+                        const upscaled = await upscaleDataUrl(input, { targetLongEdge, algorithm: algorithm as CanvasImageUpscaleParams["algorithm"] });
                         const dimensions = await readImageMeta(upscaled);
                         const size = fitNodeSize(dimensions.width, dimensions.height);
-                        derived = [{ dataUrl: upscaled, title: title || "放大图片", width: size.width, height: size.height }];
+                        derived = [{ dataUrl: upscaled, title: title || "放大图片", width: size.width, height: size.height, prompt: `本地缩放 upscale_image：长边 ${targetLongEdge}px，算法 ${algorithm}` }];
                     } else {
-                        const parts = await splitDataUrl(source.metadata.content, {
+                        const parts = await splitDataUrl(input, {
                             horizontalLines: Array.isArray(args.horizontalLines) ? args.horizontalLines as number[] : [],
                             verticalLines: Array.isArray(args.verticalLines) ? args.verticalLines as number[] : [],
                         });
@@ -4788,6 +4832,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         const cellHeight = source.height / rows;
                         derived = parts.map((part) => ({
                             dataUrl: part.dataUrl,
+                            prompt: `本地切图 split_image：水平线 ${JSON.stringify(args.horizontalLines || [])}，垂直线 ${JSON.stringify(args.verticalLines || [])}，第 ${part.row + 1} 行第 ${part.column + 1} 列`,
                             title: title ? `${title} ${part.row + 1}-${part.column + 1}` : `${source.title || "图片"} ${part.row + 1}-${part.column + 1}`,
                             width: cellWidth,
                             height: cellHeight,
@@ -4795,14 +4840,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     }
 
                     const uploaded = await Promise.all(derived.map((item) => uploadImage(item.dataUrl)));
-                    const childNodes = derived.map((item, index) => {
-                        const image = uploaded[index];
-                        const child = createCanvasNode(CanvasNodeType.Image, { x: source.position.x + source.width + 96 + index * (item.width + 16) + item.width / 2, y: source.position.y + item.height / 2 }, { ...imageMetadata(image), prompt: source.metadata?.prompt });
-                        child.title = item.title;
-                        child.width = item.width;
-                        child.height = item.height;
-                        return child;
-                    });
+                    if (getNode(nodeId)?.metadata?.content !== source.metadata.content || getNode(nodeId)?.metadata?.layers !== source.metadata.layers) return { ok: false, code: "source_changed", message: "原图或图层已变化，请重新选择" };
+                    const childNodes = derived.map((item, index): CanvasNodeData => ({
+                        id: nanoid(), type: CanvasNodeType.Image, title: item.title, width: item.width, height: item.height,
+                        position: { x: source.position.x + source.width + 96 + index * (item.width + 16), y: source.position.y },
+                        metadata: { ...imageMetadata(uploaded[index]), prompt: item.prompt, layers: item.layers },
+                    }));
                     const createdConnections = childNodes.map((child) => ({ id: nanoid(), fromNodeId: nodeId, toNodeId: child.id }));
                     commitNodes([...nodesRef.current, ...childNodes]);
                     commitConnections([...connectionsRef.current, ...createdConnections]);
@@ -5860,7 +5903,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {contextMenu ? (
                     <CanvasNodeContextMenu
+                        key={contextMenu.type === "node" ? contextMenu.nodeId : contextMenu.connectionId}
                         menu={contextMenu}
+                        layerCount={contextMenuNode?.metadata?.layers?.length}
+                        onImageAction={isReviewImage(contextMenuNode ?? undefined) ? handleImageMenu : undefined}
                         onReviewSkill={contextMenuNode && isReviewImage(contextMenuNode) ? () => reviewSkill(contextMenuNode.id) : undefined}
                         canCaptureVideoFrame={contextMenuNode?.type === CanvasNodeType.Video && Boolean(contextMenuNode.metadata?.content)}
                         onClose={() => setContextMenu(null)}
@@ -6086,6 +6132,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             {skillReview && <CanvasSkillReview review={skillReview} apiMode={resolvedAgentConfig.textApiMode} onClose={() => setSkillReview(null)} />}
             {assistantMounted ? (
                 <CanvasAssistantPanel
+                    openDesignerRef={openDesignerRef}
                     canvasId={projectId}
                     onReviewSkill={reviewSkill}
                     nodes={nodes}
