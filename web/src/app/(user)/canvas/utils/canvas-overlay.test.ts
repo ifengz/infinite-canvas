@@ -78,9 +78,9 @@ test("resize snaps the moving corner without changing the locked ratio", () => {
 });
 
 test("prompt panel leaves room for the selected tools and both bottom rows", () => {
-    for (const width of [390, 879, 880, 1280]) {
-        assert.equal(canvasDockSpace(width), width < 880 ? 152 : 88);
-        assert.equal(editorMaxHeight({ width, height: 380 }), width < 880 ? 108 : 172);
+    for (const width of [390, 880, 1099, 1100, 1101, 1280]) {
+        assert.equal(canvasDockSpace(width), width < 1100 ? 152 : 88);
+        assert.equal(editorMaxHeight({ width, height: 380 }), width < 1100 ? 108 : 172);
     }
 });
 

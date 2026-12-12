@@ -106,7 +106,7 @@ export function CanvasToolbar(props: {
     const row = "flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-sm hover:bg-current/5 disabled:opacity-40";
     const width = preview ? 370 : 264;
     return (
-        <div ref={root} aria-label="画布底部工具栏" role="toolbar" data-canvas-no-zoom data-compact-dock={compact} className="pointer-events-none absolute inset-x-3 z-[75] flex justify-center" style={compact ? { bottom: 84 } : { bottom: 20, left: 300 }}>
+        <div ref={root} aria-label="画布底部工具栏" role="toolbar" data-canvas-no-zoom data-compact-dock={compact} className="pointer-events-none absolute z-[75] flex justify-center" style={{ insetInline: compact ? 12 : 300, bottom: compact ? 84 : 20 }}>
             <style>{`@keyframes canvas-discover{0%,100%{opacity:.26;transform:scale(.9)}45%{opacity:.95;transform:scale(1.12)}}`}</style>
             <div className="pointer-events-auto flex h-14 max-w-full items-center gap-1 rounded-xl border px-2 shadow-lg backdrop-blur" style={dock}>
                 <div className="thin-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-2 [&>*]:shrink-0">

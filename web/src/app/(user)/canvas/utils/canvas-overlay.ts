@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 const imageToolPriority = ["retry", "maskEdit", "crop", "angle", "split", "superResolve", "layers", "download", "saveAsset", "uploadImageToCloud"];
 
 export function canvasDockSpace(width: number) {
-    return width < 880 ? 152 : 88;
+    return width < 1100 ? 152 : 88;
 }
 
 const editorTop = 120;
