@@ -6,12 +6,13 @@ import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { Tooltip } from "antd";
-import { ChevronRight, Image as ImageIcon, Maximize2, Music2, Pause, Play, RefreshCw, Settings, Star, Video } from "lucide-react";
+import { ChevronRight, CirclePlay, Image as ImageIcon, Maximize2, Music2, Pause, Play, RefreshCw, Settings, Star, Video, X } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { imagePreviewLongEdge } from "@/lib/image-thumbnail";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
 import { useThemeStore } from "@/stores/use-theme-store";
+import { markGuideStep, useCanvasGuide, useGuideProgress } from "../stores/use-canvas-guide";
 import { subscribeNodeDrag, useCanvasStageStore, useCompactViewport, useNodeDragPosition, useNodeStage } from "../stores/use-canvas-stage-store";
 import { useImagePreview } from "../utils/use-image-preview";
 import { LayerStackContent } from "./canvas-layer-node-content";
@@ -555,6 +556,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 <>
                     <ConnectionHandleDot side="left" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "target")} />
                     <ConnectionHandleDot side="right" visible={data.type !== CanvasNodeType.Config && (hovered || isSelected || isConnecting)} onMouseDown={(event) => onConnectStart(event, data.id, "source")} />
+                    {isFocusRelated && data.type === CanvasNodeType.Image && !isConnecting && !compactViewport && <LinkHint right={position.x + nodeWidth} width={viewportSize.width} />}
                 </>
             ) : null}
 
@@ -1062,6 +1064,24 @@ function ResizeHandle({ corner, onMouseDown }: { corner: ResizeCorner; onMouseDo
     }[corner];
 
     return <div className={`absolute z-50 size-7 ${positionClass}`} onMouseDown={(event) => onMouseDown(event, corner)} />;
+}
+
+function LinkHint({ right, width }: { right: number; width: number }) {
+    const progress = useGuideProgress();
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const hidden = useCanvasStageStore((state) => state.panning || state.draggingNode);
+    const scale = useCanvasStageStore((state) => state.viewport.k);
+    if (progress?.dismissed || progress?.link || hidden) return null;
+    const flip = right * scale + useCanvasStageStore.getState().viewport.x + 190 > width;
+    return (
+        <div className="pointer-events-none absolute left-full top-1/2 z-50" style={{ transform: `scale(${1 / scale})` }}>
+            <span className="absolute -left-2 -top-2 size-4 rounded-full border-2 motion-safe:animate-[ping_1.4s_ease-out_3]" style={{ borderColor: selectionBlue }} />
+            <div data-canvas-no-zoom className="pointer-events-auto absolute flex -translate-y-1/2 items-center gap-1 rounded-lg border px-2 py-1 text-xs whitespace-nowrap shadow-sm" style={{ [flip ? "right" : "left"]: 22, background: theme.node.panel, color: theme.node.text, borderColor: theme.node.stroke }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+                <button className="flex items-center gap-1 py-1" aria-label="观看拉线生成演示" onClick={() => useCanvasGuide.setState({ open: true })}><CirclePlay className="size-4" style={{ color: selectionBlue }} />拖出连线 · 7 秒演示</button>
+                <button className="p-1" aria-label="不再提示拉线" onClick={() => markGuideStep("dismissed")}><X className="size-3.5" /></button>
+            </div>
+        </div>
+    );
 }
 
 function ConnectionHandleDot({ side, visible, onMouseDown }: { side: "left" | "right"; visible: boolean; onMouseDown: (event: React.MouseEvent) => void }) {

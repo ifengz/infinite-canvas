@@ -84,6 +84,7 @@ import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, useCanvasStore, 
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
 import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
+import { markGuideStep, useCanvasGuide } from "../stores/use-canvas-guide";
 import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, buildInputResourceNodesByNodeId, getConnectedConfigResourceNodes, getContextResourceNodes, isCanvasReferenceNode, setNodeReferenceOrder } from "../utils/canvas-resource-references";
 import { buildCanvasNodeLayers, canvasLayerPreviewKey, moveCanvasNodeLayer, toggleCanvasNodeLayer } from "../utils/canvas-layers";
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
@@ -1118,6 +1119,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const exists = connectionsRef.current.some((conn) => conn.fromNodeId === fromNodeId && conn.toNodeId === toNodeId);
             if (!exists) {
                 setConnections((prev) => [...prev, { id: `conn-${Date.now()}`, fromNodeId, toNodeId }]);
+                markGuideStep("link");
             }
             setContextMenu(null);
         },
@@ -1138,6 +1140,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             }
             setNodes((prev) => [...prev, newNode]);
             setConnections((prev) => [...prev, { id: nanoid(), ...connection }]);
+            markGuideStep("link");
             setSelectedNodeIds(new Set([newNode.id]));
             setSelectedConnectionId(null);
             if (type !== CanvasNodeType.Text && type !== CanvasNodeType.Audio && type !== CanvasNodeType.Director) setDialogNodeId(newNode.id);
@@ -2511,6 +2514,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     useEffect(() => {
         const handleShortcut = (event: KeyboardEvent | ClipboardEvent) => {
+            if (useCanvasGuide.getState().open) return;
             const isClipboard = event instanceof ClipboardEvent;
             const eventTarget = isClipboard ? document.activeElement : event.target;
             const target = eventTarget instanceof Element ? eventTarget : null;

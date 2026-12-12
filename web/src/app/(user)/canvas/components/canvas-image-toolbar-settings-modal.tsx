@@ -3,8 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button, Card, Checkbox, Form, Modal, Space, Switch, Tag, Tooltip, Typography, theme as antdTheme } from "antd";
 import { Ellipsis, Image as ImageIcon, Settings2 } from "lucide-react";
+import dynamic from "next/dynamic";
 
 import type { ImageQuickToolId } from "./canvas-image-toolbar-tools";
+import type { CanvasLesson } from "./canvas-guide";
+
+const CanvasGuide = dynamic(() => import("./canvas-guide"), { ssr: false });
+const previews: Partial<Record<ImageQuickToolId, CanvasLesson>> = {
+    layers: "layers", angle: "angle", maskEdit: "maskEdit", crop: "crop", split: "split",
+    superResolve: "superResolve", reversePrompt: "reversePrompt", saveAsset: "saveAsset",
+};
 
 export type ImageToolbarSettingsTool = {
     id: ImageQuickToolId;
@@ -46,6 +54,13 @@ export function ImageToolSettingsModal({
     onSave: () => void;
 }) {
     const { token } = antdTheme.useToken();
+    const [preview, setPreview] = useState<CanvasLesson | null>(null);
+    const previewTimer = useRef<number | undefined>(undefined);
+    const cancelPreview = () => window.clearTimeout(previewTimer.current);
+    useEffect(() => {
+        if (!open) setPreview(null);
+        return cancelPreview;
+    }, [open]);
     const previewToolbarRef = useRef<HTMLDivElement>(null);
     const scrollbarTrackRef = useRef<HTMLInputElement>(null);
     const [previewScroll, setPreviewScroll] = useState<PreviewScroll>({ left: 0, max: 0, viewport: 1, content: 1 });
@@ -165,8 +180,10 @@ export function ImageToolSettingsModal({
                         className="flex h-48 w-full max-w-[360px] flex-col items-center justify-center rounded-xl border"
                         style={{ background: token.colorFillAlter, borderColor: token.colorBorderSecondary, color: token.colorTextSecondary }}
                     >
-                        <ImageIcon className="mb-2 size-8" />
-                        <Typography.Text type="secondary">图片节点</Typography.Text>
+                        {open && preview ? <div className="w-full max-w-[338px]"><CanvasGuide preview={preview} /></div> : <>
+                            <ImageIcon className="mb-2 size-8" />
+                            <Typography.Text type="secondary">图片节点</Typography.Text>
+                        </>}
                     </div>
                     {previewScroll.max > 0 && <input
                         ref={scrollbarTrackRef}
@@ -196,14 +213,19 @@ export function ImageToolSettingsModal({
                     }
                 >
                     <Checkbox.Group value={selectedIds} className="grid w-full gap-3 md:grid-cols-3" onChange={(values) => updateSelectedTools(values as ImageQuickToolId[])}>
-                        {tools.map((tool) => (
-                            <Checkbox key={tool.id} value={tool.id} className="m-0">
+                        {tools.map((tool) => {
+                            const id = tool.id;
+                            const show = () => {
+                                cancelPreview();
+                                previewTimer.current = window.setTimeout(() => setPreview(previews[id] ?? null), 450);
+                            };
+                            return <Checkbox key={id} value={id} className="m-0" onMouseEnter={show} onMouseLeave={cancelPreview} onFocus={show} onBlur={cancelPreview}>
                                 <span className="inline-flex items-center gap-2">
                                     {tool.icon}
                                     {tool.label}
                                 </span>
-                            </Checkbox>
-                        ))}
+                            </Checkbox>;
+                        })}
                     </Checkbox.Group>
                 </Form.Item>
             </Form>

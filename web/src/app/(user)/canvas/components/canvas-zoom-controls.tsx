@@ -1,11 +1,15 @@
 import type { ReactNode } from "react";
 import { Compass, Focus, HelpCircle } from "lucide-react";
-import { useState } from "react";
-import { Button, Modal, Tooltip } from "antd";
+import { useEffect } from "react";
+import dynamic from "next/dynamic";
+import { Button, Modal, Tabs, Tooltip } from "antd";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
+import { useCanvasGuide } from "../stores/use-canvas-guide";
+
+const CanvasGuide = dynamic(() => import("./canvas-guide"), { ssr: false });
 
 type CanvasZoomControlsProps = {
     onScaleChange: (scale: number) => void;
@@ -15,7 +19,8 @@ type CanvasZoomControlsProps = {
 };
 
 export function CanvasZoomControls({ onScaleChange, onReset, isMiniMapOpen, onToggleMiniMap }: CanvasZoomControlsProps) {
-    const [shortcutsOpen, setShortcutsOpen] = useState(false);
+    const helpOpen = useCanvasGuide((state) => state.open);
+    useEffect(() => () => { if (useCanvasGuide.getState().open) useCanvasGuide.setState({ open: false }); }, []);
     const colorTheme = useThemeStore((state) => state.theme);
     const theme = canvasThemes[colorTheme];
     // 只订阅整数百分比，缩放过程中显示的数字变了才重渲染。
@@ -56,12 +61,14 @@ export function CanvasZoomControls({ onScaleChange, onReset, isMiniMapOpen, onTo
                 <span className="w-10 text-right text-xs tabular-nums" style={{ color: theme.node.muted }}>
                     {Math.round(scale * 100)}%
                 </span>
-                <Tooltip title="快捷键">
-                    <Button type="text" className="!h-8 !w-8 !min-w-8 !p-0" style={shortcutsOpen ? activeStyle : { color: theme.toolbar.item }} icon={<HelpCircle className="size-4" />} onClick={() => setShortcutsOpen(true)} aria-label="快捷键" />
+                <Tooltip title="使用帮助与快捷键">
+                    <Button type="text" className="!h-8 !w-8 !min-w-8 !p-0" style={helpOpen ? activeStyle : { color: theme.toolbar.item }} icon={<HelpCircle className="size-4" />} onClick={() => useCanvasGuide.setState({ open: true })} aria-label="使用帮助与快捷键" />
                 </Tooltip>
             </div>
-            <Modal title="快捷键" open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)} footer={null} centered>
-                <div className="space-y-3 border-t pt-4 text-sm" style={{ borderColor: theme.node.stroke }}>
+            <Modal title="使用帮助" open={helpOpen} onCancel={() => useCanvasGuide.setState({ open: false })} width={860} footer={null} centered destroyOnHidden>
+                {helpOpen && <Tabs destroyOnHidden items={[
+                    { key: "lessons", label: "功能演示", children: <CanvasGuide /> },
+                    { key: "keys", label: "快捷键", children: <div className="space-y-3 text-sm">
                     <Shortcut label="Space + 拖动" value="临时反转选择/移动工具" />
                     <Shortcut label="滚轮" value="缩放画布" />
                     <Shortcut label="拖动" value="使用当前工具操作画布" />
@@ -69,7 +76,8 @@ export function CanvasZoomControls({ onScaleChange, onReset, isMiniMapOpen, onTo
                     <Shortcut label="Ctrl / Cmd + G" value="创建组" />
                     <Shortcut label="Ctrl / Cmd + C / V" value="复制 / 粘贴节点" />
                     <Shortcut label="Delete / Backspace" value="删除选中" />
-                </div>
+                    </div> },
+                ]} />}
             </Modal>
         </div>
     );
