@@ -1,12 +1,16 @@
 "use client";
 
 import { Modal } from "antd";
-import { Maximize2, Minimize2, X } from "lucide-react";
+import { Box, Maximize2, Minimize2, Video, X } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import type { CanvasDirectorCapture, CanvasDirectorPanorama, CanvasDirectorVideo } from "../types";
+import type { ProductShot, ProductSource } from "./canvas-node-angle-dialog";
+
+const ProductStudio = dynamic(() => import("./canvas-node-angle-dialog"), { ssr: false, loading: () => <div className="m-auto">正在加载取景器…</div> });
 
 type PanoramaRemoval = Pick<CanvasDirectorPanorama, "edgeId" | "sourceNodeId">;
 type DirectorCapturePayload = { dataUrl?: unknown; fileName?: unknown } | null | undefined;
@@ -15,6 +19,8 @@ export function CanvasDirector({
     nodeId,
     project,
     panoramas,
+    product,
+    onGenerate,
     theme,
     onClose,
     onProjectChange,
@@ -25,6 +31,8 @@ export function CanvasDirector({
     nodeId: string;
     project: unknown;
     panoramas: CanvasDirectorPanorama[];
+    product?: ProductSource;
+    onGenerate: (shot: ProductShot) => Promise<void>;
     theme: "light" | "dark";
     onClose: () => void;
     onProjectChange: (project: unknown) => void;
@@ -39,6 +47,8 @@ export function CanvasDirector({
     const [ready, setReady] = useState(false);
     const [actions, setActions] = useState<Element | null>(null);
     const [maximized, setMaximized] = useState(false);
+    const [productMode, setProductMode] = useState(Boolean(product));
+    const products = product ? [product] : panoramas.filter((image) => image.projectionMode === "backdrop");
     const palette = canvasThemes[theme];
 
     useEffect(() => {
@@ -142,6 +152,11 @@ export function CanvasDirector({
     const SizeIcon = maximized ? Minimize2 : Maximize2;
     const toggleSize = () => setMaximized((current) => !current);
     const buttonClass = "grid size-9 cursor-pointer place-items-center rounded-md hover:bg-current/10";
+    const productButton = !product && products.length > 0 && (
+        <button type="button" className="top-bar-action-button" aria-label="产品模式" title="产品模式" style={{ order: -2, display: "flex", alignItems: "center", gap: 6, width: "auto", paddingInline: 10, color: "inherit", cursor: "pointer" }} onClick={() => setProductMode(true)}>
+            <Box size={16} />产品模式
+        </button>
+    );
 
     return (
         <Modal
@@ -163,7 +178,11 @@ export function CanvasDirector({
             }}
         >
             <div className={`@container flex flex-col ${maximized ? "h-dvh" : "h-[94dvh]"}`}>
-                <div className={`flex justify-end gap-1 px-1 ${actions ? "@min-[921px]:hidden" : ""}`}>
+                <div className={`flex items-center justify-end gap-1 px-2 ${productMode ? "h-12 shrink-0" : actions ? "@min-[921px]:hidden" : ""}`}>
+                    {productMode ? <>
+                        <h2 className="mr-auto flex items-center gap-2 pl-2 font-semibold"><Box size={17} />产品模式</h2>
+                        {!product && <button type="button" className="flex cursor-pointer items-center gap-2 px-2" onClick={() => setProductMode(false)}><Video size={16} />场景模式</button>}
+                    </> : productButton}
                     <button type="button" className={buttonClass} aria-label={sizeLabel} title={sizeLabel} onClick={toggleSize}>
                         <SizeIcon size={16} />
                     </button>
@@ -171,12 +190,14 @@ export function CanvasDirector({
                         <X size={16} />
                     </button>
                 </div>
-                <iframe ref={iframeRef} title="3D导演台" src="/director/index.html" className="block min-h-0 w-full flex-1 border-0" />
+                {!product && <iframe ref={iframeRef} title="3D导演台" src="/director/index.html" className={productMode ? "hidden" : "block min-h-0 w-full flex-1 border-0"} />}
+                {productMode && <ProductStudio products={products} theme={palette} onGenerate={onGenerate} />}
             </div>
-            {actions && createPortal(
+            {actions && createPortal(<>
+                {productButton}
                 <button type="button" className="top-bar-action-button" style={{ order: -1 }} aria-label={sizeLabel} title={sizeLabel} onClick={toggleSize}>
                     <SizeIcon size={16} strokeWidth={1.8} />
-                </button>,
+                </button></>,
                 actions,
             )}
         </Modal>

@@ -59,7 +59,7 @@ import { CanvasDirector } from "../components/canvas-director";
 import { CanvasDirectorNodePanel } from "../components/canvas-director-node-panel";
 import { CanvasAssistantPanel } from "../components/canvas-assistant-panel";
 import { CanvasNodeContextMenu } from "../components/canvas-context-menu";
-import { CanvasNodeAngleDialog, type CanvasImageAngleParams } from "../components/canvas-node-angle-dialog";
+import type { CanvasImageAngleParams, ProductShot } from "../components/canvas-node-angle-dialog";
 import { CanvasNodeCropDialog, type CanvasImageCropRect } from "../components/canvas-node-crop-dialog";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "../components/canvas-node-mask-edit-dialog";
 import { CanvasNodeSplitDialog, type CanvasImageSplitParams } from "../components/canvas-node-split-dialog";
@@ -549,6 +549,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const connectionTargetNodeIdRef = useRef(connectionTargetNodeId);
     const pendingConnectionCreateRef = useRef(pendingConnectionCreate);
     const runningRequestRef = useRef<symbol | null>(null);
+    const retryingNodeIdsRef = useRef(new Set<string>());
     const nodeTaskRunsRef = useRef(new Map<string, CanvasNodeTaskRun>());
     const pollingVideoNodeIdsRef = useRef(new Map<string, AbortController>());
     const pollingImageNodeIdsRef = useRef(new Map<string, AbortController>());
@@ -1281,6 +1282,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const contextMenuNode = contextMenu?.type === "node" ? nodeById.get(contextMenu.nodeId) || null : null;
     const previewNode = previewNodeId ? nodeById.get(previewNodeId) || null : null;
     const openDirectorNode = openDirectorNodeId ? nodeById.get(openDirectorNodeId) || null : null;
+    const studioNode = openDirectorNode?.type === CanvasNodeType.Director ? openDirectorNode : angleNode?.metadata?.content ? angleNode : null;
     const hasMultipleSelectedNodes = selectedNodeIds.size > 1;
     // 单选的那个节点。悬停高亮不在这里算：节点和连线自己订阅舞台 store 里的悬停节点，悬停换节点时页面不重渲染。
     const activeNodeId = hasMultipleSelectedNodes ? null : selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null;
@@ -3479,22 +3481,51 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     );
 
     const generateAngleNode = useCallback(
-        async (node: CanvasNodeData, params: CanvasImageAngleParams) => {
-            if (!node.metadata?.content) return;
+        async ({ source, params, guide, signal }: ProductShot) => {
+            const node = nodesRef.current.find((item) => item.id === source.sourceNodeId);
+            if (!node || node.metadata?.content !== source.imageUrl) throw new Error("产品原图已更改，请重新选择");
             const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1" };
             if (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
                 return;
             }
+            const [original] = sourceNodeReferenceImages(node);
+            if (!original) throw new Error("找不到产品原图");
+            const temporaryKeys: string[] = [];
+            let composition: UploadedImage;
+            let anchor: CanvasNodeData | undefined;
+            try {
+                if (!original.storageKey && /^(data|blob):/.test(original.dataUrl)) {
+                    original.storageKey = (await uploadImage(original.dataUrl, { localOnly: true })).storageKey;
+                    temporaryKeys.push(original.storageKey);
+                    signal.throwIfAborted();
+                }
+                composition = await uploadImage(guide, { localOnly: true });
+                temporaryKeys.push(composition.storageKey);
+                signal.throwIfAborted();
+                anchor = nodesRef.current.find((item) => item.id === (openDirectorNodeId || node.id));
+                if (!anchor || !nodesRef.current.some((item) => item.id === node.id && item.metadata?.content === source.imageUrl)) throw new Error("产品原图已更改，请重新选择");
+            } catch (error) {
+                if (temporaryKeys.length) await deleteStoredImages(temporaryKeys).catch(() => message.error("临时参考图清理失败"));
+                throw error;
+            }
             const childId = nanoid();
             const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
             const title = buildAngleLabel(params);
-            const prompt = buildAnglePrompt(params);
-            const referenceImages = [{ id: node.id, name: `image-${node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey }];
+            const prompt = `图片1是唯一的产品外观依据。图片2仅表示机位、构图和取景范围，不要复制示意模型、贴图边框或灰色占位面。相机围绕固定产品移动，${title}。生成一张真实产品照片，保持原图比例、颜色、材质、商标、文字和可见结构，不添加无依据的接口或标识。不要拼图或只做透视变形。`;
+            const referenceImages = [original, { id: nanoid(), name: "composition.png", type: "image/png", dataUrl: guide, storageKey: composition.storageKey }];
             const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages);
             const clientTaskId = `client_image_task_${nanoid()}`;
             const startedAt = Date.now();
             setAngleNodeId(null);
+            setOpenDirectorNodeId(null);
+            const outputX = anchor.position.x + anchor.width + 96;
+            let outputY = getNextDirectorOutputY(anchor, nodesRef.current, connectionsRef.current);
+            const column = nodesRef.current.filter((item) => item.position.x < outputX + imageConfig.width && item.position.x + item.width > outputX);
+            for (const item of column.sort((first, second) => first.position.y - second.position.y)) {
+                if (item.position.y >= outputY + imageConfig.height) break;
+                outputY = Math.max(outputY, item.position.y + item.height + 36);
+            }
             const runningRequest = Symbol();
             runningRequestRef.current = runningRequest;
             setRunningNodeId(childId);
@@ -3504,13 +3535,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     id: childId,
                     type: CanvasNodeType.Image,
                     title,
-                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    position: { x: outputX, y: outputY },
                     width: imageConfig.width,
                     height: imageConfig.height,
                     metadata: { prompt, status: NODE_STATUS_LOADING, clientTaskId, imageTaskId: clientTaskId, startedAt, progress: 0, ...generationMetadata },
                 },
             ]);
-            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: anchor.id, toNodeId: childId }]);
             setSelectedNodeIds(new Set([childId]));
             setDialogNodeId(childId);
             try {
@@ -3526,7 +3557,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 if (runningRequestRef.current === runningRequest) setRunningNodeId(null);
             }
         },
-        [effectiveConfig, message, openConfigDialog, projectId, isNodeTaskActive, submitNodeTask],
+        [effectiveConfig, isAiConfigReady, message, openConfigDialog, openDirectorNodeId, projectId, isNodeTaskActive, submitNodeTask],
     );
 
     const handleFontSizeChange = useCallback((nodeId: string, fontSize: number) => {
@@ -5077,6 +5108,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const useReferenceImages = generationType ? generationType === "edit" : Boolean(context?.referenceImages.length);
             const retryReferenceImages =
                 useSavedImageMetadata && savedImageMetadata ? await resolveMetadataReferences(savedImageMetadata) : useReferenceImages ? (context?.referenceImages.length ? context.referenceImages : sourceNodeReferenceImages(batchRoot || sourceNode)) : [];
+            if (useSavedImageMetadata && !nodesRef.current.some((item) => item.id === node.id && item.metadata?.clientTaskId === node.metadata?.clientTaskId && item.metadata?.status === node.metadata?.status)) return;
             if ((useCurrentImageInputs && !context) || (useReferenceImages && !retryReferenceImages)) {
                 message.error("参考图片已丢失，无法继续重试");
                 setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: "参考图片已丢失，无法继续重试" } } : item)));
@@ -5358,9 +5390,18 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const stage = useCanvasStageStore.getState();
         if (stage.hoveredNodeId === nodeId) stage.setHoveredNodeId(null);
     }, []);
-    const retryNode = useCallback((node: CanvasNodeData) => {
-        void handleRetryNode(node);
-    }, [handleRetryNode]);
+    const retryNode = useCallback(async (node: CanvasNodeData) => {
+        const retrying = retryingNodeIdsRef.current;
+        if (retrying.has(node.id)) return;
+        retrying.add(node.id);
+        try {
+            await handleRetryNode(node);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "重试失败");
+        } finally {
+            retrying.delete(node.id);
+        }
+    }, [handleRetryNode, message]);
     const convertVideoDraft = useCallback((node: CanvasNodeData) => handleGenerateNode(node.id, "video", node.metadata?.prompt || "", node.metadata?.videoDraftTaskId), [handleGenerateNode]);
     const viewNodeImage = useCallback((node: CanvasNodeData) => setPreviewNodeId(node.id), []);
     const resizeSidePanel = useCallback((width: number) => setSidePanel((current) => ({ ...current, width })), []);
@@ -5463,7 +5504,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 onPromptChange={handleNodePromptChange}
                 onConfigChange={handleConfigNodeChange}
                 onGenerate={(nodeId, mode, prompt) => {
-                    if (panelNode.metadata?.status === "stopped" && !prompt.trim()) void handleRetryNode(panelNode);
+                    if (panelNode.metadata?.status === "stopped" && !prompt.trim()) void retryNode(panelNode);
                     else void handleGenerateNode(nodeId, mode, prompt);
                 }}
                 onStop={handleStopNode}
@@ -5664,13 +5705,16 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {referencePickerNodeId ? <button type="button" className="absolute left-1/2 top-4 z-[90] -translate-x-1/2 rounded-full border px-4 py-2 text-sm font-medium shadow-lg backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} onClick={exitNodeReferenceSelection}>从画布选择参考 · ESC 返回输入框</button> : null}
 
-                {openDirectorNode?.type === CanvasNodeType.Director ? (
+                {studioNode ? (
                     <CanvasDirector
-                        nodeId={openDirectorNode.id}
-                        project={openDirectorNode.metadata?.directorProject}
-                        panoramas={directorPanoramasByNodeId.get(openDirectorNode.id) || []}
+                        key={studioNode.id}
+                        nodeId={studioNode.id}
+                        project={studioNode.metadata?.directorProject}
+                        panoramas={directorPanoramasByNodeId.get(studioNode.id) || []}
+                        product={studioNode === angleNode && angleNode.metadata?.content ? { sourceNodeId: angleNode.id, fileName: angleNode.title || "产品原图", imageUrl: angleNode.metadata.content } : undefined}
+                        onGenerate={generateAngleNode}
                         theme={colorTheme}
-                        onClose={() => setOpenDirectorNodeId(null)}
+                        onClose={() => { setOpenDirectorNodeId(null); setAngleNodeId(null); }}
                         onProjectChange={handleDirectorProjectChange}
                         onPanoramaRemoved={handleDirectorPanoramaRemoved}
                         onCapturesSent={handleDirectorCapturesSent}
@@ -5925,8 +5969,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 {splitNode?.metadata?.content ? <CanvasNodeSplitDialog dataUrl={splitNode.metadata.content} open={Boolean(splitNode)} onClose={() => setSplitNodeId(null)} onConfirm={(params) => splitImageNode(splitNode!, params)} /> : null}
 
                 {upscaleNode?.metadata?.content ? <CanvasNodeUpscaleDialog dataUrl={upscaleNode.metadata.content} open={Boolean(upscaleNode)} onClose={() => setUpscaleNodeId(null)} onConfirm={(params) => void upscaleImageNode(upscaleNode!, params)} /> : null}
-
-                {angleNode?.metadata?.content ? <CanvasNodeAngleDialog dataUrl={angleNode.metadata.content} open={Boolean(angleNode)} onClose={() => setAngleNodeId(null)} onConfirm={(params) => void generateAngleNode(angleNode!, params)} /> : null}
 
                 {previewNode?.metadata?.content ? (() => {
                     const group = getBatchGroupNodes(previewNode);
@@ -6553,8 +6595,9 @@ async function resolveMetadataReferences(metadata: CanvasNodeMetadata) {
     if (!metadata.references?.length) return null;
     const references = await Promise.all(
         metadata.references.map(async (url, index) => {
-            const dataUrl = url.startsWith("image:") ? await resolveImageUrl(url, "") : url;
-            return dataUrl ? { id: `${index}`, name: `reference-${index}.png`, type: "image/png", dataUrl, storageKey: url.startsWith("image:") ? url : undefined } : null;
+            const storageKey = url.startsWith("image:") || url.startsWith("server:") ? url : undefined;
+            const dataUrl = storageKey ? await resolveImageUrl(storageKey) : url;
+            return dataUrl ? { id: `${index}`, name: `reference-${index}.png`, type: "image/png", dataUrl, storageKey } : null;
         }),
     );
     return references.every(Boolean) ? (references as ReferenceImage[]) : null;
