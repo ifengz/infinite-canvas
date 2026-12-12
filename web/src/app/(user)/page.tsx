@@ -1,21 +1,23 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, Menu, Waves } from "lucide-react";
-import { type ChangeEvent, type UIEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App, Image, Masonry, Tag, Tooltip } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, ArrowUpRight, Copy, FolderPlus, Menu, Waves } from "lucide-react";
+import { type ChangeEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { App, Button, Input, Masonry, Select, Tooltip } from "antd";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { nanoid } from "nanoid";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { usePromptList } from "@/components/prompts/use-prompt-list";
+import { PromptDetailDialog } from "@/components/prompts/prompt-detail-dialog";
+import { useCopyText } from "@/hooks/use-copy-text";
 import { MobileNavDrawer } from "@/components/layout/mobile-nav-drawer";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
-import { navigationTools } from "@/constant/navigation-tools";
+import { navigationHref, navigationTools } from "@/constant/navigation-tools";
 import { ALL_PROMPTS_OPTION, fetchPrompts, type Prompt } from "@/services/api/prompts";
 import { uploadAssetMediaFile } from "@/services/file-storage";
 import { promptThumbnail, retryImageWithProxy, uploadImage } from "@/services/image-storage";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import styles from "./home.module.css";
 import { AssetPickerModal } from "./canvas/components/asset-picker-modal";
@@ -33,21 +35,77 @@ import {
 } from "./canvas/types";
 
 
-const MASONRY_COLUMNS = { xs: 1, sm: 2, lg: 3, xl: 4 };
+const MASONRY_COLUMNS = { xs: 2, sm: 2, lg: 3, xl: 4 };
 const HOME_IMAGE_HANDOFF_KEY = "infinite-canvas:home-image-handoff";
-const galleryTabs = ["精选", "Amazon 主图", "Amazon 副图", "Amazon A+", "独立站 Banner", "产品场景图", "高端产品摄影", "社媒广告", "产品视频", ALL_PROMPTS_OPTION];
+const commerceCategory = "电商创意库";
+const commerceTabs = ["全部", "Amazon 主图", "Amazon 副图", "Amazon A+", "独立站 Banner", "产品场景图", "高端产品摄影", "社媒广告", "产品视频"];
+const galleryTags: Record<string, string[]> = {
+    全部: [], 电商产品: ["e-commerce", "ecommerce"], 广告创意: ["ad creative", "ad-creative"],
+    海报: ["poster"], 摄影: ["photography"], 插画: ["illustration"],
+};
 const tools = [
     ...navigationTools.filter(tool => tool.slug === "canvas" || tool.slug === "assets"),
     ...navigationTools.filter(tool => tool.slug !== "canvas" && tool.slug !== "assets"),
 ];
 
-const WaveBackground = memo(function WaveBackground() {
+function wavePath(time: number, amplitude: number, pointer: number) {
+    let path = "";
+    for (let index = 0; index < 38; index++) {
+        const phase = index / 37;
+        const angle = time + phase * 1.6;
+        const left = amplitude * Math.sin(angle) * 145 + Math.max(0, -pointer) * 120;
+        const middle = 775 + 160 * phase + amplitude * Math.sin(angle - 1.7) * 48;
+        const right = amplitude * Math.sin(angle - 3.4) * 145 + Math.max(0, pointer) * 120;
+        path += `M0 ${255 + 605 * phase + left * .7} C95 ${-95 + 880 * phase + left * 1.5} 155 ${575 - 120 * phase + left} 250 ${665 - 65 * phase + left}`;
+        path += `S415 ${middle} 500 ${middle} S660 ${645 - 100 * phase + right} 750 ${560 - 55 * phase + right}`;
+        path += `S925 ${850 - 450 * phase + right * 1.5} 1000 ${175 + 625 * phase + right * .7}`;
+    }
+    return path;
+}
+
+const restingWave = wavePath(0, 0, 0);
+const WaveBackground = memo(function WaveBackground({ moving }: { moving: boolean }) {
+    const pathRef = useRef<SVGPathElement>(null);
+    useEffect(() => {
+        if (!moving) return;
+        const path = pathRef.current!;
+        const hero = path.ownerSVGElement!.parentElement!;
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+        let time = 0, amplitude = 0, pointer = 0, target = 0, last = 0, frame = 0;
+        const draw = (now: number) => {
+            frame = requestAnimationFrame(draw);
+            if (now - last < 30) return;
+            time += Math.min(60, now - last) * .0012;
+            last = now;
+            const strength = reduced.matches ? .15 : hero.matches(":focus-within") ? .28 : 1;
+            amplitude += (strength - amplitude) * .09;
+            pointer += (target * strength - pointer) * .11;
+            path.setAttribute("d", wavePath(time, amplitude, pointer));
+        };
+        const follow = (event: PointerEvent) => {
+            if (event.pointerType !== "mouse") return;
+            const bounds = hero.getBoundingClientRect();
+            target = ((event.clientX - bounds.left) / bounds.width * 2 - 1) * (event.clientY - bounds.top) / bounds.height;
+        };
+        const leave = () => { target = 0; };
+        const observer = new IntersectionObserver(([entry]) => {
+            cancelAnimationFrame(frame);
+            if (entry.isIntersecting) frame = requestAnimationFrame(draw);
+        });
+        observer.observe(hero);
+        hero.addEventListener("pointermove", follow);
+        hero.addEventListener("pointerleave", leave);
+        return () => {
+            observer.disconnect();
+            cancelAnimationFrame(frame);
+            hero.removeEventListener("pointermove", follow);
+            hero.removeEventListener("pointerleave", leave);
+            path.setAttribute("d", restingWave);
+        };
+    }, [moving]);
     return (
-        <svg aria-hidden="true" className={styles.waves} viewBox="0 0 1000 1000" preserveAspectRatio="none" fill="none" stroke="currentColor" strokeWidth="0.68">
-            {Array.from({ length: 38 }, (_, index) => {
-                const phase = index / 37;
-                return <path key={index} vectorEffect="non-scaling-stroke" d={`M0 ${260 + 610 * phase} C170 ${-10 + 860 * phase} 170 ${930 - 350 * phase} 460 650 M1000 ${160 + 620 * phase} C860 ${940 - 610 * phase} 790 ${160 + 580 * phase} 560 500`} />;
-            })}
+        <svg aria-hidden="true" className={styles.waves} data-moving={moving} viewBox="0 0 1000 1000" preserveAspectRatio="none" fill="none" stroke="currentColor" strokeWidth="0.68">
+            <path ref={pathRef} vectorEffect="non-scaling-stroke" d={restingWave} />
         </svg>
     );
 });
@@ -71,53 +129,149 @@ function toPendingAgentAsset(payload: InsertAssetPayload, label: string): Pendin
     return { nodeId, payload, reference };
 }
 
-function HomePromptCard({ item, priority, onOpen }: { item: Prompt; priority: boolean; onOpen: () => void }) {
-    const imgRef = useRef<HTMLImageElement>(null);
-    const [imageState, setImageState] = useState<"loading" | "loaded" | "failed">(item.coverUrl ? "loading" : "failed");
+const HomeCollection = memo(function HomeCollection({ library, onApply }: { library: boolean; onApply: (item: Prompt) => void }) {
+    const { message } = App.useApp();
+    const copyText = useCopyText();
+    const signedIn = useUserStore(state => Boolean(state.user));
+    const addAsset = useAssetStore(state => state.addAsset);
+    const [tab, setTab] = useState(ALL_PROMPTS_OPTION);
+    const [keyword, setKeyword] = useState("");
+    const [category, setCategory] = useState(ALL_PROMPTS_OPTION);
+    const [tags, setTags] = useState<string[]>([]);
+    const [material, setMaterial] = useState(ALL_PROMPTS_OPTION);
+    const [selected, setSelected] = useState<Prompt | null>(null);
+    const [failedCovers, setFailedCovers] = useState(new Set<string>());
+    const [layoutCount, setLayoutCount] = useState(0);
+    const sectionRef = useRef<HTMLElement>(null);
+    const moreRef = useRef<HTMLButtonElement>(null);
+    const group = library && tab !== ALL_PROMPTS_OPTION;
+    const featuredFirst = !library && tab === ALL_PROMPTS_OPTION;
+    const { data, isPending, isError, hasNextPage, isFetching, fetchNextPage, refetch } = useInfiniteQuery({
+        queryKey: ["home-collection", library, tab, keyword, category, tags],
+        initialPageParam: featuredFirst ? 0 : 1,
+        queryFn: ({ pageParam }) => fetchPrompts({
+            page: Math.max(1, pageParam),
+            pageSize: group ? 100 : pageParam === 0 ? 16 : 24,
+            keyword,
+            category: group ? commerceCategory : category,
+            exclude: library ? undefined : commerceCategory,
+            tag: library ? (group ? [tab] : tags) : pageParam === 0 ? [...galleryTags.电商产品, ...galleryTags.广告创意] : galleryTags[tab],
+        }),
+        getNextPageParam: (last, pages, page) => {
+            if (page === 0) return 1;
+            const loaded = pages.slice(featuredFirst ? 1 : 0).reduce((sum, part) => sum + part.items.length, 0);
+            return last.items.length && loaded < last.total ? page + 1 : undefined;
+        },
+        staleTime: 60_000,
+        retry: 1,
+    });
+    const first = data?.pages[0];
+    const tabs = !library ? Object.keys(galleryTags) : group || first?.categories.includes(commerceCategory) ? commerceTabs : [ALL_PROMPTS_OPTION];
+    const items = useMemo(() => {
+        const seen = new Set<string>();
+        return (data?.pages.flatMap(page => page.items) || []).filter(item => {
+            const key = library ? item.id : promptThumbnail(item.coverUrl, 512);
+            if (!key || seen.has(key) || failedCovers.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+    }, [data, library, failedCovers]);
+    const materials = group ? [...new Set(items.map(item => item.tags[1]).filter(Boolean))] : [];
+    const shown = material === ALL_PROMPTS_OPTION ? items : items.filter(item => item.tags[1] === material);
+    const masonryItems = useMemo(() => items.map(item => ({ key: item.id, data: item })), [items]);
+    const lastVisible = items.at(-1);
+    const autoLoad = library || data?.pageParams.at(-1) === 0 || (lastVisible && data?.pages.at(-1)?.items.includes(lastVisible));
+    const noCovers = !library && !items.length && data?.pages.some(page => page.items.length > 0);
 
     useEffect(() => {
-        const img = imgRef.current;
-        if (img?.complete && img.naturalWidth) setImageState("loaded");
-    }, [item.coverUrl]);
+        const section = sectionRef.current;
+        if (section && section.getBoundingClientRect().top < 72) section.scrollIntoView();
+    }, []);
+
+    useEffect(() => {
+        if (!autoLoad || !moreRef.current || isFetching || isError || (!library && items.length && layoutCount !== items.length)) return;
+        const observer = new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting) void fetchNextPage();
+        }, { rootMargin: "320px" });
+        observer.observe(moreRef.current);
+        return () => observer.disconnect();
+    }, [autoLoad, hasNextPage, isFetching, isError, fetchNextPage, library, items.length, layoutCount]);
+
+    const save = (item: Prompt) => {
+        addAsset({ kind: "text", title: item.title, coverUrl: item.coverUrl, tags: item.tags, source: item.category, data: { content: item.prompt }, metadata: { source: "prompt-library", promptId: item.id, githubUrl: item.githubUrl } });
+        message.success("已加入我的素材");
+    };
+    const options = (values: string[]) => values.map(value => ({ value, label: value }));
+    const title = library ? "提示词库" : "灵感画廊";
 
     return (
-        <article className="group relative w-full overflow-hidden border border-stone-200 bg-stone-100 dark:border-stone-800 dark:bg-stone-900">
-            <button
-                type="button"
-                onClick={onOpen}
-                className={`block w-full cursor-pointer text-left ${imageState === "loading" ? "aspect-[3/4]" : imageState === "failed" ? "aspect-[4/3]" : ""}`}
-            >
-                {item.coverUrl && imageState !== "failed" ? (
-                    <img
-                        ref={imgRef}
-                        src={promptThumbnail(item.coverUrl, 512)}
-                        alt={item.title}
-                        loading={priority ? "eager" : "lazy"}
-                        fetchPriority={priority ? "high" : "low"}
-                        onLoad={() => setImageState("loaded")}
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={(event) => {
-                            if (!retryImageWithProxy(event.currentTarget, item.coverUrl)) setImageState("failed");
-                        }}
-                        className={`block h-auto w-full transition-transform duration-500 group-hover:scale-[1.03] ${imageState === "loading" ? "opacity-0" : "opacity-100"}`}
-                    />
-                ) : null}
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/35 to-transparent p-4 text-white">
-                    <div className="mb-2 flex flex-wrap gap-1.5">
-                        {item.tags.slice(0, 2).map((tag) => (
-                            <Tag key={tag} variant="filled" className="m-0 bg-white/15 text-[11px] text-white backdrop-blur">
-                                {tag}
-                            </Tag>
-                        ))}
-                    </div>
-                    <h3 className="text-sm font-medium">{item.title}</h3>
-                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-white/75">{item.prompt}</p>
+        <section ref={sectionRef} aria-label={title} className="mx-auto mb-20 w-[90%] max-w-[1600px] scroll-mt-18 pt-2">
+            <div className="mb-4 flex flex-wrap items-center gap-x-7 gap-y-3 text-[13px]">
+                <h2 className="text-xl font-semibold">{title}</h2>
+                <div className="order-last flex w-full gap-5 overflow-x-auto whitespace-nowrap text-muted-foreground [scrollbar-width:none] xl:order-none xl:w-auto">
+                    {tabs.map(name => (
+                        <button key={name} type="button" aria-pressed={tab === name} className="cursor-pointer border-b-2 border-transparent py-1 hover:text-foreground aria-pressed:border-current aria-pressed:font-medium aria-pressed:text-foreground" onClick={() => {
+                            setTab(name);
+                            setCategory(ALL_PROMPTS_OPTION);
+                            setTags([]);
+                            setMaterial(ALL_PROMPTS_OPTION);
+                        }}>{name}</button>
+                    ))}
                 </div>
-            </button>
-        </article>
+                <a href={library ? "#gallery" : "#prompts"} className="ml-auto inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">{library ? "灵感画廊" : "提示词库"} <ArrowRight className="size-4" /></a>
+            </div>
+            {library && <div className="mb-5 flex flex-wrap items-center gap-3">
+                <Input.Search allowClear placeholder="搜索标题或提示词" className="min-w-48 flex-1" onSearch={text => { setKeyword(text.trim()); setMaterial(ALL_PROMPTS_OPTION); }} />
+                {group ? (
+                    <Select aria-label="材质" className="w-40" value={material} onChange={setMaterial} options={[{ value: ALL_PROMPTS_OPTION, label: "全部材质" }, ...options(materials)]} />
+                ) : <>
+                    <Select aria-label="提示词来源" className="w-40" value={category} onChange={value => { setCategory(value); setTags([]); }} options={[{ value: ALL_PROMPTS_OPTION, label: "全部来源" }, ...options(first?.categories || [])]} />
+                    <Select aria-label="标签" placeholder="标签" mode="multiple" allowClear maxTagCount={1} className="min-w-36 flex-1" value={tags} onChange={setTags} options={options(first?.tags || [])} />
+                </>}
+                {first && <span className="text-xs text-muted-foreground">{material === ALL_PROMPTS_OPTION ? first.total : shown.length} 条</span>}
+            </div>}
+            {isPending ? (
+                <div aria-busy="true" className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-4">
+                    {[0, 1, 2, 3].map(index => <div key={index} className="aspect-square rounded-lg bg-muted motion-safe:animate-pulse" />)}
+                </div>
+            ) : library ? (
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {shown.map(item => (
+                        <article key={item.id} className="flex min-w-0 flex-col rounded-lg border border-border p-4">
+                            <button type="button" className="flex-1 cursor-pointer text-left" onClick={() => setSelected(item)}>
+                                <h3 className="truncate text-sm font-semibold">{item.title || item.prompt}</h3>
+                                <p className="mt-2 line-clamp-3 text-sm leading-6 text-muted-foreground">{item.prompt}</p>
+                            </button>
+                            <div className="mt-4 flex items-center gap-2">
+                                <span className="mr-auto truncate text-xs text-muted-foreground">{item.tags.slice(0, 2).join(" · ")}</span>
+                                <Button type="text" size="small" title="复制提示词" aria-label="复制提示词" icon={<Copy className="size-4" />} onClick={() => copyText(item.prompt, "提示词已复制")} />
+                                {signedIn && <Button type="text" size="small" title="加入我的素材" aria-label="加入我的素材" icon={<FolderPlus className="size-4" />} onClick={() => save(item)} />}
+                                <Button size="small" onClick={() => onApply(item)}>套用</Button>
+                            </div>
+                        </article>
+                    ))}
+                </div>
+            ) : (
+                <Masonry columns={MASONRY_COLUMNS} gutter={16} fresh items={masonryItems} onLayoutChange={layout => setLayoutCount(layout.length)} itemRender={({ data: item, index }) => (
+                    <article className="group relative overflow-hidden rounded-lg bg-muted">
+                        <button type="button" className="block w-full cursor-zoom-in text-left" aria-label={item.title || "查看提示词"} onClick={() => setSelected(item)}>
+                            <img src={promptThumbnail(item.coverUrl, 512)} alt={item.title} loading={index < 6 ? "eager" : "lazy"} fetchPriority={index < 4 ? "high" : "auto"} decoding="async" referrerPolicy="no-referrer" style={{ aspectRatio: "auto 4 / 5" }} className="block h-auto w-full motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-[1.025]" onError={event => {
+                                if (!retryImageWithProxy(event.currentTarget, item.coverUrl)) setFailedCovers(current => new Set(current).add(promptThumbnail(item.coverUrl, 512)));
+                            }} />
+                        </button>
+                        <button type="button" className="absolute right-3 bottom-3 cursor-pointer rounded-md bg-background px-3 py-1.5 text-xs opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100" onClick={() => onApply(item)}>套用提示词</button>
+                    </article>
+                )} />
+            )}
+            {(isError || (noCovers && !isFetching && !autoLoad)) && <Button onClick={() => { setFailedCovers(new Set()); void refetch(); }}>加载失败，重试</Button>}
+            {!isError && hasNextPage ? (
+                <button ref={moreRef} type="button" className="mx-auto mt-6 block cursor-pointer text-sm text-muted-foreground" disabled={isFetching} onClick={() => void fetchNextPage()}>{isFetching ? "正在加载更多…" : "加载更多"}</button>
+            ) : !isPending && !isError && !noCovers && !shown.length && <p className="py-8 text-sm text-muted-foreground" role="status">没有匹配的内容</p>}
+            {library && <a href="https://prompts.tdeh.top/" target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">提示词仓库 <ArrowUpRight className="size-4" /></a>}
+            <PromptDetailDialog prompt={selected} onClose={() => setSelected(null)} onCopy={text => copyText(text, "提示词已复制")} onSaveAsset={signedIn ? save : undefined} />
+        </section>
     );
-}
+});
 
 export default function IndexPage() {
     const { message, modal } = App.useApp();
@@ -128,41 +282,10 @@ export default function IndexPage() {
     const createProject = useCanvasStore((state) => state.createProject);
     const hydrated = useCanvasStore((state) => state.hydrated);
     const [mobileOpen, setMobileOpen] = useState(false);
-    const [showWaves, setShowWaves] = useState(true);
-    const waveLabel = showWaves ? "隐藏波浪背景" : "显示波浪背景";
-    const [gallery, setGallery] = useState("精选");
-    const [material, setMaterial] = useState("通用");
-    const browseAll = gallery === ALL_PROMPTS_OPTION;
-    const commerce = useQuery({
-        queryKey: ["commerce-prompts", gallery],
-        queryFn: () => fetchPrompts({ category: "电商创意库", tag: [gallery], pageSize: 500 }),
-        enabled: !browseAll,
-    });
-    const hasCommerce = commerce.data?.categories.includes("电商创意库") ?? true;
-    const all = browseAll || !hasCommerce;
-    const templates = commerce.data?.items || [];
-    const materials = [...new Set(templates.map(item => item.tags[1]).filter(Boolean))];
-    const designs = gallery === "精选"
-        ? [...templates].sort((left, right) => (left.tags[3] || "").localeCompare(right.tags[3] || ""))
-        : templates.filter(item => item.tags[1] === material);
-    const { query: promptsQuery, items: promptShowcase } = usePromptList({ keyword: "", tags: [], category: ALL_PROMPTS_OPTION, enabled: all });
-    const masonryItems = useMemo(() => promptShowcase.map((item) => ({ key: item.id, data: item })), [promptShowcase]);
-    const previewItems = useMemo(() => promptShowcase.map((item) => ({ src: item.coverUrl, alt: item.title })), [promptShowcase]);
-    const [previewIndex, setPreviewIndex] = useState(0);
-    const [previewOpen, setPreviewOpen] = useState(false);
-    const renderPromptCard = useCallback(
-        ({ data, index }: { data: Prompt; index: number }) => (
-            <HomePromptCard
-                item={data}
-                priority={index < 6}
-                onOpen={() => {
-                    setPreviewIndex(index);
-                    setPreviewOpen(true);
-                }}
-            />
-        ),
-        [],
-    );
+    const [moving, setMoving] = useState(false);
+    const waveLabel = moving ? "暂停波浪流动" : "开启波浪流动";
+    const [view, setView] = useState<"home" | "gallery" | "prompts">();
+    const library = view === "prompts";
     const [prompt, setPrompt] = useState("");
     const [pendingAssets, setPendingAssets] = useState<PendingAgentAsset[]>([]);
     const [selectedSkills, setSelectedSkills] = useState<CanvasAgentSkillSelection[]>([]);
@@ -180,20 +303,26 @@ export default function IndexPage() {
     const uploadInputRef = useRef<HTMLInputElement>(null);
     const composerRef = useRef<HTMLDivElement>(null);
     const appliedPrompt = useRef("");
+    const draft = useRef(prompt);
     const pendingAssetCountsRef = useRef<Record<InsertAssetPayload["kind"], number>>({ text: 0, image: 0, video: 0, audio: 0 });
 
     useEffect(() => {
-        if (promptsQuery.isError) message.error(promptsQuery.error instanceof Error ? promptsQuery.error.message : "获取提示词失败");
-    }, [message, promptsQuery.error, promptsQuery.isError]);
+        const syncView = () => {
+            const hash = window.location.hash;
+            setView(hash === "#prompts" ? "prompts" : hash === "#gallery" ? "gallery" : "home");
+        };
+        syncView();
+        window.addEventListener("hashchange", syncView);
+        window.addEventListener("popstate", syncView);
+        return () => {
+            window.removeEventListener("hashchange", syncView);
+            window.removeEventListener("popstate", syncView);
+        };
+    }, []);
 
-    const loadMorePrompts = (event: UIEvent<HTMLElement>) => {
-        const target = event.currentTarget;
-        if (all && promptsQuery.hasNextPage && !promptsQuery.isFetchingNextPage && target.scrollTop + target.clientHeight >= target.scrollHeight - 120) {
-            void promptsQuery.fetchNextPage();
-        }
-    };
+    useEffect(() => { draft.current = prompt; }, [prompt]);
 
-    const applyTemplate = (item: Prompt) => {
+    const applyTemplate = useCallback((item: Prompt) => {
         if (!signedIn) return router.push("/login");
         const labels = pendingAssets.map(asset => asset.reference.label).join(" ");
         const apply = () => {
@@ -203,10 +332,10 @@ export default function IndexPage() {
             composerRef.current?.querySelector<HTMLElement>("[contenteditable]")?.focus({ preventScroll: true });
             composerRef.current?.scrollIntoView({ block: "center" });
         };
-        if (prompt.trim() && prompt.trim() !== labels && prompt !== appliedPrompt.current) {
+        if (draft.current.trim() && draft.current.trim() !== labels && draft.current !== appliedPrompt.current) {
             modal.confirm({ title: "用模板替换当前提示词？", content: "已添加的素材会保留。", okText: "替换", onOk: apply });
         } else apply();
-    };
+    }, [modal, pendingAssets, router, signedIn]);
 
     const addPendingAsset = (payload: InsertAssetPayload) => {
         const asset = toPendingAgentAsset(payload, canvasResourceLabel(payload.kind, pendingAssetCountsRef.current[payload.kind]++));
@@ -288,24 +417,26 @@ export default function IndexPage() {
     };
 
     return (
-        <main onScroll={loadMorePrompts} className="relative h-full overflow-x-hidden overflow-y-auto bg-background text-foreground">
-            <header className="flex h-16 items-center gap-4 px-5 md:h-18 md:px-[3.6%] lg:gap-9">
-                <Link href="/" aria-label="无限画布首页" className={`${styles.logo} size-7`} />
+        <main className="relative h-full overflow-x-hidden overflow-y-auto bg-background text-foreground">
+            <header className="sticky top-0 z-10 flex h-16 items-center gap-3 bg-background px-5 md:h-18 md:px-[3.6%] lg:gap-9">
+                <a href="#home" aria-label="无限画布首页" className={`${styles.logo} size-7 shrink-0`} />
                 <button type="button" className="md:hidden" aria-label="打开导航" onClick={() => setMobileOpen(true)}><Menu className="size-5" /></button>
-                <nav aria-label="主导航" className="hidden items-center gap-4 text-sm text-muted-foreground md:flex lg:gap-6">
-                    <Link href="/" className="font-medium text-foreground" aria-current="page">首页</Link>
-                    {tools.map(tool => <Link key={tool.slug} href={`/${tool.slug}`} className="hover:text-foreground">{tool.label}</Link>)}
+                <nav aria-label="主导航" className="hidden items-center gap-3 text-sm whitespace-nowrap text-muted-foreground md:flex lg:gap-6">
+                    <a href="#home" className="hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground" aria-current={view === "home" ? "page" : undefined}>首页</a>
+                    {tools.map(tool => tool.slug === "gallery" || tool.slug === "prompts" ? (
+                        <a key={tool.slug} href={navigationHref(tool.slug)} className="hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground" aria-current={view === tool.slug ? "page" : undefined}>{tool.label}</a>
+                    ) : <Link key={tool.slug} href={navigationHref(tool.slug)} className="hover:text-foreground">{tool.label}</Link>)}
                 </nav>
                 <div className="ml-auto flex items-center gap-2">
                     <Tooltip title={waveLabel} placement="bottom">
-                        <button type="button" className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={waveLabel} aria-pressed={showWaves} onClick={() => setShowWaves(value => !value)}><Waves className="size-4" /></button>
+                        <button type="button" className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground" aria-label={waveLabel} aria-pressed={moving} onClick={() => setMoving(value => !value)}><Waves className="size-4" /></button>
                     </Tooltip>
                     <UserStatusActions showVersionAndGitHub={false} />
                 </div>
             </header>
-            <MobileNavDrawer open={mobileOpen} onClose={() => setMobileOpen(false)} />
-            <section className={`${styles.hero} relative flex flex-col items-center justify-center gap-8 px-4 py-10`} aria-busy={!ready}>
-                    {showWaves && <WaveBackground />}
+            <MobileNavDrawer open={mobileOpen} activeToolSlug={view === "home" ? undefined : view} onClose={() => setMobileOpen(false)} />
+            <section id="home" className={`${styles.hero} relative flex scroll-mt-18 flex-col items-center justify-center gap-8 px-4 py-10`} aria-busy={!ready}>
+                    <WaveBackground moving={moving} />
                     <h1 className="relative flex items-center gap-3 text-2xl font-bold sm:text-3xl">
                         <span className={`${styles.logo} size-8`} aria-hidden="true" />无限画布
                     </h1>
@@ -347,53 +478,7 @@ export default function IndexPage() {
                     </div>}
                     <input ref={uploadInputRef} hidden type="file" accept="image/*,video/*,audio/*" onChange={onUploadInputChange} />
             </section>
-            <section aria-label="灵感画廊" className="mx-auto mb-20 w-[90%] max-w-[1600px] pt-2">
-                <div className="mb-4 flex flex-wrap items-center gap-x-7 gap-y-3 text-[13px]">
-                    <h2 className="text-xl font-semibold">灵感画廊</h2>
-                    {hasCommerce && <div className="order-last flex w-full gap-5 overflow-x-auto whitespace-nowrap text-muted-foreground [scrollbar-width:none] xl:order-none xl:w-auto">
-                        {galleryTabs.map(tab => (
-                            <button key={tab} type="button" aria-pressed={gallery === tab} className="cursor-pointer py-1 hover:text-foreground aria-pressed:font-medium aria-pressed:text-foreground" onClick={() => { setGallery(tab); setMaterial("通用"); }}>
-                                {tab}
-                            </button>
-                        ))}
-                    </div>}
-                    <Link href="/prompts" className="ml-auto inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">提示词库 <ArrowUpRight className="size-4" /></Link>
-                </div>
-                {!all && gallery !== "精选" && materials.length > 0 && (
-                    <div className="mb-4 flex items-center gap-5 overflow-x-auto text-xs whitespace-nowrap text-muted-foreground">
-                        <span>{templates.length} 套</span>
-                        {materials.map(name => <button type="button" key={name} className="cursor-pointer py-1 hover:text-foreground aria-pressed:font-semibold aria-pressed:text-foreground" aria-pressed={material === name} onClick={() => setMaterial(name)}>{name}</button>)}
-                    </div>
-                )}
-                {!all ? (
-                    <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" aria-busy={commerce.isPending}>
-                        {designs.map(item => (
-                            <button type="button" key={item.id} className="group min-w-0 cursor-pointer text-left" onClick={() => applyTemplate(item)}>
-                                <span className="relative block aspect-[1.07] overflow-hidden rounded-lg bg-muted ring-1 ring-border/40 ring-inset">
-                                    <img className="size-full object-contain transition-transform duration-300 motion-safe:group-hover:scale-[1.025]" src={item.coverUrl} alt="" />
-                                    <span className="absolute right-3 bottom-3 rounded bg-background px-2 py-1.5 text-xs opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">套用提示词</span>
-                                </span>
-                                <span className="mt-2 block truncate text-[13px] text-muted-foreground group-hover:text-foreground">{item.title}</span>
-                            </button>
-                        ))}
-                        {!designs.length && <p className="col-span-full py-8 text-sm text-muted-foreground" role="status">{commerce.isError ? "模板加载失败" : commerce.isPending ? "加载中…" : "暂无模板"}</p>}
-                    </div>
-                ) : <>
-                    <Masonry
-                        columns={MASONRY_COLUMNS}
-                        gutter={16}
-                        fresh
-                        items={masonryItems}
-                        itemRender={renderPromptCard}
-                    />
-                    {promptShowcase.length > 0 ? (
-                        <div className="mt-6 text-center text-xs text-stone-500 dark:text-stone-400">
-                            {promptsQuery.isFetchingNextPage ? "加载中..." : promptsQuery.hasNextPage ? "继续向下滚动加载更多" : "已经到底了"}
-                        </div>
-                    ) : null}
-                    <a href="https://prompts.tdeh.top/" target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">提示词仓库 <ArrowUpRight className="size-4" /></a>
-                </>}
-            </section>
+            {view && <HomeCollection key={view} library={library} onApply={applyTemplate} />}
             <AssetPickerModal
                 open={assetPickerOpen}
                 defaultTab="my-assets"
@@ -402,15 +487,6 @@ export default function IndexPage() {
                     setAssetPickerOpen(false);
                 }}
                 onClose={() => setAssetPickerOpen(false)}
-            />
-            <Image.PreviewGroup
-                items={previewItems}
-                preview={{
-                    open: previewOpen,
-                    current: previewIndex,
-                    onOpenChange: setPreviewOpen,
-                    onChange: setPreviewIndex,
-                }}
             />
         </main>
     );

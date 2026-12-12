@@ -3,7 +3,7 @@
 import { Drawer } from "antd";
 import Link from "next/link";
 
-import { navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
+import { navigationHref, navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
 import { cn } from "@/lib/utils";
 
 type MobileNavDrawerProps = {
@@ -19,10 +19,11 @@ export function MobileNavDrawer({ open, activeToolSlug, onClose }: MobileNavDraw
                 {navigationTools.map((tool) => {
                     const Icon = tool.icon;
                     const active = tool.slug === activeToolSlug;
+                    const Entry = tool.slug === "gallery" || tool.slug === "prompts" ? "a" : Link;
                     return (
-                        <Link
+                        <Entry
                             key={tool.slug}
-                            href={`/${tool.slug}`}
+                            href={navigationHref(tool.slug)}
                             onClick={onClose}
                             className={cn(
                                 "flex items-center gap-3 rounded-lg px-3 py-3 text-base transition",
@@ -31,7 +32,7 @@ export function MobileNavDrawer({ open, activeToolSlug, onClose }: MobileNavDraw
                         >
                             <Icon className="size-5" />
                             <span>{tool.label}</span>
-                        </Link>
+                        </Entry>
                     );
                 })}
             </div>

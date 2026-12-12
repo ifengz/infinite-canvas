@@ -867,7 +867,7 @@ function blobToDataUrl(blob: Blob) {
 }
 
 export function promptThumbnail(url: string, size: 128 | 512) {
-    const match = /^https:\/\/raw\.githubusercontent\.com\/([\w-]+\/[\w.-]+\/[\w-]+\/(?:[\w-]+\/)*[\w-]+\.(?:webp|png|jpe?g))$/i.exec(url);
+    const match = /^https:\/\/raw\.githubusercontent\.com\/([\w-]+\/[\w.-]+\/[\w-]+\/(?:[\w-]+\/)*[\w-]+\.(?:webp|png|jpe?g))$/i.exec(url.replaceAll("/./", "/"));
     return match && !match[1].includes("..") ? "/prompt-thumbs/" + match[1] + "/" + size + ".webp" : url;
 }
 

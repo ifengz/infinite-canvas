@@ -1,4 +1,4 @@
-import { FileText, ImagePlus, Images, Maximize2, Video } from "lucide-react";
+import { FileText, GalleryVerticalEnd, ImagePlus, Images, Maximize2, Video } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -17,6 +17,11 @@ export const navigationTools = [
         icon: Video,
     },
     {
+        slug: "gallery",
+        label: "灵感画廊",
+        icon: GalleryVerticalEnd,
+    },
+    {
         slug: "prompts",
         label: "提示词库",
         icon: FileText,
@@ -29,3 +34,7 @@ export const navigationTools = [
 ] as const;
 
 export type NavigationToolSlug = (typeof navigationTools)[number]["slug"];
+
+export function navigationHref(slug: NavigationToolSlug) {
+    return slug === "gallery" || slug === "prompts" ? `/#${slug}` : `/${slug}`;
+}

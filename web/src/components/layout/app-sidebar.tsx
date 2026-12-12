@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
 import { MobileNavDrawer } from "@/components/layout/mobile-nav-drawer";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
-import { navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
+import { navigationHref, navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
 import { cn } from "@/lib/utils";
 import { useConfigStore } from "@/stores/use-config-store";
 
@@ -71,11 +71,12 @@ export function AppSidebar() {
                             )}
                             {links.map(({ slug: itemSlug, label: name, icon: Icon }) => {
                                 const active = itemSlug === activeToolSlug;
+                                const Entry = itemSlug === "gallery" || itemSlug === "prompts" ? "a" : Link;
                                 return (
-                                    <Link key={itemSlug} href={`/${itemSlug}`} aria-current={active ? "page" : undefined} title={collapsed ? name : undefined} className={cn(navItemClass, active ? "!bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "dark:hover:!bg-secondary")}>
+                                    <Entry key={itemSlug} href={navigationHref(itemSlug)} aria-current={active ? "page" : undefined} title={collapsed ? name : undefined} className={cn(navItemClass, active ? "!bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "dark:hover:!bg-secondary")}>
                                         <Icon aria-hidden="true" />
                                         <span className="whitespace-nowrap transition-opacity duration-150 md:sidebar-collapsed:opacity-0">{name}</span>
-                                    </Link>
+                                    </Entry>
                                 );
                             })}
                         </div>

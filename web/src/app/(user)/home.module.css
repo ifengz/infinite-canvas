@@ -16,11 +16,15 @@
     pointer-events: none;
     color: #5f6e7a;
     opacity: .27;
-    mask-image: linear-gradient(to right, black, transparent 32% 68%, black);
+    mask-image: linear-gradient(to right, black, rgb(0 0 0 / 55%) 50%, black);
 }
 
 :global(.dark) .waves {
     color: #a1b2c2;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .waves[data-moving="false"] path { transition: d .65s ease-out; }
 }
 
 .composer {
@@ -44,5 +48,5 @@
 
 @media (max-width: 767px) {
     .hero { min-height: 360px; padding-bottom: 40px; }
-    .waves { height: 62%; }
+    .hero:has(.composer) .waves { height: 130px; stroke-width: .42; }
 }

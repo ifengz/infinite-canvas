@@ -16,7 +16,7 @@ for (let page = 1, seen = 0; ; page++) {
     const { code, data } = await response.json();
     if (!response.ok || code !== 0 || !Array.isArray(data?.items) || !Number.isInteger(data.total)) throw Error("Invalid prompt list");
     for (const { coverUrl } of data.items) {
-        const match = /^https:\/\/raw\.githubusercontent\.com\/([\w-]+\/[\w.-]+\/[\w-]+\/(?:[\w-]+\/)*[\w-]+\.(?:webp|png|jpe?g))$/i.exec(coverUrl);
+        const match = /^https:\/\/raw\.githubusercontent\.com\/([\w-]+\/[\w.-]+\/[\w-]+\/(?:[\w-]+\/)*[\w-]+\.(?:webp|png|jpe?g))$/i.exec(coverUrl.replaceAll("/./", "/"));
         if (match && !match[1].includes("..")) sources.set(match[1], coverUrl);
     }
     seen += data.items.length;
