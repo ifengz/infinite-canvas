@@ -1,5 +1,6 @@
 "use client";
 
+import { promptThumbnail, retryImageWithProxy } from "@/services/image-storage";
 import { Copy } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button, Card, Tag } from "antd";
@@ -32,7 +33,7 @@ export function PromptCard({
             styles={{ body: { padding: 0 } }}
             cover={
                 <button type="button" className="block w-full text-left" onClick={onOpen}>
-                    <img src={item.coverUrl} alt={item.title} className={coverClassName} />
+                    <img decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, item.coverUrl)} src={promptThumbnail(item.coverUrl, 512)} alt={item.title} loading="lazy" className={coverClassName} />
                 </button>
             }
         >

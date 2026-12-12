@@ -863,3 +863,19 @@ function blobToDataUrl(blob: Blob) {
         reader.readAsDataURL(blob);
     });
 }
+
+export function promptThumbnail(url: string, size: 128 | 512) {
+    const match = /^https:\/\/raw\.githubusercontent\.com\/([\w-]+\/[\w.-]+\/[\w-]+\/(?:[\w-]+\/)*[\w-]+\.(?:webp|png|jpe?g))$/i.exec(url);
+    return match && !match[1].includes("..") ? "/prompt-thumbs/" + match[1] + "/" + size + ".webp" : url;
+}
+
+export function retryImageWithProxy(image: HTMLImageElement, url: string) {
+    if (image.getAttribute("src")?.startsWith("/prompt-thumbs/") && image.getAttribute("src") !== url) {
+        image.src = url;
+        return true;
+    }
+    const proxy = getProxyUrl(url);
+    if (proxy === url || image.getAttribute("src") !== url) return false;
+    image.src = proxy;
+    return true;
+}

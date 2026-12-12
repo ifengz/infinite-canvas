@@ -8,6 +8,25 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { adminImageMediaUrl, adminImageThumbUrl, fetchAdminImageTask, fetchAdminImageTasks, fetchAdminImageTasksExport, type AdminImageTask } from "@/services/api/admin";
 import { useUserStore } from "@/stores/use-user-store";
 
+function TaskImage({ item }: { item: AdminImageTask }) {
+    const [failed, setFailed] = useState(false);
+    const direct = failed && item.imageUrl;
+    return (
+        <Image
+            src={direct || adminImageThumbUrl(item.id)}
+            preview={{ src: direct || adminImageMediaUrl(item.id) }}
+            referrerPolicy="no-referrer"
+            onError={() => setFailed(true)}
+            alt="生成图"
+            width={56}
+            height={42}
+            loading="lazy"
+            decoding="async"
+            style={{ objectFit: "cover", borderRadius: 6 }}
+        />
+    );
+}
+
 export default function AdminImageTasksPage() {
     const token = useUserStore((state) => state.token);
     const { message } = App.useApp();
@@ -101,17 +120,7 @@ export default function AdminImageTasksPage() {
     const columns = useMemo(
         () => [
             { title: "生成图", key: "image", width: 80, render: (_: unknown, item: AdminImageTask) => item.hasImage ? (
-                // 外链图直接用原地址由浏览器加载（可命中缓存，不受上游 CDN 是否可达影响）；base64 图走服务端缩略图。
-                <Image
-                    src={item.imageUrl || adminImageThumbUrl(item.id)}
-                    preview={{ src: item.imageUrl || adminImageMediaUrl(item.id) }}
-                    alt="生成图"
-                    width={56}
-                    height={42}
-                    loading="lazy"
-                    decoding="async"
-                    style={{ objectFit: "cover", borderRadius: 6 }}
-                />
+                <TaskImage key={item.id + item.imageUrl} item={item} />
             ) : <Typography.Text type="secondary">-</Typography.Text> },
             { title: "时间", dataIndex: "createdAt", width: 170, render: (value: string) => formatTime(value) },
             { title: "运营", dataIndex: "userDisplayName", width: 140, render: (_: string, item: AdminImageTask) => item.userDisplayName || item.userId || "-" },

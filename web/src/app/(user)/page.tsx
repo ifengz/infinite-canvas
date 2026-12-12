@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { usePromptList } from "@/components/prompts/use-prompt-list";
 import { ALL_PROMPTS_OPTION, type Prompt } from "@/services/api/prompts";
 import { uploadAssetMediaFile } from "@/services/file-storage";
-import { uploadImage } from "@/services/image-storage";
+import { promptThumbnail, retryImageWithProxy, uploadImage } from "@/services/image-storage";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { AssetPickerModal } from "./canvas/components/asset-picker-modal";
 import { CanvasAssistantComposer } from "./canvas/components/canvas-assistant-composer";
@@ -48,13 +48,13 @@ function toPendingAgentAsset(payload: InsertAssetPayload, label: string): Pendin
     return { nodeId, payload, reference };
 }
 
-function HomePromptCard({ item, onOpen }: { item: Prompt; onOpen: () => void }) {
+function HomePromptCard({ item, priority, onOpen }: { item: Prompt; priority: boolean; onOpen: () => void }) {
     const imgRef = useRef<HTMLImageElement>(null);
     const [imageState, setImageState] = useState<"loading" | "loaded" | "failed">(item.coverUrl ? "loading" : "failed");
 
     useEffect(() => {
         const img = imgRef.current;
-        if (img?.complete) setImageState(img.naturalWidth > 0 ? "loaded" : "failed");
+        if (img?.complete && img.naturalWidth) setImageState("loaded");
     }, [item.coverUrl]);
 
     return (
@@ -67,12 +67,17 @@ function HomePromptCard({ item, onOpen }: { item: Prompt; onOpen: () => void }) 
                 {item.coverUrl && imageState !== "failed" ? (
                     <img
                         ref={imgRef}
-                        src={item.coverUrl}
+                        src={promptThumbnail(item.coverUrl, 512)}
                         alt={item.title}
-                        loading="lazy"
+                        loading={priority ? "eager" : "lazy"}
+                        fetchPriority={priority ? "high" : "low"}
                         onLoad={() => setImageState("loaded")}
-                        onError={() => setImageState("failed")}
-                        className={`block h-auto w-full transition duration-500 group-hover:scale-[1.03] ${imageState === "loading" ? "opacity-0" : "opacity-100"}`}
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={(event) => {
+                            if (!retryImageWithProxy(event.currentTarget, item.coverUrl)) setImageState("failed");
+                        }}
+                        className={`block h-auto w-full transition-transform duration-500 group-hover:scale-[1.03] ${imageState === "loading" ? "opacity-0" : "opacity-100"}`}
                     />
                 ) : null}
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/35 to-transparent p-4 text-white">
@@ -106,6 +111,7 @@ export default function IndexPage() {
         ({ data, index }: { data: Prompt; index: number }) => (
             <HomePromptCard
                 item={data}
+                priority={index < 6}
                 onOpen={() => {
                     setPreviewIndex(index);
                     setPreviewOpen(true);

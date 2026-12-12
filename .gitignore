@@ -13,3 +13,5 @@ web/public/InfiniteCanvas-ComfyBridge*
 .workbuddy-ai/
 .ego-tmp/
 .claude/
+
+/web/public/prompt-thumbs/

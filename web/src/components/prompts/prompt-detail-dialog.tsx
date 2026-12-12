@@ -1,11 +1,14 @@
 "use client";
 
+import { useState } from "react";
+import { getProxyUrl } from "@/services/image-storage";
 import { Copy, FolderPlus } from "lucide-react";
 import { Button, Image, Modal, Space, Tag } from "antd";
 
 import { formatPromptDate, type Prompt } from "@/services/api/prompts";
 
 export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { prompt: Prompt | null; onClose: () => void; onCopy: (prompt: string) => void; onSaveAsset?: (prompt: Prompt) => void }) {
+    const [failedUrl, setFailedUrl] = useState<string>();
     const preview = prompt?.preview.replace(/!\[[^\]]*]\([^)]+\)/g, "").trim() || "";
     return (
         <>
@@ -15,7 +18,9 @@ export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { p
                         <div className="flex min-h-0 flex-col gap-3">
                             <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-stone-100/70 dark:bg-stone-900/60">
                                 <Image
-                                    src={prompt.coverUrl}
+                                    src={failedUrl === prompt.coverUrl ? getProxyUrl(prompt.coverUrl) : prompt.coverUrl}
+                                    referrerPolicy="no-referrer"
+                                    onError={() => setFailedUrl(prompt.coverUrl)}
                                     alt={prompt.title}
                                     className="max-h-[50vh] max-w-full rounded-lg object-contain md:max-h-full"
                                     styles={{

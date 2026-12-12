@@ -1,9 +1,10 @@
 "use client";
 
+import { promptThumbnail, retryImageWithProxy } from "@/services/image-storage";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useParams } from "next/navigation";
 import { Empty, Input, Pagination, Select, Spin } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { BookOpen, ChevronRight, Clapperboard, Eye, FileText, Group, Image as ImageIcon, Music2, Plus, Search, Settings2, Type, Video } from "lucide-react";
 import { motion } from "motion/react";
 
@@ -466,7 +467,7 @@ function DraggableAssetCard({ theme, title, payload, kind, imageUrl, text, onAss
             className="group relative aspect-square cursor-grab overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg active:cursor-grabbing"
             style={{ borderColor: theme.node.stroke, background: theme.node.panel }}
         >
-            {kind === "text" ? imageUrl ? <div className="flex size-full flex-col"><img src={imageUrl} alt={title} className="h-1/2 w-full object-cover" /><div className="h-1/2 overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{text}</div></div> : <div className="size-full overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{text}</div> : kind === "audio" ? <span className="grid size-full place-items-center"><Music2 className="size-8 opacity-45" /></span> : imageUrl ? kind === "video" ? <video src={imageUrl + "#t=0.1"} muted playsInline preload="metadata" className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <img src={imageUrl} alt={title} className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <span className="grid size-full place-items-center"><FileText className="size-8 opacity-45" /></span>}
+            {kind === "text" ? imageUrl ? <div className="flex size-full flex-col"><img loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, imageUrl)} src={imageUrl} alt={title} className="h-1/2 w-full object-cover" /><div className="h-1/2 overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{text}</div></div> : <div className="size-full overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{text}</div> : kind === "audio" ? <span className="grid size-full place-items-center"><Music2 className="size-8 opacity-45" /></span> : imageUrl ? kind === "video" ? <video src={imageUrl + "#t=0.1"} muted playsInline preload="metadata" className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <img loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, imageUrl)} src={imageUrl} alt={title} className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <span className="grid size-full place-items-center"><FileText className="size-8 opacity-45" /></span>}
         </div>
     );
 }
@@ -517,51 +518,38 @@ const CanvasPromptsTab = memo(function CanvasPromptsTab({ theme, onInsert }: { t
     );
 });
 
-async function fetchPromptCategory(category: string) {
-    const first = await fetchPrompts({ category, page: 1, pageSize: 500 });
-    if (first.total <= first.items.length) return first.items;
-
-    const pages = await Promise.all(
-        Array.from(
-            { length: Math.ceil(first.total / 500) - 1 },
-            (_, index) => fetchPrompts({ category, page: index + 2, pageSize: 500 }),
-        ),
-    );
-
-    return [...first.items, ...pages.flatMap((page) => page.items)];
-}
-
 function PromptGroup({ category, keyword, open, theme, onToggle, onView, onInsert }: { category: string; keyword: string; open: boolean; theme: CanvasTheme; onToggle: () => void; onView: (prompt: Prompt) => void; onInsert: (payload: InsertAssetPayload) => void }) {
     const label = category === "system" ? "系统提示词" : category;
-    const query = useQuery({
-        queryKey: ["canvas-side-prompt-category", category],
-        queryFn: () => fetchPromptCategory(category),
+    const query = useInfiniteQuery({
+        queryKey: ["canvas-side-prompt-category", category, keyword.trim()],
+        initialPageParam: 1,
+        queryFn: ({ pageParam }) => fetchPrompts({ category, keyword: keyword.trim(), page: pageParam, pageSize: 24 }),
+        getNextPageParam: (last, pages) => last.items.length && pages.length * 24 < last.total ? pages.length + 1 : undefined,
         enabled: open,
         staleTime: PROMPT_CACHE_TIME,
         gcTime: PROMPT_CACHE_TIME,
         retry: false,
     });
-    const items = useMemo(() => {
-        const queryText = keyword.trim().toLowerCase();
-        const cachedItems = query.data || [];
-        return queryText ? cachedItems.filter((item) => [item.title, item.prompt].join(" ").toLowerCase().includes(queryText)) : cachedItems;
-    }, [keyword, query.data]);
+    const items = query.data?.pages.flatMap((page) => page.items) || [];
     return (
         <div>
             <button type="button" onClick={onToggle} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-xs font-semibold opacity-75 transition hover:opacity-100">
                 <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
                 <BookOpen className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
-                {query.isSuccess && (category === "system" || open) ? <span className="opacity-50">{items.length}</span> : null}
+                {query.isSuccess && (category === "system" || open) ? <span className="opacity-50">{query.data.pages[0].total}</span> : null}
             </button>
             {open ? (
                 <div className="space-y-1.5 px-1 pb-2 pt-1">
-                    {query.isLoading ? <div className="flex justify-center py-6"><Spin size="small" /></div> : query.isError ? (
+                    {query.isLoading ? <div className="flex justify-center py-6"><Spin size="small" /></div> : query.isError && !items.length ? (
                         <button type="button" onClick={() => void query.refetch()} className="block w-full py-4 text-center text-xs text-red-500 opacity-80 transition hover:opacity-100">
                             加载失败，点击重试
                         </button>
                     ) : items.length ? (
-                        items.map((item) => <PromptRow key={item.id} item={item} theme={theme} onView={() => onView(item)} onInsert={() => onInsert({ kind: "text", content: item.prompt, title: item.title })} />)
+                        <>
+                            {items.map((item) => <PromptRow key={item.id} item={item} theme={theme} onView={() => onView(item)} onInsert={() => onInsert({ kind: "text", content: item.prompt, title: item.title })} />)}
+                            {query.hasNextPage ? <button type="button" className="w-full py-2 text-xs" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchNextPageError ? "加载失败，点击重试" : query.isFetchingNextPage ? "加载中…" : "加载更多"}</button> : null}
+                        </>
                     ) : (
                         <div className="py-4 text-center text-xs opacity-40">{category === "system" ? "暂无提示词" : "该分类暂无提示词"}</div>
                     )}
@@ -574,7 +562,7 @@ function PromptGroup({ category, keyword, open, theme, onToggle, onView, onInser
 function PromptRow({ item, theme, onView, onInsert }: { item: Prompt; theme: CanvasTheme; onView: () => void; onInsert: () => void }) {
     return (
         <div className="group relative flex items-center gap-2.5 rounded-lg px-2 py-2 transition hover:bg-black/5 dark:hover:bg-white/5">
-            {item.coverUrl ? <img src={item.coverUrl} alt="" className="size-10 shrink-0 rounded-md object-cover" loading="lazy" /> : <span className="grid size-10 shrink-0 place-items-center rounded-md" style={{ background: theme.node.panel }}><FileText className="size-4 opacity-50" /></span>}
+            {item.coverUrl ? <img decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, item.coverUrl)} src={promptThumbnail(item.coverUrl, 128)} alt="" className="size-10 shrink-0 rounded-md object-cover" loading={promptThumbnail(item.coverUrl, 128) === item.coverUrl ? "lazy" : "eager"} /> : <span className="grid size-10 shrink-0 place-items-center rounded-md" style={{ background: theme.node.panel }}><FileText className="size-4 opacity-50" /></span>}
             <button type="button" onClick={onView} className="min-w-0 flex-1 text-left">
                 <span className="block truncate text-sm font-medium leading-snug">{item.title}</span>
                 <span className="mt-0.5 block truncate text-xs leading-snug opacity-50">{item.prompt}</span>
