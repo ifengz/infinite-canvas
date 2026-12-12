@@ -22,10 +22,11 @@ export function serializeApiParams(params?: ApiParams) {
     return queryParams;
 }
 
-export async function apiGet<T>(url: string, params?: ApiParams, token?: string) {
+export async function apiGet<T>(url: string, params?: ApiParams, token?: string, signal?: AbortSignal) {
     return apiRequest<T>({
         url,
         method: "GET",
+        signal,
         params: params || undefined,
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
@@ -51,12 +52,13 @@ export async function apiDelete<T>(url: string, token?: string) {
     });
 }
 
-async function apiRequest<T>(config: { url: string; method: "GET" | "POST" | "DELETE"; params?: ApiParams; data?: unknown; headers?: Record<string, string> }) {
+async function apiRequest<T>(config: { url: string; method: "GET" | "POST" | "DELETE"; params?: ApiParams; data?: unknown; headers?: Record<string, string>; signal?: AbortSignal }) {
     let response;
     try {
         response = await axios.request<ApiResponse<T>>({
             url: config.url,
             method: config.method,
+            signal: config.signal,
             params: config.params,
             paramsSerializer: { serialize: (params) => serializeApiParams(params as ApiParams).toString() },
             data: config.data,
@@ -64,6 +66,7 @@ async function apiRequest<T>(config: { url: string; method: "GET" | "POST" | "DE
             validateStatus: () => true,
         });
     } catch {
+        if (config.signal?.aborted) throw config.signal.reason;
         throw new Error("接口连接失败，请确认后端服务已启动");
     }
 

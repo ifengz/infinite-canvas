@@ -19,6 +19,7 @@ import { channelProtocolForConfig, defaultConfig, type AiConfig, useConfigStore,
 import { canvasModelConfig, toolbarModelTarget } from "../utils/canvas-model-selection";
 import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, getProxyUrl, preloadImagePreviews, preloadLocalImages, resolveImageUrl, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
 import { uploadAnonymousTemporaryFile } from "@/services/anonymous-storage";
+import { storeCanvasInspiration } from "@/services/image-storage";
 import { downloadRemoteMedia, readVideoMeta, resolveMediaUrl, uploadMediaFile, uploadRemoteMediaToServer, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { clearedImageOrigin, clipboardSourceUrl, getDataUrlByteSize, matchesImageImport, MAX_IMPORTED_IMAGE_BYTES, readImageMeta, safeWebUrl, webSource } from "@/lib/image-utils";
@@ -76,7 +77,7 @@ import { CanvasModelPicker, CanvasNodePromptPanel, type CanvasNodeGenerationMode
 import { CanvasNodeReferenceBar } from "../components/canvas-node-reference-bar";
 import type { CanvasVideoResourceOption } from "../components/canvas-video-settings-popover";
 import { CanvasToolbar } from "../components/canvas-toolbar";
-import { AssetPickerModal, type AssetPickerTab } from "../components/asset-picker-modal";
+import { AssetPickerModal, InspirationModal, useInspirationReceiver, type Inspiration, type AssetPickerTab } from "../components/asset-picker-modal";
 import { CanvasZoomControls } from "../components/canvas-zoom-controls";
 import { CanvasHistoryModal } from "../components/canvas-history-modal";
 import { CanvasDeleteProjectsDialog } from "../components/canvas-delete-projects-dialog";
@@ -480,6 +481,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [sidePanel, setSidePanel] = useState(() => DEFAULT_CANVAS_SIDE_PANEL);
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+    const [inspirationOpen, setInspirationOpen] = useState(false);
+    const inspirationOwner = useUserStore((state) => state.user?.id);
+    useInspirationReceiver(inspirationOwner);
+    const openInspiration = useCallback(() => setInspirationOpen(true), []);
     const [assetPickerTab, setAssetPickerTab] = useState<AssetPickerTab>("my-assets");
     const [pendingPanoramaImport, setPendingPanoramaImport] = useState<PendingPanoramaImport | null>(null);
     const [projectLoaded, setProjectLoaded] = useState(false);
@@ -2549,6 +2554,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     useEffect(() => {
         const handleShortcut = (event: KeyboardEvent | ClipboardEvent) => {
+            if (inspirationOpen) return;
             if (skillReview) return;
             if (useCanvasGuide.getState().open) return;
             const isClipboard = event instanceof ClipboardEvent;
@@ -2631,7 +2637,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const shortcutEvents = ["keydown", "copy", "paste"] as const;
         shortcutEvents.forEach((type) => window.addEventListener(type, handleShortcut));
         return () => shortcutEvents.forEach((type) => window.removeEventListener(type, handleShortcut));
-    }, [copySelectedNodes, createGroupFromSelection, deleteConnection, deleteNodes, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, skillReview, undoCanvas]);
+    }, [copySelectedNodes, createGroupFromSelection, deleteConnection, deleteNodes, inspirationOpen, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, skillReview, undoCanvas]);
 
     const handleConnectStart = useCallback(
         (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {
@@ -5282,6 +5288,44 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [screenToCanvas, size.height, size.width],
     );
 
+    const insertInspiration = useCallback(async (items: Inspiration[], cloud: boolean) => {
+        const images: UploadedImage[] = [];
+        const token = useUserStore.getState().token;
+        try {
+            for (const item of items) {
+                if (!inspirationOwner || useUserStore.getState().user?.id !== inspirationOwner) throw new Error("账号已切换，请重新选择图片");
+                images.push(cloud ? await storeCanvasInspiration(inspirationOwner, item.id, item.blob) : await uploadImage(item.blob, { localOnly: true }));
+            }
+            if (!containerRef.current || useUserStore.getState().user?.id !== inspirationOwner) throw new Error("请重新打开画布");
+        } catch (error) {
+            await deleteStoredImages(images.map((image) => image.storageKey), token);
+            throw error;
+        }
+        const columns = Math.ceil(Math.sqrt(items.length));
+        const rows = Math.ceil(items.length / columns);
+        const center = getCanvasCenter();
+        const step = 360;
+        const left = center.x - columns * step / 2;
+        const top = center.y - rows * step / 2;
+        const obstacles = nodesRef.current.filter((node) => node.position.y < top + rows * step && node.position.y + node.height > top);
+        const start = obstacles.sort((first, second) => first.position.x - second.position.x).reduce((start, node) => {
+            const right = node.position.x + node.width;
+            return right > start && node.position.x < start + columns * step ? right + 36 : start;
+        }, left);
+        const added = images.map((image, index): CanvasNodeData => {
+            const { width, height } = fitNodeSize(image.width, image.height, 320, 320);
+            const x = start + (index % columns + 0.5) * step - width / 2;
+            const y = top + (Math.floor(index / columns) + 0.5) * step - height / 2;
+            return { id: nanoid(), type: CanvasNodeType.Image, title: items[index].title, position: { x, y }, width, height, metadata: { ...imageMetadata(image), ...webSource(items[index]) } };
+        });
+        setNodes((current) => [...current, ...added]);
+        setSelectedNodeIds(new Set(added.map((node) => node.id)));
+        setSelectedConnectionId(null);
+        setDialogNodeId(null);
+        const zoom = Math.max(0.05, Math.min(1, size.width / (columns * step + 100), size.height / (rows * step + 100)));
+        setViewport({ x: size.width / 2 - (start + columns * step / 2) * zoom, y: size.height / 2 - center.y * zoom, k: zoom });
+    }, [getCanvasCenter, inspirationOwner, setViewport, size.height, size.width]);
+
     const insertAssetAtRef = useRef(insertAssetAt);
     useLayoutEffect(() => {
         insertAssetAtRef.current = insertAssetAt;
@@ -5643,6 +5687,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 onAssetDragStart={startAssetDrag}
                 onAssetDragEnd={endAssetDrag}
                 onInsertAsset={handleAssetInsert}
+                onOpenInspiration={openInspiration}
             />
             <section className="relative min-w-0 flex-1 overflow-hidden">
                 <CanvasTopBar
@@ -6033,6 +6078,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     <p className="text-sm opacity-60">这会删除当前画布上的所有节点和连线。</p>
                 </Modal>
 
+                {inspirationOpen && inspirationOwner && <InspirationModal key={inspirationOwner} owner={inspirationOwner} readTransfer={readWebTransfer} onInsert={insertInspiration} onClose={() => setInspirationOpen(false)} />}
                 <AssetPickerModal open={assetPickerOpen} defaultTab={assetPickerTab} onInsert={handleAssetInsert} onClose={() => { assetInsertPositionRef.current = null; setAssetPickerOpen(false); }} />
                 <CanvasDeleteProjectsDialog onDeleted={() => router.replace("/canvas")} />
                 <CanvasHistoryModal open={historyOpen} projectId={projectId} onClose={() => setHistoryOpen(false)} onRestore={(project) => void applyRestoredProject(project)} />

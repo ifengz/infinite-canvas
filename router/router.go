@@ -39,6 +39,14 @@ func New() *gin.Engine {
 		handler.DeleteFile(c.Writer, c.Request, c.Param("id"))
 	})
 	v1 := api.Group("/v1", middleware.UserAuth)
+	v1.GET("/inspirations", gin.WrapF(handler.Inspirations))
+	v1.POST("/inspirations", gin.WrapF(handler.SaveInspiration))
+	v1.GET("/inspirations/:id/content", func(c *gin.Context) {
+		handler.InspirationContent(c.Writer, c.Request, c.Param("id"))
+	})
+	v1.POST("/inspirations/:id", func(c *gin.Context) {
+		handler.ChangeInspiration(c.Writer, c.Request, c.Param("id"))
+	})
 	v1.POST("/images/generations", gin.WrapF(handler.AIImagesGenerations))
 	v1.POST("/images/edits", gin.WrapF(handler.AIImagesEdits))
 	v1.POST("/responses", gin.WrapF(handler.AIResponses))

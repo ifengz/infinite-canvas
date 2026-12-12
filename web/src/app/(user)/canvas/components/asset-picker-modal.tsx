@@ -1,16 +1,26 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { App, Button, Empty, Input, Modal, Pagination, Spin, Tabs, Tag } from "antd";
-import { ImagePlus, Plus, Search, Upload } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { App, Button, Empty, Input, Modal, Pagination, Popconfirm, Spin, Tabs, Tag, theme } from "antd";
+import { ArrowUpRight, CheckCircle2, Download, ImagePlus, Plus, Puzzle, RefreshCw, Search, Share2, Trash2, Upload, UserRoundMinus } from "lucide-react";
+import localforage from "localforage";
+import { nanoid } from "nanoid";
+import { saveAs } from "file-saver";
+import { createZip } from "@/lib/zip";
+import { detectedImageMime, MAX_IMPORTED_IMAGE_BYTES, safeWebUrl } from "@/lib/image-utils";
 
 import { cn } from "@/lib/utils";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
+import { useUserStore } from "@/stores/use-user-store";
+import { AUTH_TOKEN_KEY } from "@/services/api/auth";
 import { fetchAssetLibrary, type AssetLibraryItem } from "@/services/api/assets";
+import { changeInspiration, fetchInspirations, inspirationBlob, inspirationPageSize, uploadInspiration, type InspirationInfo } from "@/services/api/inspirations";
 import { uploadAnonymousTemporaryFile } from "@/services/anonymous-storage";
-import { uploadAssetMediaFile } from "@/services/file-storage";
-import { uploadImage } from "@/services/image-storage";
+import { downloadRemoteMedia, uploadAssetMediaFile } from "@/services/file-storage";
+import { canUseGlobalStorage, getProxyUrl, loadStorageConfig, queueImagePreview, uploadImage } from "@/services/image-storage";
 import type { InsertAssetPayload } from "../types";
 
 export type { InsertAssetPayload } from "../types";
@@ -46,6 +56,337 @@ export function AssetPickerModal({ open, defaultTab = "my-assets", onInsert, onC
 }
 
 const PAGE_SIZE = 8;
+
+export type Inspiration = InspirationInfo & { blob: Blob };
+const sites = [["花瓣", "https://huaban.com/discovery"], ["Pinterest", "https://www.pinterest.com/"], ["站酷", "https://www.zcool.com.cn/"]];
+const packageLimit = 64 * 1024 * 1024;
+
+function sourceWithoutParams(value?: string) {
+    const safe = safeWebUrl(value);
+    if (!safe) return;
+    const url = new URL(safe);
+    return url.origin + url.pathname;
+}
+
+function inspirationStore(owner: string) {
+    return localforage.createInstance({ name: `infinite-canvas:inspiration:${owner}`, driver: localforage.INDEXEDDB });
+}
+
+async function listInspiration(store: LocalForage) {
+    const items: Inspiration[] = [];
+    await store.iterate<Inspiration, void>((item) => { items.push(item); });
+    return items.sort((first, second) => second.created - first.created);
+}
+
+async function inspirationCloud() {
+    const config = await loadStorageConfig();
+    return Boolean(config.inspirationCloud && canUseGlobalStorage(config));
+}
+
+async function saveInspiration(owner: string, source: Blob, meta: Pick<Inspiration, "title" | "sourceUrl" | "sourceImageUrl">, isCurrent: () => boolean) {
+    if (!source.size || source.size > MAX_IMPORTED_IMAGE_BYTES) throw new Error("请选择 32 MB 以内的非空图片");
+    const bytes = new Uint8Array(await source.arrayBuffer());
+    const mime = detectedImageMime(bytes.subarray(0, 64));
+    if (!mime || mime === "image/svg+xml") throw new Error("仅支持 PNG、JPEG、WebP 和 GIF");
+    const blob = source.slice(0, source.size, mime);
+    (await createImageBitmap(blob)).close();
+    const cloud = await inspirationCloud();
+    if (!isCurrent()) throw new Error("账号已变更，请刷新画布");
+    if (cloud) return uploadInspiration(owner, blob, meta);
+    const store = inspirationStore(owner);
+    const id = bytesToHex(sha256(bytes));
+    if (await store.getItem(id)) return false;
+    const item = { ...meta, id, blob, created: Date.now() };
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(store.config("name") as string);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    try {
+        if (!isCurrent()) throw new Error("账号已变更，请刷新画布");
+        return await new Promise<boolean>((resolve, reject) => {
+            const name = store.config("storeName") as string;
+            const transaction = database.transaction(name, "readwrite");
+            transaction.objectStore(name).add(item, id);
+            transaction.oncomplete = () => resolve(true);
+            transaction.onabort = () => transaction.error?.name === "ConstraintError" ? resolve(false) : reject(transaction.error);
+        });
+    } finally {
+        database.close();
+    }
+}
+
+export function useInspirationReceiver(owner?: string) {
+    const client = useQueryClient();
+    const { message } = App.useApp();
+    useEffect(() => {
+        if (!owner) return;
+        const session = nanoid();
+        let active = true;
+        const isCurrent = () => active && useUserStore.getState().user?.id === owner;
+        let pending = Promise.resolve();
+        const invalidate = (event: StorageEvent) => {
+            if (event.key === AUTH_TOKEN_KEY || event.key === null) active = false;
+        };
+        const receive = (event: MessageEvent) => {
+            const port = event.ports[0];
+            const payload = event.data;
+            if (!port || event.source !== window || event.origin !== location.origin || payload?.type !== "canvas:inspiration") return;
+            if (!isCurrent()) {
+                port.postMessage({ error: "账号已变更，请刷新画布后重新连接" });
+                return;
+            }
+            if (payload.connect === true) {
+                port.postMessage({ session });
+                message.success("采集插件已连接");
+                return;
+            }
+            pending = pending.then(async () => {
+                if (!isCurrent() || session !== payload.session) {
+                    port.postMessage({ error: "请回到画布重新连接插件" });
+                    return;
+                }
+                const sourceUrl = sourceWithoutParams(payload.sourceUrl);
+                const sourceImageUrl = sourceWithoutParams(payload.sourceImageUrl);
+                const data = payload.base64;
+                if (!sourceUrl || !sourceImageUrl || typeof data !== "string" || data.length > 4 * Math.ceil(MAX_IMPORTED_IMAGE_BYTES / 3)) {
+                    port.postMessage({ error: "图片或来源无效" });
+                    return;
+                }
+                const blob = new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))]);
+                const saved = await saveInspiration(owner, blob, { title: "网页参考图", sourceUrl, sourceImageUrl }, isCurrent);
+                if (!isCurrent()) throw new Error("账号已变更");
+                port.postMessage({ saved });
+                void client.invalidateQueries({ queryKey: ["canvas-inspiration", owner, "mine"] });
+            }).catch(() => port.postMessage({ error: isCurrent() ? "未确认保存，请检查灵感库后重试" : "账号已变更，请刷新画布后重新连接" }));
+        };
+        window.addEventListener("message", receive);
+        window.addEventListener("storage", invalidate);
+        return () => {
+            active = false;
+            window.removeEventListener("message", receive);
+            window.removeEventListener("storage", invalidate);
+        };
+    }, [owner, client, message]);
+}
+
+async function unpackInspiration(file: File) {
+    if (file.size > packageLimit) throw new Error("分享包不能超过 64 MB");
+    const { unzipSync } = await import("fflate");
+    const names = new Set<string>();
+    let total = 0;
+    const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), {
+        filter: (entry) => {
+            total += entry.size;
+            if (!/^\d+\.(png|jpeg|webp|gif)$/.test(entry.name) || names.has(entry.name) || entry.compression !== 0 ||
+                entry.size !== entry.originalSize || entry.size > MAX_IMPORTED_IMAGE_BYTES || total > packageLimit) throw new Error("请选择有效的灵感分享包");
+            names.add(entry.name);
+            return true;
+        },
+    });
+    if (!names.size) throw new Error("分享包没有图片");
+    return Object.entries(entries).map(([name, bytes]) => new File([bytes.slice()], name));
+}
+
+export function InspirationModal({ owner, readTransfer, onInsert, onClose }: {
+    owner: string;
+    readTransfer: (data: DataTransfer, drop: boolean) => { sourceUrl?: string; sourceImageUrl?: string; content: string } | null;
+    onInsert: (items: Inspiration[], cloud: boolean) => Promise<void>;
+    onClose: () => void;
+}) {
+    const { message } = App.useApp();
+    const { token } = theme.useToken();
+    const input = useRef<HTMLInputElement>(null);
+    const store = useMemo(() => inspirationStore(owner), [owner]);
+    const [selected, setSelected] = useState<string[]>([]);
+    const [busy, setBusy] = useState(false);
+    const [scope, setScope] = useState("mine");
+    const [page, setPage] = useState(1);
+    const storage = useQuery({
+        queryKey: ["inspiration-storage", owner], queryFn: inspirationCloud, gcTime: 0, retry: false, staleTime: Infinity,
+    });
+    const cloud = storage.data;
+    const query = useQuery({
+        queryKey: ["canvas-inspiration", owner, scope, page, cloud], gcTime: 0, retry: false, enabled: cloud !== undefined,
+        queryFn: async ({ signal }) => {
+            if (cloud) return fetchInspirations(owner, scope, page, signal);
+            const local = await listInspiration(store);
+            return { items: local, total: local.length };
+        },
+    });
+    const items: InspirationInfo[] = query.data?.items ?? [];
+    const team = scope === "team";
+    const chosen = items.filter((item) => selected.includes(item.id));
+    const allShared = chosen.length > 0 && chosen.every((item) => item.shared);
+    const clearSelection = (nextPage: number) => {
+        setSelected([]);
+        setPage(nextPage);
+    };
+    const run = async (action: () => Promise<void>) => {
+        if (busy) return;
+        setBusy(true);
+        try {
+            await action();
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "灵感操作失败");
+        } finally {
+            setBusy(false);
+        }
+    };
+    const collect = (files: File[], transfer?: DataTransfer) => {
+        const origin = transfer && files.length <= 1 ? readTransfer(transfer, true) : null;
+        const link = origin?.sourceImageUrl && transfer ? safeWebUrl(transfer.getData("text/uri-list").trim()) : undefined;
+        const sourceUrl = sourceWithoutParams(link && link !== origin?.sourceImageUrl ? link : origin?.sourceUrl);
+        const sourceImageUrl = sourceWithoutParams(origin?.sourceImageUrl);
+        void run(async () => {
+            if (!query.data) throw new Error("灵感库尚未就绪");
+            if (team) throw new Error("请切换到我的灵感后导入");
+            const archive = files.length === 1 && files[0].name.toLowerCase().endsWith(".zip");
+            const sources: Blob[] = archive ? await unpackInspiration(files[0]) : files;
+            if (!sources.length) {
+                const url = origin?.sourceImageUrl;
+                if (!url || getProxyUrl(url) === url) throw new Error("请粘贴图片或拖入图片文件");
+                try {
+                    sources.push(await downloadRemoteMedia(url, { direct: Boolean(new URL(url).search), imageOnly: true, signal: AbortSignal.timeout(20000) }));
+                } catch {
+                    throw new Error("无法读取网页图片，请复制图片后粘贴，或导入原图文件");
+                }
+            }
+            let duplicates = 0;
+            try {
+                for (const source of sources) {
+                    const title = origin?.sourceImageUrl ? origin.content : source instanceof File ? source.name : "参考图";
+                    if (!await saveInspiration(owner, source, { title, sourceUrl, sourceImageUrl }, () => useUserStore.getState().user?.id === owner)) duplicates++;
+                }
+                message.success(`新增 ${sources.length - duplicates} 张${duplicates ? `，跳过 ${duplicates} 张重复图` : ""}`);
+            } finally {
+                if (page !== 1) clearSelection(1);
+                else await query.refetch();
+            }
+        });
+    };
+    useEffect(() => {
+        const paste = (event: ClipboardEvent) => {
+            if (!event.clipboardData) return;
+            event.preventDefault();
+            collect(Array.from(event.clipboardData.files), event.clipboardData);
+        };
+        window.addEventListener("paste", paste, true);
+        return () => window.removeEventListener("paste", paste, true);
+    });
+    const readChosen = async () => {
+        const loaded: Inspiration[] = [];
+        for (const item of chosen) loaded.push({ ...item, blob: await inspirationBlob(owner, item) });
+        if (useUserStore.getState().user?.id !== owner) throw new Error("账号已变更，请刷新画布");
+        return loaded;
+    };
+    const exportZip = async () => {
+        if (chosen.reduce((size, item) => size + (item.blob?.size ?? item.bytes ?? 0) + 128, 22) > packageLimit) throw new Error("分享包超过 64 MB，请分批导出");
+        const zip = await createZip((await readChosen()).map(({ blob }, index) => ({ name: `${index + 1}.${blob.type.slice(6)}`, data: blob })));
+        saveAs(zip, "灵感分享.zip");
+    };
+    const change = async (action: "share" | "unshare" | "delete") => {
+        if (team || !query.data) return;
+        try {
+            for (const item of chosen) {
+                if (cloud) await changeInspiration(owner, item.id, action);
+                else if (action === "delete") await store.removeItem(item.id);
+            }
+            message.success({ share: "已分享至团队灵感", unshare: "已取消分享", delete: "已移除灵感" }[action]);
+        } finally {
+            clearSelection(page);
+            const result = await query.refetch();
+            if (page > 1 && result.data?.items.length === 0) setPage(page - 1);
+        }
+    };
+    return (
+        <Modal open centered width="94vw" title="灵感" footer={null} onCancel={onClose} closable={!busy} keyboard={!busy} mask={{ closable: !busy }}>
+            <div data-canvas-no-zoom onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                collect(Array.from(event.dataTransfer.files), event.dataTransfer);
+            }}>
+                <div className="flex flex-wrap items-center gap-3 pb-4">
+                    {cloud && <Tabs activeKey={scope} size="small" className="[&_.ant-tabs-nav]:!mb-0" onChange={(next) => { setScope(next); clearSelection(1); }} items={[
+                        { key: "mine", label: "我的灵感", disabled: busy }, { key: "team", label: "团队灵感", disabled: busy },
+                    ]} />}
+                    <Button type="text" title="刷新灵感" aria-label="刷新灵感" icon={<RefreshCw size={15} />} disabled={busy || query.isFetching || cloud === undefined} onClick={() => query.refetch()} />
+                    {sites.map(([name, href]) => <a key={name} href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1">{name}<ArrowUpRight size={14} /></a>)}
+                    <input ref={input} type="file" multiple hidden accept="image/png,image/jpeg,image/webp,image/gif,.zip" onChange={(event) => {
+                        if (event.target.files?.length) collect(Array.from(event.target.files));
+                        event.target.value = "";
+                    }} />
+                    <span className="ml-auto inline-flex items-center gap-1.5 text-xs" style={{ color: token.colorTextSecondary }} title="Chrome / Edge"><Puzzle size={15} />采集插件由管理员分发</span>
+                    {!team && <Button disabled={busy || !query.data} icon={<Upload size={15} />} onClick={() => input.current?.click()}>导入图片或分享包</Button>}
+                </div>
+                <div key={`${scope}-${page}`} className="thin-scrollbar h-[60dvh] overflow-y-auto rounded-lg p-3" style={{ background: token.colorFillQuaternary }}>
+                    {storage.isError ? <Button onClick={() => storage.refetch()}>存储配置读取失败，重试</Button> : query.isPending ? <Spin /> : query.isError ? <Button onClick={() => query.refetch()}>读取失败，重试</Button> : !items.length ? (
+                        <Empty className="pt-[16vh]" description={team ? "还没有人分享灵感" : "还没有灵感图片"} />
+                    ) : <div className="grid grid-cols-[repeat(auto-fill,minmax(min(180px,100%),1fr))] gap-4">
+                        {items.map((item) => <InspirationTile key={item.id} owner={owner} item={item} showShared={!team && !!item.shared} selected={selected.includes(item.id)} onToggle={() => !busy && setSelected((ids) => ids.includes(item.id) ? ids.filter((id) => id !== item.id) : [...ids, item.id])} />)}
+                    </div>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-4">
+                    {query.data && <span style={{ color: token.colorTextSecondary }}>{cloud ? "共" : "本机暂存"} {query.data.total} 张 · 已选 {chosen.length}</span>}
+                    {cloud && <Pagination size="small" simple hideOnSinglePage disabled={busy} current={page} pageSize={inspirationPageSize} total={query.data?.total} onChange={clearSelection} />}
+                    <Button type="text" disabled={!items.length || busy} onClick={() => setSelected(chosen.length === items.length ? [] : items.map((item) => item.id))}>{chosen.length === items.length && items.length ? "取消全选" : "全选本页"}</Button>
+                    {!team && <Popconfirm title={`移除选中的 ${chosen.length} 张灵感图？`} description="同时取消分享，不影响已加入画布的副本。" onConfirm={() => run(() => change("delete"))}>
+                        <Button type="text" danger title="移除灵感" aria-label="移除灵感" icon={<Trash2 size={16} />} disabled={busy || !chosen.length} />
+                    </Popconfirm>}
+                    {cloud && !team && <Popconfirm title={allShared ? "取消分享选中的灵感？" : "将选中图片和来源链接分享给所有同事？"} onConfirm={() => run(() => change(allShared ? "unshare" : "share"))}>
+                        <Button disabled={busy || !chosen.length} icon={allShared ? <UserRoundMinus size={15} /> : <Share2 size={15} />}>{allShared ? "取消分享" : "分享给团队"}</Button>
+                    </Popconfirm>}
+                    <Button style={{ marginLeft: "auto" }} disabled={busy || !chosen.length} icon={<Download size={15} />} onClick={() => run(exportZip)}>导出分享包</Button>
+                    <Button type="primary" disabled={busy || !chosen.length} icon={<ImagePlus size={16} />} onClick={() => run(async () => { await onInsert(await readChosen(), cloud === true); onClose(); })}>加入画布</Button>
+                </div>
+            </div>
+        </Modal>
+    );
+}
+
+function InspirationTile({ owner, item, selected, showShared, onToggle }: { owner: string; item: InspirationInfo; selected: boolean; showShared: boolean; onToggle: () => void }) {
+    const { token } = theme.useToken();
+    const [url, setUrl] = useState<string | null>();
+    const tile = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        if (!tile.current) return;
+        let controller: AbortController | undefined;
+        let preview: string | undefined;
+        const release = () => {
+            controller?.abort();
+            if (preview) URL.revokeObjectURL(preview);
+            preview = undefined;
+        };
+        const observer = new IntersectionObserver(([entry]) => {
+            release();
+            setUrl(undefined);
+            if (!entry.isIntersecting) return;
+            controller = new AbortController();
+            const { signal } = controller;
+            void queueImagePreview(async () => {
+                if (signal.aborted) return;
+                const blob = await inspirationBlob(owner, item, signal);
+                if (signal.aborted) return;
+                preview = URL.createObjectURL(blob);
+                setUrl(preview);
+            }).catch(() => { if (!signal.aborted) setUrl(null); });
+        });
+        observer.observe(tile.current);
+        return () => {
+            observer.disconnect();
+            release();
+        };
+    }, [owner, item]);
+    const source = sourceWithoutParams(item.sourceUrl || item.sourceImageUrl);
+    return <div className="min-w-0">
+        <button ref={tile} type="button" aria-pressed={selected} onClick={onToggle} className="relative block aspect-square w-full cursor-pointer rounded-lg outline-2 hover:opacity-90" style={{ outlineColor: selected ? token.colorPrimary : "transparent", background: token.colorBgContainer }}>
+            {url ? <img src={url} alt={item.title} loading="lazy" draggable={false} className="size-full rounded-lg object-contain" /> : url === null ? "读取失败" : <Spin size="small" />}
+            {showShared && <span className="absolute top-2 left-2"><Tag>已分享</Tag></span>}
+            {selected && <CheckCircle2 className="absolute top-2 right-2 rounded-full" color={token.colorPrimary} fill={token.colorBgContainer} />}
+        </button>
+        <div className="mt-2 truncate text-xs">{source ? <a href={source} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1">{new URL(source).hostname}<ArrowUpRight size={12} /></a> : item.title}</div>
+    </div>;
+}
 
 const kindOptions = [
     { label: "全部", value: "all" },

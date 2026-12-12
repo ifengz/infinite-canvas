@@ -181,6 +181,7 @@ type PublicStorageSetting struct {
 type PublicStorageConfig struct {
 	PublicStorageSetting
 	AutoSyncAllAssets bool `json:"autoSyncAllAssets"`
+	InspirationCloud  bool `json:"inspirationCloud"`
 }
 
 type PublicAuthSetting struct {

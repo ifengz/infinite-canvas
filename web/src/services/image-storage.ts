@@ -8,6 +8,7 @@ import { createImageThumbnail } from "@/lib/image-thumbnail";
 import { detectedImageMime, imageMime, readImageMeta } from "@/lib/image-utils";
 import { deleteAnonymousStorageFile, uploadAnonymousStorageFile } from "@/services/anonymous-storage";
 import { apiGet } from "@/services/api/request";
+import { changeInspiration, copyInspiration, inspirationBlob } from "@/services/api/inspirations";
 import { comfyOutputStorageKey } from "@/services/api/workflow-generation";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -53,6 +54,7 @@ type UploadImageOptions = {
 
 export type StorageConfig = {
     mode: string;
+    inspirationCloud?: boolean;
     allowUserProvider: boolean;
     allowUserGlobalProvider: boolean;
     autoSyncAllAssets: boolean;
@@ -195,7 +197,7 @@ async function loadImagePreview(key: string, source: string, epoch: number, url?
     });
 }
 
-function queueImagePreview<T>(task: () => Promise<T>) {
+export function queueImagePreview<T>(task: () => Promise<T>) {
     return new Promise<T>((resolve, reject) => {
         const run = () => {
             previewActive += 1;
@@ -448,8 +450,46 @@ export function clearStorageConfigCache() {
     storageConfigPromise = null;
 }
 
+const inspirationPrefix = "server:inspiration:";
+const privateUrls = new Map<string, string>();
+
+useUserStore.subscribe((current, previous) => {
+    if (current.token === previous.token && current.user?.id === previous.user?.id) return;
+    privateUrls.forEach((url) => URL.revokeObjectURL(url));
+    privateUrls.clear();
+});
+
+function privateUrl(key: string, blob: Blob) {
+    const cached = privateUrls.get(key);
+    if (cached) return cached;
+    const url = URL.createObjectURL(blob);
+    privateUrls.set(key, url);
+    return url;
+}
+
+export async function storeCanvasInspiration(owner: string, id: string, blob: Blob): Promise<UploadedImage> {
+    const storageKey = inspirationPrefix + await copyInspiration(owner, id);
+    if (useUserStore.getState().user?.id !== owner) throw new Error("账号已变更，请刷新画布");
+    const url = privateUrl(storageKey, blob);
+    const { width, height } = await readImageMeta(url);
+    return { url, storageKey, width, height, bytes: blob.size, mimeType: blob.type };
+}
+
 export async function resolveImageUrl(storageKey?: string, fallback = "") {
     if (!storageKey) return fallback;
+    if (storageKey.startsWith(inspirationPrefix)) {
+        const owner = useUserStore.getState().user?.id;
+        if (!owner) return "";
+        const cached = privateUrls.get(storageKey);
+        if (cached) return cached;
+        try {
+            const blob = await inspirationBlob(owner, { id: storageKey.slice(inspirationPrefix.length) });
+            return privateUrl(storageKey, blob);
+        } catch (error) {
+            reportStorageSyncFailure(error);
+            return "";
+        }
+    }
     if (storageKey.startsWith("server:webdav:")) {
         const localUrl = await resolveLocalImageUrl(storageKey).catch(() => "");
         if (localUrl) return localUrl;
@@ -552,8 +592,13 @@ async function cacheAnonymousImage(uploaded: UploadedImage, blob: Blob) {
 }
 
 export async function loadStorageConfig() {
-    storageConfigPromise ||= apiGet<StorageConfig>("/api/storage/config");
-    return storageConfigPromise;
+    const pending = storageConfigPromise ||= apiGet<StorageConfig>("/api/storage/config");
+    try {
+        return await pending;
+    } catch (error) {
+        if (storageConfigPromise === pending) storageConfigPromise = null;
+        throw error;
+    }
 }
 
 function imageExtension(mimeType: string, generated = false) {
@@ -634,6 +679,11 @@ export async function preloadLocalImages(storageKeys: string[]) {
 }
 
 export async function imageToDataUrl(image: { url?: string; dataUrl?: string; storageKey?: string }) {
+    if (image.storageKey?.startsWith(inspirationPrefix)) {
+        const url = await resolveImageUrl(image.storageKey);
+        if (!url) throw new Error("无法读取画布灵感副本");
+        return blobToDataUrl(await (await fetch(url)).blob());
+    }
     const serverObjectId = image.storageKey?.startsWith("server:") ? image.storageKey.slice("server:".length) : "";
     const directGuestObject = image.storageKey?.startsWith("server:webdav:");
     const hasPersistedUrl = [image.dataUrl, image.url].some((url) => Boolean(url && !url.startsWith("blob:")));
@@ -820,6 +870,13 @@ export function toProviderPayload(provider: UserStorageProvider) {
 }
 
 async function deleteServerImage(storageKey: string) {
+    if (storageKey.startsWith(inspirationPrefix)) {
+        await changeInspiration(useUserStore.getState().user?.id || "", storageKey.slice(inspirationPrefix.length), "delete");
+        const url = privateUrls.get(storageKey);
+        if (url) URL.revokeObjectURL(url);
+        privateUrls.delete(storageKey);
+        return;
+    }
     const id = storageKey.slice("server:".length);
     if (!id) return;
     const token = useUserStore.getState().token;

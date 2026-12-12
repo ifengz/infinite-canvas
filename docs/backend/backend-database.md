@@ -102,6 +102,20 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 | `created_at` | string | 创建时间 |
 | `deleted_at` | string | 预留字段；当前删除链路直接删除索引记录 |
 
+### inspirations
+
+灵感库按登录账号隔离。原图保存在全局 WebDAV 的 `inspirations/` 目录，不进入公开文件索引。读取原图需要登录并且是所有者或图片已分享。加入画布会另存一份画布文件，撤回分享或删除灵感不删除这个副本。
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 灵感 UUID |
+| `owner_id`、`digest` | 所有者 ID 和原图 SHA-256，联合唯一。画布副本的 `digest` 为 NULL，独立存储，只允许副本所有者读取或删除，不可分享、不在灵感列表展示 |
+| `deleting` | 删除前先标记并撤回分享，标记后禁止读取或分享；重试删除或重新采集同图时继续清理文件和索引 |
+| `provider_id`、`object_key` | WebDAV 配置 ID 和对象路径，仅服务端使用 |
+| `title`、`source_url`、`source_image_url` | 标题、来源页面和原图地址；不保留 URL 查询参数和片段 |
+| `mime_type`、`bytes` | 图片格式和字节数 |
+| `created`、`shared` | 采集时间（毫秒时间戳）、是否分享给团队，默认不分享 |
+
 ### prompts
 
 提示词表。用于保存公开提示词、内置 GitHub 系统提示词、分类和预览内容。
