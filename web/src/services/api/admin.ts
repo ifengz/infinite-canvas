@@ -405,16 +405,18 @@ export function fetchAdminUsage(token: string, from: string, to: string) {
 
 type TaskQuery = AdminUserQuery & { date?: string; from?: string; to?: string };
 
-async function exportTaskPages<Task extends { id: string }>(path: string, token: string, query: TaskQuery, total: number) {
-    const rows: Task[] = [];
+async function* exportTaskPages<Task extends { id: string }>(path: string, token: string, query: TaskQuery, total: number) {
+    const seen = new Set<string>();
     const pageSize = 50;
-    for (let page = 1; rows.length < total; page++) {
+    for (let page = 1; seen.size < total; page++) {
         const batch = await apiGet<Task[]>(path, compactApiParams({ ...query, page, pageSize }), token);
-        if (batch.length !== Math.min(pageSize, total - rows.length)) throw new Error("记录数量已变化，请重新查询后导出");
-        rows.push(...batch);
+        if (batch.length !== Math.min(pageSize, total - seen.size)) throw new Error("记录数量已变化，请重新查询后导出");
+        for (const row of batch) {
+            if (!row.id || seen.has(row.id)) throw new Error("导出期间记录发生变化，请重新查询后导出");
+            seen.add(row.id);
+        }
+        yield batch;
     }
-    if (new Set(rows.map((row) => row.id)).size !== total) throw new Error("导出期间记录发生变化，请重新查询后导出");
-    return rows;
 }
 
 export type AdminImageTask = {

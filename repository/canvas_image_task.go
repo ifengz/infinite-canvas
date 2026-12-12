@@ -168,7 +168,9 @@ func ListAdminCanvasImageTasksForExport(q model.Query) ([]model.CanvasImageTask,
 	tx := applyAdminImageTaskFilters(db.Model(&model.CanvasImageTask{}), q)
 	var tasks []model.CanvasImageTask
 	q.Normalize()
-	err = tx.Select(adminImageTaskSelect).Order("created_at DESC, id DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	fields := append(append([]string{}, adminImageTaskListSelect...), "error_detail", "request_body", "response_body", "width", "height",
+		"(CASE WHEN image_url LIKE 'http%' THEN image_url ELSE '' END) AS image_url")
+	err = tx.Select(fields).Order("created_at DESC, id DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, err
 }
 

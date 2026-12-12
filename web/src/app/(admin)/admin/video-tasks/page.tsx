@@ -3,7 +3,7 @@
 import { DownloadOutlined, EyeOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { App, Button, DatePicker, Flex, Form, Input, Modal, Table, Tag, Tooltip, Typography } from "antd";
 import { useMemo, useState } from "react";
-import { costAmount, formatAmount, useAdminTasks } from "../use-admin-tasks";
+import { costAmount, formatAmount, taskCsv, useAdminTasks } from "../use-admin-tasks";
 
 import { fetchAdminVideoTasks, fetchAdminVideoTasksExport, type AdminVideoTask } from "@/services/api/admin";
 
@@ -16,24 +16,22 @@ export default function AdminVideoTasksPage() {
     const exportTasks = async () => {
         setExporting(true);
         try {
-            const items = await fetchAdminVideoTasksExport(token, filter, total);
+            const pages = fetchAdminVideoTasksExport(token, filter, total);
             const header = ["ID", "时间", "运营", "用户ID", "模型", "渠道", "状态", "秒数", "尺寸", "扣点", "上游口径", "上游点数", "上游扣费", "成本来源", "失败原因", "视频地址", "来源", "来源ID", "开始时间", "完成时间", "请求体", "返回体"];
-            const rows = items.map((item) => [
+            const blob = await taskCsv(pages, header, (item) => [
                 item.id, item.createdAt, item.userDisplayName || item.userId, item.userId, item.model, item.channelName,
                 statusLabel(item.status), item.seconds || "", item.size || "", item.credits, item.upstreamBilling || "",
                 item.upstreamPoints ?? (item.costSource === "actual" ? 0 : ""), costAmount(item), costSourceLabel(item.costSource),
                 item.error || item.errorDetail || "", item.videoUrl || "", item.source || "", item.source_id || "",
                 item.startedAt || "", item.completedAt || "", item.requestBody || "", item.responseBody || "",
-            ]);
-            const csv = [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
-            const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+            ], csvCell);
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
             link.href = url;
             link.download = `视频生成记录_${new Date().toISOString().slice(0, 10)}.csv`;
             link.click();
             URL.revokeObjectURL(url);
-            message.success(`已导出 ${items.length} 条视频记录`);
+            message.success(`已导出 ${total} 条视频记录`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "导出失败");
         } finally {

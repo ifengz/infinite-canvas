@@ -76,6 +76,7 @@ func TestAdminUsage(t *testing.T) {
 	for index := range images {
 		images[index] = model.CanvasImageTask{ID: fmt.Sprintf("img-%04d", index), UserID: admin.User.ID, UserDisplayName: "reviewer", Model: "fixture-image", Status: "completed", AmountCNY: 0.01, CostSource: "price", CreatedAt: stamp}
 	}
+	images[0].ImageURL = "data:image/png;base64," + strings.Repeat("A", 1024*1024)
 	if err := db.CreateInBatches(images, 50).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +119,9 @@ func TestAdminUsage(t *testing.T) {
 			break
 		}
 		for _, row := range rows {
+			if row.ID == images[0].ID && (!row.HasImage || row.ImageURL != "" || len(row.ImageURLs) != 0) {
+				t.Error("inline image must export a media reference, not the image payload")
+			}
 			if seen[row.ID] || row.AmountCNY != 0.01 || row.UserID != admin.User.ID {
 				t.Fatalf("duplicate or invalid export row: %s", row.ID)
 			}

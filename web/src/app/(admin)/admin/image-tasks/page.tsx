@@ -3,7 +3,7 @@
 import { DownloadOutlined, EyeOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { App, Button, DatePicker, Flex, Form, Image, Input, Modal, Table, Tag, Tooltip, Typography } from "antd";
 import { useMemo, useRef, useState } from "react";
-import { costAmount, formatAmount, useAdminTasks } from "../use-admin-tasks";
+import { costAmount, formatAmount, taskCsv, useAdminTasks } from "../use-admin-tasks";
 
 import { adminImageMediaUrl, adminImageThumbUrl, fetchAdminImageTask, fetchAdminImageTasks, fetchAdminImageTasksExport, type AdminImageTask } from "@/services/api/admin";
 import { useUserStore } from "@/stores/use-user-store";
@@ -55,10 +55,10 @@ export default function AdminImageTasksPage() {
         if (!token) return;
         setExporting(true);
         try {
-            const items = await fetchAdminImageTasksExport(token, filter, total);
+            const pages = fetchAdminImageTasksExport(token, filter, total);
             const header = ["ID", "时间", "运营", "用户ID", "Prompt", "模型", "渠道", "渠道ID", "接口", "状态", "失败原因", "失败详情", "扣点", "上游口径", "上游点数", "上游扣费", "成本来源", "工作流引用", "生成图地址", "MIME", "宽", "高", "字节数", "来源", "来源ID", "节点ID", "生成类型", "开始时间", "完成时间", "耗时", "请求体", "返回体"];
-            const rows = items.map((item) => {
-                const rawUrl = imageTaskUrl(item);
+            const blob = await taskCsv(pages, header, (item) => {
+                const rawUrl = imageTaskUrl(item) || (item.hasImage ? adminImageMediaUrl(item.id) : "");
                 let imageUrl = "";
                 if (rawUrl) {
                     try { imageUrl = new URL(rawUrl, window.location.origin).toString(); } catch { imageUrl = rawUrl; }
@@ -71,9 +71,7 @@ export default function AdminImageTasksPage() {
                     item.nodeId || "", item.generationType || "", item.startedAt || "", item.completedAt || "",
                     formatDuration(item.startedAt, item.completedAt), item.requestBody || "", item.responseBody || "",
                 ];
-            });
-            const csv = [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
-            const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+            }, csvCell);
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
             link.href = url;
@@ -81,7 +79,7 @@ export default function AdminImageTasksPage() {
             link.download = `生成记录_${stamp}.csv`;
             link.click();
             URL.revokeObjectURL(url);
-            message.success(`已导出 ${items.length} 条生成记录`);
+            message.success(`已导出 ${total} 条生成记录`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "导出失败");
         } finally {

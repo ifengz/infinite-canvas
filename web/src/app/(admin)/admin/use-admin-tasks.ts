@@ -7,6 +7,15 @@ import { useUserStore } from "@/stores/use-user-store";
 
 type Task = AdminImageTask | AdminVideoTask;
 
+export async function taskCsv<Item>(pages: AsyncIterable<Item[]>, header: string[], row: (item: Item) => unknown[], cell: (value: unknown) => string) {
+    const line = (values: unknown[]) => values.map(cell).join(",");
+    const parts = [new Blob(["\uFEFF", line(header)])];
+    for await (const batch of pages) {
+        parts.push(new Blob(["\r\n", batch.map((item) => line(row(item))).join("\r\n")]));
+    }
+    return new Blob(parts, { type: "text/csv;charset=utf-8" });
+}
+
 export function useAdminTasks<Item extends Task>(kind: "image" | "video", load: (...args: Parameters<typeof fetchAdminImageTasks>) => Promise<{ items: Item[]; total: number }>) {
     const token = useUserStore((state) => state.token);
     const [keyword, setKeyword] = useState("");
