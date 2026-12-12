@@ -15,7 +15,8 @@ import { createVideoGenerationTask, pollVideoGenerationTaskStatus, VIDEO_POLL_IN
 import { isUCloudAudioConfig } from "@/services/api/ucloud";
 import { comfyOutputStorageKey, getWorkflowTask, submitWorkflowTask, workflowMediaSource, type WorkflowGenerationTask } from "@/services/api/workflow-generation";
 import type { WorkflowRef } from "@/lib/workflow-channel";
-import { channelProtocolForConfig, defaultConfig, resolveModelForCapability, type AiConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { channelProtocolForConfig, defaultConfig, type AiConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { canvasModelConfig, toolbarModelTarget } from "../utils/canvas-model-selection";
 import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, getProxyUrl, preloadImagePreviews, preloadLocalImages, resolveImageUrl, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
 import { uploadAnonymousTemporaryFile } from "@/services/anonymous-storage";
 import { downloadRemoteMedia, readVideoMeta, resolveMediaUrl, uploadMediaFile, uploadRemoteMediaToServer, type UploadedFile } from "@/services/file-storage";
@@ -70,7 +71,7 @@ import { CanvasNodeHoverToolbar, CanvasNodeInfoModal } from "../components/canva
 import { InfiniteCanvas } from "../components/infinite-canvas";
 import { Minimap } from "../components/canvas-mini-map";
 import { CanvasNode } from "../components/canvas-node";
-import { CanvasNodePromptPanel, type CanvasNodeGenerationMode, type CanvasVideoFrameOption } from "../components/canvas-node-prompt-panel";
+import { CanvasModelPicker, CanvasNodePromptPanel, type CanvasNodeGenerationMode, type CanvasVideoFrameOption } from "../components/canvas-node-prompt-panel";
 import { CanvasNodeReferenceBar } from "../components/canvas-node-reference-bar";
 import type { CanvasVideoResourceOption } from "../components/canvas-video-settings-popover";
 import { CanvasToolbar } from "../components/canvas-toolbar";
@@ -3248,8 +3249,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         async (node: CanvasNodeData, payload: CanvasImageMaskEditPayload) => {
             if (!node.metadata?.content) return;
             const baseGenerationConfig = buildGenerationConfig(effectiveConfig, node, "image");
-            const generationConfig = { ...baseGenerationConfig, model: payload.model || baseGenerationConfig.model, activeChannelId: payload.channelId || baseGenerationConfig.imageChannelId || baseGenerationConfig.activeChannelId, imageChannelId: payload.channelId || baseGenerationConfig.imageChannelId, count: "1", size: node.metadata?.size || "auto" };
-            if (!isAiConfigReady(generationConfig, generationConfig.model)) {
+            const generationConfig = { ...canvasModelConfig(baseGenerationConfig, "image", { model: payload.model || baseGenerationConfig.model, channelId: payload.channelId }), count: "1", size: node.metadata?.size || "auto" };
+            if (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
                 return;
             }
@@ -3473,7 +3474,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         async (node: CanvasNodeData, params: CanvasImageAngleParams) => {
             if (!node.metadata?.content) return;
             const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1" };
-            if (!isAiConfigReady(generationConfig, generationConfig.model)) {
+            if (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
                 return;
             }
@@ -3771,6 +3772,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const workflowRef = mode === "text" ? undefined : sourceNode?.metadata?.workflowRef;
             if (workflowRef && !useUserStore.getState().token) {
                 message.error("工作流生成需要先登录");
+                return;
+            }
+            if (!workflowRef && generationConfig.model && !generationConfig.activeChannelId) {
+                message.warning("请在模型菜单中选择可用渠道");
                 return;
             }
             if (!workflowRef && !isAiConfigReady(generationConfig, generationConfig.model)) {
@@ -4763,7 +4768,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     if (!source) return missingNodeResult(nodeId);
                     if (!isCanvasImageNodeType(source.type) || !source.metadata?.content) return { ok: false, code: "image_reference_required", message: "需要一个已有内容的图片节点" };
                     const generationConfig = buildGenerationConfig(agentEffectiveConfig, source, "image");
-                    if (!agentEffectiveConfig.imageWorkflowRef && !isAiConfigReady(generationConfig, generationConfig.model)) {
+                    if (!agentEffectiveConfig.imageWorkflowRef && (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model))) {
                         return { ok: false, code: "model_not_configured", message: "请先在全局配置中完成图片模型配置" };
                     }
                     if (agentEffectiveConfig.imageWorkflowRef && !useUserStore.getState().token) {
@@ -4903,7 +4908,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                     const generationConfig = buildGenerationConfig(agentEffectiveConfig, undefined, mode);
                     const agentWorkflowRef = mode === "image" ? agentEffectiveConfig.imageWorkflowRef : mode === "video" ? agentEffectiveConfig.videoWorkflowRef : agentEffectiveConfig.audioWorkflowRef;
-                    if (!agentWorkflowRef && (!generationConfig.model || !isAiConfigReady(generationConfig, generationConfig.model))) {
+                    if (!agentWorkflowRef && (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model))) {
                         return { ok: false, code: "model_not_configured", message: "请先在全局配置中完成" + (mode === "video" ? "视频" : mode === "audio" ? "音频" : "图片") + "模型配置" };
                     }
                     if (agentWorkflowRef && !useUserStore.getState().token) return { ok: false, code: "login_required", message: "工作流生成需要先登录" };
@@ -5033,10 +5038,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const generationConfig =
                 useSavedImageMetadata && savedImageMetadata
                     ? {
-                        ...effectiveConfig,
-                        model: savedImageMetadata.model || effectiveConfig.imageModel || effectiveConfig.model,
-                        imageChannelId: savedImageMetadata.channelId || effectiveConfig.imageChannelId,
-                        activeChannelId: savedImageMetadata.channelId || effectiveConfig.imageChannelId,
+                        ...canvasModelConfig(effectiveConfig, "image", savedImageMetadata),
                         quality: savedImageMetadata.quality || effectiveConfig.quality,
                         imageOutputFormat: savedImageMetadata.imageOutputFormat || "",
                         size: isPanorama ? PANORAMA_IMAGE_SIZE : savedImageMetadata.size || effectiveConfig.size,
@@ -5047,7 +5049,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 message.error("工作流生成需要先登录");
                 return;
             }
-            if (!retryWorkflowRef && !isAiConfigReady(generationConfig, generationConfig.model)) {
+            if (!retryWorkflowRef && (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model))) {
                 openConfigDialog(true);
                 return;
             }
@@ -5574,6 +5576,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             />
             <section className="relative min-w-0 flex-1 overflow-hidden">
                 <CanvasTopBar
+                    selectedNode={activeNodeId ? nodeById.get(activeNodeId) : undefined}
+                    onConfigChange={handleConfigNodeChange}
                     title={projectTitle || "未命名画布"}
                     sidePanelOpen={sidePanel.open}
                     onToggleSidePanel={() => setSidePanel((current) => ({ ...current, open: !current.open }))}
@@ -6173,6 +6177,8 @@ function FullscreenPreview({ src, alt, isVideo, isPanorama, proxyGeneratedPanora
 }
 
 function CanvasTopBar({
+    selectedNode,
+    onConfigChange,
     title,
     sidePanelOpen,
     onToggleSidePanel,
@@ -6195,6 +6201,8 @@ function CanvasTopBar({
     assistantCollapsed,
     onExpandAssistant,
 }: {
+    selectedNode?: CanvasNodeData;
+    onConfigChange: (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => void;
     title: string;
     sidePanelOpen: boolean;
     onToggleSidePanel: () => void;
@@ -6244,7 +6252,7 @@ function CanvasTopBar({
 
     return (
         <>
-            <div className="pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between px-4">
+            <div className="@container pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between gap-2 px-4">
                 <div className="pointer-events-auto flex min-w-0 items-center gap-3">
                     <button type="button" onClick={onToggleSidePanel} className="grid size-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.text }} aria-label={sidePanelOpen ? "收起左侧面板" : "展开左侧面板"}>
                         {sidePanelOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
@@ -6299,7 +6307,11 @@ function CanvasTopBar({
                     </div>
                 </div>
 
-                <div className="pointer-events-auto flex items-center gap-1.5">
+                <div className="pointer-events-auto flex min-w-0 items-center gap-1">
+                    {(["image", "video", "text"] as const).map((mode) => {
+                        const node = toolbarModelTarget(mode, selectedNode);
+                        return <CanvasModelPicker key={`${mode}:${node?.id || "default"}`} toolbar mode={mode} node={node} onConfigChange={onConfigChange} />;
+                    })}
                     <UserStatusActions
                         variant="canvas"
                         showVersionAndGitHub={false}
@@ -7153,21 +7165,8 @@ function isCanvasAgentKlingV26(key: string) {
 }
 
 function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasNodeGenerationMode): AiConfig {
-    const defaultModel = mode === "image" ? config.imageModel : mode === "video" ? config.videoModel : mode === "audio" ? config.audioModel : config.textModel;
-    const channelId = node?.metadata?.channelId || "";
-    const imageChannelId = mode === "image" ? channelId || config.imageChannelId : config.imageChannelId;
-    const videoChannelId = mode === "video" ? channelId || config.videoChannelId : config.videoChannelId;
-    const textChannelId = mode === "text" ? channelId || config.textChannelId : config.textChannelId;
-    const audioChannelId = mode === "audio" ? channelId || config.audioChannelId : config.audioChannelId;
-    const activeChannelId = mode === "image" ? imageChannelId : mode === "video" ? videoChannelId : mode === "text" ? textChannelId : mode === "audio" ? audioChannelId || config.activeChannelId : config.activeChannelId;
     return {
-        ...config,
-        model: mode === "text" ? resolveModelForCapability(config, node?.metadata?.model, "text") : node?.metadata?.model || defaultModel || (mode === "audio" ? defaultConfig.audioModel : config.model || defaultConfig.model),
-        activeChannelId,
-        imageChannelId,
-        videoChannelId,
-        textChannelId,
-        audioChannelId,
+        ...canvasModelConfig(config, mode, node?.metadata),
         quality: node?.metadata?.quality || config.quality || defaultConfig.quality,
         size: isPanoramaNodeType(node?.type) ? PANORAMA_IMAGE_SIZE : node?.metadata?.size || (mode === "video" ? config.videoSize || defaultConfig.videoSize : config.size || defaultConfig.size),
         videoSeconds: node?.metadata?.seconds || config.videoSeconds || defaultConfig.videoSeconds,

@@ -1,13 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ArrowUp, LoaderCircle, Maximize2, Square } from "lucide-react";
-import { Button, Modal, Tooltip } from "antd";
+import { memo, useEffect, useRef, useState } from "react";
+import { ArrowUp, Bot, Check, ChevronDown, ChevronRight, ImageIcon, LoaderCircle, Maximize2, Music2, Search, Square, Star, Video, X } from "lucide-react";
+import { App, Button, Input, Modal, Popover, Segmented, Tooltip } from "antd";
 
-import { ModelPicker } from "@/components/model-picker";
+import { ModelIcon, useModelOptions } from "@/components/model-picker";
+import { findModelDescription } from "@/lib/model-capability-seed";
+import { isKIESeedreamLayerDecompositionModel, isNanoBanana3Model } from "@/lib/kie-models";
+import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 import { useAutoDLWorkflow } from "@/hooks/use-autodl-workflow";
 import { getAutoDLCapabilities, isAutoDLConfig } from "@/lib/autodl";
-import { defaultConfig, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { defaultConfig, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { canvasModelConfig, sameWorkflow, saveCanvasDefault } from "../utils/canvas-model-selection";
 import { CreditSymbol, requestCreditCost } from "@/constant/credits";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -115,32 +119,22 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
                         <Button type="text" className="!h-8 !w-8 !min-w-8 shrink-0 !rounded-full !bg-transparent !p-0" style={{ color: theme.node.text }} icon={<Maximize2 className="size-3.5" />} onClick={() => setExpanded(true)} aria-label="放大编辑" />
                     </Tooltip>
                     <CanvasPromptLibrary onSelect={updatePrompt} />
+                    <CanvasModelPicker mode={mode} node={node} onConfigChange={onConfigChange} />
                     {mode === "image" ? (
-                        <>
-                            <ModelPicker className="!w-[180px] !min-w-0 !shrink-0" config={config} value={config.model} channelId={config.imageChannelId} workflowRef={node.metadata?.workflowRef} onWorkflowChange={(workflowRef) => onConfigChange(node.id, { workflowRef })} onChange={(model, channelId) => onConfigChange(node.id, { model, channelId })} capability="image" onMissingConfig={() => openConfigDialog(true)} />
-                            <CanvasImageSettingsPopover
-                                config={node.metadata?.workflowRef ? { ...config, model: "" } : config}
-                                placement="topLeft"
-                                buttonClassName="!h-10 !w-[148px] !shrink-0 !justify-start !rounded-full !px-3"
-                                onConfigChange={(key, value) => onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value })}
-                                onMissingConfig={() => openConfigDialog(true)}
-                                onOpenChange={onImageSettingsOpenChange}
-                                showSize={!isPanorama}
-                            />
-                        </>
+                        <CanvasImageSettingsPopover
+                            config={node.metadata?.workflowRef ? { ...config, model: "" } : config}
+                            placement="topLeft"
+                            buttonClassName="!h-10 !w-[148px] !shrink-0 !justify-start !rounded-full !px-3"
+                            onConfigChange={(key, value) => onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value })}
+                            onMissingConfig={() => openConfigDialog(true)}
+                            onOpenChange={onImageSettingsOpenChange}
+                            showSize={!isPanorama}
+                        />
                     ) : mode === "video" ? (
-                        <>
-                            <ModelPicker className="!w-[180px] !min-w-0 !shrink-0" config={config} value={config.model} channelId={config.videoChannelId} workflowRef={node.metadata?.workflowRef} onWorkflowChange={(workflowRef) => onConfigChange(node.id, { workflowRef })} onChange={(model, channelId) => onConfigChange(node.id, { model, channelId })} capability="video" onMissingConfig={() => openConfigDialog(true)} />
-                            <CanvasVideoSettingsPopover config={config} buttonClassName="!h-10 !w-[148px] !shrink-0 !justify-start !rounded-full !px-3" frameOptions={videoFrameOptions} resourceOptions={videoResourceOptions} metadata={node.metadata} firstFrameNodeId={node.metadata?.firstFrameNodeId} lastFrameNodeId={node.metadata?.lastFrameNodeId} onFrameChange={(patch) => onConfigChange(node.id, patch)} onMetadataChange={(patch) => onConfigChange(node.id, patch)} onConfigChange={(key, value) => onConfigChange(node.id, videoConfigPatch(key, value))} />
-                        </>
+                        <CanvasVideoSettingsPopover config={config} buttonClassName="!h-10 !w-[148px] !shrink-0 !justify-start !rounded-full !px-3" frameOptions={videoFrameOptions} resourceOptions={videoResourceOptions} metadata={node.metadata} firstFrameNodeId={node.metadata?.firstFrameNodeId} lastFrameNodeId={node.metadata?.lastFrameNodeId} onFrameChange={(patch) => onConfigChange(node.id, patch)} onMetadataChange={(patch) => onConfigChange(node.id, patch)} onConfigChange={(key, value) => onConfigChange(node.id, videoConfigPatch(key, value))} />
                     ) : mode === "audio" ? (
-                        <>
-                            <ModelPicker className="!w-[180px] !min-w-0 !shrink-0" config={config} value={config.model} channelId={config.audioChannelId || config.activeChannelId} workflowRef={node.metadata?.workflowRef} onWorkflowChange={(workflowRef) => onConfigChange(node.id, { workflowRef })} onChange={(model, channelId) => onConfigChange(node.id, { model, channelId })} capability="audio" onMissingConfig={() => openConfigDialog(true)} />
-                            <CanvasAudioSettingsPopover config={config} resourceOptions={videoResourceOptions} metadata={node.metadata} onMetadataChange={(patch) => onConfigChange(node.id, patch)} buttonClassName="!h-10 !w-[148px] !shrink-0 !justify-start !rounded-full !px-3" onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
-                        </>
-                    ) : (
-                        <ModelPicker config={config} value={config.model} channelId={config.textChannelId} onChange={(model, channelId) => onConfigChange(node.id, { model, channelId })} capability="text" onMissingConfig={() => openConfigDialog(true)} />
-                    )}
+                        <CanvasAudioSettingsPopover config={config} resourceOptions={videoResourceOptions} metadata={node.metadata} onMetadataChange={(patch) => onConfigChange(node.id, patch)} buttonClassName="!h-10 !w-[148px] !shrink-0 !justify-start !rounded-full !px-3" onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
+                    ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                     {mode === "video" || (mode === "image" && !isPanorama) ? (
@@ -184,29 +178,185 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
     );
 }
 
+const modelModes = { image: ["生图", ImageIcon], video: ["视频", Video], text: ["助手", Bot], audio: ["音频", Music2] } as const;
+const imageTasks = ["精选", "快速出图", "产品精修", "拆图层"];
+
+export const CanvasModelPicker = memo(function CanvasModelPicker({ mode, node, onConfigChange, toolbar = false }: {
+    mode: CanvasGenerationMode;
+    node?: CanvasNodeData;
+    onConfigChange: CanvasNodePromptPanelProps["onConfigChange"];
+    toolbar?: boolean;
+}) {
+    const config = useEffectiveConfig();
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const trigger = useRef<HTMLButtonElement>(null);
+    const [offset, setOffset] = useState(0);
+    const [open, setOpen] = useState(false);
+    const [useDefault, setUseDefault] = useState(false);
+    const [tab, setTab] = useState("推荐");
+    const [task, setTask] = useState("精选");
+    const [search, setSearch] = useState("");
+    const [channel, setChannel] = useState("");
+    const [expanded, setExpanded] = useState("");
+    const favorites = useCanvasUiStore((state) => state.favoriteModelIds);
+    const descriptions = useConfigStore((state) => state.publicSettings?.modelChannel.modelDescriptions);
+    const { channelOptions, modelLabel } = useModelOptions(config, mode, mode !== "text");
+    const { message } = App.useApp();
+    const saving = useCanvasUiStore((state) => state.savingModelDefault);
+    const [modeLabel, Icon] = modelModes[mode];
+    const label = !toolbar && mode === "text" ? "文本" : modeLabel;
+    const target = useDefault && open ? undefined : node;
+    const workflowKey = mode === "text" ? undefined : `${mode}WorkflowRef` as const;
+    const workflow = target ? target.metadata?.workflowRef : workflowKey && config[workflowKey];
+    const { model, activeChannelId: channelId } = canvasModelConfig(config, mode, target?.metadata);
+    const current = channelOptions.find((option) => {
+        if (!workflow) return option.model === model && option.channelId === channelId && !("workflowRef" in option);
+        return "workflowRef" in option && sameWorkflow(option.workflowRef, workflow);
+    });
+    type Option = typeof channelOptions[number];
+    const name = (option: Option) => "workflowRef" in option ? option.label : modelLabel(option.model, option);
+    const title = current ? name(current) : workflow ? "工作流不可用" : model && channelOptions.some((option) => option.model === model) ? "请选择渠道" : "选择模型";
+    const recent = config.recentModels || [];
+    const scope = target ? "当前节点" : mode === "text" ? "创作助手 · 文本默认" : "默认模型";
+    const latest = mode === "image" && !workflow && /^gpt-image-[12]([.-]5)?$/.test(model) && channelOptions.find((option) => /^gpt-image-2[.-]6$/.test(option.model));
+
+    async function choose(option: Option) {
+        if (!option.channelId) return message.error("渠道不可用，请重新选择");
+        if (target) {
+            onConfigChange(target.id, "workflowRef" in option ? { workflowRef: option.workflowRef } : { model: option.model, channelId: option.channelId, workflowRef: undefined });
+        } else {
+            if (useCanvasUiStore.getState().savingModelDefault) return;
+            useCanvasUiStore.setState({ savingModelDefault: true });
+            try {
+                await saveCanvasDefault(mode, option);
+            } catch (error) {
+                message.error(error instanceof Error ? error.message : "默认模型保存失败");
+                return;
+            } finally {
+                useCanvasUiStore.setState({ savingModelDefault: false });
+            }
+        }
+        const { config: latestConfig, updateConfig } = useConfigStore.getState();
+        updateConfig("recentModels", [option.key, ...(latestConfig.recentModels || []).filter((key) => key !== option.key)].slice(0, 8));
+        setOpen(false);
+    }
+
+    function menu() {
+        const groups = new Map<string, Option[]>();
+        const channels = new Map<string, string>();
+        const query = search.trim().toLowerCase();
+        const description = (option: Option) => "workflowRef" in option ? "工作流" : findModelDescription(option.model, descriptions || {});
+        const ids = new Set(channelOptions.map((option) => option.model || option.key));
+        const options = tab === "最近" ? recent.flatMap((key) => channelOptions.filter((option) => option.key === key)) : channelOptions;
+        for (const option of options) {
+            const id = option.model || option.key;
+            const channelLabel = [option.channelName, option.protocol].filter(Boolean).join(" · ");
+            if (option.channelId) channels.set(option.channelId, channelLabel);
+            if (channel && option.channelId !== channel) continue;
+            if (tab === "收藏" && !favorites.includes(id)) continue;
+            const detail = description(option);
+            if (query && ![id, name(option), channelLabel, detail].join(" ").toLowerCase().includes(query)) continue;
+            if (task === "快速出图" && !/flare|极速|快速|草稿|草图|批量/i.test(id + detail)) continue;
+            if (task === "产品精修" && !/sunburst|精修|精细|产品一致性/i.test(id + detail)) continue;
+            if (task === "拆图层" && !isNanoBanana3Model(id) && !isKIESeedreamLayerDecompositionModel(id)) continue;
+            if (!groups.has(id)) groups.set(id, []);
+            groups.get(id)!.push(option);
+        }
+        const entries = [...groups.entries()];
+        if (tab === "推荐") {
+            const rank = ([id, routes]: typeof entries[number]) => latest && latest.model === id ? 0 : routes.some((route) => route.key === current?.key) ? 1 : description(routes[0]) ? 2 : 3;
+            entries.sort((first, second) => rank(first) - rank(second));
+        }
+        const tabs = ["推荐", "全部", "收藏", "最近", "渠道"];
+        const selected = { background: theme.toolbar.activeBg, color: theme.toolbar.activeText };
+        const comparison = expanded === "compare-version";
+        return (
+            <div data-canvas-no-zoom className="flex max-h-[min(420px,75dvh)] w-[min(320px,calc(100vw-24px))] flex-col gap-2 rounded-lg border p-3 text-[13px]" style={{ background: theme.node.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()} onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") setOpen(false); }}>
+                <div className="flex items-center justify-between gap-1">
+                    <strong>{label}模型</strong>
+                    {node && toolbar ? <Segmented size="small" options={["当前节点", "默认模型"]} value={scope} onChange={(value) => { setUseDefault(value === "默认模型"); setExpanded(""); }} /> : <span className="opacity-65">{scope}</span>}
+                    <button type="button" aria-label="关闭模型菜单" onClick={() => setOpen(false)}><X className="size-4" /></button>
+                </div>
+                <Input prefix={<Search className="size-4 opacity-60" />} allowClear value={search} placeholder="搜索模型、用途或渠道" onChange={(event) => { setSearch(event.target.value); setExpanded(""); }} />
+                <div className="flex justify-between border-b" style={{ borderColor: theme.toolbar.border }}>
+                    {tabs.map((item) => <button type="button" key={item} aria-pressed={tab === item} className={`border-b-2 pb-1.5 ${tab === item ? "border-current font-semibold" : "border-transparent opacity-70 hover:opacity-100"}`} onClick={() => { setTab(item); setTask("精选"); setChannel(""); setExpanded(""); }}>{item}{item === "全部" && ` ${ids.size}`}</button>)}
+                </div>
+                {tab === "推荐" && mode === "image" && <div className="flex gap-1 text-xs">{imageTasks.map((item) => <button type="button" key={item} aria-pressed={task === item} className="flex-1 whitespace-nowrap rounded-md border py-1 hover:opacity-80" style={{ borderColor: theme.toolbar.border, ...(item === task ? { background: theme.node.text, color: theme.node.panel } : {}) }} onClick={() => { setTask(item); setExpanded(""); }}>{item}</button>)}</div>}
+                {tab === "渠道" && <select aria-label="筛选渠道" className="rounded-md p-1" style={{ background: theme.node.fill }} value={channel} onChange={(event) => { setChannel(event.target.value); setExpanded(""); }}><option value="">全部渠道</option>{[...channels].map(([id, value]) => <option value={id} key={id}>{value}</option>)}</select>}
+                <div className="thin-scrollbar -mx-1 min-h-0 overflow-y-auto overscroll-contain" key={tab + task + channel + query}>
+                    {latest && tab === "推荐" && task === "精选" && !query && <>
+                        <button type="button" className="flex w-full justify-between rounded-md p-2 text-xs" style={selected} onClick={() => setExpanded(comparison ? "" : "compare-version")}>
+                            <span>Image 2.6 可用</span>{comparison ? "收起对比" : "对比新版 →"}
+                        </button>
+                        {comparison && <div className="space-y-1 p-2 text-xs"><b>{title}</b><p>{findModelDescription(model, descriptions || {}) || "暂无用途说明"}</p><b>{latest.model}</b><p>{description(latest)}</p></div>}
+                    </>}
+                    {task === "拆图层" && <p className="p-1 text-xs opacity-70">拆层候选模型 · 工具栏「拆图层」自动选用渠道</p>}
+                    {entries.map(([id, routes]) => {
+                        const first = routes[0];
+                        const chosen = routes.some((route) => route.key === current?.key);
+                        const saved = favorites.includes(id);
+                        const detail = description(first) || (routes.length === 1 ? first.channelName : routes.map((route) => route.channelName).join(" · "));
+                        return <div key={id}>
+                            <div className="flex items-center rounded-md px-1 hover:bg-current/5" style={chosen ? selected : undefined}>
+                                <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left" title={`${name(first)} · ${detail}`} onClick={() => routes.length === 1 ? choose(first) : setExpanded(expanded === id ? "" : id)}>
+                                    <ModelIcon model={first.model} /><span className="min-w-0"><span className="block truncate font-medium">{name(first)}</span><span className="block truncate text-xs opacity-65">{detail}</span></span>
+                                </button>
+                                {chosen && <Check className="size-3.5" />}
+                                <button type="button" className="flex items-center p-1 text-xs opacity-70" aria-expanded={expanded === id} aria-label={`查看 ${name(first)} 渠道`} onClick={() => setExpanded(expanded === id ? "" : id)}>{routes.length} 渠道<ChevronRight className={`size-3 ${expanded === id ? "rotate-90" : ""}`} /></button>
+                                <button type="button" aria-label={`收藏 ${name(first)}`} aria-pressed={saved} className="p-1" onClick={() => useCanvasUiStore.setState({ favoriteModelIds: saved ? favorites.filter((key) => key !== id) : [...favorites, id] })}><Star className={`size-4 ${saved ? "fill-current" : "opacity-55"}`} /></button>
+                            </div>
+                            {expanded === id && <div className="rounded-md px-2 py-1 text-xs" style={{ background: theme.node.fill }}>
+                                {routes.map((route) => <button type="button" key={route.key} className="flex w-full items-center justify-between gap-1 py-2 text-left hover:underline" onClick={() => choose(route)}><span className="truncate">{route.channelName} · {route.protocol}</span>{current?.key === route.key ? <Check className="size-3.5" /> : "选用"}</button>)}
+                            </div>}
+                        </div>;
+                    })}
+                    {!entries.length && <div className="py-5 text-center text-xs opacity-70">{!channelOptions.length ? "暂无可用模型" : "暂无匹配项"}</div>}
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t pt-2 text-xs" style={{ borderColor: theme.toolbar.border }}><span className="truncate">{!target && saving ? "正在保存默认模型…" : `${scope} · ${current?.channelName || "未匹配渠道"}`}</span><button type="button" className="shrink-0" onClick={() => { setOpen(false); useConfigStore.getState().openConfigDialog(true); }}>模型与设置</button></div>
+            </div>
+        );
+    }
+
+    function changeOpen(next: boolean) {
+        setOpen(next);
+        if (!next) return;
+        const button = trigger.current;
+        if (toolbar && button?.parentElement) setOffset(button.parentElement.getBoundingClientRect().right - button.getBoundingClientRect().right);
+        setUseDefault(false);
+        setTab("推荐");
+        setTask("精选");
+        setSearch("");
+        setChannel("");
+        setExpanded("");
+    }
+
+    const showTitle = node || mode === "image" ? "@[620px]:inline" : "@[900px]:inline";
+    return <Popover
+        trigger="click" arrow={false} placement={toolbar ? "bottomRight" : "topLeft"}
+        align={toolbar ? { offset: [offset, 8] } : undefined}
+        open={open} onOpenChange={changeOpen} destroyOnHidden zIndex={1300}
+        styles={{ container: { padding: 0 } }} content={<>{open && menu()}</>}
+    >
+        <button ref={trigger} type="button" data-canvas-no-zoom aria-expanded={open} aria-label={`${label}模型：${title}`} title={`${scope} · ${title} · ${current?.channelName || "未匹配渠道"}`} className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] hover:bg-current/5 ${toolbar ? "shrink" : "w-[180px]"}`} style={toolbar && (node || open) ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.toolbar.item }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}>
+            {toolbar ? <><Icon className="size-4 shrink-0" /><span className="hidden shrink-0 @[560px]:inline">{label}</span></> : <ModelIcon model={model} />}
+            <span className={`truncate ${toolbar ? `hidden max-w-32 ${showTitle}` : ""}`}>{title}</span>
+            {latest && <span className="shrink-0 text-xs font-medium">新</span>}
+            <ChevronDown className={`size-3 shrink-0 ${toolbar ? "hidden @[560px]:inline" : ""}`} />
+        </button>
+    </Popover>;
+});
+
 function defaultMode(type: CanvasNodeData["type"]): CanvasNodeGenerationMode {
     return type === CanvasNodeType.Text ? "text" : type === CanvasNodeType.Video ? "video" : type === CanvasNodeType.Audio ? "audio" : "image";
 }
 
 function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode: CanvasNodeGenerationMode): AiConfig {
-    const defaultModel = mode === "image" ? globalConfig.imageModel : mode === "video" ? globalConfig.videoModel : mode === "audio" ? globalConfig.audioModel : globalConfig.textModel;
-    const channelId = node.metadata?.channelId || "";
-    const imageChannelId = mode === "image" ? channelId || globalConfig.imageChannelId : globalConfig.imageChannelId;
-    const videoChannelId = mode === "video" ? channelId || globalConfig.videoChannelId : globalConfig.videoChannelId;
-    const textChannelId = mode === "text" ? channelId || globalConfig.textChannelId : globalConfig.textChannelId;
-    const audioChannelId = mode === "audio" ? channelId || globalConfig.audioChannelId : globalConfig.audioChannelId;
-    const activeChannelId = mode === "image" ? imageChannelId : mode === "video" ? videoChannelId : mode === "text" ? textChannelId : mode === "audio" ? audioChannelId || globalConfig.activeChannelId : globalConfig.activeChannelId;
+    const routed = canvasModelConfig(globalConfig, mode, node.metadata);
     return {
-        ...globalConfig,
-        model: mode === "text" ? resolveModelForCapability(globalConfig, node.metadata?.model, "text") : node.metadata?.model || defaultModel || (mode === "audio" ? defaultConfig.audioModel : globalConfig.model || defaultConfig.model),
-        activeChannelId,
-        imageChannelId,
-        videoChannelId,
-        textChannelId,
-        audioChannelId,
+        ...routed,
         quality: node.metadata?.quality || globalConfig.quality || defaultConfig.quality,
         size: isPanoramaNodeType(node.type) ? PANORAMA_IMAGE_SIZE : node.metadata?.size || (mode === "video" ? globalConfig.videoSize || defaultConfig.videoSize : globalConfig.size || defaultConfig.size),
-        videoSeconds: isAutoDLConfig({ ...globalConfig, activeChannelId, videoChannelId }, node.metadata?.model || defaultModel) ? node.metadata?.seconds ?? globalConfig.videoSeconds : node.metadata?.seconds || globalConfig.videoSeconds || defaultConfig.videoSeconds,
+        videoSeconds: isAutoDLConfig(routed, routed.model) ? node.metadata?.seconds ?? globalConfig.videoSeconds : node.metadata?.seconds || globalConfig.videoSeconds || defaultConfig.videoSeconds,
         vquality: node.metadata?.vquality || globalConfig.vquality || defaultConfig.vquality,
         videoMode: node.metadata?.mode || globalConfig.videoMode || defaultConfig.videoMode,
         videoNegativePrompt: node.metadata?.negativePrompt || globalConfig.videoNegativePrompt || defaultConfig.videoNegativePrompt,

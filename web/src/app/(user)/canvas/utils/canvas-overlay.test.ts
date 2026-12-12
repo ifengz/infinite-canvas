@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { clampOverlayCenter, clampOverlayStart } = await import(new URL("./canvas-overlay.ts", import.meta.url).href);
+const { clampOverlayCenter, clampOverlayStart, layoutImageTools } = await import(new URL("./canvas-overlay.ts", import.meta.url).href);
+
+test("image toolbar and settings use the same priority, width and overflow", () => {
+    const ids = ["download", "crop", "retry", "delete", "uploadImageToCloud"];
+    const tools = ids.map((id) => ({ id, label: "工具" }));
+    const selected = ["crop", "download"];
+    const narrow = layoutImageTools(tools, selected, true, 182);
+    assert.deepEqual(narrow.toolbarTools, [tools[2], tools[1]]);
+    assert.deepEqual(narrow.moreTools, [tools[0], tools[4], tools[3]]);
+    assert.deepEqual(layoutImageTools(tools, selected, false, 182).toolbarTools, [tools[2], tools[1], tools[0]]);
+    assert.deepEqual(layoutImageTools(tools, [], true, 800).toolbarTools, [tools[2], tools[4]]);
+    assert.deepEqual(tools.map((tool) => tool.id), ids);
+});
 
 test("center clamp keeps a layer inside the visible area", () => {
     assert.equal(clampOverlayCenter(-50, 200, 800), 108);

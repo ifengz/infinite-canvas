@@ -15,14 +15,7 @@ export type ImageToolbarSettingsTool = {
     danger?: boolean;
 };
 
-type PreviewTool = ImageToolbarSettingsTool | {
-    id: "more";
-    title: string;
-    label: string;
-    icon: ReactNode;
-    active?: boolean;
-    danger?: boolean;
-};
+type PreviewTool = Omit<ImageToolbarSettingsTool, "id"> & { id: string };
 
 type PreviewScroll = {
     left: number;
@@ -34,6 +27,7 @@ type PreviewScroll = {
 export function ImageToolSettingsModal({
     open,
     tools,
+    visibleTools,
     selectedIds,
     showLabels,
     onToggle,
@@ -43,6 +37,7 @@ export function ImageToolSettingsModal({
 }: {
     open: boolean;
     tools: ImageToolbarSettingsTool[];
+    visibleTools: PreviewTool[];
     selectedIds: ImageQuickToolId[];
     showLabels: boolean;
     onToggle: (id: ImageQuickToolId, visible: boolean) => void;
@@ -55,10 +50,9 @@ export function ImageToolSettingsModal({
     const scrollbarTrackRef = useRef<HTMLInputElement>(null);
     const [previewScroll, setPreviewScroll] = useState<PreviewScroll>({ left: 0, max: 0, viewport: 1, content: 1 });
     const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
-    const selectedTools = tools.filter((tool) => selected.has(tool.id));
     const previewTools: PreviewTool[] = [
-        ...selectedTools,
-        { id: "more", title: "配置快捷工具", label: "更多", icon: <Ellipsis className="size-4" />, active: true },
+        ...visibleTools,
+        { id: "more", title: "更多图片工具", label: "", icon: <Ellipsis className="size-4" />, active: true },
     ];
 
     const syncPreviewScroll = useCallback(() => {
@@ -143,7 +137,7 @@ export function ImageToolSettingsModal({
             }
         >
             <Typography.Paragraph type="secondary" className="!mb-4">
-                选择你想在图片节点编辑栏中使用的快捷工具。
+                勾选优先显示的快捷工具，未勾选或放不下的工具在「更多」中。
             </Typography.Paragraph>
 
             <Card
@@ -159,7 +153,8 @@ export function ImageToolSettingsModal({
                 <div className="relative flex min-h-[300px] w-full justify-center pt-20 pb-9">
                     <div
                         ref={previewToolbarRef}
-                        className="hide-scrollbar absolute left-2 right-2 top-3 z-10 flex h-12 items-center gap-x-2 overflow-x-auto rounded-xl border border-white/10 bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)]"
+                        className="hide-scrollbar absolute left-2 right-2 top-3 z-10 mx-auto flex w-max max-w-[calc(100%-16px)] items-center overflow-x-auto rounded-lg border p-1 text-xs shadow-sm"
+                        style={{ background: token.colorBgElevated, borderColor: token.colorBorderSecondary, color: token.colorTextSecondary }}
                         onScroll={syncPreviewScroll}
                     >
                         {previewTools.map((tool) => (
@@ -173,7 +168,7 @@ export function ImageToolSettingsModal({
                         <ImageIcon className="mb-2 size-8" />
                         <Typography.Text type="secondary">图片节点</Typography.Text>
                     </div>
-                    <input
+                    {previewScroll.max > 0 && <input
                         ref={scrollbarTrackRef}
                         type="range"
                         min={0}
@@ -184,7 +179,7 @@ export function ImageToolSettingsModal({
                         style={{ "--preview-scrollbar-thumb-width": `${scrollbarThumbWidth}px` } as CSSProperties}
                         onInput={(event) => setPreviewScrollLeft(Number(event.currentTarget.value))}
                         onChange={(event) => setPreviewScrollLeft(Number(event.target.value))}
-                    />
+                    />}
                 </div>
             </Card>
 
@@ -195,7 +190,7 @@ export function ImageToolSettingsModal({
                         <Space size={8}>
                             <span>快捷工具</span>
                             <Tag className="m-0">
-                                {selectedTools.length}/{tools.length}
+                                {selected.size}/{tools.length}
                             </Tag>
                         </Space>
                     }
@@ -219,11 +214,9 @@ export function ImageToolSettingsModal({
 function PreviewToolbarItem({ tool, showLabels }: { tool: PreviewTool; showLabels: boolean }) {
     return (
         <Tooltip title={tool.title}>
-            <span className="flex h-12 shrink-0 items-center" style={{ color: tool.danger ? "#ef4444" : undefined }}>
-                <span className={`flex h-9 items-center rounded-lg px-2 ${showLabels ? "gap-2" : "justify-center"}`}>
-                    {tool.icon}
-                    {showLabels ? <span className="whitespace-nowrap">{tool.label}</span> : null}
-                </span>
+            <span className={`flex h-8 shrink-0 items-center gap-1 whitespace-nowrap px-2 ${tool.danger ? "text-red-500" : ""}`}>
+                {tool.icon}
+                {showLabels && tool.label}
             </span>
         </Tooltip>
     );

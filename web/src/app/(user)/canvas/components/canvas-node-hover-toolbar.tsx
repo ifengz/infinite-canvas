@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { App, Modal, Segmented, Tooltip } from "antd";
+import { App, Dropdown, Modal, Segmented, Tooltip } from "antd";
 import { Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, Trash2, Upload, Video } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -11,7 +11,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
-import { clampOverlayCenter, useOverlaySize } from "../utils/canvas-overlay";
+import { clampOverlayCenter, layoutImageTools, useOverlaySize } from "../utils/canvas-overlay";
 import { ImageToolSettingsModal, type ImageToolbarSettingsTool } from "./canvas-image-toolbar-settings-modal";
 import { IMAGE_QUICK_TOOLS_STORAGE_KEY, PANORAMA_QUICK_TOOLS_STORAGE_KEY, buildImageToolbarTools, defaultImageQuickToolIds, defaultPanoramaQuickToolIds, readImageQuickToolsConfig, type ImageQuickToolId } from "./canvas-image-toolbar-tools";
 
@@ -139,7 +139,6 @@ export function CanvasNodeHoverToolbar({
     const isConfig = node.type === CanvasNodeType.Config;
     const canOpenDialog = isText || hasImage || isVideo;
     const canRetry = node.metadata?.status === "error";
-    const quickImageToolIdSet = new Set(quickImageToolIds);
     const copyImagePrompt = (target: CanvasNodeData) => {
         const prompt = (isPanoramaNodeType(target.type) ? target.metadata?.panoramaSourcePrompt : target.metadata?.prompt)?.trim();
         if (!prompt) {
@@ -191,8 +190,11 @@ export function CanvasNodeHoverToolbar({
         ...(isAudio ? [{ id: "uploadAudio", title: hasAudio ? "替换音频" : "上传音频", label: hasAudio ? "替换音频" : "上传音频", icon: <Music2 className="size-4" />, onClick: () => onUpload(node) }] : []),
         ...(hasImage ? imageTools.map((tool) => ({ id: tool.id, title: tool.title, label: tool.label, icon: tool.icon, active: tool.active, onClick: tool.onClick })) : []),
     ];
-    const toolbarTools = hasImage ? [...baseToolbarTools, ...nodeToolbarTools].filter((tool) => tool.id === "uploadImageToCloud" || quickImageToolIdSet.has(tool.id as ImageQuickToolId)) : [...baseToolbarTools, ...nodeToolbarTools];
-    const selectableImageToolbarTools = [...baseToolbarTools, ...nodeToolbarTools].filter((tool) => tool.id !== "retry" && tool.id !== "uploadImageToCloud") as ImageToolbarSettingsTool[];
+    const tools = [...baseToolbarTools, ...nodeToolbarTools];
+    const selectableImageToolbarTools = tools.filter((tool) => tool.id !== "retry" && tool.id !== "uploadImageToCloud") as ImageToolbarSettingsTool[];
+    const { toolbarTools, moreTools } = hasImage
+        ? layoutImageTools(tools, quickImageToolIds, showImageToolLabels, viewportSize.width)
+        : { toolbarTools: tools, moreTools: [] };
 
     const closeImageToolSettings = () => {
         setImageToolSettingsOpen(false);
@@ -229,12 +231,31 @@ export function CanvasNodeHoverToolbar({
                 {toolbarTools.map((tool) => (
                     <ToolbarAction key={tool.id} {...tool} showLabel={showImageToolLabels} />
                 ))}
-                {hasImage ? <ToolbarAction id="more" title="配置快捷工具" label="更多" icon={<Ellipsis className="size-4" />} active={imageToolSettingsOpen} onClick={openImageToolSettings} showLabel={showImageToolLabels} /> : null}
+                {hasImage && (
+                    <Dropdown
+                        key={node.id}
+                        trigger={["click"]}
+                        placement="bottomRight"
+                        menu={{
+                            style: { maxHeight: "min(440px, 60dvh)", overflowY: "auto" },
+                            items: [
+                                { key: "settings", label: "自定义工具栏", icon: <Settings2 className="size-4" />, onClick: openImageToolSettings },
+                                { type: "divider" },
+                                ...moreTools.map(({ id, icon, label, danger, onClick }) => ({ key: id, icon, label, danger, onClick })),
+                            ],
+                        }}
+                    >
+                        <button type="button" aria-label="更多图片工具" title="更多图片工具" className="flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-current/5">
+                            <Ellipsis className="size-4" />
+                        </button>
+                    </Dropdown>
+                )}
             </ToolbarPosition>
             {hasImage ? (
                 <ImageToolSettingsModal
                     open={imageToolSettingsOpen}
                     tools={selectableImageToolbarTools}
+                    visibleTools={imageToolSettingsOpen ? layoutImageTools(tools, draftImageToolIds, draftShowImageToolLabels, viewportSize.width).toolbarTools : []}
                     selectedIds={draftImageToolIds}
                     showLabels={draftShowImageToolLabels}
                     onToggle={setDraftImageToolVisible}
@@ -248,6 +269,7 @@ export function CanvasNodeHoverToolbar({
 }
 
 function ToolbarPosition({ node, viewportSize, onKeep, onLeave, imageToolSettingsOpen, children }: Pick<CanvasNodeHoverToolbarProps, "viewportSize" | "onKeep" | "onLeave"> & { node: CanvasNodeData; imageToolSettingsOpen: boolean; children: ReactNode }) {
+    const { toolbar } = canvasThemes[useThemeStore((state) => state.theme)];
     // 工具栏跟着节点走，自己订阅视口，平移缩放时不需要页面重渲染。
     const visibleViewport = useCanvasStageStore((state) => state.panning ? null : state.viewport);
     // 平移期间冻结位置并隐藏：跟着视口每帧改 left/top 会让浏览器每帧重算整页的合成层，开销和节点数成正比。平移结束后再回到节点上。
@@ -262,15 +284,15 @@ function ToolbarPosition({ node, viewportSize, onKeep, onLeave, imageToolSetting
     const nodeWidth = resizePreview?.width ?? node.width;
     const rawLeft = viewport.x + (nodePosition.x + nodeWidth / 2) * viewport.k;
     const left = toolbarSize.width ? clampOverlayCenter(rawLeft, toolbarSize.width, viewportSize.width) : rawLeft;
-    const aboveTop = viewport.y + nodePosition.y * viewport.k - 14;
+    const aboveTop = viewport.y + (nodePosition.y - 28) * viewport.k - 8;
     const flipBelow = toolbarSize.height > 0 && aboveTop - toolbarSize.height < 8;
     // 翻到节点下方后也要留在画布内，节点贴底时工具栏不会伸出画布被裁掉。
     const top = flipBelow ? Math.min(viewport.y + (nodePosition.y + (resizePreview?.height ?? node.height)) * viewport.k + 14, viewportSize.height - toolbarSize.height - 8) : aboveTop;
     return (
         <div
             ref={toolbarRef}
-            className={`absolute z-[70] flex flex-wrap -translate-x-1/2 items-center justify-center gap-x-2 overflow-visible rounded-xl border border-white/10 bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)] ${flipBelow ? "" : "-translate-y-full"}`}
-            style={{ left: panning ? undefined : left, top: panning ? undefined : top, visibility: panning ? "hidden" : undefined, width: "max-content", maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
+            className={`absolute z-[70] flex -translate-x-1/2 items-center justify-center rounded-lg border p-1 text-xs shadow-sm ${isCanvasImageNodeType(node.type) ? "" : "flex-wrap"} ${flipBelow ? "" : "-translate-y-full"}`}
+            style={{ background: toolbar.panel, borderColor: toolbar.border, color: toolbar.item, left: panning ? undefined : left, top: panning ? undefined : top, visibility: panning ? "hidden" : undefined, width: "max-content", maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
             onMouseEnter={() => onKeep(node.id)}
             onMouseLeave={() => {
                 if (!imageToolSettingsOpen) onLeave();
@@ -359,14 +381,11 @@ export function CanvasNodeInfoModal({ node, open, onClose }: { node: CanvasNodeD
 
 function ToolbarAction({ title, label, icon, onClick, showLabel, active = false, danger = false }: ToolbarTool & { showLabel: boolean }) {
     const hasText = showLabel && Boolean(label);
-    // 工具栏常折成两排，下排按钮的气泡会盖住上排按钮；气泡不接收指针事件，按钮才能直接悬停和点击。
     return (
-        <Tooltip title={title} placement="top" mouseEnterDelay={0.2} color="#ffffff" classNames={{ root: "pointer-events-none" }}>
-            <button type="button" className={`group relative flex h-12 items-center whitespace-nowrap ${danger ? "text-[#ef4444]" : ""}`} onClick={onClick} aria-label={title}>
-                <span className={`flex h-8 items-center ${hasText ? "gap-2 px-2.5" : "justify-center px-2"} rounded-lg transition group-hover:bg-white/10 ${active ? "bg-white/10" : ""}`}>
-                    {icon}
-                    {hasText ? <span>{label}</span> : null}
-                </span>
+        <Tooltip title={title} placement="top" mouseEnterDelay={0.2} classNames={{ root: "pointer-events-none" }}>
+            <button type="button" className={`flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 transition-colors hover:bg-current/5 ${active ? "bg-current/10" : ""} ${danger ? "text-red-500" : ""}`} onClick={onClick} aria-label={title}>
+                {icon}
+                {hasText && label}
             </button>
         </Tooltip>
     );

@@ -43,6 +43,7 @@ import { imageToDataUrl } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useAgentSkillStore } from "@/stores/use-agent-skill-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { canvasModelConfig } from "../utils/canvas-model-selection";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { createCanvasAgentState, runCanvasAgent } from "../agent/canvas-agent-runtime";
@@ -492,16 +493,13 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         setRemovedReferenceIds(new Set(selectedNodeIds));
 
         const requestConfig = {
-            ...effectiveConfig,
-            model: effectiveConfig.textModel || effectiveConfig.model,
+            ...canvasModelConfig(effectiveConfig, "text"),
             apiMode: agentConfig.textApiMode,
             textStreaming: agentConfig.textStreaming === true,
             textReasoningEnabled: agentConfig.textReasoningEnabled === true,
-            activeChannelId: effectiveConfig.textChannelId || effectiveConfig.activeChannelId,
-            textChannelId: effectiveConfig.textChannelId,
         };
         const jsonToolFallbackKey = [requestConfig.apiMode || "chat", requestConfig.textChannelId || requestConfig.activeChannelId || requestConfig.baseUrl, requestConfig.model].join("|");
-        if (mode === "api" && !isAiConfigReady(requestConfig, requestConfig.model)) {
+        if (mode === "api" && (!requestConfig.activeChannelId || !isAiConfigReady(requestConfig, requestConfig.model))) {
             updateMessage(session.id, assistantId, {
                 text: AGENT_CONFIG_HINT,
                 status: "error",

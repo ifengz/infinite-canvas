@@ -1,5 +1,22 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
+const imageToolPriority = ["retry", "maskEdit", "crop", "split", "superResolve", "layers", "angle", "download", "saveAsset", "uploadImageToCloud"];
+
+export function layoutImageTools<T extends { id: string; label: string }>(tools: T[], selected: string[], showLabels: boolean, viewportWidth: number) {
+    const rank = (tool: T) => imageToolPriority.includes(tool.id) ? imageToolPriority.indexOf(tool.id) : imageToolPriority.length;
+    const toolbarTools: T[] = [];
+    const moreTools: T[] = [];
+    let space = Math.min(520, viewportWidth - 16) - 46;
+    for (const tool of [...tools].sort((first, second) => rank(first) - rank(second))) {
+        const width = showLabels ? 36 + tool.label.length * 12 : 32;
+        if (width <= space && (tool.id === "retry" || tool.id === "uploadImageToCloud" || selected.includes(tool.id))) {
+            toolbarTools.push(tool);
+            space -= width;
+        } else moreTools.push(tool);
+    }
+    return { toolbarTools, moreTools };
+}
+
 /** Keep a floating layer's center inside the visible canvas/window. */
 export function clampOverlayCenter(center: number, size: number, viewportSize: number, margin = 8) {
     const min = size / 2 + margin;

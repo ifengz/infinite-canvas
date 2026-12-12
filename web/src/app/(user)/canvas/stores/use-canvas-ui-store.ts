@@ -3,6 +3,8 @@ import { persist } from "zustand/middleware";
 import type { CanvasNodeMetadata, CanvasNodeType } from "../types";
 
 type CanvasUiStore = {
+    favoriteModelIds: string[];
+    savingModelDefault: boolean;
     generationDefaults: Partial<Record<CanvasNodeType.Image | CanvasNodeType.Video, Pick<CanvasNodeMetadata, "quality" | "size" | "vquality">>>;
     editingProjectId: string | null;
     editingProjectTitle: string;
@@ -17,6 +19,8 @@ type CanvasUiStore = {
 };
 
 export const useCanvasUiStore = create<CanvasUiStore>()(persist((set) => ({
+    favoriteModelIds: [],
+    savingModelDefault: false,
     generationDefaults: {},
     editingProjectId: null,
     editingProjectTitle: "",
@@ -30,5 +34,5 @@ export const useCanvasUiStore = create<CanvasUiStore>()(persist((set) => ({
     removeSelectedProjectIds: (ids) => set((state) => ({ selectedProjectIds: state.selectedProjectIds.filter((id) => !ids.includes(id)) })),
 }), {
     name: "infinite-canvas:canvas_ui_store",
-    partialize: (state) => ({ generationDefaults: state.generationDefaults }),
+    partialize: (state) => ({ generationDefaults: state.generationDefaults, favoriteModelIds: state.favoriteModelIds }),
 }));

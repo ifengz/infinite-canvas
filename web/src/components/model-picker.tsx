@@ -30,17 +30,8 @@ type ModelPickerProps = {
 type PickerBase = { key: string; channelId?: string; channelName: string; protocol?: string; baseUrl?: string; modelCapabilities?: ModelCapabilities };
 type PickerOption = (PickerBase & { model: string }) | (PickerBase & { model: ""; workflowRef: WorkflowRef; label: string });
 
-export function ModelPicker({ config, value, channelId, capability, onChange, workflowRef, onWorkflowChange, className, fullWidth = false, placeholder = "选择模型", onMissingConfig }: ModelPickerProps) {
-    const pickerId = useId();
-    const [open, setOpen] = useState(false);
-    const [hovered, setHovered] = useState<{ description: string; left: number; top: number } | null>(null);
-    const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+export function useModelOptions(config: AiConfig, capability: ModelCapability | undefined, workflowEnabled: boolean) {
     const token = useUserStore((state) => state.token);
-    const userReady = useUserStore((state) => state.isReady);
-    const publicSettings = useConfigStore((state) => state.publicSettings);
-    const updateConfig = useConfigStore((state) => state.updateConfig);
-    const recentModels = useConfigStore((state) => state.config.recentModels);
-    const workflowEnabled = Boolean(onWorkflowChange && capability && capability !== "text");
     const channelOptions = useMemo<PickerOption[]>(() => {
         const channels =
             config.channelMode === "remote"
@@ -55,6 +46,20 @@ export function ModelPicker({ config, value, channelId, capability, onChange, wo
         }) : [])];
     }, [capability, config, token, workflowEnabled]);
     const modelLabel = useAutoDLWorkflowNames(channelOptions);
+    return { channelOptions, modelLabel, token };
+}
+
+export function ModelPicker({ config, value, channelId, capability, onChange, workflowRef, onWorkflowChange, className, fullWidth = false, placeholder = "选择模型", onMissingConfig }: ModelPickerProps) {
+    const pickerId = useId();
+    const [open, setOpen] = useState(false);
+    const [hovered, setHovered] = useState<{ description: string; left: number; top: number } | null>(null);
+    const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const userReady = useUserStore((state) => state.isReady);
+    const publicSettings = useConfigStore((state) => state.publicSettings);
+    const updateConfig = useConfigStore((state) => state.updateConfig);
+    const recentModels = useConfigStore((state) => state.config.recentModels);
+    const workflowEnabled = Boolean(onWorkflowChange && capability && capability !== "text");
+    const { channelOptions, modelLabel, token } = useModelOptions(config, capability, workflowEnabled);
     const currentOption = useMemo<PickerOption | undefined>(() => {
         if (workflowRef && workflowEnabled) return channelOptions.find((item) => "workflowRef" in item && item.key === `workflow:${JSON.stringify([workflowRef.scope, workflowRef.channelId, workflowRef.kind, workflowRef.workflowId])}`);
         if (!value) return undefined;
@@ -225,7 +230,7 @@ function ModelLabel({ model, label, channelName, onHover, onLeave }: { model: st
     );
 }
 
-function ModelIcon({ model }: { model: string }) {
+export function ModelIcon({ model }: { model: string }) {
     const icon = resolveModelIcon(model);
     return icon ? <img src={icon} alt="" className={`size-4 shrink-0 ${icon === "/icons/openai.svg" || icon === "/icons/grok.svg" || icon === "/icons/xiaomi.svg" ? "dark:invert" : ""}`} /> : <Cpu className="size-4 shrink-0 opacity-70" />;
 }
