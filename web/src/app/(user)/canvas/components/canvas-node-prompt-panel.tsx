@@ -12,6 +12,7 @@ import { useAutoDLWorkflow } from "@/hooks/use-autodl-workflow";
 import { getAutoDLCapabilities, isAutoDLConfig } from "@/lib/autodl";
 import { defaultConfig, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { canvasModelConfig, sameWorkflow, saveCanvasDefault } from "../utils/canvas-model-selection";
+import { editorMaxHeight } from "../utils/canvas-overlay";
 import { CreditSymbol, requestCreditCost } from "@/constant/credits";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -33,6 +34,7 @@ export type CanvasNodeGenerationMode = CanvasGenerationMode;
 
 type CanvasNodePromptPanelProps = {
     node: CanvasNodeData;
+    viewportSize: { width: number; height: number };
     isRunning: boolean;
     onPromptChange: (nodeId: string, prompt: string) => void;
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => void;
@@ -53,7 +55,7 @@ function validSize(value: unknown): value is EditorSize {
     return !!value && typeof value === "object" && "width" in value && "height" in value && Number.isFinite(value.width) && Number.isFinite(value.height);
 }
 
-export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfigChange, onGenerate, onStop, mentionReferences = [], connectedNodes = [], videoFrameOptions = [], videoResourceOptions = [], onDisconnectReference, movableReferenceIds, onMoveReference, onStartReferenceSelection }: CanvasNodePromptPanelProps) {
+export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptChange, onConfigChange, onGenerate, onStop, mentionReferences = [], connectedNodes = [], videoFrameOptions = [], videoResourceOptions = [], onDisconnectReference, movableReferenceIds, onMoveReference, onStartReferenceSelection }: CanvasNodePromptPanelProps) {
     const globalConfig = useEffectiveConfig();
     const modelCosts = useConfigStore((state) => state.publicSettings?.modelChannel.modelCosts);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -74,6 +76,8 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
     const [prompt, setPrompt] = useState(sourcePrompt);
     const [expanded, setExpanded] = useState(false);
     const [size, saveSize] = useCanvasPreference("prompt-size", { width: mode === "text" ? 500 : 600, height: 108 }, validSize);
+    const maxHeight = editorMaxHeight(viewportSize);
+    const maxPromptHeight = Math.max(36, Math.min(maxHeight - 84, viewportSize.height - 376));
     const drag = useRef<{ left: number; top: number; start: EditorSize; next: EditorSize; frame: number } | null>(null);
     const editor = useRef<HTMLDivElement>(null);
     useEffect(() => () => { if (drag.current) cancelAnimationFrame(drag.current.frame); }, []);
@@ -105,8 +109,8 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
             ref={editor}
             data-prompt-panel
             data-canvas-no-zoom
-            className="thin-scrollbar relative max-h-[max(152px,calc(100dvh-216px))] max-w-full overflow-y-auto rounded-2xl border p-3 shadow-xl backdrop-blur"
-            style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, width: size.width }}
+            className="thin-scrollbar relative max-w-full overflow-y-auto rounded-2xl border p-3 shadow-xl backdrop-blur"
+            style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, width: size.width, maxHeight }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
@@ -119,7 +123,7 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
                 onChange={updatePrompt}
                 onSubmit={submit}
                 className="thin-scrollbar w-full rounded-xl px-2 py-2 text-sm leading-5 outline-none"
-                style={{ background: "transparent", color: theme.node.text, height: `var(--prompt-height, ${size.height}px)`, maxHeight: "max(64px, 100dvh - 376px)" }}
+                style={{ background: "transparent", color: theme.node.text, height: `var(--prompt-height, ${size.height}px)`, maxHeight: maxPromptHeight }}
                 placeholder={isPanorama ? "描述想生成的全景，或上传/连接图片作为参考" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
             />
 
@@ -172,8 +176,8 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
                     const current = drag.current;
                     if (!current || !editor.current) return;
                     current.next = {
-                        width: Math.min(window.innerWidth - 24, 960, Math.max(336, current.start.width + 2 * (event.clientX - current.left))),
-                        height: Math.max(64, Math.min(window.innerHeight - 376, current.start.height + event.clientY - current.top)),
+                        width: Math.min(viewportSize.width - 24, 960, Math.max(336, current.start.width + 2 * (event.clientX - current.left))),
+                        height: Math.min(maxPromptHeight, Math.max(64, current.start.height + event.clientY - current.top)),
                     };
                     if (!current.frame) current.frame = requestAnimationFrame(() => {
                         current.frame = 0;
@@ -185,7 +189,10 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
                     if (!drag.current) return;
                     cancelAnimationFrame(drag.current.frame);
                     editor.current?.style.removeProperty("--prompt-height");
-                    saveSize(drag.current.next);
+                    const { start, next } = drag.current;
+                    if (next.width !== start.width || next.height !== start.height) {
+                        saveSize({ width: next.width === start.width ? size.width : next.width, height: next.height === start.height ? size.height : next.height });
+                    }
                     drag.current = null;
                 }}
             ><span className="size-2.5 rounded-br-sm border-r-2 border-b-2" /></button>

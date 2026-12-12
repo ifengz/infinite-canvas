@@ -6,9 +6,15 @@ export function canvasDockSpace(width: number) {
     return width < 880 ? 152 : 88;
 }
 
+const editorTop = 120;
+
+export function editorMaxHeight(viewport: { width: number; height: number }) {
+    return Math.max(64, viewport.height - canvasDockSpace(viewport.width) - editorTop);
+}
+
 export function editorOffset(nodeBottom: number, viewport: { width: number; height: number }) {
     const available = viewport.height - canvasDockSpace(viewport.width) - nodeBottom;
-    return `max(${104 - nodeBottom}px, min(0px, ${available}px - 100%))`;
+    return `max(${editorTop - 16 - nodeBottom}px, min(0px, ${available}px - 100%))`;
 }
 
 export function layoutImageTools<T extends { id: string; label: string }>(tools: T[], selected: string[], showLabels: boolean, viewportWidth: number) {

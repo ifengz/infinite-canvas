@@ -98,14 +98,15 @@ export function CanvasCameraControl({ value, onChange, buttonClassName, dockRef,
         };
     }, [open, dockRef]);
 
+    const bottom = buttonRect ? Math.min(Math.max(12, window.innerHeight - buttonRect.top + 8), Math.max(12, window.innerHeight - 396)) : 0;
     const panelStyle = buttonRect
         ? {
             position: "fixed",
             zIndex: 1200,
             width: "min(900px, (100vw - 24px) / .75)",
-            maxHeight: "calc((100dvh - 36px) / .75)",
+            maxHeight: `calc((100dvh - ${bottom + 12}px) / .75)`,
             left: `clamp(min(50vw, 350px), ${buttonRect.left + buttonRect.width / 2}px, max(50vw, 100vw - 350px))`,
-            bottom: Math.min(Math.max(12, window.innerHeight - buttonRect.top + 8), Math.max(12, window.innerHeight - 396)),
+            bottom,
             transform: "translateX(-50%) scale(0.75)",
             transformOrigin: "center bottom",
             overflowY: "auto",

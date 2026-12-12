@@ -482,7 +482,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const initialNodesRef = useRef<CanvasNodeData[] | null>(null);
     const [historyOpen, setHistoryOpen] = useState(false);
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
-    const [dialogNodeId, setDialogNodeId] = useState<string | null>(null);
+    const [requestedDialogId, setDialogNodeId] = useState<string | null>(null);
     const [openDirectorNodeId, setOpenDirectorNodeId] = useState<string | null>(null);
     const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
     const [cropNodeId, setCropNodeId] = useState<string | null>(null);
@@ -1208,7 +1208,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const nodeElementCacheRef = useRef(new Map<string, { sig: unknown[]; element: ReactElement }>());
     const nodeCallbacksRef = useRef<{ list: unknown[]; version: number }>({ list: [], version: 0 });
     const hiddenBatchEndpointIdSet = useMemo(() => hiddenBatchChildIds(nodes), [nodes]);
-    const toolbarNode = toolbarNodeId ? nodeById.get(toolbarNodeId) || null : null;
     const infoNode = infoNodeId ? nodeById.get(infoNodeId) || null : null;
     const cropNode = cropNodeId ? nodeById.get(cropNodeId) || null : null;
     const audioTrimNode = audioTrimNodeId ? nodeById.get(audioTrimNodeId) || null : null;
@@ -1276,9 +1275,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const previewNode = previewNodeId ? nodeById.get(previewNodeId) || null : null;
     const openDirectorNode = openDirectorNodeId ? nodeById.get(openDirectorNodeId) || null : null;
     const studioNode = openDirectorNode?.type === CanvasNodeType.Director ? openDirectorNode : angleNode?.metadata?.content ? angleNode : null;
-    const hasMultipleSelectedNodes = selectedNodeIds.size > 1;
     // 单选的那个节点。悬停高亮不在这里算：节点和连线自己订阅舞台 store 里的悬停节点，悬停换节点时页面不重渲染。
-    const activeNodeId = hasMultipleSelectedNodes ? null : selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null;
+    const activeNodeId = selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null;
+    const toolbarNode = toolbarNodeId && toolbarNodeId === activeNodeId ? nodeById.get(toolbarNodeId) || null : null;
+    const dialogNodeId = requestedDialogId === activeNodeId ? activeNodeId : null;
     const batchChildCountById = useMemo(() => {
         const map = new Map<string, number>();
         nodes.forEach((node) => {
@@ -2243,8 +2243,17 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     );
 
     useEffect(() => {
-        const handlePointerUp = (event: PointerEvent) => finishNodeDrag(event.clientX, event.clientY);
-        const cancelNodeDrag = () => finishNodeDrag();
+        const handlePointerUp = (event: PointerEvent) => {
+            if (selectionBoxRef.current) handleGlobalMouseUp(event);
+            else finishNodeDrag(event.clientX, event.clientY);
+        };
+        const cancelNodeDrag = () => {
+            finishNodeDrag();
+            if (!selectionBoxRef.current) return;
+            if (selectionFrameRef.current != null) cancelAnimationFrame(selectionFrameRef.current);
+            selectionFrameRef.current = null;
+            setSelectionBox(null);
+        };
         window.addEventListener("mousemove", handleGlobalMouseMove);
         window.addEventListener("mouseup", handleGlobalMouseUp);
         window.addEventListener("pointerup", handlePointerUp);
@@ -5436,7 +5445,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [appendActions, executeCanvasAgentAction, projectId],
     );
 
-    const toggleNodeComposer = useCallback((nodeId: string) => setDialogNodeId((current) => (current === nodeId ? null : nodeId)), []);
+    const toggleNodeComposer = useCallback((nodeId: string) => {
+        const selected = selectedNodeIdsRef.current;
+        const active = selected.size === 1 && selected.has(nodeId);
+        if (!active) {
+            setSelectedNodeIds(new Set([nodeId]));
+            setSelectedConnectionId(null);
+        }
+        setDialogNodeId((current) => active && current === nodeId ? null : nodeId);
+    }, []);
     const openDirector = useCallback((nodeId: string) => setOpenDirectorNodeId(nodeId), []);
     const generateConfigNode = useCallback((nodeId: string) => {
         const target = nodesRef.current.find((item) => item.id === nodeId);
@@ -5489,6 +5506,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         ) : panelNode.type === CanvasNodeType.Director ? null : (
             <CanvasNodePromptPanel
                 node={panelNode}
+                viewportSize={size}
                 isRunning={runningNodeId === panelNode.id}
                 mentionReferences={mediaReferencePanel?.mentions ?? mentionReferencesByNodeId.get(panelNode.id) ?? []}
                 connectedNodes={mediaReferencePanel?.connected ?? connectedNodesByNodeId.get(panelNode.id) ?? []}

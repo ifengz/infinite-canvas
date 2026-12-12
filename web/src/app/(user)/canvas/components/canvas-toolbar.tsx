@@ -60,11 +60,10 @@ export function CanvasToolbar(props: {
     const [panel, setPanel] = useState<"more" | "settings" | "style" | "upload" | "lens" | Feature | null>(null);
     const [anchor, setAnchor] = useState(0);
     const [busy, setBusy] = useState(false);
-    const [snoozed, setSnoozed] = useState(false);
     const selected = props.selectedNode;
     const cameraNode = selected && !selected.metadata?.layers?.length && (selected.type === CanvasNodeType.Image || selected.type === CanvasNodeType.Video) ? selected : null;
     const preview = features.find(feature => feature === panel);
-    const pending = !!reminder && !snoozed;
+    const pending = !!reminder;
     const tip = !panel && !busy && pending && !helpOpen ? reminder : undefined;
     const dock = { background: toolbar.panel, borderColor: toolbar.border, color: toolbar.item };
     const tools: Tool[] = [
@@ -178,7 +177,7 @@ export function CanvasToolbar(props: {
                     {featureTool && <>
                         <div className="mb-2 flex items-center gap-2 text-sm font-medium"><featureTool.icon size={16} />{featureTool.label}
                             <Button className="!ml-auto" type="text" size="small" aria-label={tip ? "关闭试用提醒" : "关闭演示"} icon={<X size={15} />} onClick={() => {
-                                if (tip) { tip.dismiss(); setSnoozed(true); }
+                                tip?.dismiss();
                                 setPanel(null);
                             }} />
                         </div>

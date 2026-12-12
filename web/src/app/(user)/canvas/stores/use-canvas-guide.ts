@@ -86,31 +86,49 @@ function validVisits(value: unknown): value is Visits {
         Number.isFinite(entry?.watched) && entry.watched > 0 && [0, 5, 10, 20].includes(entry.closed));
 }
 
+const reminderDays = [20, 10, 5];
+
 export function useFeatureGuide(hidden: string[]) {
     const used = useGuideProgress(usedSteps);
     const [visits, save] = useCanvasPreference<Visits>("feature-visits", {}, validVisits);
     const [now, setNow] = useState(Date.now);
+    const [dismissedAt, setDismissedAt] = useState(0);
+    let nextDue = Infinity;
+    let reminder: { feature: Feature; dismiss: () => void } | undefined;
+    for (const feature of features) {
+        const visit = visits[feature];
+        if (!visit || hidden.includes(feature) || used?.[`used:${feature}`]) continue;
+        for (const day of reminderDays) {
+            if (day <= visit.closed) break;
+            const due = visit.watched + day * 86400000;
+            if (due > now) {
+                nextDue = Math.min(nextDue, due);
+                continue;
+            }
+            if (due > dismissedAt) {
+                reminder ??= { feature, dismiss: () => {
+                    save({ ...visits, [feature]: { ...visit, closed: day } });
+                    setDismissedAt(Date.now());
+                } };
+            }
+            break;
+        }
+    }
     useLayoutEffect(() => {
+        if (!Number.isFinite(nextDue)) return;
         const refresh = () => setNow(Date.now());
+        const timer = window.setTimeout(refresh, Math.min(2147483647, Math.max(0, nextDue - Date.now())));
         window.addEventListener("focus", refresh);
         document.addEventListener("visibilitychange", refresh);
         return () => {
+            window.clearTimeout(timer);
             window.removeEventListener("focus", refresh);
             document.removeEventListener("visibilitychange", refresh);
         };
-    }, []);
+    }, [nextDue, now]);
     const unseen = (feature: Feature) => !visits[feature] && !used?.[`used:${feature}`];
     const watched = (feature: Feature) => {
         if (unseen(feature)) save({ ...visits, [feature]: { watched: Date.now(), closed: 0 } });
     };
-    for (const feature of features) {
-        const visit = visits[feature];
-        if (!visit || hidden.includes(feature) || used?.[`used:${feature}`]) continue;
-        const day = [20, 10, 5].find((days) => now - visit.watched >= days * 86400000);
-        if (day && day > visit.closed) {
-            const dismiss = () => save({ ...visits, [feature]: { ...visit, closed: day } });
-            return { unseen, watched, reminder: { feature, dismiss } };
-        }
-    }
-    return { unseen, watched };
+    return { unseen, watched, reminder };
 }
