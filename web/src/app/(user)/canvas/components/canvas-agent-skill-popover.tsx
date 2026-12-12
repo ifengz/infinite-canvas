@@ -231,9 +231,9 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, actionLog
                     event.target.value = "";
                     if (!file) return;
                     try {
-                        const skill = await importSkill(file);
+                        const { skill, reused } = await importSkill(file);
                         onSelect({ id: skill.id, name: skill.name, source: skill.source });
-                        message.success("Skill 已导入");
+                        message.success(reused ? "内容相同，已复用已有 Skill" : "Skill 已导入");
                         setOpen(false);
                     } catch (error) {
                         message.error(error instanceof Error ? error.message : "Skill 导入失败");

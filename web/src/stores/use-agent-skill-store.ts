@@ -5,7 +5,7 @@ import { nanoid } from "nanoid";
 import { strFromU8, unzipSync } from "fflate";
 import { create } from "zustand";
 
-import { AGENT_SKILL_CONTENT_MAX_LENGTH, deleteUserAgentSkill, draftUserAgentSkill, fetchSystemAgentSkills, fetchUserAgentSkills, saveUserAgentSkill, type AgentSkill, type AgentSkillDraft, type AgentSkillFile } from "@/services/api/agent-skills";
+import { AGENT_SKILL_CONTENT_MAX_LENGTH, deleteUserAgentSkill, draftUserAgentSkill, fetchSystemAgentSkills, fetchUserAgentSkillFiles, fetchUserAgentSkills, saveUserAgentSkill, type AgentSkill, type AgentSkillDraft, type AgentSkillFile } from "@/services/api/agent-skills";
 import { deleteStoredImages } from "@/services/image-storage";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -22,7 +22,7 @@ type AgentSkillStore = {
     userSkills: AgentSkill[];
     isLoading: boolean;
     loadSkills: () => Promise<void>;
-    importSkill: (file: File) => Promise<AgentSkill>;
+    importSkill: (file: File) => Promise<{ skill: AgentSkill; reused: boolean }>;
     draftSkill: (prompt: string, records?: string[]) => Promise<AgentSkillDraft>;
     createSkill: (draft: AgentSkillCreateInput) => Promise<AgentSkill>;
     updateSkill: (id: string, patch: Pick<AgentSkill, "name" | "description" | "coverUrl" | "coverStorageKey" | "content">) => Promise<AgentSkill>;
@@ -62,18 +62,39 @@ export const useAgentSkillStore = create<AgentSkillStore>((set, get) => ({
         return loadSkillsPromise;
     },
     importSkill: async (file) => {
+        const token = useUserStore.getState().token;
         const parsed = await readSkillFile(file);
         if (!parsed.content) throw new Error("Skill 内容不能为空");
         if (Array.from(parsed.content).length > AGENT_SKILL_CONTENT_MAX_LENGTH) throw new Error("Skill 内容不能超过 20000 字");
-        const token = useUserStore.getState().token;
-        const now = new Date().toISOString();
-        const skill = token
-            ? await saveUserAgentSkill(token, { name: parsed.name, content: parsed.content, files: parsed.files })
-            : { id: `local-skill-${nanoid()}`, ownerUserId: "", source: "user" as const, name: parsed.name, description: "", coverUrl: "", coverStorageKey: "", content: parsed.content, files: parsed.files, hasFiles: parsed.files.length > 0, enabled: true, sort: 0, createdAt: now, updatedAt: now };
-        const userSkills = [skill, ...get().userSkills.filter((item) => item.id !== skill.id)];
-        if (!token) await localSkillStore.setItem(localSkillKey, userSkills);
-        set({ userSkills });
-        return skill;
+        const checkUser = () => {
+            if (token !== useUserStore.getState().token) throw new Error("登录状态已变化，请重新导入");
+        };
+        const save = async () => {
+            await get().loadSkills();
+            checkUser();
+            const items = token ? await fetchUserAgentSkills(token) : await loadLocalAgentSkills();
+            for (const item of items) {
+                if (item.name !== parsed.name || item.content !== parsed.content) continue;
+                const files = token ? await fetchUserAgentSkillFiles(token, item.id) : item.files || [];
+                if (files.length !== parsed.files.length) continue;
+                const contents = new Map(files.filter((entry) => entry.kind === "file").map((entry) => [entry.path, entry.content]));
+                if (!parsed.files.every((entry) => contents.get(entry.path) === entry.content)) continue;
+                checkUser();
+                set({ userSkills: items });
+                return { skill: item, reused: true };
+            }
+            checkUser();
+            const now = new Date().toISOString();
+            const skill = token
+                ? await saveUserAgentSkill(token, parsed)
+                : { ...parsed, id: `local-skill-${nanoid()}`, ownerUserId: "", source: "user" as const, description: "", coverUrl: "", coverStorageKey: "", hasFiles: parsed.files.length > 0, enabled: true, sort: 0, createdAt: now, updatedAt: now };
+            const userSkills = [skill, ...items];
+            if (!token) await localSkillStore.setItem(localSkillKey, userSkills);
+            checkUser();
+            set({ userSkills });
+            return { skill, reused: false };
+        };
+        return navigator.locks ? navigator.locks.request("canvas-skill-import", save) : save();
     },
     draftSkill: async (prompt, records) => {
         const token = useUserStore.getState().token;

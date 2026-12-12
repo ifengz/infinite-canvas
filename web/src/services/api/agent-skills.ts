@@ -40,6 +40,10 @@ export function fetchUserAgentSkills(token: string) {
     return apiGet<AgentSkill[]>("/api/v1/agent-skills", undefined, token);
 }
 
+export function fetchUserAgentSkillFiles(token: string, id: string) {
+    return apiGet<AgentSkillFile[]>(`/api/v1/agent-skills/${encodeURIComponent(id)}/files`, undefined, token);
+}
+
 export function fetchUserAgentSkillFile(token: string, id: string, path: string) {
     return apiGet<AgentSkillFile>(`/api/v1/agent-skills/${encodeURIComponent(id)}/file`, { path }, token);
 }
