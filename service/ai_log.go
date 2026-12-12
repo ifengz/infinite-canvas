@@ -56,6 +56,8 @@ type AICallLogInput struct {
 	ResponseBody    string `json:"responseBody"`
 	Error           string `json:"error"`
 	OutcomeKnown    bool   `json:"-"`
+	ClientReported  bool   `json:"-"`
+	Billing         *model.ModelChannelBilling `json:"-"`
 }
 
 func SaveAICallLog(input AICallLogInput) {
@@ -83,6 +85,16 @@ func SaveAICallLog(input AICallLogInput) {
 		ResponseBody:    responseBody,
 		Error:           truncateLogText(errorText, aiLogErrorTextLimit),
 		CreatedAt:       now(),
+		ClientReported:  input.ClientReported,
+	}
+	if isTextCall(item) && input.Billing != nil {
+		if points, amount, _, ok := ActualUpstreamCost(input.Billing, []byte(input.ResponseBody)); ok {
+			item.UpstreamPoints, item.AmountCNY, item.CostSource = points, amount, UpstreamCostSourceActual
+		} else if !failed && item.Status >= 200 && item.Status < 300 && input.Billing.Unit == "request" {
+			if points, amount, label := ChannelUpstreamCost(input.Billing, 1, 0); label != "" {
+				item.UpstreamPoints, item.AmountCNY, item.CostSource = points, amount, UpstreamCostSourceChannel
+			}
+		}
 	}
 	if err := appendAICallLog(item); err != nil {
 		log.Printf("write ai call log failed err=%v", err)

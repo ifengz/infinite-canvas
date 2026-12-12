@@ -389,6 +389,20 @@ export async function fetchAdminAICallLogs(token: string, query: AdminUserQuery 
     return apiGet<AdminAICallLogListResponse>("/api/admin/ai-logs", compactApiParams(query), token);
 }
 
+export type UsageSummary = Pick<AdminImageTask, "userId" | "userDisplayName" | "model" | "channelId" | "channelName"> & {
+    kind: string;
+    date: string;
+    count: number;
+    actual: number;
+    estimated: number;
+    actualCount: number;
+    estimatedCount: number;
+};
+
+export function fetchAdminUsage(token: string, from: string, to: string) {
+    return apiGet<UsageSummary[]>("/api/admin/ai-logs", { type: "usage", from, to }, token);
+}
+
 type TaskQuery = AdminUserQuery & { date?: string; from?: string; to?: string };
 
 async function exportTaskPages<Task extends { id: string }>(path: string, token: string, query: TaskQuery, total: number) {

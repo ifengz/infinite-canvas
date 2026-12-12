@@ -150,6 +150,7 @@ func DraftCreativeWorkflow(ctx context.Context, request WorkflowAgentDraftReques
 		UserID:          user.ID,
 		UserDisplayName: firstNonEmpty(user.DisplayName, user.Username),
 		Endpoint:        "/workflows/agent-draft",
+		Billing:         channel.Billing,
 		Method:          http.MethodPost,
 		Model:           modelName,
 		ChannelID:       channel.ID,

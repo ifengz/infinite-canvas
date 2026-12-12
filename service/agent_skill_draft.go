@@ -86,6 +86,7 @@ func DraftAgentSkill(ctx context.Context, request AgentSkillDraftRequest) (Agent
 			UserID:          user.ID,
 			UserDisplayName: firstNonEmpty(user.DisplayName, user.Username),
 			Endpoint:        "/agent-skills/draft",
+			Billing:         channel.Billing,
 			Method:          http.MethodPost,
 			Model:           modelName,
 			ChannelID:       channel.ID,

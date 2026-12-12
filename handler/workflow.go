@@ -54,7 +54,17 @@ func DraftUserWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 func AdminAICallLogs(w http.ResponseWriter, r *http.Request) {
-	list, err := service.ListAICallLogs(parseQuery(r))
+	query := parseQuery(r)
+	if query.Type == "usage" {
+		rows, err := service.AdminUsage(query)
+		if err != nil {
+			FailError(w, err)
+			return
+		}
+		OK(w, rows)
+		return
+	}
+	list, err := service.ListAICallLogs(query)
 	if err != nil {
 		FailError(w, err)
 		return
@@ -76,6 +86,7 @@ func ClientAICallLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request.UserID = user.ID
+	request.ClientReported = true
 	request.UserDisplayName = firstNonEmpty(user.DisplayName, user.Username)
 	service.SaveAICallLog(request)
 	OK(w, true)

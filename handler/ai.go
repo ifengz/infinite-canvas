@@ -366,6 +366,7 @@ func saveAIProxyLog(context aiLogContext, status int, responseBody string, error
 		ResponseBody:    responseBody,
 		Error:           errorMessage,
 		OutcomeKnown:    context.OutcomeKnown,
+		Billing:         context.Channel.Billing,
 	})
 }
 
