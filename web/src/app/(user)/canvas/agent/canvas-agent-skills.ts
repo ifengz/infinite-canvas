@@ -62,6 +62,12 @@ export function buildCanvasAgentSkillPrompt(phase: CanvasAgentPhase, userText: s
             /独立音频|音色|配音|声音样本|角色声音|角色音色|对白音频|旁白|最终对白|最终旁白|朗读|语音/.test(intent);
         const wantsOrganize = phase === "references" || phase === "review" || phase === "complete" || /分组|整理|布局|归类|排列|收纳|画布太乱|自动整理/.test(intent);
 
+        if (/成品验收|验收成品|画面质检/.test(userText)) {
+            skills.push(`【成品验收】只读检查，不创建或修改节点，不发起生成。以所选成品的原始提示词和实际可见的参考为准；视频先用 analyze_video 看画面，注明时间点，不能由抽帧推断声音。逐项列出要求、画面证据、符合/偏差/无法判断。缺少视觉输入、参考或分析失败时说明缺口，不凭节点名或生成状态宣称通过。只针对有证据的偏差建议最小调整。`);
+        } else if (wantsVideo || /导演|品牌片|宣传片|广告片|产品介绍|旅拍|微表情/.test(intent)) {
+            skills.push(`【导演调度】把创意落到可拍的动作。多镜头先核对角色、商品、场景分别对应哪份真实素材，区分必须保留的外观与允许变化的动作；继承上一镜末尾的朝向、位置和光线。逐镜明确时间、景别、主体动作、运镜和落点，不擅自补编卖点。产品介绍用可见细节证明卖点；实拍照片只让可动元素运动，保持固定建筑和空间关系；人物表演用台词前后的眼神、呼吸、停顿体现情绪，原台词不变。提交前核对镜头总时长、首尾衔接与素材编号，仅在缺少关键依据时追问。`);
+        }
+
         if (wantsScript) skills.push(SCRIPT_SKILL);
         if (wantsImage) skills.push(IMAGE_SKILL);
         if (wantsCharacterSheet) skills.push(IMAGE_CHARACTER_SHEET_SKILL);

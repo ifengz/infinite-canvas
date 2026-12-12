@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { defaultConfig } from "@/stores/use-config-store";
+import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
+import { buildCanvasAgentSkillPrompt } from "../agent/canvas-agent-skills";
+import { CanvasNodeType, type CanvasNodeData } from "../types";
+import { availableCanvasReferences, buildAllCanvasResourceReferences, remapPromptReferences } from "./canvas-resource-references";
+import { mediaPromptReferences, preservePromptReferences, promptIssue, togglePromptLine, visualPresets } from "./canvas-visual-prompt";
+
+const nodes: CanvasNodeData[] = ["front", "side", "target", "child", "leaf"].map(id => ({
+    id, title: id, type: CanvasNodeType.Image, position: { x: 0, y: 0 }, width: 80, height: 80, metadata: { content: id },
+}));
+
+test("only unconnected upstream candidates are offered, even with a downstream cycle", () => {
+    const links = [["front", "target"], ["target", "child"], ["child", "leaf"], ["leaf", "child"]].map(([fromNodeId, toNodeId]) => ({ id: fromNodeId, fromNodeId, toNodeId }));
+    assert.deepEqual(availableCanvasReferences("target", nodes, links).map(item => item.nodeId), ["side"]);
+});
+
+test("reorder follows node identity, disconnect cannot silently reuse a number", () => {
+    const pair = nodes.slice(0, 2);
+    const before = buildAllCanvasResourceReferences(pair);
+    const after = buildAllCanvasResourceReferences(pair.reverse());
+    const prompt = "【商品】@图片1；场景图片2，@图片12";
+    assert.equal(remapPromptReferences(prompt, before, after), "【商品】@图片2；场景图片1，@图片12");
+    const broken = remapPromptReferences(prompt, before, after.slice(0, 1));
+    assert.match(promptIssue(broken, after), /断开/);
+    assert.match(promptIssue(prompt, before), /图片12/);
+});
+
+test("adding a numbered image keeps the pinned first frame in the product role", () => {
+    const video: CanvasNodeData = { ...nodes[2], type: CanvasNodeType.Video, metadata: { firstFrameNodeId: "front", prompt: "【商品】@图片1" } };
+    const canvas = [nodes[0], nodes[1], video];
+    const before = [{ id: "a", fromNodeId: "front", toNodeId: video.id, referenceOrder: 0 }];
+    const after = [...before, { id: "b", fromNodeId: "side", toNodeId: video.id }];
+    const references = mediaPromptReferences(video, canvas, after);
+    assert.deepEqual(references.map(item => [item.nodeId, item.label]), [["front", "图片2"], ["side", "图片1"]]);
+    const updated = preservePromptReferences(video, canvas, before, after);
+    assert.equal(updated.metadata?.prompt, "【商品】@图片2");
+    const disconnected = preservePromptReferences(updated, canvas, after, after.slice(1));
+    assert.match(promptIssue(disconnected.metadata!.prompt!, references), /断开/);
+});
+
+test("an ordinary prompt skips graph scans when a shared source is deleted", () => {
+    const target = { ...nodes[2], metadata: { prompt: "商品宣传图" } };
+    const links = new Proxy([], { get() { throw new Error("unexpected graph access"); } });
+    assert.equal(preservePromptReferences(target, nodes, links, []), target);
+});
+
+test("switch or remove presets without touching handwritten text", () => {
+    const original = "商品展示\n【风格】保留手写的描述";
+    const toggle = (text: string, value: string) => togglePromptLine(text, "风格", value, visualPresets.风格);
+    const changed = toggle(toggle(original, "电影写实"), "商业摄影");
+    assert.equal(changed, `${original}\n【风格】商业摄影`);
+    assert.equal(toggle(changed, "商业摄影"), original);
+    assert.match(promptIssue(`${changed}\n【风格】电影写实`, []), /多个风格/);
+});
+
+test("validate explicit time ranges only with a fixed duration", () => {
+    assert.equal(promptIssue("0-2秒，2至6秒", [], "6"), "");
+    assert.match(promptIssue("2-6.5s", [], "6"), /6.5s/);
+    assert.match(promptIssue("5-3秒", [], "6"), /核对/);
+    assert.match(promptIssue("0秒至9秒", [], "6"), /核对/);
+    assert.match(promptIssue("镜头 2：0s-9s", [], "6"), /核对/);
+    assert.equal(promptIssue("包装上印着「静置10-12秒」", [], "6"), "");
+    assert.equal(promptIssue("秒表倒计时从 10 至 1 秒", [], "6"), "");
+    assert.equal(promptIssue("0-10秒", [], "auto"), "");
+});
+
+test("director and inspection prompts respect the selected skill", () => {
+    const context = buildCanvasAgentContext({ projectId: "project", projectTitle: "test", nodes, selectedNodeIds: [], connections: [], config: defaultConfig, autoGenerateMedia: false,
+        agentState: { phase: "intake", approvedNodeIds: [], referenceNodeIds: [], pendingTaskIds: [], completedTaskIds: [] } });
+    assert.match(buildCanvasAgentSkillPrompt("video", "品牌宣传片", context), /【导演调度】/);
+    assert.match(buildCanvasAgentSkillPrompt("review", "成品验收", context), /【成品验收】只读检查/);
+    assert.doesNotMatch(buildCanvasAgentSkillPrompt("video", "品牌宣传片", context, "自选规则"), /【导演调度】/);
+});

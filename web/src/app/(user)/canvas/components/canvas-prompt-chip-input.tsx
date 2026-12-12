@@ -10,11 +10,12 @@ import { fetchPrompts, type Prompt } from "@/services/api/prompts";
 import { useAgentSkillStore, visualSkills } from "@/stores/use-agent-skill-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { MAX_CANVAS_AGENT_SKILLS, type CanvasAgentSkillSelection } from "../types";
-import type { CanvasResourceReference } from "../utils/canvas-resource-references";
+import { remapPromptReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
 
 type CanvasPromptChipInputProps = {
     value: string;
     references: CanvasResourceReference[];
+    canvasPicker?: { list: () => CanvasResourceReference[]; connect: (id: string) => CanvasResourceReference[] | undefined };
     onChange: (value: string) => void;
     onReferenceIdsChange?: (nodeIds: string[]) => void;
     onSubmit?: (value?: string, referenceIds?: string[]) => void;
@@ -44,7 +45,7 @@ type PromptToken =
     | { type: "text"; value: string }
     | { type: "reference"; label: string };
 
-export function CanvasPromptChipInput({ value, references, onChange, onReferenceIdsChange, onSubmit, onPasteImage, pendingReferences, skills, quickInsert, onSkillSelect, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
+export function CanvasPromptChipInput({ value, references, canvasPicker, onChange, onReferenceIdsChange, onSubmit, onPasteImage, pendingReferences, skills, quickInsert, onSkillSelect, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const editorRef = useRef<HTMLDivElement>(null);
     const caretRangeRef = useRef<Range | null>(null);
@@ -93,14 +94,17 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
     const referenceByLabel = useMemo(() => new Map(activeReferences.map((reference) => [reference.label, reference])), [activeReferences]);
     const activeLabels = useMemo(() => Array.from(new Set(activeReferences.map((reference) => reference.label))).sort((left, right) => right.length - left.length), [activeReferences]);
     const tokens = useMemo(() => parsePromptTokens(value, activeLabels), [activeLabels, value]);
+    const extraReferences = useMemo(() => mention?.trigger === "@" ? canvasPicker?.list() : undefined, [canvasPicker, mention?.trigger]);
     const candidates = useMemo<MenuItem[]>(() => {
         if (!mention) return [];
         if (mention.trigger === "/") return shortcuts?.keyword === mention.query ? shortcuts.items : [];
         const query = mention.query.trim().toLowerCase();
-        if (!query) return activeReferences;
-        return activeReferences.filter((reference) => `${reference.label} ${reference.title} ${reference.kind} ${reference.text || ""}`.toLowerCase().includes(query));
-    }, [activeReferences, mention, shortcuts]);
-    const status = keyword === undefined ? "" : shortcuts?.keyword !== keyword ? "搜索中…" : shortcuts.error || (candidates.length ? "" : shortcuts.pending ? "搜索中…" : "没有匹配项");
+        const matches = (reference: CanvasResourceReference) => !query || `${reference.label} ${reference.title} ${reference.kind} ${reference.text || ""}`.toLowerCase().includes(query);
+        const results = activeReferences.filter(matches);
+        if (extraReferences) results.push(...extraReferences.filter(matches).slice(0, 24));
+        return results;
+    }, [activeReferences, extraReferences, mention, shortcuts]);
+    const status = keyword === undefined ? (extraReferences && !candidates.length ? "没有匹配的画布素材" : "") : shortcuts?.keyword !== keyword ? "搜索中…" : shortcuts.error || (candidates.length ? "" : shortcuts.pending ? "搜索中…" : "没有匹配项");
     const menuOpen = Boolean(mention && (candidates.length || status));
     const selectedIndex = Math.min(activeIndex, candidates.length - 1);
 
@@ -179,7 +183,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
         const text = textBeforeCaret();
         const slash = quickInsert && /(?:^|\s)\/([^\s/@]*)$/.exec(text);
         const match = slash || /@([^\s@]*)$/.exec(text);
-        if (!match || (!slash && !activeReferences.length)) {
+        if (!match || (!slash && !activeReferences.length && !canvasPicker)) {
             closeMention();
             return;
         }
@@ -211,6 +215,14 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
         const command = mention.trigger + mention.query;
         const start = range.startOffset - command.length;
         if (!(range.startContainer instanceof Text) || start < 0 || range.startContainer.data.slice(start, range.startOffset) !== command) return closeMention();
+        let nextReferences: CanvasResourceReference[] | undefined;
+        if ("nodeId" in item && !item.active) {
+            const id = item.nodeId;
+            nextReferences = canvasPicker?.connect(id);
+            const connected = nextReferences?.find(reference => reference.nodeId === id);
+            if (!connected) return closeMention();
+            item = connected;
+        }
         range.setStart(range.startContainer, start);
         const text = "prompt" in item ? item.prompt : quickInsert === "text" && "name" in item ? item.content : undefined;
         if (text !== undefined) {
@@ -223,8 +235,18 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
         range.insertNode(tail);
         if ("nodeId" in item) {
             const chip = createReferenceChip(item, theme, setImagePreview);
-            chip.dataset.refLabel = `@${item.label}`;
             tail.before(" ", chip);
+            if (nextReferences && activeReferences.length) {
+                chip.dataset.refLabel = `@[${menuId}]`;
+                const previous = serializePromptEditor(editor);
+                const remapped = remapPromptReferences(previous, activeReferences, nextReferences);
+                if (remapped !== previous) {
+                    closeMention();
+                    onChange(remapped.replace(chip.dataset.refLabel, `@${item.label}`));
+                    return;
+                }
+            }
+            chip.dataset.refLabel = `@${item.label}`;
         } else if ("name" in item && onSkillSelect && skillIconRef.current) {
             const skill = { id: item.id, name: item.name, source: item.source };
             tail.before(createSkillChip(skill, theme, skillIconRef.current));
@@ -488,9 +510,10 @@ function MentionMenu({
                 >
                     {"nodeId" in item ? <ReferencePreview reference={item} /> : "name" in item ? <Wrench className="size-4 shrink-0" /> : <FileText className="size-4 shrink-0" />}
                     <span className="min-w-0 flex-1 text-xs leading-4">
-                        <span className="block truncate font-medium">{"nodeId" in item ? item.label : "name" in item ? item.name : item.title}</span>
+                        <span className="block truncate font-medium">{"nodeId" in item ? item.active ? item.label : item.title : "name" in item ? item.name : item.title}</span>
                         <span className="block truncate opacity-65">{"nodeId" in item ? item.text || item.title : "name" in item ? item.description : item.prompt}</span>
                     </span>
+                    {"nodeId" in item && !item.active && <span className="shrink-0 text-xs opacity-65">连线引用</span>}
                     {!("nodeId" in item) && <span className="shrink-0 text-xs opacity-65">{"name" in item ? "技能" : "提示词"}</span>}
                 </button>
             ))}
@@ -736,7 +759,7 @@ function closestPromptEditor(node: Node) {
 
 function parsePromptTokens(value: string, labels: string[]): PromptToken[] {
     if (!labels.length) return value ? [{ type: "text", value }] : [];
-    const pattern = new RegExp(`@?(${labels.map(escapeRegExp).join("|")})`, "g");
+    const pattern = new RegExp(`@?(${labels.map(escapeRegExp).join("|")})(?!\\d)`, "g");
     const tokens: PromptToken[] = [];
     let lastIndex = 0;
     for (const match of value.matchAll(pattern)) {

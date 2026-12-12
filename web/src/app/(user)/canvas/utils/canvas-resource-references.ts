@@ -40,6 +40,32 @@ export function buildAllCanvasResourceReferences(nodes: CanvasNodeData[]) {
     return labelResourceNodes(nodes.filter(isCanvasReferenceNode), true);
 }
 
+export function availableCanvasReferences(target: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
+    const outgoing = new Map<string, string[]>();
+    const connected = new Set<string>();
+    for (const { fromNodeId, toNodeId } of connections) {
+        if (toNodeId === target) connected.add(fromNodeId);
+        if (!outgoing.has(fromNodeId)) outgoing.set(fromNodeId, []);
+        outgoing.get(fromNodeId)!.push(toNodeId);
+    }
+    const downstream = new Set([target]);
+    for (const id of downstream) {
+        for (const child of outgoing.get(id) ?? []) downstream.add(child);
+    }
+    return labelResourceNodes(nodes.filter(node => !connected.has(node.id) && !downstream.has(node.id)), false);
+}
+
+export function remapPromptReferences(prompt: string, before: CanvasResourceReference[], after: CanvasResourceReference[]) {
+    const oldIds = new Map(before.map(item => [item.label, item.nodeId]));
+    const labels = new Map(after.map(item => [item.nodeId, item.label]));
+    return prompt.replace(/(@?)((?:图片|视频|音频|文本)\d+)/g, (original, prefix, label) => {
+        const id = oldIds.get(label);
+        if (!id) return original;
+        const next = labels.get(id);
+        return next ? prefix + next : `【引用已断开：${label.replace(/\d+$/, " $&")}】`;
+    });
+}
+
 export function getMentionResourceNodes(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
     const configInputs = getConnectedConfigResourceNodes(nodeId, nodes, connections);
     if (configInputs.length) return configInputs;

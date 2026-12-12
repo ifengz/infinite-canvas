@@ -222,6 +222,11 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const finishedImages = lastOutputs && lastOutputs.sessionId === activeSession?.id ? lastOutputs.ids.map((id) => nodeById.get(id)).filter(isReviewImage) : [];
     const selectedImages = Array.from(selectedNodeIds, (id) => nodeById.get(id)).filter(isReviewImage);
     const reviewTargets = selectedImages.length ? selectedImages : finishedImages;
+    const inspectionIds = Array.from(selectedNodeIds).filter(id => {
+        const node = nodeById.get(id);
+        return node?.type === CanvasNodeType.Video ? node.metadata?.content && (!node.metadata.status || ["success", "idle"].includes(node.metadata.status)) : isReviewImage(node);
+    });
+    const inspectionPrompt = "成品验收：请对照原提示词与参考素材检查主体、构图和镜头连续性，列出可见证据、偏差及修改建议。看不到的内容标明无法判断。只检查，不修改或生成。";
     const pendingReferences = useMemo(() => {
         const pendingClickNodeId = referenceNodeClick.version > consumedReferenceNodeClickVersionRef.current ? referenceNodeClick.nodeId : null;
         return resourceReferences.filter(
@@ -828,8 +833,14 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         {mode === "codex" ? codexConfirmations.map((confirmation) => <AssistantPanelCard key={confirmation.id} title={confirmation.title} actions={confirmation.actions}>{confirmation.content}</AssistantPanelCard>) : null}
                     </div>
                 ) : null}
-                {view === "chat" && !showCodexConnection && !isRunning && reviewTargets.length > 0 && (
+                {view === "chat" && !showCodexConnection && !isRunning && (reviewTargets.length > 0 || inspectionIds.length > 0) && (
                     <div className="thin-scrollbar mx-3 flex gap-2 overflow-x-auto py-1">
+                        {inspectionIds.length > 0 && <Button type="text" size="small" className="self-center" icon={<Clapperboard size={14} />} onClick={() => {
+                            const added = resolveReferences(inspectionIds.filter(id => !composerReferenceIds.includes(id)));
+                            consumedReferenceNodeClickVersionRef.current = referenceNodeClick.version;
+                            setComposerReferenceIds([...composerReferenceIds, ...added.map(item => item.id)]);
+                            setPrompt([prompt, ...added.map(item => `@${item.label}`), prompt.includes(inspectionPrompt) ? "" : inspectionPrompt].filter(Boolean).join(" "));
+                        }}>成品验收</Button>}
                         {reviewTargets.length > 1 ? <span className="text-xs opacity-65">选择一张成品图，提炼为 Skill</span> : reviewTargets.map((node) => (
                             <button type="button" key={node.id} title={node.title} className="flex shrink-0 items-center gap-2 rounded-md p-1 text-xs hover:opacity-75" style={{ color: theme.node.text }} onClick={() => onReviewSkill(node.id, undefined, selectComposerSkill)}>
                                 <img src={node.metadata?.content} alt={node.title} className="size-7 rounded object-contain" />提炼为 Skill

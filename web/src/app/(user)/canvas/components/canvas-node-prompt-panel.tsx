@@ -1,8 +1,9 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
-import { ArrowUp, Bot, Check, ChevronDown, ChevronRight, ImageIcon, ImagePlus, LoaderCircle, Maximize2, Music2, Search, SlidersHorizontal, Square, Star, Video } from "lucide-react";
-import { App, Button, Input, Modal, Segmented, Tooltip } from "antd";
+import { memo, useEffect, useRef, useState, type ComponentProps } from "react";
+import { ArrowUp, Bot, Check, ChevronDown, ChevronRight, ImageIcon, ImagePlus, LoaderCircle, Maximize2, Music2, Palette, Search, SlidersHorizontal, Square, Star, Video } from "lucide-react";
+import { App, Button, Input, Modal, Popover, Segmented, Tooltip } from "antd";
+import { imageRoles, togglePromptLine, visualPresets } from "../utils/canvas-visual-prompt";
 
 import { ModelIcon, useModelOptions } from "@/components/model-picker";
 import { findModelDescription } from "@/lib/model-capability-seed";
@@ -41,6 +42,7 @@ type CanvasNodePromptPanelProps = {
     onGenerate: (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => void;
     onStop: (nodeId: string) => void;
     mentionReferences?: CanvasResourceReference[];
+    canvasPicker?: ComponentProps<typeof CanvasPromptChipInput>["canvasPicker"];
     connectedNodes?: CanvasNodeData[];
     onDisconnectReference?: (fromNodeId: string, toNodeId: string) => void;
     movableReferenceIds?: ReadonlySet<string>;
@@ -55,7 +57,7 @@ function validSize(value: unknown): value is EditorSize {
     return !!value && typeof value === "object" && "width" in value && "height" in value && Number.isFinite(value.width) && Number.isFinite(value.height);
 }
 
-export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptChange, onConfigChange, onGenerate, onStop, mentionReferences = [], connectedNodes = [], videoFrameOptions = [], videoResourceOptions = [], onDisconnectReference, movableReferenceIds, onMoveReference, onStartReferenceSelection }: CanvasNodePromptPanelProps) {
+export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptChange, onConfigChange, onGenerate, onStop, mentionReferences = [], canvasPicker, connectedNodes = [], videoFrameOptions = [], videoResourceOptions = [], onDisconnectReference, movableReferenceIds, onMoveReference, onStartReferenceSelection }: CanvasNodePromptPanelProps) {
     const globalConfig = useEffectiveConfig();
     const modelCosts = useConfigStore((state) => state.publicSettings?.modelChannel.modelCosts);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -104,6 +106,34 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
         onGenerate(node.id, mode, text);
     };
 
+    const presets = canvasPicker && <Popover trigger="click" placement="leftBottom" destroyOnHidden content={() => {
+        const lines = new Set(prompt.split("\n"));
+        const images = mentionReferences.filter(item => item.kind === "image" && item.nodeId !== node.id);
+        return <div className="thin-scrollbar grid max-h-[65dvh] max-w-[80vw] gap-2 overflow-y-auto" onWheel={event => event.stopPropagation()}>
+            {images.length > 0 && <div className="thin-scrollbar grid max-h-32 gap-1 overflow-y-auto border-b pb-2" style={{ borderColor: theme.toolbar.border }}>
+                {images.map(image => <div key={image.nodeId} className="flex items-center gap-2">
+                    <img src={image.previewUrl} alt={image.title} className="size-7 rounded object-cover" />
+                    <span className="mr-auto text-xs">{image.label}</span>
+                    {Object.entries(imageRoles).map(([role, constraint]) => {
+                        const value = `@${image.label}，${constraint}`;
+                        const selected = lines.has(`【${role}】${value}`);
+                        return <Button key={role} size="small" type={selected ? "primary" : "text"} aria-label={`${image.label}作为${role}`} aria-pressed={selected} title={constraint} onClick={() => updatePrompt(togglePromptLine(prompt, role, value, images.map(item => `@${item.label}，${constraint}`)))}>{role}</Button>;
+                    })}
+                </div>)}
+            </div>}
+            {Object.entries(visualPresets).map(([group, options]) => {
+                if (mode !== "video" && (group === "运镜" || group === "节奏")) return null;
+                return <div key={group} className="flex items-baseline gap-2">
+                    <span className="shrink-0 text-xs" style={{ color: theme.node.muted }}>{group}</span>
+                    <div className="flex flex-wrap gap-1">{options.map(value => {
+                        const selected = lines.has(`【${group}】${value}`);
+                        return <Button key={value} size="small" type={selected ? "primary" : "text"} aria-pressed={selected} onClick={() => updatePrompt(togglePromptLine(prompt, group, value, options))}>{value}</Button>;
+                    })}</div>
+                </div>;
+            })}
+        </div>;
+    }}><Button type="text" title="视觉预设" aria-label="视觉预设" icon={<Palette size={16} />} /></Popover>;
+
     return (
         <div
             ref={editor}
@@ -120,6 +150,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                 quickInsert={mode === "text" ? "text" : true}
                 value={prompt}
                 references={mentionReferences}
+                canvasPicker={canvasPicker}
                 onChange={updatePrompt}
                 onSubmit={submit}
                 className="thin-scrollbar w-full rounded-xl px-2 py-2 text-sm leading-5 outline-none"
@@ -128,12 +159,13 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
             />
 
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2" style={{ borderColor: theme.toolbar.border }}>
-                <div className="flex min-w-0 flex-wrap items-center gap-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-0.5 [&>.ant-btn-icon-only]:!w-7">
                     {!connectedNodes.length && onStartReferenceSelection && <Tooltip title="从画布添加参考"><Button type="text" icon={<ImagePlus size={16} />} aria-label="添加参考" onClick={() => onStartReferenceSelection(node.id)} /></Tooltip>}
                     <Tooltip title="放大编辑">
                         <Button type="text" className="!h-8 !w-8 !min-w-8 shrink-0 !rounded-full !bg-transparent !p-0" style={{ color: theme.node.text }} icon={<Maximize2 className="size-3.5" />} onClick={() => setExpanded(true)} aria-label="放大编辑" />
                     </Tooltip>
                     <CanvasPromptLibrary onSelect={updatePrompt} />
+                    {presets}
                     {mode !== "image" && <CanvasModelPicker mode={mode} node={node} onConfigChange={onConfigChange} />}
                     {mode === "video" ? (
                         <CanvasVideoSettingsPopover config={config} buttonClassName="!h-10 !w-[148px] !shrink-0 !justify-start !rounded-full !px-3" frameOptions={videoFrameOptions} resourceOptions={videoResourceOptions} metadata={node.metadata} firstFrameNodeId={node.metadata?.firstFrameNodeId} lastFrameNodeId={node.metadata?.lastFrameNodeId} onFrameChange={(patch) => onConfigChange(node.id, patch)} onMetadataChange={(patch) => onConfigChange(node.id, patch)} onConfigChange={(key, value) => onConfigChange(node.id, videoConfigPatch(key, value))} />
@@ -196,13 +228,14 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                     drag.current = null;
                 }}
             ><span className="size-2.5 rounded-br-sm border-r-2 border-b-2" /></button>
-            <Modal title="编辑提示词" open={expanded} centered width={760} footer={null} onCancel={() => setExpanded(false)} destroyOnHidden>
+            <Modal title={<>编辑提示词 {presets}</>} open={expanded} centered width={760} footer={null} onCancel={() => setExpanded(false)} destroyOnHidden>
                 <div data-canvas-no-zoom className="pt-2" onWheelCapture={(event) => event.stopPropagation()}>
                     <CanvasNodeReferenceBar nodeId={node.id} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} movableIds={movableReferenceIds} onMove={onMoveReference} onStartSelection={(nodeId) => { setExpanded(false); onStartReferenceSelection?.(nodeId); }} />
                     <CanvasPromptChipInput
                         quickInsert={mode === "text" ? "text" : true}
                         value={prompt}
                         references={mentionReferences}
+                        canvasPicker={canvasPicker}
                         onChange={updatePrompt}
                         className="thin-scrollbar h-[52dvh] min-h-80 w-full cursor-text overflow-y-auto rounded-2xl border p-4 text-[15px] leading-6 outline-none"
                         style={{ background: "transparent", borderColor: theme.toolbar.border, color: theme.node.text }}
@@ -373,7 +406,7 @@ export const CanvasModelPicker = memo(function CanvasModelPicker({ mode, node, o
 
     const showTitle = node || mode === "image" ? "@[620px]:inline" : "@[900px]:inline";
     return <>
-        <button ref={trigger} type="button" data-canvas-no-zoom aria-expanded={open} aria-label={`${label}模型：${title}`} title={`${scope} · ${title} · ${current?.channelName || "未匹配渠道"}`} className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] hover:bg-current/5 ${toolbar ? "shrink" : "w-[180px]"}`} style={toolbar && open ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.toolbar.item }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={() => changeOpen(!open)}>
+        <button ref={trigger} type="button" data-canvas-no-zoom aria-expanded={open} aria-label={`${label}模型：${title}`} title={`${scope} · ${title} · ${current?.channelName || "未匹配渠道"}`} className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] hover:bg-current/5 ${toolbar ? "shrink" : mode === "video" ? "w-32" : "w-[180px]"}`} style={toolbar && open ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.toolbar.item }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={() => changeOpen(!open)}>
             {toolbar ? <><Icon className="size-4 shrink-0" /><span className="hidden shrink-0 @[560px]:inline">{label}</span></> : <ModelIcon model={model} />}
             <span className={`truncate ${toolbar ? `hidden max-w-32 ${showTitle}` : ""}`}>{title}</span>
             {latest && <span className="shrink-0 text-xs font-medium">新</span>}
@@ -431,9 +464,9 @@ function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode: Can
 }
 
 function promptPlaceholder(mode: CanvasNodeGenerationMode, hasImageContent: boolean, hasTextContent: boolean) {
-    if (mode === "video") return "描述要生成的视频内容";
+    if (mode === "video") return "描述视频内容，输入 @ 引用画布素材";
     if (mode === "audio") return "描述要生成的音频内容";
-    if (mode === "image") return hasImageContent ? "请输入你想要把这张图修改成什么" : "描述要生成的图片内容";
+    if (mode === "image") return hasImageContent ? "描述修改要求，输入 @ 引用画布素材" : "描述图片内容，输入 @ 引用画布素材";
     return hasTextContent ? "请输入你想要将本段文本修改成什么" : "请输入你想要生成的文本内容";
 }
 

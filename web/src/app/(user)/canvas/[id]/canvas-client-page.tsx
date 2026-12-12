@@ -86,7 +86,8 @@ import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
 import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 import { markGuideStep, useCanvasGuide, useCanvasPreference } from "../stores/use-canvas-guide";
-import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, buildInputResourceNodesByNodeId, getConnectedConfigResourceNodes, getContextResourceNodes, isCanvasReferenceNode, setNodeReferenceOrder } from "../utils/canvas-resource-references";
+import { assistantReferenceContentFromNode, availableCanvasReferences, buildAllCanvasResourceReferences, buildInputResourceNodesByNodeId, getConnectedConfigResourceNodes, getContextResourceNodes, isCanvasReferenceNode, setNodeReferenceOrder } from "../utils/canvas-resource-references";
+import { getMediaReferencePanel, mediaPromptReferences, preservePromptReferences, promptIssue } from "../utils/canvas-visual-prompt";
 import { buildCanvasNodeLayers, canvasLayerPreviewKey, moveCanvasNodeLayer, toggleCanvasNodeLayer } from "../utils/canvas-layers";
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
 import { canvasConnectionCreatesCycle, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
@@ -1106,6 +1107,19 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     const hideNodeToolbar = useCallback(() => { }, []);
 
+    const applyPanelConnections = useCallback((nodeId: string, next: CanvasConnection[], updatedNode?: CanvasNodeData) => {
+        const node = nodesRef.current.find(item => item.id === nodeId);
+        if (node) {
+            const updated = preservePromptReferences(node, nodesRef.current, connectionsRef.current, next, updatedNode);
+            if (updated !== node) {
+                nodesRef.current = nodesRef.current.map(item => item === node ? updated : item);
+                setNodes(nodesRef.current);
+            }
+        }
+        connectionsRef.current = next;
+        setConnections(next);
+    }, []);
+
     const connectNodes = useCallback(
         (current: ConnectionHandle, targetNodeId: string) => {
             if (current.nodeId === targetNodeId) return;
@@ -1118,12 +1132,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const { fromNodeId, toNodeId } = connection;
             const exists = connectionsRef.current.some((conn) => conn.fromNodeId === fromNodeId && conn.toNodeId === toNodeId);
             if (!exists) {
-                setConnections((prev) => [...prev, { id: `conn-${Date.now()}`, fromNodeId, toNodeId }]);
+                applyPanelConnections(toNodeId, [...connectionsRef.current, { id: `conn-${Date.now()}`, fromNodeId, toNodeId }]);
                 markGuideStep("link");
             }
             setContextMenu(null);
         },
-        [message],
+        [applyPanelConnections, message],
     );
 
     const createConnectedNode = useCallback(
@@ -1374,34 +1388,39 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         });
         return map;
     }, [inputResourceNodesByNodeId, nodes]);
-    const mediaReferencePanel = useMemo(() => {
-        const node = dialogNodeId ? nodeById.get(dialogNodeId) : undefined;
-        if (node?.type !== CanvasNodeType.Image && node?.type !== CanvasNodeType.Video && node?.type !== CanvasNodeType.Config) return;
+    const mediaReferencePanel = useMemo(() => getMediaReferencePanel(dialogNodeId ? nodeById.get(dialogNodeId) : undefined, nodes, connections), [connections, dialogNodeId, nodeById, nodes]);
 
-        const connected = getContextResourceNodes(node.id, nodes, connections);
-        if (getConnectedConfigResourceNodes(node.id, nodes, connections).length) return { connected };
-
-        const positions = new Map(connected.map((item, index) => [item.id, index]));
-        if (positions.size !== connected.length) return { connected };
-
-        const frameIds = new Set(node.type === CanvasNodeType.Config && node.metadata?.generationMode !== "video"
-            ? []
-            : [node.metadata?.firstFrameNodeId, node.metadata?.lastFrameNodeId, ...(node.metadata?.klingImageNodeIds ?? [])].filter(Boolean));
-        const movableIds = new Set(connected.filter((item) => !frameIds.has(item.id)).map((item) => item.id));
-        if (node.type === CanvasNodeType.Config) return { connected, movableIds };
-        if ((!frameIds.size && !node.metadata?.klingElementList?.length) || !connections.some((connection) => connection.toNodeId === node.id && connection.referenceOrder !== undefined)) {
-            return { connected, movableIds };
-        }
-
-        const { referenceImages, referenceVideos, referenceAudios } = buildNodeGenerationContext(node.id, nodes, connections, "");
-        const inputs = node.type === CanvasNodeType.Video ? [...referenceImages, ...referenceVideos, ...referenceAudios] : referenceImages;
-        const used = new Set(inputs.map((item) => item.id));
-        const numbered = [...inputs.map((item) => connected[positions.get(item.id)!]), ...connected.filter((item) => !used.has(item.id))];
-        const mentions = buildAllCanvasResourceReferences(numbered)
-            .map((item) => ({ ...item, id: item.label }))
-            .sort((left, right) => positions.get(left.nodeId)! - positions.get(right.nodeId)!);
-        return { connected, movableIds, mentions };
-    }, [connections, dialogNodeId, nodeById, nodes]);
+    const canvasPicker = useMemo(() => {
+        if (!dialogNodeId) return;
+        const target = dialogNodeId;
+        const list = () => {
+            const nodes = nodesRef.current;
+            const links = connectionsRef.current;
+            if (getConnectedConfigResourceNodes(target, nodes, links).length) return [];
+            const node = nodes.find(item => item.id === target);
+            return availableCanvasReferences(target, nodes, links).filter(item => node?.type === CanvasNodeType.Video || item.kind === "image" || item.kind === "text");
+        };
+        return { list, connect: (id: string) => {
+            const nodes = nodesRef.current;
+            const node = nodes.find(item => item.id === target);
+            if (!node || !list().some(item => item.nodeId === id)) {
+                message.warning("素材已变化，请重新选择");
+                return;
+            }
+            const links = connectionsRef.current;
+            if (isCanvasReferenceNode(node) && !links.some(link => link.toNodeId === target) && /@(?:图片|视频|音频|文本)1(?!\d)/.test(node.metadata?.prompt ?? "")) {
+                message.warning("请先移除对当前节点自身的引用");
+                return;
+            }
+            const link = { id: nanoid(), fromNodeId: id, toNodeId: target };
+            const next = [...links, link];
+            const references = mediaPromptReferences(node, nodes, next);
+            if (!references.some(item => item.nodeId === id)) return;
+            connectionsRef.current = next;
+            setConnections(next);
+            return references;
+        } };
+    }, [dialogNodeId, message]);
 
     const connectedNodesByNodeId = useMemo(() => {
         const map = new Map<string, CanvasNodeData[]>();
@@ -1514,7 +1533,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 })),
             })));
             if (disposableKeys.length) void deleteStoredImages(disposableKeys).catch((error) => message.error(error instanceof Error ? error.message : "图片文件删除失败"));
-            const nextNodes = remainingNodes.map((node) => {
+            const affected = new Set(connectionsRef.current.filter(link => allIds.has(link.fromNodeId)).map(link => link.toNodeId));
+            const nextConnections = connectionsRef.current.filter((connection) => !allIds.has(connection.fromNodeId) && !allIds.has(connection.toNodeId));
+            const nextNodes = remainingNodes.map((remaining) => {
+                const node = affected.has(remaining.id) ? preservePromptReferences(remaining, nodesRef.current, connectionsRef.current, nextConnections) : remaining;
                 const nextNode = node.metadata?.groupId && allIds.has(node.metadata.groupId) ? { ...node, metadata: { ...node.metadata, groupId: undefined } } : node;
                 const childIds = nextNode.metadata?.batchChildIds?.filter((childId) => !allIds.has(childId));
                 if (!nextNode.metadata?.isBatchRoot || childIds?.length === nextNode.metadata.batchChildIds?.length) return nextNode;
@@ -1540,7 +1562,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     },
                 };
             });
-            const nextConnections = connectionsRef.current.filter((connection) => !allIds.has(connection.fromNodeId) && !allIds.has(connection.toNodeId));
             nodesRef.current = nextNodes;
             connectionsRef.current = nextConnections;
             selectedNodeIdsRef.current = new Set();
@@ -1566,12 +1587,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     );
 
     const deleteConnection = useCallback((connectionId: string) => {
-        const nextConnections = connectionsRef.current.filter((connection) => connection.id !== connectionId);
-        connectionsRef.current = nextConnections;
-        setConnections(nextConnections);
+        const target = connectionsRef.current.find(link => link.id === connectionId)?.toNodeId;
+        if (target) applyPanelConnections(target, connectionsRef.current.filter(connection => connection.id !== connectionId));
         setSelectedConnectionId((current) => (current === connectionId ? null : current));
         setContextMenu((current) => (current?.type === "connection" && current.connectionId === connectionId ? null : current));
-    }, []);
+    }, [applyPanelConnections]);
 
     const deselectCanvas = useCallback(() => {
         cancelPendingConnectionCreate();
@@ -2721,25 +2741,25 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
 
     const handleConfigNodeChange = useCallback((nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {
-        setNodes((prev) => prev.map((node) => (node.id === nodeId ? applyNodeConfigPatch(node, patch) : node)));
         const node = nodesRef.current.find((item) => item.id === nodeId);
         const type = node?.type;
         if ((node?.type === CanvasNodeType.Video || (node?.type === CanvasNodeType.Config && node.metadata?.generationMode === "video"))
             && patch && ("firstFrameNodeId" in patch || "lastFrameNodeId" in patch || "klingImageNodeIds" in patch)) {
             const metadata = { ...node.metadata, ...patch };
             const frames = "klingImageNodeIds" in patch ? metadata.klingImageNodeIds ?? [] : [metadata.firstFrameNodeId, metadata.lastFrameNodeId];
-            setConnections((prev) => {
-                const ids = getContextResourceNodes(nodeId, nodesRef.current, prev).map((item) => item.id);
-                const pinned = new Set(frames.filter((id): id is string => Boolean(id && ids.includes(id))));
-                return pinned.size ? setNodeReferenceOrder(prev, nodeId, [...pinned, ...ids.filter((id) => !pinned.has(id))]) : prev;
-            });
+            const links = connectionsRef.current;
+            const ids = getContextResourceNodes(nodeId, nodesRef.current, links).map(item => item.id);
+            const pinned = new Set(frames.filter((id): id is string => Boolean(id && ids.includes(id))));
+            const next = pinned.size ? setNodeReferenceOrder(links, nodeId, [...pinned, ...ids.filter(id => !pinned.has(id))]) : links;
+            applyPanelConnections(nodeId, next, { ...node, metadata });
         }
+        setNodes((prev) => prev.map((node) => (node.id === nodeId ? applyNodeConfigPatch(node, patch) : node)));
         if (type === CanvasNodeType.Image || type === CanvasNodeType.Video) {
             const settings = Object.fromEntries(Object.entries(patch || {}).filter(([key, value]) =>
                 value !== undefined && (key === "size" || key === (type === CanvasNodeType.Image ? "quality" : "vquality"))));
             if (Object.keys(settings).length) updateGenerationDefaults(type, settings);
         }
-    }, []);
+    }, [applyPanelConnections]);
 
     const handleDirectorProjectChange = useCallback(
         (project: unknown) => {
@@ -2859,22 +2879,21 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
 
     const disconnectNodeReference = useCallback((fromNodeId: string, toNodeId: string) => {
-        setConnections((prev) => prev.filter((connection) => connection.fromNodeId !== fromNodeId || connection.toNodeId !== toNodeId));
-    }, []);
+        applyPanelConnections(toNodeId, connectionsRef.current.filter(connection => connection.fromNodeId !== fromNodeId || connection.toNodeId !== toNodeId));
+    }, [applyPanelConnections]);
 
     const moveNodeReference = useCallback((nodeId: string, movedId: string, targetId: string) => {
         const movableIds = mediaReferencePanel?.movableIds;
         if (nodeId !== dialogNodeId || movedId === targetId || !movableIds?.has(movedId) || !movableIds.has(targetId)) return;
-        setConnections((prev) => {
-            const ids = getContextResourceNodes(nodeId, nodesRef.current, prev).map((item) => item.id);
-            const from = ids.indexOf(movedId);
-            const to = ids.indexOf(targetId);
-            if (from < 0 || to < 0) return prev;
-            const [moved] = ids.splice(from, 1);
-            ids.splice(to, 0, moved);
-            return setNodeReferenceOrder(prev, nodeId, ids);
-        });
-    }, [dialogNodeId, mediaReferencePanel]);
+        const links = connectionsRef.current;
+        const ids = getContextResourceNodes(nodeId, nodesRef.current, links).map(item => item.id);
+        const from = ids.indexOf(movedId);
+        const to = ids.indexOf(targetId);
+        if (from < 0 || to < 0) return;
+        ids.splice(from, 1);
+        ids.splice(to, 0, movedId);
+        applyPanelConnections(nodeId, setNodeReferenceOrder(links, nodeId, ids));
+    }, [applyPanelConnections, dialogNodeId, mediaReferencePanel]);
 
     const startNodeReferenceSelection = useCallback((nodeId: string) => {
         setReferencePickerNodeId(nodeId);
@@ -2897,8 +2916,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         if (!referencePickerNodeId || connectionsRef.current.some((connection) => connection.fromNodeId === fromNodeId && connection.toNodeId === referencePickerNodeId)) return;
         const source = nodesRef.current.find((node) => node.id === fromNodeId);
         if (!source || !isCanvasReferenceNode(source)) return;
-        setConnections((prev) => [...prev, { id: nanoid(), fromNodeId, toNodeId: referencePickerNodeId }]);
-    }, [referencePickerNodeId]);
+        applyPanelConnections(referencePickerNodeId, [...connectionsRef.current, { id: nanoid(), fromNodeId, toNodeId: referencePickerNodeId }]);
+    }, [applyPanelConnections, referencePickerNodeId]);
 
     useEffect(() => {
         if (!referencePickerNodeId) return;
@@ -3817,6 +3836,14 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false) => {
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
+            if (sourceNode && (sourceNode.type === CanvasNodeType.Image || sourceNode.type === CanvasNodeType.Video) && !draftTaskId) {
+                const references = mediaPromptReferences(sourceNode, nodesRef.current, connectionsRef.current);
+                const issue = promptIssue(prompt, references, mode === "video" ? generationConfig.videoSeconds : undefined);
+                if (issue) {
+                    message.warning(issue);
+                    return { ok: false, code: "invalid_prompt", message: issue, nodeId } as const;
+                }
+            }
             if (draftTaskId) Object.assign(generationConfig, { videoMode: "normal", vquality: "1080p" });
             const workflowRef = mode === "text" ? undefined : sourceNode?.metadata?.workflowRef;
             if (workflowRef && !useUserStore.getState().token) {
@@ -4698,7 +4725,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         && node.metadata?.status === "idle" && !node.metadata?.content && Boolean(node.metadata?.prompt)
                         && (!requestedIds.length || requestedIds.includes(node.id)));
                     if (!pending.length) return { ok: true, executed: [], message: "没有找到待生成的媒体节点" };
-                    const order = canvasFlowOrder(pending, connectionsRef.current);
+                    const order = canvasFlowOrder(pending.map(node => node.id), connectionsRef.current);
                     const waitForCompletion = args.waitForCompletion !== false;
                     const executed: Array<{ nodeId: string; status: string }> = [];
                     const deadline = Date.now() + 300000;
@@ -4710,7 +4737,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             continue;
                         }
                         const mode: CanvasNodeGenerationMode = node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image";
-                        await handleGenerateNode(nodeId, mode, node.metadata?.prompt || "");
+                        const failure = await handleGenerateNode(nodeId, mode, node.metadata?.prompt || "");
+                        if (failure) return { ...failure, executed, order };
                         if (!waitForCompletion) {
                             executed.push({ nodeId, status: "submitted" });
                             continue;
@@ -4746,7 +4774,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     if (existing) return { ok: true, connectionId: existing.id, alreadyExists: true };
                     if (canvasConnectionCreatesCycle(connectionsRef.current, fromNodeId, toNodeId)) return { ok: false, code: "cycle_detected", message: "该连线会让画布形成循环，未执行" };
                     const connection = { id: nanoid(), fromNodeId, toNodeId };
-                    commitConnections([...connectionsRef.current, connection]);
+                    applyPanelConnections(toNodeId, [...connectionsRef.current, connection]);
                     return { ok: true, connectionId: connection.id };
                 }
 
@@ -5033,7 +5061,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         };
                     }
 
-                    await handleGenerateNode(node.id, mode, prompt);
+                    const failure = await handleGenerateNode(node.id, mode, prompt);
+                    if (failure) return { ...failure, createdNodeIds: [node.id], submitted: false };
                     await new Promise<void>((resolve) => setTimeout(resolve, 0));
                     const generatedNode = getNode(node.id) || node;
                     const createdNodeIds = [
@@ -5067,7 +5096,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 return { ok: false, code: "tool_error", message: error instanceof Error ? error.message : "画布工具执行失败" };
             }
         },
-        [agentEffectiveConfig, createGroupFromSelection, deleteConnection, deleteNodes, getCanvasCenter, handleGenerateNode, isAiConfigReady, isNodeTaskActive, projectId, projectTitle, renameProject, resolvedAgentConfig.autoGenerateMedia, setViewport, submitNodeTask, updateProject],
+        [agentEffectiveConfig, applyPanelConnections, createGroupFromSelection, deleteConnection, deleteNodes, getCanvasCenter, handleGenerateNode, isAiConfigReady, isNodeTaskActive, projectId, projectTitle, renameProject, resolvedAgentConfig.autoGenerateMedia, setViewport, submitNodeTask, updateProject],
     );
 
     const handleRetryNode = useCallback(
@@ -5414,7 +5443,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             retrying.delete(node.id);
         }
     }, [handleRetryNode, message]);
-    const convertVideoDraft = useCallback((node: CanvasNodeData) => handleGenerateNode(node.id, "video", node.metadata?.prompt || "", node.metadata?.videoDraftTaskId), [handleGenerateNode]);
+    const convertVideoDraft = useCallback(async (node: CanvasNodeData) => {
+        await handleGenerateNode(node.id, "video", node.metadata?.prompt || "", node.metadata?.videoDraftTaskId);
+    }, [handleGenerateNode]);
     const viewNodeImage = useCallback((node: CanvasNodeData) => setPreviewNodeId(node.id), []);
     const resizeSidePanel = useCallback((width: number) => setSidePanel((current) => ({ ...current, width })), []);
     const startAssetDrag = useCallback((payload: InsertAssetPayload) => {
@@ -5517,6 +5548,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 viewportSize={size}
                 isRunning={runningNodeId === panelNode.id}
                 mentionReferences={mediaReferencePanel?.mentions ?? mentionReferencesByNodeId.get(panelNode.id) ?? []}
+                canvasPicker={panelNode.type === CanvasNodeType.Image || panelNode.type === CanvasNodeType.Video ? canvasPicker : undefined}
                 connectedNodes={mediaReferencePanel?.connected ?? connectedNodesByNodeId.get(panelNode.id) ?? []}
                 movableReferenceIds={mediaReferencePanel?.movableIds}
                 onMoveReference={moveNodeReference}
