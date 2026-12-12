@@ -188,17 +188,33 @@ func TestAdminUsage(t *testing.T) {
 			t.Errorf("usage mismatch: %+v", group)
 		}
 	}
+	streams := map[string]string{
+		"stream-failed":     `{"type":"response.failed"}`,
+		"stream-incomplete": `{"type":"response.incomplete"}`,
+		"stream-unknown":    `{"type":"response.created"}`,
+		"stream-empty":      `{"type":"response.completed"}`,
+		"stream-cancelled":  `{"type":"response.completed","response":{"status":"cancelled","output":[]}}`,
+		"stream-completed":  `{"type":"response.completed","response":{"status":"completed","output":[]}}`,
+		"stream-real":       `{"type":"response.completed","response":{"status":"completed","output":[],"usage":{"credits":25}}}`,
+		"chat-length":       `{"choices":[{"finish_reason":"length"}]}`,
+		"chat-filter":       `{"choices":[{"finish_reason":"content_filter"}]}`,
+		"chat-limit":        `{"choices":[{"finish_reason":"max_tokens"}]}`,
+		"chat-no-finish":    `{"choices":[{"finish_reason":null}]}`,
+		"chat-stop":         `{"choices":[{"finish_reason":"stop"}]}`,
+		"chat-real":         `{"choices":[{"finish_reason":"stop"}]}` + "\n\ndata: " + `{"choices":[],"usage":{"credits":25}}`,
+		"chat-zero":         `{"choices":[{"finish_reason":"stop"}],"usage":{"credits":0}}`,
+	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
 		var input struct{ Model string }
 		if err := json.NewDecoder(req.Body).Decode(&input); err != nil {
 			t.Error(err)
 			return
 		}
-		if strings.HasPrefix(input.Model, "stream-") {
+		if event, ok := streams[input.Model]; ok {
 			writer.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(writer, ": "+strings.Repeat("x", 70000)+"\n\n")
-			if input.Model != "stream-unknown" {
-				fmt.Fprintf(writer, "data: {\"type\":\"response.%s\"}\n\n", strings.TrimPrefix(input.Model, "stream-"))
+			fmt.Fprintf(writer, ": %s\n\ndata: %s\n\n", strings.Repeat("x", 70000), event)
+			if strings.HasPrefix(input.Model, "chat-") {
+				fmt.Fprint(writer, "data: [DONE]\n\n")
 			}
 			return
 		}
@@ -207,8 +223,11 @@ func TestAdminUsage(t *testing.T) {
 	}))
 	defer upstream.Close()
 	channel := model.ModelChannel{ID: "usage", Name: "fixture", Protocol: "openai", BaseURL: upstream.URL, APIKey: rand.Text(), Enabled: true, Weight: 1,
-		Models: []string{"media-chat", "media-responses", "stream-failed", "stream-incomplete", "stream-unknown", "stream-completed"},
+		Models: []string{"media-chat", "media-responses"},
 		Billing: &model.ModelChannelBilling{Unit: "request", UnitPriceCNY: 2, CostPath: "usage.credits", PointsPerCNY: 100}}
+	for name := range streams {
+		channel.Models = append(channel.Models, name)
+	}
 	if _, err := repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel}}}, stamp); err != nil {
 		t.Fatal(err)
 	}
@@ -226,8 +245,12 @@ func TestAdminUsage(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	for _, name := range channel.Models[2:] {
-		req, err := http.NewRequest("POST", server.URL+"/api/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":true}`, name)))
+	for name, event := range streams {
+		endpoint := "/api/v1/responses"
+		if strings.HasPrefix(name, "chat-") {
+			endpoint = "/api/v1/chat/completions"
+		}
+		req, err := http.NewRequest("POST", server.URL+endpoint, strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":true}`, name)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,24 +264,38 @@ func TestAdminUsage(t *testing.T) {
 		var body strings.Builder
 		_, err = io.Copy(&body, res.Body)
 		res.Body.Close()
-		if err != nil || res.StatusCode != 200 || body.Len() < 70000 {
+		if err != nil || res.StatusCode != 200 || body.Len() < 70000 || !strings.Contains(body.String(), event) {
 			t.Fatalf("%s stream not forwarded: %d bytes, %v", name, body.Len(), err)
 		}
 	}
 	request("GET", "/api/admin/ai-logs?type=usage&"+dates, "", admin.Token, &groups)
 	for _, name := range channel.Models {
-		var calls, estimates int
+		var calls, estimates, actuals int
+		var actual, estimated float64
 		for _, group := range groups {
 			if group.Model == name {
 				calls += group.Count
 				estimates += group.EstimatedCount
+				actuals += group.ActualCount
+				actual += group.Actual
+				estimated += group.Estimated
 				if strings.HasPrefix(name, "media-") && (group.Kind != "图片" || group.Actual != 0.25) {
 					t.Errorf("%s unexpected %s fee %v", name, group.Kind, group.Actual)
 				}
 			}
 		}
-		if calls != 1 || (name == "stream-completed" && estimates != 1) || (name != "stream-completed" && estimates != 0) {
-			t.Errorf("%s calls=%d estimates=%d", name, calls, estimates)
+		var wantEstimates, wantActuals int
+		var wantAmount float64
+		switch name {
+		case "stream-completed", "chat-stop":
+			wantEstimates = 1
+		case "media-chat", "media-responses", "chat-real", "stream-real":
+			wantActuals, wantAmount = 1, 0.25
+		case "chat-zero":
+			wantActuals = 1
+		}
+		if calls != 1 || estimates != wantEstimates || estimated != float64(wantEstimates)*2 || actuals != wantActuals || actual != wantAmount {
+			t.Errorf("%s calls=%d estimated=%d/%g actual=%d/%g", name, calls, estimates, estimated, actuals, actual)
 		}
 	}
 	if err := db.Create(&model.CanvasAudioTask{ID: "active-audio", Status: "running", UserID: user.ID, CreatedAt: stamp}).Error; err != nil {

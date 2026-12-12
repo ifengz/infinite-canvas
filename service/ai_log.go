@@ -59,6 +59,7 @@ type AICallLogInput struct {
 	ClientReported  bool   `json:"-"`
 	MediaTask       bool   `json:"-"`
 	Unsettled       bool   `json:"-"`
+	StreamPoints    *float64 `json:"-"`
 	Billing         *model.ModelChannelBilling `json:"-"`
 }
 
@@ -91,8 +92,14 @@ func SaveAICallLog(input AICallLogInput) {
 		MediaTask:       input.MediaTask,
 	}
 	if isTextCall(item) && input.Billing != nil {
-		if points, amount, _, ok := ActualUpstreamCost(input.Billing, []byte(input.ResponseBody)); ok {
-			item.UpstreamPoints, item.AmountCNY, item.CostSource = points, amount, UpstreamCostSourceActual
+		points := input.StreamPoints
+		if points == nil {
+			if value, ok := ReadUpstreamCost([]byte(input.ResponseBody), input.Billing.CostPath); ok {
+				points = &value
+			}
+		}
+		if points != nil {
+			item.UpstreamPoints, item.AmountCNY, item.CostSource = roundPrice(*points), actualAmountCNY(input.Billing, *points), UpstreamCostSourceActual
 		} else if !failed && !input.Unsettled && item.Status >= 200 && item.Status < 300 && input.Billing.Unit == "request" {
 			if points, amount, label := ChannelUpstreamCost(input.Billing, 1, 0); label != "" {
 				item.UpstreamPoints, item.AmountCNY, item.CostSource = points, amount, UpstreamCostSourceChannel

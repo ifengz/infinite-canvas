@@ -273,6 +273,7 @@ type aiLogContext struct {
 	OutcomeKnown    bool
 	MediaTask       bool
 	Unsettled       bool
+	StreamPoints    *float64
 }
 
 func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.ModelChannel, logContext aiLogContext, onFailure func()) {
@@ -319,24 +320,33 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 	contentType := strings.ToLower(response.Header.Get("Content-Type"))
 	var stream *streamOutcome
 	if strings.HasPrefix(contentType, "text/event-stream") && !logContext.MediaTask {
-		stream = &streamOutcome{}
+		stream = &streamOutcome{endpoint: logContext.Endpoint}
+		if channel.Billing != nil {
+			stream.costPath = channel.Billing.CostPath
+		}
 	}
 	responseBody, err := copyAIResponseBody(w, response.Body, !strings.HasPrefix(contentType, "video/"), stream)
 	message := ""
-	if err != nil {
-		message = "上游响应传输中断"
-	} else if stream != nil {
-		stream.read([]byte{'\n'})
+	if stream != nil {
+		if err == nil {
+			stream.read([]byte{'\n'})
+		}
+		logContext.StreamPoints = stream.points
 		logContext.Unsettled = !stream.completed
 		if stream.failed {
 			message = "流式响应失败或未完成"
 		}
 	}
+	if err != nil {
+		message = "上游响应传输中断"
+	}
 	saveAIProxyLog(logContext, response.StatusCode, responseBody, message)
 }
 
 type streamOutcome struct {
-	line []byte
+	line                         []byte
+	endpoint, costPath           string
+	points                       *float64
 	completed, failed, oversized bool
 }
 
@@ -366,22 +376,54 @@ func (stream *streamOutcome) read(chunk []byte) {
 			continue
 		}
 		data = bytes.TrimSpace(data)
-		if string(data) == "[DONE]" {
-			stream.completed = true
+		if len(data) == 0 || string(data) == "[DONE]" {
 			continue
 		}
 		var event struct {
-			Type string `json:"type"`
-			Error any `json:"error"`
+			Type     string          `json:"type"`
+			Error    any             `json:"error"`
+			Response json.RawMessage `json:"response"`
+			Choices  []struct {
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
 		}
-		if json.Unmarshal(data, &event) != nil || event.Error != nil {
+		if json.Unmarshal(data, &event) != nil {
 			stream.failed = true
+			continue
 		}
-		switch event.Type {
-		case "response.completed":
-			stream.completed = true
-		case "response.failed", "response.incomplete", "error":
+		terminal := event.Type == "response.completed" || event.Type == "response.failed" || event.Type == "response.incomplete"
+		if stream.costPath != "" && (stream.endpoint != "/responses" || terminal) {
+			points, found := service.ReadUpstreamCost(data, stream.costPath)
+			if !found && terminal && len(event.Response) > 0 {
+				points, found = service.ReadUpstreamCost(event.Response, stream.costPath)
+			}
+			if found {
+				stream.points = &points
+			}
+		}
+		if event.Error != nil || event.Type == "error" || event.Type == "response.failed" || event.Type == "response.incomplete" {
 			stream.failed = true
+		} else if stream.endpoint == "/chat/completions" && len(event.Choices) > 0 {
+			switch strings.ToLower(event.Choices[0].FinishReason) {
+			case "stop", "tool_calls", "function_call":
+				stream.completed = true
+			case "":
+			default:
+				stream.failed = true
+			}
+		} else if stream.endpoint == "/responses" && event.Type == "response.completed" {
+			var result struct {
+				Status            string
+				Output            []json.RawMessage
+				Error             any
+				IncompleteDetails struct{ Reason string } `json:"incomplete_details"`
+			}
+			if json.Unmarshal(event.Response, &result) != nil || result.Output == nil || result.Error != nil ||
+				result.IncompleteDetails.Reason != "" || (result.Status != "" && !strings.EqualFold(result.Status, "completed")) {
+				stream.failed = true
+			} else {
+				stream.completed = true
+			}
 		}
 	}
 }
@@ -443,6 +485,7 @@ func saveAIProxyLog(context aiLogContext, status int, responseBody string, error
 		OutcomeKnown:    context.OutcomeKnown,
 		MediaTask:       context.MediaTask,
 		Unsettled:       context.Unsettled,
+		StreamPoints:    context.StreamPoints,
 		Billing:         context.Channel.Billing,
 	})
 }

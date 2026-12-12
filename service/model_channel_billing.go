@@ -117,6 +117,10 @@ func ActualUpstreamCost(billing *model.ModelChannelBilling, body []byte) (float6
 	if !ok {
 		return 0, 0, "", false
 	}
+	return roundPrice(points), actualAmountCNY(billing, points), fmt.Sprintf("%g 点（上游实返）", points), true
+}
+
+func actualAmountCNY(billing *model.ModelChannelBilling, points float64) float64 {
 	amount := 0.0
 	if billing.PointsPerCNY > 0 {
 		amount = points / billing.PointsPerCNY
@@ -124,5 +128,5 @@ func ActualUpstreamCost(billing *model.ModelChannelBilling, body []byte) (float6
 		// 只配了人民币单价时，按「每单位点数」把实返点数折回单位数再乘单价。
 		amount = points / billing.PointsPerUnit * billing.UnitPriceCNY
 	}
-	return roundPrice(points), roundPrice(amount), fmt.Sprintf("%g 点（上游实返）", points), true
+	return roundPrice(amount)
 }
