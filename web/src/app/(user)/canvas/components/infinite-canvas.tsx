@@ -6,13 +6,11 @@ import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import type { ViewportTransform } from "../types";
-import type { CanvasAlignmentGuides } from "../utils/canvas-alignment";
 
 type InfiniteCanvasProps = {
     containerRef: React.RefObject<HTMLDivElement | null>;
     tool: "select" | "pan";
     backgroundMode?: CanvasBackgroundMode;
-    alignmentGuides?: CanvasAlignmentGuides;
     onCanvasMouseDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
     onCanvasDeselect?: () => void;
     onCanvasDoubleClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
@@ -25,7 +23,7 @@ type InfiniteCanvasProps = {
 const SCROLL_SIZE = 16_000_000;
 const WORLD_ORIGIN = 1_536_000;
 
-export function InfiniteCanvas({ containerRef, tool, backgroundMode = "lines", alignmentGuides = {}, onCanvasMouseDown, onCanvasDeselect, onCanvasDoubleClick, onContextMenu, onDrop, children }: InfiniteCanvasProps) {
+export function InfiniteCanvas({ containerRef, tool, backgroundMode = "lines", onCanvasMouseDown, onCanvasDeselect, onCanvasDoubleClick, onContextMenu, onDrop, children }: InfiniteCanvasProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const panState = useRef({
         isPanning: false,
@@ -55,7 +53,9 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = "lines", a
 
     useLayoutEffect(() => {
         syncScroll(useCanvasStageStore.getState().viewport);
-        return useCanvasStageStore.subscribe((state) => syncScroll(state.viewport));
+        return useCanvasStageStore.subscribe((state, previous) => {
+            if (state.viewport !== previous.viewport) syncScroll(state.viewport);
+        });
     }, [syncScroll]);
     const [isSpacePressed, setIsSpacePressed] = useState(false);
     const isPanning = useCanvasStageStore((state) => state.panning);
@@ -212,6 +212,11 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = "lines", a
 
         const handlePointerUp = () => {
             if (!panState.current.isPanning) return;
+            if (frameRef.current !== null) {
+                cancelAnimationFrame(frameRef.current);
+                frameRef.current = null;
+                if (nextViewportRef.current) useCanvasStageStore.getState().setViewport(nextViewportRef.current);
+            }
 
             if (!panState.current.hasMoved && panState.current.startedOnBackground) {
                 onCanvasDeselect?.();
@@ -281,7 +286,7 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = "lines", a
         <div
             ref={containerRef}
             tabIndex={-1}
-            className={`relative h-full w-full select-none overflow-hidden ${activeTool === "pan" || isPanning ? "[&_*]:!cursor-[inherit]" : ""}`}
+            className={`relative h-full w-full select-none overflow-hidden ${activeTool === "pan" ? "[&_*]:!cursor-[inherit]" : ""}`}
             style={{ background: theme.canvas.background, cursor }}
             onPointerDown={activeTool === "pan" ? undefined : handlePointerDown}
             onPointerDownCapture={activeTool === "pan" ? handlePointerDown : undefined}
@@ -295,7 +300,7 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = "lines", a
                 <CanvasWorld>{children}</CanvasWorld>
             </CanvasScroller>
             {gesture ? <div data-canvas-gesture-shield="" className="absolute inset-0 z-[80]" /> : null}
-            {typeof alignmentGuides.vertical === "number" || typeof alignmentGuides.horizontal === "number" ? <CanvasAlignmentGuides guides={alignmentGuides} /> : null}
+            <CanvasAlignmentGuides />
         </div>
     );
 }
@@ -331,13 +336,13 @@ const CanvasScroller = forwardRef<HTMLDivElement, { mode: CanvasBackgroundMode; 
             ? undefined
             : mode === "dots"
               ? `radial-gradient(circle, color-mix(in srgb, ${theme.canvas.dot} 40%, transparent) ${dotSize}px, transparent ${dotSize + 0.2}px)`
-              : `linear-gradient(color-mix(in srgb, ${theme.canvas.line} 40%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, ${theme.canvas.line} 40%, transparent) 1px, transparent 1px)`;
+              : `linear-gradient(color-mix(in srgb, ${theme.canvas.line} 65%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, ${theme.canvas.line} 65%, transparent) 1px, transparent 1px)`;
     const gridOffset = `${WORLD_ORIGIN % gridSize}px`;
 
     return (
         <div
             ref={ref}
-            className="absolute inset-0 overflow-auto hide-scrollbar"
+            className="absolute inset-0 cursor-auto overflow-auto hide-scrollbar"
             style={{ overflowAnchor: "none", scrollbarWidth: "none", touchAction: "none", backgroundImage, backgroundSize: `${gridSize}px ${gridSize}px`, backgroundPosition: backgroundImage ? `${gridOffset} ${gridOffset}` : undefined, backgroundAttachment: backgroundImage ? "local" : undefined }}
         >
             <div className="relative" style={{ width: SCROLL_SIZE, height: SCROLL_SIZE }}>
@@ -347,29 +352,32 @@ const CanvasScroller = forwardRef<HTMLDivElement, { mode: CanvasBackgroundMode; 
     );
 });
 
-function CanvasAlignmentGuides({ guides }: { guides: CanvasAlignmentGuides }) {
+function CanvasAlignmentGuides() {
+    const verticalRef = useRef<HTMLDivElement>(null);
+    const horizontalRef = useRef<HTMLDivElement>(null);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const viewport = useCanvasStageStore((state) => state.viewport);
+    useLayoutEffect(() => {
+        const sync = ({ alignmentGuides, viewport }: ReturnType<typeof useCanvasStageStore.getState>) => {
+            const vertical = verticalRef.current;
+            const horizontal = horizontalRef.current;
+            if (!vertical || !horizontal) return;
+            const { x, y, k } = viewport;
+            const column = alignmentGuides?.vertical;
+            const row = alignmentGuides?.horizontal;
+            if (vertical.hidden !== (column === undefined)) vertical.hidden = column === undefined;
+            if (horizontal.hidden !== (row === undefined)) horizontal.hidden = row === undefined;
+            if (column !== undefined) vertical.style.transform = "translateX(" + (x + column * k) + "px)";
+            if (row !== undefined) horizontal.style.transform = "translateY(" + (y + row * k) + "px)";
+        };
+        sync(useCanvasStageStore.getState());
+        return useCanvasStageStore.subscribe((state, previous) => {
+            if (state.alignmentGuides !== previous.alignmentGuides || (state.alignmentGuides && state.viewport !== previous.viewport)) sync(state);
+        });
+    }, []);
     return (
         <>
-            {typeof guides.vertical === "number" ? (
-                <div
-                    className="pointer-events-none absolute inset-y-0 z-[90] w-px opacity-[.48]"
-                    style={{
-                        left: viewport.x + guides.vertical * viewport.k,
-                        backgroundImage: `repeating-linear-gradient(to bottom, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)`,
-                    }}
-                />
-            ) : null}
-            {typeof guides.horizontal === "number" ? (
-                <div
-                    className="pointer-events-none absolute inset-x-0 z-[90] h-px opacity-[.48]"
-                    style={{
-                        top: viewport.y + guides.horizontal * viewport.k,
-                        backgroundImage: `repeating-linear-gradient(to right, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)`,
-                    }}
-                />
-            ) : null}
+            <div ref={verticalRef} hidden className="pointer-events-none absolute inset-y-0 left-0 z-[90] w-px opacity-[.48]" style={{ backgroundImage: `repeating-linear-gradient(to bottom, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)` }} />
+            <div ref={horizontalRef} hidden className="pointer-events-none absolute inset-x-0 top-0 z-[90] h-px opacity-[.48]" style={{ backgroundImage: `repeating-linear-gradient(to right, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)` }} />
         </>
     );
 }

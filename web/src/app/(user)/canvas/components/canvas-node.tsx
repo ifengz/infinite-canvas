@@ -12,7 +12,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { imagePreviewLongEdge } from "@/lib/image-thumbnail";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
+import { subscribeNodeDrag, useCanvasStageStore, useCompactViewport, useNodeDragPosition, useNodeStage } from "../stores/use-canvas-stage-store";
 import { useImagePreview } from "../utils/use-image-preview";
 import { LayerStackContent } from "./canvas-layer-node-content";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
@@ -94,6 +94,8 @@ type NodeContentRendererProps = {
     onMoveStart?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 };
 
+const skipPanelSubscription = () => () => {};
+
 export const CanvasNode = React.memo(function CanvasNode({
     data,
     viewportSize,
@@ -136,18 +138,34 @@ export const CanvasNode = React.memo(function CanvasNode({
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { ref: panelRef, size: panelSize } = useOverlaySize<HTMLDivElement>(showPanel ? data.id : false);
     // 拖拽和调整大小中的位置来自舞台 store：每帧只有当前节点重渲染，页面不用跟着渲染。
-    const dragPosition = useCanvasStageStore((state) => state.dragPositions[data.id]);
-    const resizePreview = useCanvasStageStore((state) => (state.resizePreview?.nodeId === data.id ? state.resizePreview : null));
+    const dragPosition = useNodeDragPosition(showPanel ? data.id : undefined);
+    const elementRef = useRef<HTMLDivElement>(null);
+    React.useLayoutEffect(() => {
+        const element = elementRef.current;
+        if (!element || showPanel) return;
+        const syncPosition = () => {
+            const moved = useCanvasStageStore.getState().dragPositions[data.id];
+            element.style.translate = moved ? `${moved.x - data.position.x}px ${moved.y - data.position.y}px` : "";
+        };
+        syncPosition();
+        const unsubscribe = subscribeNodeDrag(data.id, syncPosition);
+        return () => {
+            unsubscribe();
+            element.style.translate = "";
+        };
+    }, [data.id, data.position, showPanel]);
+    const resizePreview = useNodeStage((state) => (state.resizePreview?.nodeId === data.id ? state.resizePreview : null));
     const position = resizePreview?.position ?? dragPosition ?? data.position;
     const nodeWidth = resizePreview?.width ?? data.width;
     const nodeHeight = resizePreview?.height ?? data.height;
     // 面板贴边收拢的位置依赖视口。平移期间沿用平移开始前的视口：跟着每帧改 left 会让浏览器每帧重算整页的合成层，开销和节点数成正比；平移结束后再收拢。
     const settledPanelViewport = useRef<ViewportTransform | null>(null);
-    const panelViewport = useCanvasStageStore((state) => {
+    const panelViewport = React.useSyncExternalStore(showPanel ? useCanvasStageStore.subscribe : skipPanelSubscription, () => {
         if (!showPanel) return null;
+        const state = useCanvasStageStore.getState();
         if (!state.panning) settledPanelViewport.current = state.viewport;
         return settledPanelViewport.current;
-    });
+    }, () => null);
     const [hovered, setHovered] = useState(false);
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -159,13 +177,16 @@ export const CanvasNode = React.memo(function CanvasNode({
     const isBatchRoot = isCanvasImageNodeType(data.type) && Boolean(data.metadata?.isBatchRoot) && batchCount > 1;
     const isBatchChild = isCanvasImageNodeType(data.type) && Boolean(data.metadata?.batchRootId);
     // 悬停高亮在节点内部订阅舞台 store：悬停换节点时只有相关的几个节点重渲染，页面不跟着重渲染。
-    const isHoverFocus = useCanvasStageStore((state) => state.hoveredNodeId === data.id);
-    const isHoverRelated = useCanvasStageStore((state) => relatedIdsByNodeId.get(state.hoveredNodeId ?? "")?.has(data.id) === true);
+    const isHoverFocus = useNodeStage((state) => state.hoveredNodeId === data.id);
+    const isHoverRelated = useNodeStage((state) => relatedIdsByNodeId.get(state.hoveredNodeId ?? "")?.has(data.id) === true);
     const isRelated = isSelectionRelated || isHoverRelated;
     const isActive = isConnectionTarget || isSelected || isFocusRelated || isHoverFocus;
     // 缩得很小时节点上的文字和手柄都看不清：没被悬停或选中的节点只保留内容本身，上千个节点同屏时轻得多。
-    const compactViewport = useCanvasStageStore((state) => state.viewport.k < 0.4);
+    const compactViewport = useCompactViewport();
     const compact = compactViewport && !hovered && !isActive && !isConnecting && !isEditingContent && !isEditingTitle && !referenceSelectionState && !showPanel;
+    const fontSize = data.metadata?.fontSize || 14;
+    const label = data.type === CanvasNodeType.Text ? data.metadata?.content || "双击编辑文字" : "";
+    const inlineText = compact && label && !data.metadata?.status && !data.metadata?.layers?.length && label.length * fontSize + 40 <= nodeWidth && 2 * fontSize + 40 <= nodeHeight && !/[\r\n\t]/.test(label);
     const imageBorderColor = isActive ? selectionBlue : isRelated && !isBatchChild ? theme.node.muted : "transparent";
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const titleInputRef = useRef<HTMLInputElement>(null);
@@ -342,8 +363,33 @@ export const CanvasNode = React.memo(function CanvasNode({
         if (useCanvasStageStore.getState().resizePreview?.nodeId === data.id) useCanvasStageStore.getState().setResizePreview(null);
     }, [data.id, handleResizeMove, handleResizeUp]);
 
+    if (inlineText && !isRelated) {
+        return (
+            <div
+                ref={elementRef}
+                data-node-id={data.id}
+                className="node-element absolute z-10 select-none whitespace-pre-wrap rounded-3xl border-2 p-4 font-mono"
+                style={{
+                    left: position.x, top: position.y,
+                    width: nodeWidth, height: nodeHeight, fontSize, lineHeight: Math.round(fontSize * 1.65) + "px",
+                    background: theme.node.fill, borderColor: theme.node.stroke,
+                    color: data.metadata?.content ? theme.node.text : theme.node.placeholder,
+                }}
+                onMouseEnter={() => { setHovered(true); onHoverStart(data.id); }}
+                onMouseLeave={() => { setHovered(false); onHoverEnd(data.id); }}
+                onMouseDown={(event) => onMouseDown(event, data.id)}
+                onDoubleClick={(event) => { event.stopPropagation(); setIsEditingContent(true); }}
+                onWheelCapture={(event) => event.stopPropagation()}
+                onContextMenu={(event) => onContextMenu(event, data.id)}
+            >
+                {label}
+            </div>
+        );
+    }
+
     return (
         <div
+            ref={elementRef}
             data-node-id={data.id}
             className={`node-element absolute flex select-none flex-col transition-shadow duration-200 ${isGroup ? "z-[5]" : isSelected ? "z-50" : "z-10"} ${referenceSelectionState === "available" ? "cursor-pointer" : referenceSelectionState ? "cursor-not-allowed" : ""}`}
             style={{

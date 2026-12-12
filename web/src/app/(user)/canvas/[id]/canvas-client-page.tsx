@@ -377,6 +377,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         hasMoved: boolean;
         startX: number;
         startY: number;
+        lastPreview?: { source: CanvasNodeData[]; offset: Position; guides: CanvasAlignmentGuides };
+        dropCache?: { source: CanvasNodeData[]; candidates: CanvasNodeData[]; movedIds: Set<string> };
         initialSelectedNodes: { id: string; x: number; y: number }[];
         clickedGroupId: string | null;
     }>({
@@ -477,9 +479,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
     const [collapsingBatchIds, setCollapsingBatchIds] = useState<Set<string>>(new Set());
     const [openingBatchIds, setOpeningBatchIds] = useState<Set<string>>(new Set());
-    const [isNodeDragging, setIsNodeDragging] = useState(false);
     const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
-    const [alignmentGuides, setAlignmentGuides] = useState<CanvasAlignmentGuides>({});
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
     const resolvedAgentConfig = useMemo<CanvasAgentConfig>(
         () => {
@@ -937,6 +937,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     useEffect(() => () => {
         const stage = useCanvasStageStore.getState();
         stage.setDragPositions({});
+        useCanvasStageStore.setState({ draggingNode: false });
         stage.setResizePreview(null);
         stage.setSelectionBox(null);
     }, []);
@@ -1157,7 +1158,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [nodes]);
 
     const visibleNodeIdsRef = useRef<Set<string>>(new Set());
-    const selectVisibleNodeIds = useCallback((viewport: { x: number; y: number; k: number }) => canvasVisibleNodeIds(nodes, hiddenBatchChildIdSet, viewport, size.width, size.height), [nodes, hiddenBatchChildIdSet, size.width, size.height]);
+    const selectVisibleNodeIds = useCallback((viewport: { x: number; y: number; k: number }, panning: boolean) => canvasVisibleNodeIds(nodes, hiddenBatchChildIdSet, viewport, size.width, size.height, panning), [nodes, hiddenBatchChildIdSet, size.width, size.height]);
     // 节点元素的缓存（见 cachedNodeElement）。被裁出可视范围的节点，缓存的元素一并清掉，不留着旧节点数据。
     const nodeElementCacheRef = useRef(new Map<string, { sig: unknown[]; element: ReactElement }>());
     const nodeCallbacksRef = useRef<{ list: unknown[]; version: number }>({ list: [], version: 0 });
@@ -1947,7 +1948,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             nextSelected.add(nodeId);
         }
 
-        setSelectedNodeIds(nextSelected);
+        if (event.shiftKey || event.metaKey || event.ctrlKey || !currentSelected.has(nodeId)) setSelectedNodeIds(nextSelected);
         setToolbarNodeId(nextSelected.size === 1 && nextSelected.has(nodeId) ? nodeId : null);
         const dragIds = new Set(nextSelected);
         currentNodes.forEach((node) => {
@@ -1974,8 +1975,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         );
         historyPausedRef.current = true;
         nodeDraggingRef.current = true;
-        setIsNodeDragging(true);
-        setAlignmentGuides({});
+        useCanvasStageStore.setState({ draggingNode: true });
     }, []);
 
     const finishNodeDrag = useCallback((clientX?: number, clientY?: number) => {
@@ -2006,21 +2006,23 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
         historyPausedRef.current = false;
         nodeDraggingRef.current = false;
-        setIsNodeDragging(false);
+        useCanvasStageStore.setState({ draggingNode: false });
         // 提交位置和清空拖拽位置放进同一次同步渲染，节点不会先跳回原位再落到终点。
         flushSync(() => {
             if (dragRef.current.hasMoved && !interrupted) {
-                const movedIds = new Set(initialPositions.map((item) => item.id));
+                const initialById = new Map(initialPositions.map((item) => [item.id, item]));
+                const movedIds = new Set(initialById.keys());
                 setNodes((prev) => {
                     const moved = prev.map((node) => {
-                        const initial = initialPositions.find((item) => item.id === node.id);
+                        const initial = initialById.get(node.id);
                         return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
                     });
                     const targetGroup = findGroupDropTarget(movedIds, moved);
                     if (targetGroup) return snapNodesIntoGroup(movedIds, moved, targetGroup);
+                    const groups = moved.filter((node) => node.type === CanvasNodeType.Group);
                     return moved.map((node) => {
                         if (!movedIds.has(node.id) || node.type === CanvasNodeType.Group) return node;
-                        const groupId = findContainingGroupId(node, moved);
+                        const groupId = findContainingGroupId(node, groups);
                         return node.metadata?.groupId === groupId ? node : { ...node, metadata: { ...node.metadata, groupId } };
                     });
                 });
@@ -2035,9 +2037,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         dragRef.current.hasMoved = false;
         dragRef.current.clickedGroupId = null;
         dragRef.current.initialSelectedNodes = [];
+        dragRef.current.dropCache = undefined;
+        dragRef.current.lastPreview = undefined;
         alignmentContextRef.current = null;
         setDropTargetGroupId(null);
-        setAlignmentGuides({});
         if (wasClick && clickedNodeId) {
             const clickedNode = nodesRef.current.find((node) => node.id === clickedNodeId);
             if (clickedNode?.type === CanvasNodeType.Group) {
@@ -2082,20 +2085,28 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const aligned = calculateCanvasAlignment(alignmentContextRef.current, rawOffset, 7 / currentViewport.k);
                     const { x: dx, y: dy } = aligned.offset;
                     const nextGuides = drag.hasMoved ? aligned.guides : {};
+                    const previous = drag.lastPreview;
+                    if (previous?.source === nodesRef.current && previous.offset.x === dx && previous.offset.y === dy && previous.guides.vertical === nextGuides.vertical && previous.guides.horizontal === nextGuides.horizontal) return;
+                    drag.lastPreview = { source: nodesRef.current, offset: aligned.offset, guides: nextGuides };
                     const positions: Record<string, Position> = {};
                     drag.initialSelectedNodes.forEach((item) => {
                         positions[item.id] = { x: item.x + dx, y: item.y + dy };
                     });
-                    const movedIds = new Set(Object.keys(positions));
-                    const previewNodes = nodesRef.current.map((node) => (positions[node.id] ? { ...node, position: positions[node.id] } : node));
-                    setDropTargetGroupId(findGroupDropTarget(movedIds, previewNodes)?.id || null);
-                    setAlignmentGuides((current) =>
-                        current.vertical === nextGuides.vertical && current.horizontal === nextGuides.horizontal
-                            ? current
-                            : nextGuides,
-                    );
+                    const source = nodesRef.current;
+                    if (drag.dropCache?.source !== source) {
+                        const movedIds = new Set(Object.keys(positions));
+                        const candidates = source.some((node) => node.type === CanvasNodeType.Group)
+                            ? source.filter((node) => node.type === CanvasNodeType.Group || movedIds.has(node.id))
+                            : [];
+                        drag.dropCache = { source, candidates, movedIds };
+                    }
+                    const { candidates, movedIds } = drag.dropCache;
+                    if (candidates.length) {
+                        const previewNodes = candidates.map((node) => (movedIds.has(node.id) ? { ...node, position: positions[node.id] } : node));
+                        setDropTargetGroupId(findGroupDropTarget(movedIds, previewNodes)?.id || null);
+                    }
                     // 位置只写进舞台 store：每帧仅被拖动的节点和它们的连线重渲染，松手才写回 nodes。
-                    useCanvasStageStore.getState().setDragPositions(positions);
+                    useCanvasStageStore.getState().setDragPositions(positions, nextGuides);
                 });
                 return;
             }
@@ -5329,7 +5340,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         visibleNodeIdsRef.current = visibleNodeIds;
         return (
             <>
-                <svg className="absolute left-0 top-0 h-[10000px] w-[10000px] overflow-visible" style={{ pointerEvents: "none", zIndex: 6 }}>
+                <svg className="absolute left-0 top-0 h-px w-px overflow-visible" style={{ pointerEvents: "none", zIndex: 6 }}>
                 {connections
                     .filter((connection) => {
                         const from = nodeById.get(connection.fromNodeId);
@@ -5468,7 +5479,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     containerRef={containerRef}
                     tool={canvasTool}
                     backgroundMode={backgroundMode}
-                    alignmentGuides={alignmentGuides}
                     onCanvasMouseDown={(event) => {
                         if (!referencePickerNodeId) handleCanvasMouseDown(event);
                     }}
@@ -5524,7 +5534,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 ) : null}
 
                 <CanvasNodeHoverToolbar
-                    node={isNodeDragging || nodeImageSettingsOpen ? null : toolbarNode}
+                    node={nodeImageSettingsOpen ? null : toolbarNode}
                     viewportSize={size}
                     onKeep={keepNodeToolbar}
                     onLeave={hideNodeToolbar}
@@ -7206,6 +7216,6 @@ function buildAnglePrompt(params: CanvasImageAngleParams) {
 }
 
 /** 连线和节点单独订阅“看得见的节点”：平移缩放跨过裁剪档位时只有这一块重渲染，页面不跟着重渲染。 */
-const CanvasStageContent = memo(function CanvasStageContent({ select, render }: { select: (viewport: { x: number; y: number; k: number }) => string[]; render: (ids: string[]) => React.ReactNode }) {
-    return render(useCanvasStageStore((state) => select(state.viewport)));
+const CanvasStageContent = memo(function CanvasStageContent({ select, render }: { select: (viewport: { x: number; y: number; k: number }, panning: boolean) => string[]; render: (ids: string[]) => React.ReactNode }) {
+    return render(useCanvasStageStore((state) => select(state.viewport, state.panning)));
 });

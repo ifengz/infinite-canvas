@@ -59,3 +59,53 @@ test("visible node ids stay the same array while the visible set is unchanged, s
     // 折叠起来的批量子节点不算可见
     assert.ok(!canvasVisibleNodeIds(nodes, new Set(["n5"]), { x: 0, y: 0, k: 0.2 }, 1200, 800).includes("n5"));
 });
+
+
+test("panning keeps nearby nodes mounted on reversal and restores normal culling on release", () => {
+    const nodes = Array.from({ length: 100 }, (_, index) => ({ id: String(index), position: { x: index * 50, y: 0 }, width: 40, height: 40 }));
+    const hidden = new Set<string>();
+    const visible = (offset: number, panning: boolean) => canvasVisibleNodeIds(nodes, hidden, { x: offset, y: 0, k: 1 }, 800, 600, panning);
+    const initial = visible(0, false);
+    const moved = visible(-410, true);
+    assert.ok(moved.includes("0") && moved.includes("24"));
+    assert.equal(visible(0, true), moved);
+    assert.deepEqual(visible(0, false), initial);
+    assert.ok(!visible(-3000, true).includes("0"));
+});
+
+test("panning covers the viewport across jumps, zoom and hidden-node changes", () => {
+    const nodes = Array.from({ length: 5000 }, (_, index) => ({ id: String(index), position: { x: index % 70 * 250, y: Math.floor(index / 70) * 185 }, width: 180, height: 120 }));
+    const hidden = new Set(["1", "70"]);
+    for (const scale of [1, 0.085, 0.5]) {
+        for (const offset of [0, -130, -410, -1200, -120, 0]) {
+            const viewport = { x: offset, y: offset, k: scale };
+            const ids = new Set(canvasVisibleNodeIds(nodes, hidden, viewport, 1400, 905, true));
+            for (const node of nodes) {
+                const left = node.position.x * scale + offset;
+                const top = node.position.y * scale + offset;
+                if (left < 1400 && left + node.width * scale > 0 && top < 905 && top + node.height * scale > 0) {
+                    assert.equal(ids.has(node.id), !hidden.has(node.id));
+                }
+            }
+        }
+    }
+    const origin = { x: 0, y: 0, k: 1 };
+    assert.ok(!canvasVisibleNodeIds(nodes, hidden, origin, 1400, 905, true).includes("1"));
+    assert.ok(canvasVisibleNodeIds(nodes, new Set<string>(), origin, 1400, 905, true).includes("1"));
+});
+
+test("fractional edge nodes stay visible on pan reversal and release", () => {
+    const hidden = new Set<string>();
+    for (const scale of [0.085, 0.5, 1]) {
+        const distance = scale < 1 ? 420 : 280;
+        for (const direction of [-1, 1]) {
+            const edge = direction < 0 ? 800 + distance + 0.25 : -distance - 0.25 - 12;
+            const nodes = [{ id: "edge", position: { x: edge / scale, y: 0 }, width: 12 / scale, height: 12 / scale }];
+            const visible = (offset: number, panning: boolean) => canvasVisibleNodeIds(nodes, hidden, { x: direction * offset, y: 0, k: scale }, 800, 600, panning);
+            visible(0, false);
+            assert.deepEqual(visible(distance + 0.5, true), ["edge"]);
+            assert.deepEqual(visible(distance + 0.5, false), ["edge"]);
+            assert.deepEqual(visible(-800, true), []);
+        }
+    }
+});

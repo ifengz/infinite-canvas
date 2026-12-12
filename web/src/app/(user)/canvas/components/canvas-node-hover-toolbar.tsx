@@ -57,7 +57,7 @@ type ToolbarTool = {
 };
 
 export function CanvasNodeHoverToolbar({
-    node,
+    node: targetNode,
     viewportSize,
     onKeep,
     onLeave,
@@ -94,13 +94,8 @@ export function CanvasNodeHoverToolbar({
     const [draftShowImageToolLabels, setDraftShowImageToolLabels] = useState(true);
     const [imageToolSettingsOpen, setImageToolSettingsOpen] = useState(false);
     const { message } = App.useApp();
+    const node = useCanvasStageStore((state) => state.draggingNode) ? null : targetNode;
     const copyText = useCopyText();
-    // 工具栏跟着节点走，自己订阅视口，平移缩放时不需要页面重渲染。
-    const viewport = useCanvasStageStore((state) => state.viewport);
-    // 平移期间冻结位置并隐藏：跟着视口每帧改 left/top 会让浏览器每帧重算整页的合成层，开销和节点数成正比。平移结束后再回到节点上。
-    const panning = useCanvasStageStore((state) => state.panning);
-    // 调整大小过程中节点的新位置和尺寸只在舞台 store 里，松手才写回节点。
-    const resizePreview = useCanvasStageStore((state) => (state.resizePreview?.nodeId === node?.id ? state.resizePreview : null));
     const isPanorama = isPanoramaNodeType(node?.type);
     const quickToolsStorageKey = isPanorama ? PANORAMA_QUICK_TOOLS_STORAGE_KEY : IMAGE_QUICK_TOOLS_STORAGE_KEY;
     const { ids: quickImageToolIds, showLabels: showImageToolLabels } = quickToolsConfigs[quickToolsStorageKey];
@@ -132,18 +127,8 @@ export function CanvasNodeHoverToolbar({
         setImageToolSettingsOpen(false);
     }, [node?.id]);
 
-    const { ref: toolbarRef, size: toolbarSize } = useOverlaySize<HTMLDivElement>(node?.id);
-
     if (!node) return null;
 
-    const nodePosition = resizePreview?.position ?? node.position;
-    const nodeWidth = resizePreview?.width ?? node.width;
-    const rawLeft = viewport.x + (nodePosition.x + nodeWidth / 2) * viewport.k;
-    const left = toolbarSize.width ? clampOverlayCenter(rawLeft, toolbarSize.width, viewportSize.width) : rawLeft;
-    const aboveTop = viewport.y + nodePosition.y * viewport.k - 14;
-    const flipBelow = toolbarSize.height > 0 && aboveTop - toolbarSize.height < 8;
-    // 翻到节点下方后也要留在画布内，节点贴底时工具栏不会伸出画布被裁掉。
-    const top = flipBelow ? Math.min(viewport.y + (nodePosition.y + (resizePreview?.height ?? node.height)) * viewport.k + 14, viewportSize.height - toolbarSize.height - 8) : aboveTop;
     const isImage = isCanvasImageNodeType(node.type);
     const isVideo = node.type === CanvasNodeType.Video;
     const isAudio = node.type === CanvasNodeType.Audio;
@@ -240,22 +225,12 @@ export function CanvasNodeHoverToolbar({
 
     return (
         <>
-            <div
-                ref={toolbarRef}
-                className={`absolute z-[70] flex flex-wrap -translate-x-1/2 items-center justify-center gap-x-2 overflow-visible rounded-xl border border-white/10 bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)] ${flipBelow ? "" : "-translate-y-full"}`}
-                style={{ left: panning ? undefined : left, top: panning ? undefined : top, visibility: panning ? "hidden" : undefined, width: "max-content", maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
-                onMouseEnter={() => onKeep(node.id)}
-                onMouseLeave={() => {
-                    if (!imageToolSettingsOpen) onLeave();
-                }}
-                onMouseDown={(event) => event.stopPropagation()}
-                onPointerDown={(event) => event.stopPropagation()}
-            >
+            <ToolbarPosition node={node} viewportSize={viewportSize} onKeep={onKeep} onLeave={onLeave} imageToolSettingsOpen={imageToolSettingsOpen}>
                 {toolbarTools.map((tool) => (
                     <ToolbarAction key={tool.id} {...tool} showLabel={showImageToolLabels} />
                 ))}
                 {hasImage ? <ToolbarAction id="more" title="配置快捷工具" label="更多" icon={<Ellipsis className="size-4" />} active={imageToolSettingsOpen} onClick={openImageToolSettings} showLabel={showImageToolLabels} /> : null}
-            </div>
+            </ToolbarPosition>
             {hasImage ? (
                 <ImageToolSettingsModal
                     open={imageToolSettingsOpen}
@@ -269,6 +244,42 @@ export function CanvasNodeHoverToolbar({
                 />
             ) : null}
         </>
+    );
+}
+
+function ToolbarPosition({ node, viewportSize, onKeep, onLeave, imageToolSettingsOpen, children }: Pick<CanvasNodeHoverToolbarProps, "viewportSize" | "onKeep" | "onLeave"> & { node: CanvasNodeData; imageToolSettingsOpen: boolean; children: ReactNode }) {
+    // 工具栏跟着节点走，自己订阅视口，平移缩放时不需要页面重渲染。
+    const visibleViewport = useCanvasStageStore((state) => state.panning ? null : state.viewport);
+    // 平移期间冻结位置并隐藏：跟着视口每帧改 left/top 会让浏览器每帧重算整页的合成层，开销和节点数成正比。平移结束后再回到节点上。
+    const panning = visibleViewport === null;
+    const viewport = visibleViewport ?? useCanvasStageStore.getState().viewport;
+    // 调整大小过程中节点的新位置和尺寸只在舞台 store 里，松手才写回节点。
+    const resizePreview = useCanvasStageStore((state) => (state.resizePreview?.nodeId === node?.id ? state.resizePreview : null));
+    const { ref: toolbarRef, size: toolbarSize } = useOverlaySize<HTMLDivElement>(node?.id);
+
+
+    const nodePosition = resizePreview?.position ?? node.position;
+    const nodeWidth = resizePreview?.width ?? node.width;
+    const rawLeft = viewport.x + (nodePosition.x + nodeWidth / 2) * viewport.k;
+    const left = toolbarSize.width ? clampOverlayCenter(rawLeft, toolbarSize.width, viewportSize.width) : rawLeft;
+    const aboveTop = viewport.y + nodePosition.y * viewport.k - 14;
+    const flipBelow = toolbarSize.height > 0 && aboveTop - toolbarSize.height < 8;
+    // 翻到节点下方后也要留在画布内，节点贴底时工具栏不会伸出画布被裁掉。
+    const top = flipBelow ? Math.min(viewport.y + (nodePosition.y + (resizePreview?.height ?? node.height)) * viewport.k + 14, viewportSize.height - toolbarSize.height - 8) : aboveTop;
+    return (
+        <div
+            ref={toolbarRef}
+            className={`absolute z-[70] flex flex-wrap -translate-x-1/2 items-center justify-center gap-x-2 overflow-visible rounded-xl border border-white/10 bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)] ${flipBelow ? "" : "-translate-y-full"}`}
+            style={{ left: panning ? undefined : left, top: panning ? undefined : top, visibility: panning ? "hidden" : undefined, width: "max-content", maxWidth: `min(800px, calc(${viewportSize.width}px - 16px))` }}
+            onMouseEnter={() => onKeep(node.id)}
+            onMouseLeave={() => {
+                if (!imageToolSettingsOpen) onLeave();
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+        >
+            {children}
+        </div>
     );
 }
 

@@ -3,7 +3,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
+import { useCanvasStageStore, useNodeDragPosition } from "../stores/use-canvas-stage-store";
 import type { CanvasConnection, CanvasNodeData, ConnectionHandle } from "../types";
 
 export const ConnectionPath = memo(function ConnectionPath({
@@ -25,8 +25,8 @@ export const ConnectionPath = memo(function ConnectionPath({
     // 端点在拖拽或调整大小中时位置和尺寸来自舞台 store，只有连着当前节点的连线会重渲染。
     const fromPreview = useCanvasStageStore((state) => (state.resizePreview?.nodeId === from.id ? state.resizePreview : null));
     const toPreview = useCanvasStageStore((state) => (state.resizePreview?.nodeId === to.id ? state.resizePreview : null));
-    const fromDrag = useCanvasStageStore((state) => state.dragPositions[from.id]);
-    const toDrag = useCanvasStageStore((state) => state.dragPositions[to.id]);
+    const fromDrag = useNodeDragPosition(from.id);
+    const toDrag = useNodeDragPosition(to.id);
     // 悬停高亮由连线自己订阅：悬停换节点时只有连着的那几条重渲染，页面不跟着重渲染。
     const hoverActive = useCanvasStageStore((state) => state.hoveredNodeId === from.id || state.hoveredNodeId === to.id);
     const highlighted = active || hoverActive;
