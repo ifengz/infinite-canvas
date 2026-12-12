@@ -1,12 +1,15 @@
 "use client";
 
 import { promptThumbnail, retryImageWithProxy } from "@/services/image-storage";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useParams } from "next/navigation";
-import { Empty, Input, Pagination, Select, Spin } from "antd";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { BookOpen, ChevronRight, Clapperboard, Eye, FileText, Group, Image as ImageIcon, Music2, Plus, Search, Settings2, Type, Video } from "lucide-react";
-import { motion } from "motion/react";
+import { App, Empty, Input, Modal, Pagination, Select, Spin } from "antd";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BookOpen, ChevronRight, Clapperboard, Compass, Eye, FileText, Group, Image as ImageIcon, Music2, Plus, Search, Settings2, Type, Video } from "lucide-react";
+import { ArrowDownToLine, ChevronsDownUp, ChevronsUpDown, FolderOpen, FolderPlus, Images, Layers3, PanelLeftClose, Pin, PinOff, RotateCcw, SlidersHorizontal, Square, Star } from "lucide-react";
+import { canvasWorks, rememberPrompt, WORK_PAGE_SIZE, workPage, workStatus } from "../utils/canvas-works";
+import { useUserStore } from "@/stores/use-user-store";
+import localforage from "localforage";
 
 import { AssetFormModal } from "@/components/assets/asset-form-modal";
 import { PromptDetailDialog } from "@/components/prompts/prompt-detail-dialog";
@@ -16,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { fetchAssetLibrary, type AssetLibraryItem } from "@/services/api/assets";
 import { fetchPrompts, type Prompt } from "@/services/api/prompts";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
-import { useThemeStore } from "@/stores/use-theme-store";
+import { useCreationTheme, useThemeStore } from "@/stores/use-theme-store";
 
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
@@ -25,19 +28,30 @@ import type { InsertAssetPayload } from "./asset-picker-modal";
 
 export const CANVAS_ASSET_DRAG_TYPE = "application/x-infinite-canvas-asset";
 
-const PANEL_MOTION_SECONDS = 0.5;
-const PANEL_EASE = [0.22, 1, 0.36, 1] as const;
 const PANEL_MIN_WIDTH = 220;
 const PANEL_MAX_WIDTH = 480;
 const ASSET_PAGE_SIZE = 12;
-const PROMPT_CACHE_TIME = 24 * 60 * 60 * 1000;
+const PROMPT_CACHE_TIME = 5 * 60 * 1000;
 
-type PanelTab = "canvas" | "assets" | "prompts";
+const tabs = {
+    canvas: { label: "画布", title: "画布结构", Icon: Layers3 },
+    works: { label: "作品", title: "画布作品", Icon: Images },
+    assets: { label: "素材", title: "素材", Icon: FolderOpen },
+    inspiration: { label: "灵感", title: "灵感", Icon: Compass },
+    prompts: { label: "提示词", title: "提示词库", Icon: BookOpen },
+};
+type PanelTab = keyof typeof tabs;
+const toolClass = "grid size-7 shrink-0 place-items-center rounded-md hover:bg-current/10";
 
 type Props = {
     nodes: CanvasNodeData[];
     selectedNodeIds: Set<string>;
     open: boolean;
+    onPin: (pinned: boolean) => void;
+    onSave: (node: CanvasNodeData) => void;
+    onRetry: (node: CanvasNodeData) => void;
+    onStop: (nodeId: string) => void;
+    onApplyPrompt: (node: CanvasNodeData, prompt: string) => boolean;
     width: number;
     onWidthChange: (width: number) => void;
     onFocusNode: (nodeId: string) => void;
@@ -96,107 +110,137 @@ const STATUS_COLOR: Record<string, string> = {
 };
 
 // 页面传入的回调都是稳定引用，面板只在节点、选中或自身状态变化时重渲染。
-export const CanvasSidePanel = memo(function CanvasSidePanel({ nodes, selectedNodeIds, open, width, onWidthChange, onFocusNode, onAssetDragStart, onAssetDragEnd, onInsertAsset, onOpenInspiration }: Props) {
+export const CanvasSidePanel = memo(function CanvasSidePanel({ nodes, selectedNodeIds, open: pinned, onPin, width, onWidthChange, onFocusNode, onAssetDragStart, onAssetDragEnd, onInsertAsset, onOpenInspiration, onSave, onRetry, onStop, onApplyPrompt }: Props) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const [tab, setTab] = useState<PanelTab>("canvas");
-    const [mounted, setMounted] = useState(open);
-    const [closing, setClosing] = useState(false);
-    const [resizing, setResizing] = useState(false);
+    const [floating, setFloating] = useState(false);
+    const [visited, setVisited] = useState<Partial<Record<PanelTab, boolean>>>({ canvas: pinned });
+    const open = pinned || floating;
+    const userId = useUserStore((state) => state.user?.id);
+    const config = tab === "prompts" && selectedNodeIds.size === 1 ? nodes.find((node) => selectedNodeIds.has(node.id) && node.type === CanvasNodeType.Config) : undefined;
+    const close = useCallback(() => {
+        setFloating(false);
+        onPin(false);
+    }, [onPin]);
+    const focus = useCallback((id: string) => {
+        onFocusNode(id);
+        setFloating(false);
+    }, [onFocusNode]);
 
+    return (
+        <CreationSidePanel tab={tab} open={open} pinned={pinned} width={width} onWidthChange={onWidthChange} onClose={close} nodeCount={nodes.length}
+            onPin={(next) => { setFloating(!next); onPin(next); }}
+            onSelect={(key) => {
+                if (key === "inspiration") {
+                    setFloating(false);
+                    return onOpenInspiration();
+                }
+                setTab(key);
+                setVisited((current) => ({ ...current, [key]: true }));
+                setFloating(!pinned);
+            }}>
+            <div className="min-h-0 flex-1" hidden={tab !== "canvas"}>
+                {(pinned || visited.canvas) && <CanvasNodesTab nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={focus} theme={theme} visible={open && tab === "canvas"} />}
+            </div>
+            <div className="min-h-0 flex-1" hidden={tab !== "works"}>
+                {visited.works && <CanvasWorksTab nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={focus} theme={theme} onSave={onSave} onRetry={onRetry} onStop={onStop} />}
+            </div>
+            <div className="min-h-0 flex-1" hidden={tab !== "assets"}>
+                {visited.assets && <CanvasAssetsTab theme={theme} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />}
+            </div>
+            <div className="min-h-0 flex-1" hidden={tab !== "prompts"}>
+                {visited.prompts && userId && <CanvasPromptsTab key={userId} userId={userId} theme={theme} onInsert={onInsertAsset} config={config} onApplyPrompt={onApplyPrompt} />}
+            </div>
+        </CreationSidePanel>
+    );
+});
+
+type CreationSidePanelProps = Pick<Props, "open" | "width" | "onWidthChange" | "onPin"> & {
+    tab: PanelTab;
+    pinned: boolean;
+    nodeCount?: number;
+    workbench?: boolean;
+    onClose: () => void;
+    onSelect: (key: PanelTab) => void;
+    children: ReactNode;
+};
+
+export function CreationSidePanel({ tab, open, pinned, width, onWidthChange, onPin, onClose, onSelect, children, nodeCount, workbench }: CreationSidePanelProps) {
+    const theme = useCreationTheme();
+    const root = useRef<HTMLDivElement>(null);
+    const titleFor = (key: PanelTab) => workbench && key === "works" ? "作品" : tabs[key].title;
     useEffect(() => {
-        if (open) {
-            setMounted(true);
-            setClosing(false);
-            return;
-        }
-        setClosing(true);
-        const timer = window.setTimeout(() => {
-            setMounted(false);
-            setClosing(false);
-        }, PANEL_MOTION_SECONDS * 1000);
-        return () => window.clearTimeout(timer);
-    }, [open]);
+        if (!open || pinned) return;
+        const stage = root.current?.nextElementSibling;
+        stage?.addEventListener("pointerdown", onClose);
+        return () => stage?.removeEventListener("pointerdown", onClose);
+    }, [open, pinned, onClose]);
 
     const startResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
         event.preventDefault();
         const startX = event.clientX;
         const startWidth = width;
-        const onMove = (moveEvent: PointerEvent) => onWidthChange(Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, startWidth + moveEvent.clientX - startX)));
+        let frame = 0;
+        const onMove = (moveEvent: PointerEvent) => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => onWidthChange(Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, startWidth + moveEvent.clientX - startX))));
+        };
         const onUp = () => {
             window.removeEventListener("pointermove", onMove);
             window.removeEventListener("pointerup", onUp);
-            setResizing(false);
+            window.removeEventListener("pointercancel", onUp);
         };
-        setResizing(true);
+        window.addEventListener("pointercancel", onUp);
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
     };
 
-    if (!mounted) return null;
-
     return (
-        <motion.div
-            className="relative z-[60] flex h-full shrink-0"
-            initial={{ width: 0, opacity: 0 }}
-            animate={{ width: open ? width + 1 : 0, opacity: open ? 1 : 0 }}
-            transition={{ duration: resizing ? 0 : PANEL_MOTION_SECONDS, ease: PANEL_EASE }}
-            style={{ overflow: "clip", pointerEvents: closing ? "none" : undefined }}
-        >
-            <motion.aside
-                className="relative flex h-full shrink-0 flex-col overflow-hidden border-r"
-                initial={{ x: -48 }}
-                animate={{ x: closing ? -28 : 0 }}
-                transition={{ duration: resizing ? 0 : PANEL_MOTION_SECONDS, ease: PANEL_EASE }}
-                style={{ width, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
-                data-canvas-no-zoom
-            >
-                <div className="flex items-center justify-between px-4 pt-3.5">
-                    <PanelTabButton label="画布" active={tab === "canvas"} theme={theme} onClick={() => setTab("canvas")} />
-                    <PanelTabButton label="资产" active={tab === "assets"} theme={theme} onClick={() => setTab("assets")} />
-                    <button type="button" title="灵感" aria-haspopup="dialog" className="pb-1.5 text-sm font-semibold opacity-60 hover:opacity-100" onClick={onOpenInspiration}>灵感</button>
-                    <PanelTabButton label="提示词库" active={tab === "prompts"} theme={theme} onClick={() => setTab("prompts")} />
-                </div>
-                <div className="mt-2 min-h-0 flex-1 overflow-hidden">
-                    {tab === "canvas" ? (
-                        <CanvasNodesTab nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={onFocusNode} theme={theme} />
-                    ) : tab === "assets" ? (
-                        <CanvasAssetsTab theme={theme} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />
-                    ) : (
-                        <CanvasPromptsTab theme={theme} onInsert={onInsertAsset} />
-                    )}
-                </div>
-                <button type="button" className="absolute inset-y-0 right-0 z-40 w-4 translate-x-1/2 cursor-col-resize" onPointerDown={startResize} aria-label="调整左侧面板宽度" />
-            </motion.aside>
-        </motion.div>
-    );
-});
-
-function PanelTabButton({ label, active, theme, onClick }: { label: string; active: boolean; theme: CanvasTheme; onClick: () => void }) {
-    return (
-        <button type="button" onClick={onClick} className="relative pb-1.5 text-sm font-semibold transition-opacity" style={{ color: theme.node.text, opacity: active ? 1 : 0.45 }}>
-            {label}
-            {active ? <motion.span layoutId="sidePanelTabIndicator" className="absolute inset-x-0 -bottom-px h-0.5 rounded-full" style={{ background: theme.toolbar.activeText }} transition={{ type: "spring", stiffness: 500, damping: 34 }} /> : null}
-        </button>
+        <div ref={root} className="relative z-[60] flex h-full shrink-0" style={{ color: theme.node.text }} data-canvas-no-zoom>
+            <nav aria-label={workbench ? "创作工具" : "画布工具"} className="flex w-12 flex-col items-center gap-2 overflow-y-auto border-r py-2" style={{ background: theme.node.panel, borderColor: theme.toolbar.border }}>
+                {(Object.keys(tabs) as PanelTab[]).map((key) => {
+                    const { label, Icon } = tabs[key];
+                    const active = open && key === tab;
+                    const className = "flex h-12 w-10 shrink-0 flex-col items-center justify-center gap-1 rounded-lg hover:bg-current/5";
+                    const content = <><Icon className="size-[18px] shrink-0" strokeWidth={active ? 2.2 : 1.65} /><span className="text-[11px] leading-4 whitespace-nowrap">{label}</span></>;
+                    if (workbench && (key === "canvas" || key === "inspiration")) {
+                        return <a key={key} href={key === "canvas" ? "/canvas" : "/#gallery"} target="_blank" rel="noopener noreferrer" title={key === "canvas" ? "我的画布（新标签页）" : "灵感画廊（新标签页）"} className={className} style={{ color: theme.toolbar.item }}>{content}</a>;
+                    }
+                    return <button key={key} type="button" title={titleFor(key)} aria-haspopup={key === "inspiration" ? "dialog" : undefined} aria-expanded={key === "inspiration" ? undefined : active} className={className} style={{ background: active ? theme.toolbar.activeBg : undefined, color: active ? theme.toolbar.activeText : theme.toolbar.item }} onClick={() => active ? onClose() : onSelect(key)}>{content}</button>;
+                })}
+            </nav>
+            <aside aria-label={titleFor(tab)} className={cn("h-full shrink-0 flex-col border-r", workbench && pinned ? "max-w-[calc(100vw-408px)]" : "max-w-[calc(100vw-48px)]", open ? "flex" : "hidden", pinned ? "relative" : "absolute left-full top-0 shadow-lg")} style={{ width, background: theme.node.panel, borderColor: theme.toolbar.border }}>
+                <header className="flex h-12 shrink-0 items-center px-3">
+                    <h2 className="mr-auto text-sm font-semibold">{titleFor(tab)}{tab === "canvas" && <span className="ml-2 text-xs font-normal opacity-60">{nodeCount}</span>}</h2>
+                    <button type="button" title={pinned ? "取消固定" : "固定面板"} aria-pressed={pinned} className={toolClass} onClick={() => onPin(!pinned)}>{pinned ? <PinOff size={15} /> : <Pin size={15} />}</button>
+                    <button type="button" title="收起左侧面板" className={toolClass} onClick={onClose}><PanelLeftClose size={16} /></button>
+                </header>
+                {children}
+                <button type="button" className="absolute inset-y-0 right-0 z-40 w-4 translate-x-1/2 touch-none cursor-col-resize" onPointerDown={startResize} aria-label="调整左侧面板宽度" />
+            </aside>
+        </div>
     );
 }
 
-// 行高固定：40px 缩略图加上下内边距共 56px，行距 6px。按序号直接算位置，只渲染滚动窗口里的行。
-const ROW_PITCH = 62;
+const ROW_PITCH = 40;
 
-function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme }: { nodes: CanvasNodeData[]; selectedNodeIds: Set<string>; onFocusNode: (nodeId: string) => void; theme: CanvasTheme }) {
+type NodeTabProps = Pick<Props, "nodes" | "selectedNodeIds" | "onFocusNode"> & { theme: CanvasTheme };
+
+function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme, visible }: NodeTabProps & { visible: boolean }) {
     const projectId = useParams<{ id: string }>().id;
     const [keyword, setKeyword] = useState("");
     const [typeFilter, setTypeFilter] = useState<string>("all");
     const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
     const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
     const registerRow = useCallback((nodeId: string, element: HTMLButtonElement | null) => {
-        rowRefs.current[nodeId] = element;
+        if (element) rowRefs.current[nodeId] = element;
+        else delete rowRefs.current[nodeId];
     }, []);
     const listRef = useRef<HTMLDivElement>(null);
     const [visibleRange, setVisibleRange] = useState({ start: 0, end: 30 });
     const syncVisibleRange = useCallback(() => {
         const list = listRef.current;
-        if (!list) return;
+        if (!list?.clientHeight) return;
         const start = Math.max(0, Math.floor(list.scrollTop / ROW_PITCH) - 6);
         const end = start + Math.ceil(list.clientHeight / ROW_PITCH) + 12;
         setVisibleRange((current) => (current.start === start && current.end === end ? current : { start, end }));
@@ -205,65 +249,82 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme }: { nodes:
         setCollapsedGroups((current) => (current.has(groupId) ? new Set([...current].filter((id) => id !== groupId)) : new Set(current).add(groupId)));
     }, []);
 
+    const searching = Boolean(keyword.trim()) || typeFilter !== "all";
+    const groups = useMemo(() => new Set(nodes.filter((node) => node.type === CanvasNodeType.Group).map((node) => node.id)), [nodes]);
     const filtered = useMemo(() => {
         const query = keyword.trim().toLowerCase();
         return nodes.filter((node) => {
             if (typeFilter !== "all" && node.type !== typeFilter) return false;
-            return !query || [node.title, NODE_TYPE_LABEL[node.type], node.metadata?.content, node.metadata?.prompt].filter(Boolean).join(" ").toLowerCase().includes(query);
+            return !query || [node.title, NODE_TYPE_LABEL[node.type], node.type === CanvasNodeType.Text && node.metadata?.content, node.metadata?.composerContent ?? node.metadata?.prompt].some((value) => value && value.toLowerCase().includes(query));
         });
     }, [keyword, nodes, typeFilter]);
     const treeRows = useMemo(() => {
         const filteredIds = new Set(filtered.map((node) => node.id));
-        const groups = new Set(nodes.filter((node) => node.type === CanvasNodeType.Group).map((node) => node.id));
         const children = new Map<string, CanvasNodeData[]>();
         filtered.forEach((node) => {
             const groupId = node.metadata?.groupId;
-            if (groupId && groups.has(groupId)) children.set(groupId, [...(children.get(groupId) || []), node]);
+            if (!groupId || !groups.has(groupId)) return;
+            if (!children.has(groupId)) children.set(groupId, []);
+            children.get(groupId)!.push(node);
         });
         return nodes.flatMap((node) => {
             if (node.metadata?.groupId && groups.has(node.metadata.groupId)) return [];
-            if (node.type !== CanvasNodeType.Group) return filteredIds.has(node.id) ? [{ node, depth: 0, hasChildren: false }] : [];
+            if (node.type !== CanvasNodeType.Group) return filteredIds.has(node.id) ? [{ node, depth: 0, count: 0 }] : [];
             const groupChildren = children.get(node.id) || [];
             if (!filteredIds.has(node.id) && !groupChildren.length) return [];
-            return [{ node, depth: 0, hasChildren: groupChildren.length > 0 }, ...(collapsedGroups.has(node.id) ? [] : groupChildren.map((child) => ({ node: child, depth: 1, hasChildren: false })))];
+            return [{ node, depth: 0, count: groupChildren.length }, ...(!searching && collapsedGroups.has(node.id) ? [] : groupChildren.map((child) => ({ node: child, depth: 1, count: 0 })))];
         });
-    }, [collapsedGroups, filtered, nodes]);
+    }, [collapsedGroups, filtered, nodes, groups, searching]);
 
     // 挂载时和行数变化后各取一次窗口：筛选后滚动位置会被浏览器收回到新高度内。
     useEffect(syncVisibleRange, [syncVisibleRange, treeRows]);
-
     useEffect(() => {
-        const selectedId = Array.from(selectedNodeIds)[0];
-        if (!selectedId) return;
+        if (!visible || !listRef.current) return;
+        const observer = new ResizeObserver(syncVisibleRange);
+        observer.observe(listRef.current);
+        return () => observer.disconnect();
+    }, [visible, syncVisibleRange]);
+
+    const pendingSelection = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        pendingSelection.current = Array.from(selectedNodeIds)[0];
+    }, [selectedNodeIds]);
+    useEffect(() => {
+        const selectedId = pendingSelection.current;
+        if (!selectedId || !visible) return;
+        const group = nodes.find((node) => node.id === selectedId)?.metadata?.groupId;
+        if (group && !searching && collapsedGroups.has(group)) {
+            toggleGroup(group);
+            return;
+        }
+        pendingSelection.current = undefined;
         const row = rowRefs.current[selectedId];
         if (row) return void row.scrollIntoView({ block: "nearest", behavior: "smooth" });
         // 选中的行还没挂载：先把列表滚到它附近，滚动时窗口会跟着更新。
         const index = treeRows.findIndex(({ node }) => node.id === selectedId);
         const list = listRef.current;
         if (index >= 0 && list) list.scrollTop = index * ROW_PITCH - (list.clientHeight - ROW_PITCH) / 2;
-    }, [selectedNodeIds]);
+    }, [selectedNodeIds, visible, collapsedGroups, nodes, searching, toggleGroup, treeRows]);
 
     return (
         <div className="flex h-full flex-col">
-            <div className="flex items-center gap-2 px-3 pb-2.5 pt-1">
-                <span className="text-xs font-medium opacity-60">画布元素</span>
-                <span className="text-xs opacity-35">{nodes.length}</span>
-                <Select size="small" variant="borderless" className="w-auto" popupMatchSelectWidth={false} value={typeFilter} onChange={setTypeFilter} options={NODE_FILTER_OPTIONS} />
-            </div>
-            <div className="px-3 pb-2.5">
-                <Input size="small" allowClear prefix={<Search className="size-3.5 text-stone-400" />} placeholder="搜索节点" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+            <div className="flex items-center gap-1 px-3 pb-2.5">
+                <Input variant="filled" allowClear prefix={<Search size={14} />} placeholder="搜索节点" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+                <Select aria-label="节点类型" size="small" variant="borderless" className="shrink-0" popupMatchSelectWidth={false} value={typeFilter} onChange={setTypeFilter} options={NODE_FILTER_OPTIONS} />
+                {!!groups.size && !searching && <button type="button" className={toolClass} title={collapsedGroups.size ? "展开全部" : "折叠全部"} onClick={() => setCollapsedGroups(collapsedGroups.size ? new Set() : groups)}>{collapsedGroups.size ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}</button>}
             </div>
             <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" onScroll={syncVisibleRange}>
                 {treeRows.length ? (
                     <div style={{ height: treeRows.length * ROW_PITCH }}>
-                        <div className="space-y-1.5" style={{ transform: `translateY(${visibleRange.start * ROW_PITCH}px)` }}>
+                        <div style={{ transform: `translateY(${visibleRange.start * ROW_PITCH}px)` }}>
                             {/* 行是 memo 组件：节点或选中变化时只有受影响的行重渲染，素材多也不会整表重建。 */}
-                            {treeRows.slice(visibleRange.start, visibleRange.end).map(({ node, depth, hasChildren }) => (
+                            {treeRows.slice(visibleRange.start, visibleRange.end).map(({ node, depth, count }) => (
                                 <NodeRow
                                     key={node.id}
                                     node={node}
                                     depth={depth}
-                                    hasChildren={hasChildren}
+                                    count={count}
+                                    hasChildren={count > 0 && !searching}
                                     active={selectedNodeIds.has(node.id)}
                                     collapsed={collapsedGroups.has(node.id)}
                                     projectId={projectId}
@@ -283,12 +344,12 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme }: { nodes:
     );
 }
 
-const NodeRow = memo(function NodeRow({ node, depth, hasChildren, active, collapsed, projectId, theme, onFocusNode, onToggleGroup, registerRow }: { node: CanvasNodeData; depth: number; hasChildren: boolean; active: boolean; collapsed: boolean; projectId: string; theme: CanvasTheme; onFocusNode: (nodeId: string) => void; onToggleGroup: (groupId: string) => void; registerRow: (nodeId: string, element: HTMLButtonElement | null) => void }) {
+const NodeRow = memo(function NodeRow({ node, depth, count, hasChildren, active, collapsed, projectId, theme, onFocusNode, onToggleGroup, registerRow }: { node: CanvasNodeData; depth: number; count: number; hasChildren: boolean; active: boolean; collapsed: boolean; projectId: string; theme: CanvasTheme; onFocusNode: (nodeId: string) => void; onToggleGroup: (groupId: string) => void; registerRow: (nodeId: string, element: HTMLButtonElement | null) => void }) {
     return (
-        <div className={cn("relative flex items-center rounded-lg transition", depth && "ml-5", active ? "" : "hover:bg-black/5 dark:hover:bg-white/5")} style={active ? { background: theme.toolbar.activeBg } : undefined}>
-            {depth ? <span className="pointer-events-none absolute -left-3 top-[calc(-50%-0.4rem)] h-[calc(100%+0.4rem)] w-3 rounded-bl-md border-b border-l opacity-45" style={{ borderColor: theme.node.stroke }} /> : null}
+        <div className={cn("relative flex items-center rounded-md hover:bg-current/5", depth && "ml-5")} style={{ height: ROW_PITCH, background: active ? theme.toolbar.activeBg : undefined }}>
+            {depth ? <span className="absolute -left-2 h-full border-l" style={{ borderColor: theme.node.stroke }} /> : null}
             {node.type === CanvasNodeType.Group && hasChildren ? (
-                <button type="button" onClick={() => onToggleGroup(node.id)} className="ml-1 grid size-6 shrink-0 place-items-center opacity-55 transition hover:opacity-100" aria-label={node.title}>
+                <button type="button" onClick={() => onToggleGroup(node.id)} className="ml-1 grid size-6 shrink-0 place-items-center opacity-55 transition hover:opacity-100" aria-expanded={!collapsed} aria-label={`${collapsed ? "展开" : "折叠"}${node.title}`}>
                     <ChevronRight className={cn("size-3.5 transition-transform", !collapsed && "rotate-90")} />
                 </button>
             ) : null}
@@ -296,13 +357,13 @@ const NodeRow = memo(function NodeRow({ node, depth, hasChildren, active, collap
                 ref={(element) => registerRow(node.id, element)}
                 type="button"
                 onClick={() => onFocusNode(node.id)}
-                className={cn("flex min-w-0 flex-1 items-center gap-3 py-2 pr-2 text-left", node.type === CanvasNodeType.Group && hasChildren ? "pl-0" : "pl-2")}
+                aria-pressed={active}
+                title={node.title || NODE_TYPE_LABEL[node.type]}
+                className={cn("flex h-full min-w-0 flex-1 items-center gap-2 pr-2 text-left", !hasChildren && "pl-2")}
             >
                 <NodeThumbnail node={node} projectId={projectId} />
-                <span className="min-w-0 flex-1 space-y-0.5">
-                    <span className="block truncate text-sm font-medium leading-snug">{node.title || NODE_TYPE_LABEL[node.type] || "未命名节点"}</span>
-                    <span className="block truncate text-xs leading-snug opacity-50">{node.type === CanvasNodeType.Text ? node.metadata?.content || node.metadata?.prompt || "" : NODE_TYPE_LABEL[node.type] || node.type}</span>
-                </span>
+                <span className="flex-1 truncate text-[13px] font-medium">{node.title || NODE_TYPE_LABEL[node.type]}</span>
+                {count > 0 && <span className="text-xs opacity-60">{count}</span>}
                 {node.metadata?.status && node.metadata.status !== "idle" ? <span className="size-1.5 shrink-0 rounded-full" style={{ background: STATUS_COLOR[node.metadata.status] || "transparent" }} /> : null}
             </button>
         </div>
@@ -310,16 +371,17 @@ const NodeRow = memo(function NodeRow({ node, depth, hasChildren, active, collap
 });
 
 /** 每个缩略图只订阅自己这张图的预览更新：一张图就绪不会让其他行重渲染。 */
-const NodeThumbnail = memo(function NodeThumbnail({ node, projectId }: { node: CanvasNodeData; projectId: string }) {
+const NodeThumbnail = memo(function NodeThumbnail({ node, projectId, large }: { node: CanvasNodeData; projectId: string; large?: boolean }) {
     const hasImage = isCanvasImageNodeType(node.type) && node.metadata?.content;
     const previewUrl = useImagePreview(`canvas-node:${projectId}:${node.id}`, hasImage ? `${node.metadata?.primaryImageId || ""}:${node.metadata?.imageTaskResultId || ""}:${node.metadata?.storageKey || node.metadata?.content}` : undefined);
     const Icon = NODE_TYPE_ICON[node.type] || FileText;
     return (
-        <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md">
+        <span className={cn("grid shrink-0 place-items-center overflow-hidden rounded-md", large ? "size-full" : "size-7")}>
             {hasImage ? (
                 <img
                     src={previewUrl || node.metadata?.content}
-                    alt={node.title}
+                    alt=""
+                    loading="lazy"
                     className="size-full object-cover"
                 />
             ) : (
@@ -329,7 +391,79 @@ const NodeThumbnail = memo(function NodeThumbnail({ node, projectId }: { node: C
     );
 });
 
-const CanvasAssetsTab = memo(function CanvasAssetsTab({ theme, onAssetDragStart, onAssetDragEnd }: { theme: CanvasTheme; onAssetDragStart: (payload: InsertAssetPayload) => void; onAssetDragEnd: () => void }) {
+function CanvasWorksTab({ nodes, selectedNodeIds, onFocusNode, theme, onSave, onRetry, onStop }: NodeTabProps & Pick<Props, "onSave" | "onRetry" | "onStop">) {
+    const { modal } = App.useApp();
+    const projectId = useParams<{ id: string }>().id;
+    const [type, setType] = useState("全部");
+    const [status, setStatus] = useState("");
+    const [preview, setPreview] = useState<string[]>([]);
+    const [page, setPage] = useState(1);
+    const works = useMemo(() => canvasWorks(nodes), [nodes]);
+    const typed = works.filter((node) => type === "全部" || type === (isCanvasImageNodeType(node.type) ? "图片" : NODE_TYPE_LABEL[node.type]));
+    const counts = new Map<string, number>();
+    for (const node of typed) counts.set(workStatus(node), (counts.get(workStatus(node)) || 0) + 1);
+    const items = typed.filter((node) => !status || workStatus(node) === status);
+    const { current, sections } = workPage(items, page);
+    const previewIds = new Set(preview);
+    const shown = works.filter((node) => previewIds.has(node.id) && node.metadata?.content);
+    const confirmRetry = (node: CanvasNodeData) => modal.confirm({
+        title: `重新生成「${node.title}」？`, content: "将重新提交任务，可能产生费用。", okText: "重试", cancelText: "取消", onOk: () => onRetry(node),
+    });
+    return <div className="flex h-full flex-col gap-3 px-3 pb-3">
+        <div className="flex justify-between">
+            {["全部", "图片", "视频", "音频"].map((name) => <AssetSourceTab key={name} label={name} active={name === type} theme={theme} onClick={() => { setType(name); setStatus(""); setPage(1); }} />)}
+        </div>
+        <Select size="small" aria-label="作品状态" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[
+            { value: "", label: `全部状态 · ${typed.length}` },
+            ...Array.from(new Set([...counts.keys(), ...(status ? [status] : [])]), (value) => ({ value, label: `${value} · ${counts.get(value) || 0}` })),
+        ]} />
+        <div key={type + status + current} className="min-h-0 flex-1 overflow-y-auto">
+            {!items.length && <div className="pt-16 text-center text-sm opacity-60">{status ? "没有匹配的作品" : "暂无生成作品"}</div>}
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] gap-1.5">
+                {sections.map(({ group, visible }) => {
+                    const images = group.filter((node) => node.metadata?.content && isCanvasImageNodeType(node.type));
+                    const batch = group[0].metadata?.batchRootId;
+                    return <div key={batch || group[0].id} className={batch ? "col-span-full grid grid-cols-subgrid gap-1.5 pb-2" : "contents"}>
+                        {batch && <div className="col-span-full flex items-center justify-between pt-1 text-xs"><span>批量生成 · {group.length}</span>{images.length > 1 && <button type="button" className="font-medium hover:underline" onClick={() => setPreview(images.map((node) => node.id))}>同批对比</button>}</div>}
+                        {visible.map((node) => {
+                            const state = workStatus(node);
+                            return <div key={node.id} className="group relative min-w-0">
+                                <button type="button" title={node.metadata?.errorDetails || node.title} aria-label={`定位 ${node.title}`} aria-pressed={selectedNodeIds.has(node.id)} className="block aspect-square w-full overflow-hidden rounded-md aria-pressed:-outline-offset-2 aria-pressed:outline-2" style={{ background: theme.node.fill }} onClick={() => onFocusNode(node.id)}>
+                                    {node.type === CanvasNodeType.Video && node.metadata?.content ? <video className="size-full object-cover" src={node.metadata.content} muted preload="metadata" /> : <NodeThumbnail node={node} projectId={projectId} large />}
+                                </button>
+                                {state === "已完成" ? <div className="absolute right-1 bottom-1 flex rounded-md opacity-0 group-focus-within:opacity-100 group-hover:opacity-100" style={{ background: theme.toolbar.panel }}>
+                                    <button type="button" className={toolClass} title="预览作品" onClick={() => setPreview([node.id])}><Eye size={14} /></button>
+                                    <button type="button" className={toolClass} title="加入我的素材" onClick={() => onSave(node)}><FolderPlus size={14} /></button>
+                                </div> : <div className="absolute inset-x-0 bottom-0 flex h-7 items-center justify-center rounded-b-md text-xs" style={{ background: theme.toolbar.panel }}>
+                                    {state}
+                                    {state === "生成中" && node.metadata?.clientTaskId && <button type="button" title="停止生成" className={toolClass} onClick={() => onStop(node.id)}><Square size={12} /></button>}
+                                    {(state === "失败" || state === "已停止") && <button type="button" title="重试生成" className={toolClass} onClick={() => confirmRetry(node)}><RotateCcw size={14} /></button>}
+                                </div>}
+                            </div>;
+                        })}
+                    </div>;
+                })}
+            </div>
+        </div>
+        {items.length > WORK_PAGE_SIZE && <Pagination simple size="small" current={current} pageSize={WORK_PAGE_SIZE} total={items.length} showSizeChanger={false} onChange={setPage} />}
+        <Modal title={shown.length > 1 ? "同批对比" : "预览作品"} open={!!shown.length} onCancel={() => setPreview([])} width="80vw" footer={null} destroyOnHidden>
+            <div className={cn("grid max-h-[75vh] gap-3 overflow-auto", shown.length > 1 && "sm:grid-cols-2")}>
+                {shown.map((node) => <figure key={node.id} className="flex min-w-0 flex-col items-center justify-center gap-2">
+                    {node.type === CanvasNodeType.Video ? <video src={node.metadata?.content} controls className="max-h-[64vh] max-w-full" /> : node.type === CanvasNodeType.Audio ? <audio src={node.metadata?.content} controls /> : <img loading="lazy" className="max-h-[64vh] object-contain" src={node.metadata?.content} alt={node.title} />}
+                    <button type="button" className="max-w-full truncate text-xs hover:underline" onClick={() => { setPreview([]); onFocusNode(node.id); }}>定位 · {node.title}</button>
+                </figure>)}
+            </div>
+        </Modal>
+    </div>;
+}
+
+type AssetsTabProps = { theme: CanvasTheme } & (
+    | { onPick: (payload: InsertAssetPayload) => void; onAssetDragStart?: never; onAssetDragEnd?: never }
+    | (Pick<Props, "onAssetDragStart" | "onAssetDragEnd"> & { onPick?: never })
+);
+
+export const CanvasAssetsTab = memo(function CanvasAssetsTab(props: AssetsTabProps) {
+    const { theme } = props;
     const [source, setSource] = useState<"mine" | "library">("mine");
     const [formOpen, setFormOpen] = useState(false);
 
@@ -340,9 +474,9 @@ const CanvasAssetsTab = memo(function CanvasAssetsTab({ theme, onAssetDragStart,
                 <AssetSourceTab label="素材库" active={source === "library"} theme={theme} onClick={() => setSource("library")} />
             </div>
             {source === "mine" ? (
-                <MyAssetsTab theme={theme} onAdd={() => setFormOpen(true)} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />
+                <MyAssetsTab {...props} onAdd={() => setFormOpen(true)} />
             ) : (
-                <LibraryAssetsTab theme={theme} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />
+                <LibraryAssetsTab {...props} />
             )}
             <AssetFormModal open={formOpen} onClose={() => setFormOpen(false)} />
         </div>
@@ -358,12 +492,29 @@ function AssetSourceTab({ label, active, theme, onClick }: { label: string; acti
     );
 }
 
-function MyAssetsTab({ theme, onAdd, onAssetDragStart, onAssetDragEnd }: { theme: CanvasTheme; onAdd: () => void; onAssetDragStart: (payload: InsertAssetPayload) => void; onAssetDragEnd: () => void }) {
+const initialFilters = { keyword: "", type: "", category: "", selectedTags: [] as string[] };
+
+function AssetFilters({ categories, tags, onAdd, value, change }: { categories: string[]; tags: string[]; onAdd?: () => void; value: typeof initialFilters; change: (value: typeof initialFilters) => void }) {
+    const [expanded, setExpanded] = useState(false);
+    const count = Number(!!value.type) + Number(!!value.category) + value.selectedTags.length;
+    return <div className="px-3 pb-2">
+        <div className="flex items-center gap-1">
+            <Input variant="filled" allowClear prefix={<Search size={14} />} placeholder="搜索素材" value={value.keyword} onChange={(event) => change({ ...value, keyword: event.target.value })} />
+            <button type="button" className="flex items-center gap-1 p-1 text-xs" title="筛选素材" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><SlidersHorizontal size={15} />{count || null}</button>
+            {onAdd && <button type="button" className={toolClass} title="添加素材" onClick={onAdd}><Plus size={17} /></button>}
+        </div>
+        {expanded && <div className="mt-2 grid grid-cols-2 gap-2">
+            <Select size="small" aria-label="类型" value={value.type} onChange={(type) => change({ ...value, type })} options={ASSET_TYPE_OPTIONS} />
+            <Select size="small" aria-label="分类" value={value.category} onChange={(category) => change({ ...value, category })} options={[{ label: "全部分类", value: "" }, ...categories.map((value) => ({ value }))]} />
+            <Select className="col-span-2" mode="multiple" size="small" value={value.selectedTags} placeholder="全部标签" allowClear maxTagCount={1} onChange={(selectedTags) => change({ ...value, selectedTags })} options={tags.map((value) => ({ value }))} />
+        </div>}
+    </div>;
+}
+
+function MyAssetsTab({ onAdd, ...props }: AssetsTabProps & { onAdd: () => void }) {
     const assets = useAssetStore((state) => state.assets);
-    const [keyword, setKeyword] = useState("");
-    const [type, setType] = useState("");
-    const [category, setCategory] = useState("");
-    const [selectedTags, setSelectedTags] = useState<string[]>([]);
+    const [filters, setFilters] = useState(initialFilters);
+    const { keyword, type, category, selectedTags } = filters;
     const [page, setPage] = useState(1);
     const categories = useMemo(() => Array.from(new Set(assets.flatMap((asset) => asset.category ? [asset.category] : []))), [assets]);
     const tags = useMemo(() => Array.from(new Set(assets.flatMap((asset) => asset.tags || []))), [assets]);
@@ -374,43 +525,20 @@ function MyAssetsTab({ theme, onAdd, onAssetDragStart, onAssetDragEnd }: { theme
     const items = filtered.slice((page - 1) * ASSET_PAGE_SIZE, page * ASSET_PAGE_SIZE);
 
     useEffect(() => setPage((value) => Math.min(value, Math.max(1, Math.ceil(filtered.length / ASSET_PAGE_SIZE)))), [filtered.length]);
-    useEffect(() => setPage(1), [keyword, type, category, selectedTags]);
-
     return (
         <>
-            <div className="flex items-center gap-4 px-3 pb-2">
-                {ASSET_TYPE_OPTIONS.map((option) => <AssetSourceTab key={option.value || "all"} label={option.label} active={type === option.value} theme={theme} onClick={() => setType(option.value)} />)}
-            </div>
-            <div className="grid grid-cols-2 gap-2 px-3 pb-2">
-                <div className="min-w-0">
-                    <div className="mb-1 text-xs opacity-50" style={{ color: theme.node.text }}>分类</div>
-                    <Select size="small" className="w-full" value={category} onChange={setCategory} options={[{ label: "全部", value: "" }, ...categories.map((item) => ({ label: item, value: item }))]} />
-                </div>
-                <div className="min-w-0">
-                    <div className="mb-1 text-xs opacity-50" style={{ color: theme.node.text }}>标签</div>
-                    <Select mode="multiple" size="small" className="w-full" value={selectedTags} placeholder="全部" allowClear maxTagCount={1} onChange={(values) => setSelectedTags(values.includes("") ? [] : values)} options={[{ label: "全部", value: "" }, ...tags.map((tag) => ({ label: tag, value: tag }))]} />
-                </div>
-            </div>
-            <div className="flex items-center gap-2 px-3 pb-2">
-                <Input size="small" allowClear prefix={<Search className="size-3.5 text-stone-400" />} placeholder="搜索素材" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
-                <button type="button" onClick={onAdd} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.text }}>
-                    <Plus className="size-3.5" />
-                    添加
-                </button>
-            </div>
+            <AssetFilters categories={categories} tags={tags} onAdd={onAdd} value={filters} change={(next) => { setFilters(next); setPage(1); }} />
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-                {filtered.length ? <div className="grid grid-cols-2 gap-2 px-1 pt-1">{items.map((asset) => <AssetDragCard key={asset.id} asset={asset} theme={theme} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无素材" className="pt-16" />}
+                {filtered.length ? <div className="grid grid-cols-2 gap-2 px-1 pt-1">{items.map((asset) => <AssetDragCard key={asset.id} asset={asset} {...props} />)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无素材" className="pt-16" />}
                 {filtered.length > ASSET_PAGE_SIZE ? <Pagination className="!mt-3 flex justify-center" size="small" current={page} pageSize={ASSET_PAGE_SIZE} total={filtered.length} showSizeChanger={false} onChange={setPage} /> : null}
             </div>
         </>
     );
 }
 
-function LibraryAssetsTab({ theme, onAssetDragStart, onAssetDragEnd }: { theme: CanvasTheme; onAssetDragStart: (payload: InsertAssetPayload) => void; onAssetDragEnd: () => void }) {
-    const [keyword, setKeyword] = useState("");
-    const [type, setType] = useState("");
-    const [category, setCategory] = useState("");
-    const [selectedTags, setSelectedTags] = useState<string[]>([]);
+function LibraryAssetsTab(props: AssetsTabProps) {
+    const [filters, setFilters] = useState(initialFilters);
+    const { keyword, type, category, selectedTags } = filters;
     const [page, setPage] = useState(1);
     const query = useQuery({
         queryKey: ["canvas-side-library-assets", keyword, type, category, selectedTags, page],
@@ -421,41 +549,32 @@ function LibraryAssetsTab({ theme, onAssetDragStart, onAssetDragEnd }: { theme: 
     const categories = query.data?.categories || [];
     const tags = query.data?.tags || [];
 
-    useEffect(() => setPage(1), [keyword, type, category, selectedTags]);
-
     return (
         <>
-            <div className="grid grid-cols-2 gap-2 px-3 pb-2">
-                <div className="min-w-0">
-                    <div className="mb-1 text-xs opacity-50" style={{ color: theme.node.text }}>分类</div>
-                    <Select size="small" className="w-full" value={category} onChange={setCategory} options={[{ label: "全部", value: "" }, ...categories.map((item) => ({ label: item, value: item }))]} />
-                </div>
-                <div className="min-w-0">
-                    <div className="mb-1 text-xs opacity-50" style={{ color: theme.node.text }}>标签</div>
-                    <Select mode="multiple" size="small" className="w-full" value={selectedTags} placeholder="全部" allowClear maxTagCount={1} onChange={(values) => setSelectedTags(values.includes("") ? [] : values)} options={[{ label: "全部", value: "" }, ...tags.map((tag) => ({ label: tag, value: tag }))]} />
-                </div>
-            </div>
-            <div className="flex items-center gap-2 px-3 pb-2">
-                <Input size="small" allowClear prefix={<Search className="size-3.5 text-stone-400" />} placeholder="搜索素材" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
-                <Select size="small" variant="borderless" className="w-16" value={type} onChange={setType} options={ASSET_TYPE_OPTIONS} />
-            </div>
+            <AssetFilters categories={categories} tags={tags} value={filters} change={(next) => { setFilters(next); setPage(1); }} />
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-                {query.isLoading ? <div className="flex justify-center pt-16"><Spin size="small" /></div> : items.length ? <div className="grid grid-cols-2 gap-2 px-1 pt-1">{items.map((asset) => <LibraryAssetDragCard key={asset.id} asset={asset} theme={theme} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无素材" className="pt-16" />}
+                {query.isError ? <button type="button" onClick={() => void query.refetch()}>素材加载失败，重试</button> : query.isLoading ? <div className="flex justify-center pt-16"><Spin size="small" /></div> : items.length ? <div className="grid grid-cols-2 gap-2 px-1 pt-1">{items.map((asset) => <LibraryAssetDragCard key={asset.id} asset={asset} {...props} />)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无素材" className="pt-16" />}
                 {query.data?.total && query.data.total > ASSET_PAGE_SIZE ? <Pagination className="!mt-3 flex justify-center" size="small" current={page} pageSize={ASSET_PAGE_SIZE} total={query.data.total} showSizeChanger={false} onChange={setPage} /> : null}
             </div>
         </>
     );
 }
 
-function AssetDragCard({ asset, theme, onAssetDragStart, onAssetDragEnd }: { asset: Asset; theme: CanvasTheme; onAssetDragStart: (payload: InsertAssetPayload) => void; onAssetDragEnd: () => void }) {
-    return <DraggableAssetCard theme={theme} title={asset.title} payload={assetPayload(asset)} kind={asset.kind} imageUrl={asset.kind === "text" ? asset.coverUrl : asset.kind === "image" ? asset.coverUrl || asset.data.dataUrl : asset.kind === "video" ? asset.coverUrl || asset.data.url : ""} text={asset.kind === "text" ? asset.data.content : ""} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />;
+function AssetDragCard({ asset, ...props }: AssetsTabProps & { asset: Asset }) {
+    return <DraggableAssetCard {...props} title={asset.title} payload={assetPayload(asset)} kind={asset.kind} imageUrl={asset.kind === "text" ? asset.coverUrl : asset.kind === "image" ? asset.coverUrl || asset.data.dataUrl : asset.kind === "video" ? asset.coverUrl || asset.data.url : ""} text={asset.kind === "text" ? asset.data.content : ""} />;
 }
 
-function LibraryAssetDragCard({ asset, theme, onAssetDragStart, onAssetDragEnd }: { asset: AssetLibraryItem; theme: CanvasTheme; onAssetDragStart: (payload: InsertAssetPayload) => void; onAssetDragEnd: () => void }) {
-    return <DraggableAssetCard theme={theme} title={asset.title} payload={libraryPayload(asset)} kind={asset.type} imageUrl={asset.coverUrl || asset.url} text={asset.content || asset.description} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />;
+function LibraryAssetDragCard({ asset, ...props }: AssetsTabProps & { asset: AssetLibraryItem }) {
+    return <DraggableAssetCard {...props} title={asset.title} payload={libraryPayload(asset)} kind={asset.type} imageUrl={asset.coverUrl || asset.url} text={asset.content || asset.description} />;
 }
 
-function DraggableAssetCard({ theme, title, payload, kind, imageUrl, text, onAssetDragStart, onAssetDragEnd }: { theme: CanvasTheme; title: string; payload: InsertAssetPayload; kind: "text" | "image" | "video" | "audio"; imageUrl: string; text: string; onAssetDragStart: (payload: InsertAssetPayload) => void; onAssetDragEnd: () => void }) {
+function DraggableAssetCard({ theme, title, payload, kind, imageUrl, text, onPick, onAssetDragStart, onAssetDragEnd }: AssetsTabProps & { title: string; payload: InsertAssetPayload; kind: InsertAssetPayload["kind"]; imageUrl: string; text: string }) {
+    const style = { borderColor: theme.node.stroke, background: theme.node.panel };
+    const cardClass = "group relative aspect-square overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg";
+    const preview = kind === "text" ? imageUrl ? <div className="flex size-full flex-col"><img loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, imageUrl)} src={imageUrl} alt={title} className="h-1/2 w-full object-cover" /><div className="h-1/2 overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{text}</div></div> : <div className="size-full overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{text}</div> : kind === "audio" ? <span className="grid size-full place-items-center"><Music2 className="size-8 opacity-45" /></span> : imageUrl ? kind === "video" ? <video src={imageUrl + "#t=0.1"} muted playsInline preload="metadata" className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <img loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, imageUrl)} src={imageUrl} alt={title} className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <span className="grid size-full place-items-center"><FileText className="size-8 opacity-45" /></span>;
+    if (onPick) {
+        return <button type="button" title={title} aria-label={`使用素材：${title}`} onClick={() => onPick(payload)} className={cn(cardClass, "w-full cursor-pointer text-left select-none [&>*]:pointer-events-none")} style={style}>{preview}</button>;
+    }
     return (
         <div
             draggable
@@ -466,10 +585,10 @@ function DraggableAssetCard({ theme, title, payload, kind, imageUrl, text, onAss
                 onAssetDragStart(payload);
             }}
             onDragEnd={onAssetDragEnd}
-            className="group relative aspect-square cursor-grab overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg active:cursor-grabbing"
-            style={{ borderColor: theme.node.stroke, background: theme.node.panel }}
+            className={cn(cardClass, "cursor-grab active:cursor-grabbing")}
+            style={style}
         >
-            {kind === "text" ? imageUrl ? <div className="flex size-full flex-col"><img loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, imageUrl)} src={imageUrl} alt={title} className="h-1/2 w-full object-cover" /><div className="h-1/2 overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{text}</div></div> : <div className="size-full overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{text}</div> : kind === "audio" ? <span className="grid size-full place-items-center"><Music2 className="size-8 opacity-45" /></span> : imageUrl ? kind === "video" ? <video src={imageUrl + "#t=0.1"} muted playsInline preload="metadata" className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <img loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, imageUrl)} src={imageUrl} alt={title} className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <span className="grid size-full place-items-center"><FileText className="size-8 opacity-45" /></span>}
+            {preview}
         </div>
     );
 }
@@ -488,30 +607,136 @@ function libraryPayload(asset: AssetLibraryItem): InsertAssetPayload {
     return { kind: "audio", url: asset.url, title: asset.title, assetId: asset.id, source: "library" };
 }
 
-const CanvasPromptsTab = memo(function CanvasPromptsTab({ theme, onInsert }: { theme: CanvasTheme; onInsert: (payload: InsertAssetPayload) => void }) {
+type PromptShelf = { favorites: Prompt[]; recent: Prompt[] };
+const emptyShelf: PromptShelf = { favorites: [], recent: [] };
+
+const promptSections: Record<string, Record<string, string[]>> = {
+    商品上架: {
+        商品白底主图: ["Amazon 主图"],
+        卖点与尺寸副图: ["Amazon 副图"],
+        "A+ 详情页": ["Amazon A+"],
+        商品使用场景: ["产品场景图"],
+        商品静物摄影: ["高端产品摄影"],
+        商品展示视频: ["产品视频"],
+    },
+    营销推广: {
+        独立站首页横幅: ["独立站 Banner"],
+        社媒广告图: ["社媒广告"],
+        产品宣传海报: ["图像模板 - 产品海报", "product_poster"],
+        海报与排版: ["poster", "poster design", "海报设计", "品牌海报设计"],
+        社交平台配图: ["社交媒体帖子", "图像模板 - 社交媒体海报", "social media", "social_poster", "social media mockup"],
+        视频封面: ["youtube 缩略图"],
+        品牌标志: ["logo设计", "logo"],
+        视频广告: ["视频模板 - 广告"],
+    },
+    视觉创意: {
+        人像与头像: ["人像", "portrait", "头像", "角色肖像"],
+        摄影与写真: ["摄影", "photography", "真实摄影"],
+        图解与信息图: ["infographic", "信息图", "信息图设计", "教育视觉图", "infographics education"],
+        插画与漫画: ["插画", "illustration", "动漫", "漫画", "anime_illustration"],
+        网页与应用界面: ["ui", "ui与界面", "ui 界面复刻"],
+        修图与风格转换: ["图片编辑", "image editing", "style transfer"],
+        短视频与分镜: ["故事板", "视频模板 - 短视频", "视频模板 - 电影叙事"],
+    },
+};
+
+function promptSignal(signal: AbortSignal) {
+    return AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+}
+
+function promptFailure(error: Error | null) {
+    return error?.name === "TimeoutError" ? "加载超时，点击重试" : "加载失败，点击重试";
+}
+
+type PromptsTabProps = { userId: string; theme: CanvasTheme } & (
+    | { onPick: (prompt: string) => void; onInsert?: never; config?: never; onApplyPrompt?: never }
+    | { onPick?: never; onInsert: (payload: InsertAssetPayload) => void; config?: CanvasNodeData; onApplyPrompt: Props["onApplyPrompt"] }
+);
+
+export const CanvasPromptsTab = memo(function CanvasPromptsTab({ userId, theme, onPick, onInsert, config, onApplyPrompt }: PromptsTabProps) {
+    const { modal, message } = App.useApp();
+    const [view, setView] = useState("全部");
+    const key = `canvas-prompt-shelf:${userId}`;
+    const client = useQueryClient();
+    const shelf = useQuery({ queryKey: [key], queryFn: async () => (await localforage.getItem<PromptShelf>(key)) ?? emptyShelf, retry: false });
+    const { mutate: update } = useMutation({
+        scope: { id: key },
+        mutationFn: async ({ item, favorite }: { item: Prompt; favorite?: boolean }) => {
+            const current = await localforage.getItem<PromptShelf>(key) ?? emptyShelf;
+            const next = favorite === undefined ? { ...current, recent: rememberPrompt(current.recent, item).slice(0, 20) }
+                : { ...current, favorites: favorite ? rememberPrompt(current.favorites, item) : current.favorites.filter((entry) => entry.id !== item.id) };
+            return localforage.setItem(key, next);
+        },
+        onSuccess: (next) => { client.setQueryData([key], next); },
+        onError: () => { message.error("未能保存本机提示词记录"); },
+    });
     const copyText = useCopyText();
     const [keyword, setKeyword] = useState("");
-    const [expanded, setExpanded] = useState<Record<string, boolean>>({ system: true });
+    const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+    const [search, setSearch] = useState("");
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setSearch(keyword.trim());
+            setExpanded((current) => current["搜索结果"] ? current : { ...current, 搜索结果: true });
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [keyword]);
     const [detail, setDetail] = useState<Prompt | null>(null);
-    const categoryQuery = useQuery({
-        queryKey: ["canvas-side-prompt-categories"],
-        queryFn: () => fetchPrompts({ page: 1, pageSize: 1 }),
+    const catalog = useQuery({
+        queryKey: ["canvas-side-prompt-tags"],
+        queryFn: ({ signal }) => fetchPrompts({ page: 1, pageSize: 1, signal: promptSignal(signal) }),
+        staleTime: PROMPT_CACHE_TIME,
         retry: false,
     });
-    const categories = useMemo(() => ["system", ...(categoryQuery.data?.categories.filter((category) => category !== "system") || [])], [categoryQuery.data?.categories]);
+    const local = view === "全部" ? undefined : (view === "收藏" ? shelf.data?.favorites : shelf.data?.recent)?.filter((item) => `${item.title} ${item.prompt}`.toLowerCase().includes(keyword.trim().toLowerCase()));
+    const toggle = useCallback((label: string) => setExpanded((current) => ({ ...current, [label]: !current[label] })), []);
+    const listKey = search ? "搜索结果" : "浏览全部";
+    const apply = useCallback((item: Prompt) => {
+        if (!config || !onApplyPrompt) return;
+        const original = config.metadata?.composerContent ?? config.metadata?.prompt;
+        const submit = () => {
+            if (!onApplyPrompt(config, item.prompt)) return;
+            update({ item });
+            message.success("已应用到生成配置");
+        };
+        if (!original || original === item.prompt) return submit();
+        modal.confirm({ title: `替换「${config.title}」的提示词？`, content: "将替换已有内容，包括其中的引用标记。不会启动生成。", okText: "替换", cancelText: "取消", onOk: submit });
+    }, [config, message, modal, onApplyPrompt, update]);
+    const favorites = useMemo(() => shelf.data && new Set(shelf.data.favorites.map((item) => item.id)), [shelf.data]);
+    const row = useCallback((item: Prompt) => {
+        const favorite = favorites?.has(item.id);
+        return <PromptRow key={item.id} item={item} theme={theme} favorite={favorite} onFavorite={() => update({ item, favorite: !favorite })} onApply={config ? () => apply(item) : undefined} onView={() => setDetail(item)} insertTitle={onPick ? "使用此提示词" : "插入文本节点"} onInsert={() => {
+            if (onPick) onPick(item.prompt);
+            else onInsert({ kind: "text", content: item.prompt, title: item.title });
+            update({ item });
+        }} />;
+    }, [apply, config, favorites, onInsert, onPick, theme, update]);
 
     return (
         <div className="flex h-full flex-col">
+            <div className="flex gap-4 px-3 pb-2">
+                {["全部", "收藏", "最近使用"].map((name) => <AssetSourceTab key={name} label={name} active={name === view} theme={theme} onClick={() => setView(name)} />)}
+            </div>
             <div className="px-3 pb-2.5 pt-1">
-                <Input size="small" allowClear prefix={<Search className="size-3.5 text-stone-400" />} placeholder="搜索提示词" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+                <Input variant="filled" allowClear prefix={<Search size={14} />} placeholder="搜索提示词" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-                {categoryQuery.isLoading ? <div className="flex justify-center pt-16"><Spin size="small" /></div> : (
-                    <div className="space-y-2">
-                        {categories.map((category) => {
-                            const opened = Boolean(expanded[category]) || Boolean(keyword.trim());
-                            return <PromptGroup key={category} category={category} keyword={keyword} open={opened} theme={theme} onToggle={() => setExpanded((current) => ({ ...current, [category]: !current[category] }))} onView={setDetail} onInsert={onInsert} />;
+                {shelf.isError && <button type="button" className="p-2 text-xs" onClick={() => void shelf.refetch()}>本机记录读取失败，重试</button>}
+                {view !== "全部" ? (shelf.isLoading ? <Spin size="small" /> : local?.length ? local.map(row) : shelf.isSuccess && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无提示词" />) : catalog.isError ? (
+                    <button type="button" className="w-full py-8 text-xs" onClick={() => void catalog.refetch()}>{promptFailure(catalog.error)}</button>
+                ) : catalog.isLoading || keyword.trim() !== search ? <div className="flex justify-center pt-16"><Spin size="small" /></div> : !catalog.data?.total ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无提示词" /> : (
+                    <div style={{ backgroundColor: theme.node.panel }}>
+                        {Object.entries(promptSections).map(([section, topics]) => {
+                            const folders = Object.entries(topics).filter(([label, tags]) =>
+                                tags.some((tag) => catalog.data.tags.includes(tag)) &&
+                                [label, section, ...tags].some((text) => text.toLowerCase().includes(search.toLowerCase())));
+                            if (!folders.length) return null;
+                            return <section key={section} className="bg-inherit">
+                                <h3 className="m-0 px-2 pb-1 pt-3 text-xs font-medium opacity-55 only:hidden">{section}</h3>
+                                {folders.map(([label, tags]) => <PromptGroup key={label} label={label} tags={tags} open={Boolean(expanded[label])} onToggle={toggle} row={row} />)}
+                            </section>;
                         })}
+                        <PromptGroup label={listKey} keyword={search} open={Boolean(expanded[listKey])} onToggle={toggle} row={row} />
                     </div>
                 )}
             </div>
@@ -520,59 +745,65 @@ const CanvasPromptsTab = memo(function CanvasPromptsTab({ theme, onInsert }: { t
     );
 });
 
-function PromptGroup({ category, keyword, open, theme, onToggle, onView, onInsert }: { category: string; keyword: string; open: boolean; theme: CanvasTheme; onToggle: () => void; onView: (prompt: Prompt) => void; onInsert: (payload: InsertAssetPayload) => void }) {
-    const label = category === "system" ? "系统提示词" : category;
+const PromptGroup = memo(function PromptGroup({ label, tags = [], keyword = "", open, onToggle, row }: { label: string; tags?: string[]; keyword?: string; open: boolean; onToggle: (label: string) => void; row: (item: Prompt) => React.ReactNode }) {
     const query = useInfiniteQuery({
-        queryKey: ["canvas-side-prompt-category", category, keyword.trim()],
+        queryKey: ["canvas-side-prompt-topic", tags, keyword],
         initialPageParam: 1,
-        queryFn: ({ pageParam }) => fetchPrompts({ category, keyword: keyword.trim(), page: pageParam, pageSize: 24 }),
+        queryFn: ({ pageParam, signal }) => fetchPrompts({ tag: tags, keyword, page: pageParam, pageSize: 24, signal: promptSignal(signal) }),
         getNextPageParam: (last, pages) => last.items.length && pages.length * 24 < last.total ? pages.length + 1 : undefined,
         enabled: open,
         staleTime: PROMPT_CACHE_TIME,
         gcTime: PROMPT_CACHE_TIME,
         retry: false,
     });
-    const items = query.data?.pages.flatMap((page) => page.items) || [];
+    const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) || [], [query.data]);
+    if (query.isSuccess && query.data.pages[0].total === 0 && !items.length) {
+        return keyword ? <div className="hidden py-4 text-center text-xs opacity-60 only:block">未找到相关提示词</div> : null;
+    }
     return (
-        <div>
-            <button type="button" onClick={onToggle} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-xs font-semibold opacity-75 transition hover:opacity-100">
+        <div className="bg-inherit">
+            <button type="button" title={label} aria-expanded={open} onClick={() => onToggle(label)} className="sticky top-0 z-10 flex w-full items-center gap-1.5 bg-inherit px-1.5 py-2.5 text-left text-xs font-semibold text-current/75 hover:text-inherit">
                 <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
-                <BookOpen className="size-3.5" />
+                <FolderOpen className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
-                {query.isSuccess && (category === "system" || open) ? <span className="opacity-50">{query.data.pages[0].total}</span> : null}
+                {query.data && <span className="opacity-50">{query.data.pages[0].total}</span>}
             </button>
             {open ? (
                 <div className="space-y-1.5 px-1 pb-2 pt-1">
                     {query.isLoading ? <div className="flex justify-center py-6"><Spin size="small" /></div> : query.isError && !items.length ? (
-                        <button type="button" onClick={() => void query.refetch()} className="block w-full py-4 text-center text-xs text-red-500 opacity-80 transition hover:opacity-100">
-                            加载失败，点击重试
+                        <button type="button" onClick={() => void query.refetch()} className="block w-full py-4 text-center text-xs opacity-80 transition hover:opacity-100">
+                            {promptFailure(query.error)}
                         </button>
                     ) : items.length ? (
                         <>
-                            {items.map((item) => <PromptRow key={item.id} item={item} theme={theme} onView={() => onView(item)} onInsert={() => onInsert({ kind: "text", content: item.prompt, title: item.title })} />)}
-                            {query.hasNextPage ? <button type="button" className="w-full py-2 text-xs" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchNextPageError ? "加载失败，点击重试" : query.isFetchingNextPage ? "加载中…" : "加载更多"}</button> : null}
+                            {items.map(row)}
+                            {query.hasNextPage ? <button type="button" className="w-full py-2 text-xs" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchNextPageError ? promptFailure(query.error) : query.isFetchingNextPage ? "加载中…" : "加载更多"}</button> : null}
                         </>
                     ) : (
-                        <div className="py-4 text-center text-xs opacity-40">{category === "system" ? "暂无提示词" : "该分类暂无提示词"}</div>
+                        <div className="py-4 text-center text-xs opacity-60">{keyword ? "未找到相关提示词" : "暂无提示词"}</div>
                     )}
                 </div>
             ) : null}
         </div>
     );
-}
+});
 
-function PromptRow({ item, theme, onView, onInsert }: { item: Prompt; theme: CanvasTheme; onView: () => void; onInsert: () => void }) {
+function PromptRow({ item, theme, onView, onInsert, insertTitle, onFavorite, favorite, onApply }: { item: Prompt; theme: CanvasTheme; onView: () => void; onInsert: () => void; insertTitle: string; onFavorite: () => void; favorite?: boolean; onApply?: () => void }) {
+    const material = item.category === "电商创意库" && item.tags.find((tag) => tag === "通用" || item.title.endsWith(` · ${tag}`));
+    const title = material && material !== "通用" ? item.title.slice(0, -` · ${material}`.length) : item.title;
+    const thumbnail = item.coverUrl && promptThumbnail(item.coverUrl, 128);
     return (
         <div className="group relative flex items-center gap-2.5 rounded-lg px-2 py-2 transition hover:bg-black/5 dark:hover:bg-white/5">
-            {item.coverUrl ? <img decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, item.coverUrl)} src={promptThumbnail(item.coverUrl, 128)} alt="" className="size-10 shrink-0 rounded-md object-cover" loading={promptThumbnail(item.coverUrl, 128) === item.coverUrl ? "lazy" : "eager"} /> : <span className="grid size-10 shrink-0 place-items-center rounded-md" style={{ background: theme.node.panel }}><FileText className="size-4 opacity-50" /></span>}
-            <button type="button" onClick={onView} className="min-w-0 flex-1 text-left">
-                <span className="block truncate text-sm font-medium leading-snug">{item.title}</span>
-                <span className="mt-0.5 block truncate text-xs leading-snug opacity-50">{item.prompt}</span>
+            {thumbnail ? <img decoding="async" referrerPolicy="no-referrer" onError={(event) => retryImageWithProxy(event.currentTarget, item.coverUrl)} src={thumbnail} alt="" className="size-10 shrink-0 rounded-md object-cover" loading={thumbnail === item.coverUrl ? "lazy" : "eager"} /> : <span className="grid size-10 shrink-0 place-items-center rounded-md" style={{ background: theme.node.panel }}><FileText className="size-4 opacity-50" /></span>}
+            <button type="button" title="查看详情" onClick={onView} className="min-w-0 flex-1 text-left">
+                <span className="block truncate text-sm font-medium leading-snug">{title}</span>
+                <span className="mt-0.5 block truncate text-xs leading-snug opacity-65" title={item.category}>{material || item.prompt}</span>
             </button>
             <div className="flex shrink-0 flex-col items-center gap-0.5">
-                <button type="button" onClick={onView} className="grid size-6 place-items-center rounded-md opacity-60 transition hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10" aria-label="查看详情"><Eye className="size-3.5" /></button>
-                <button type="button" onClick={onInsert} className="grid size-6 place-items-center rounded-md opacity-60 transition hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10" style={{ color: theme.toolbar.activeText }} aria-label="插入画布"><Plus className="size-3.5" /></button>
+                <button type="button" disabled={favorite === undefined} onClick={onFavorite} className={toolClass} title={favorite ? "取消收藏" : "收藏提示词"} aria-pressed={favorite}><Star size={14} fill={favorite ? "currentColor" : "none"} /></button>
+                <button type="button" onClick={onInsert} className={toolClass} title={insertTitle}><Plus size={15} /></button>
             </div>
+            {onApply && <button type="button" onClick={onApply} className={toolClass} title="应用到选中的生成配置"><ArrowDownToLine size={16} /></button>}
         </div>
     );
 }

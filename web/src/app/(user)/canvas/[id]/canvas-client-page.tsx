@@ -5,7 +5,7 @@ import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, Mous
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
-import { ChevronLeft, ChevronRight, Download, Globe2, History, Home, ImageIcon, Images, Layers3, List, Maximize, Menu, Bot, Music2, PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, Redo2, Settings2, Trash2, Undo2, Upload, Video, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Globe2, History, Home, ImageIcon, Images, Layers3, List, Maximize, Menu, Bot, Music2, Pause, Play, Plus, Redo2, Settings2, Trash2, Undo2, Upload, Video, Volume2, VolumeX, X } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { stopCanvasTask } from "@/services/api/canvas-tasks";
@@ -82,6 +82,7 @@ import { CanvasZoomControls } from "../components/canvas-zoom-controls";
 import { CanvasHistoryModal } from "../components/canvas-history-modal";
 import { CanvasDeleteProjectsDialog } from "../components/canvas-delete-projects-dialog";
 import { CANVAS_ASSET_DRAG_TYPE, CanvasSidePanel } from "../components/canvas-side-panel";
+import { currentRetry } from "../utils/canvas-works";
 import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, useCanvasStore, type CanvasProject } from "../stores/use-canvas-store";
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
@@ -5498,6 +5499,23 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [handleGenerateNode]);
     const viewNodeImage = useCallback((node: CanvasNodeData) => setPreviewNodeId(node.id), []);
     const resizeSidePanel = useCallback((width: number) => setSidePanel((current) => ({ ...current, width })), []);
+    const pinSidePanel = useCallback((open: boolean) => setSidePanel((current) => current.open === open ? current : { ...current, open }), []);
+    const retryWork = useCallback((target: CanvasNodeData) => {
+        const node = currentRetry(target, nodesRef.current);
+        if (node) void retryNode(node);
+        else message.warning("任务已变化，请重新选择");
+    }, [message, retryNode]);
+    const applySidePrompt = useCallback((target: CanvasNodeData, prompt: string) => {
+        const selected = selectedNodeIdsRef.current;
+        const node = nodesRef.current.find((item) => item.id === target.id);
+        if (selected.size !== 1 || !selected.has(target.id) || node?.type !== CanvasNodeType.Config || node.metadata?.composerContent !== target.metadata?.composerContent || node.metadata?.prompt !== target.metadata?.prompt) {
+            message.warning("节点已变化，请重新选择");
+            return false;
+        }
+        if ((node.metadata?.composerContent ?? node.metadata?.prompt) !== prompt) handleConfigNodeChange(node.id, { composerContent: prompt });
+        setDialogNodeId(node.id);
+        return true;
+    }, [handleConfigNodeChange, message]);
     const startAssetDrag = useCallback((payload: InsertAssetPayload) => {
         draggedAssetPayloadRef.current = payload;
     }, []);
@@ -5724,6 +5742,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 nodes={nodes}
                 selectedNodeIds={selectedNodeIds}
                 open={sidePanel.open}
+                onPin={pinSidePanel}
+                onSave={saveNodeAsset}
+                onStop={handleStopNode}
+                onRetry={retryWork}
+                onApplyPrompt={applySidePrompt}
                 width={sidePanel.width}
                 onWidthChange={resizeSidePanel}
                 onFocusNode={focusNode}
@@ -5737,8 +5760,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     selectedNode={activeNodeId ? nodeById.get(activeNodeId) : undefined}
                     onConfigChange={handleConfigNodeChange}
                     title={projectTitle || "未命名画布"}
-                    sidePanelOpen={sidePanel.open}
-                    onToggleSidePanel={() => setSidePanel((current) => ({ ...current, open: !current.open }))}
                     titleDraft={titleDraft}
                     isTitleEditing={titleEditing}
                     onTitleDraftChange={setTitleDraft}
@@ -6362,8 +6383,6 @@ function CanvasTopBar({
     selectedNode,
     onConfigChange,
     title,
-    sidePanelOpen,
-    onToggleSidePanel,
     titleDraft,
     isTitleEditing,
     onTitleDraftChange,
@@ -6386,8 +6405,6 @@ function CanvasTopBar({
     selectedNode?: CanvasNodeData;
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => void;
     title: string;
-    sidePanelOpen: boolean;
-    onToggleSidePanel: () => void;
     titleDraft: string;
     isTitleEditing: boolean;
     onTitleDraftChange: (value: string) => void;
@@ -6445,9 +6462,6 @@ function CanvasTopBar({
         <>
             <div className="@container pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between gap-1 px-2 sm:px-4">
                 <div className="pointer-events-auto flex min-w-0 items-center gap-1 @[500px]:gap-3">
-                    <button type="button" onClick={onToggleSidePanel} className="grid size-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.text }} aria-label={sidePanelOpen ? "收起左侧面板" : "展开左侧面板"}>
-                        {sidePanelOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
-                    </button>
                     <Dropdown
                         trigger={["click"]}
                         menu={{
