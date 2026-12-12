@@ -1,25 +1,27 @@
 "use client";
 import axios from "axios";
 
-import { AlertCircle, ArrowLeft, ArrowRight, BookOpen, CheckSquare, ChevronDown, ChevronUp, ClipboardPaste, CloudUpload, Copy, Download, FolderPlus, History, LoaderCircle, Music2, PanelBottom, PanelLeft, Plus, RotateCcw, SlidersHorizontal, Sparkles, Square, Trash2, Upload, VideoIcon } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, BookOpen, CheckSquare, ChevronDown, ChevronUp, ClipboardPaste, CloudUpload, Copy, Download, Film, FolderPlus, LoaderCircle, Maximize2, Music2, PanelBottom, PanelLeft, Plus, RotateCcw, SlidersHorizontal, Sparkles, Square, Trash2, Upload, VideoIcon, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { App, Button, Checkbox, Empty, Input, Modal, Switch, Tag, Typography } from "antd";
+import { App, Button, Checkbox, Dropdown, Image, Modal, Popover, Tag, Typography } from "antd";
 import localforage from "localforage";
 import { nanoid } from "nanoid";
 import { saveAs } from "file-saver";
 
 import { AssetPickerModal, type InsertAssetPayload } from "@/app/(user)/canvas/components/asset-picker-modal";
+import { CanvasPromptChipInput } from "@/app/(user)/canvas/components/canvas-prompt-chip-input";
+import { remapPromptReferences, type CanvasResourceReference } from "@/app/(user)/canvas/utils/canvas-resource-references";
+import { UserPageTools } from "@/components/layout/user-page-header";
+import { WorkbenchFrame, type WorkbenchPicker } from "@/components/layout/workbench-frame";
 import { ModelPicker } from "@/components/model-picker";
 import { useAutoDLWorkflow } from "@/hooks/use-autodl-workflow";
-import { getAutoDLCapabilities, isAutoDLConfig, normalizeAutoDLDuration } from "@/lib/autodl";
+import { getAutoDLCapabilities, isAutoDLConfig } from "@/lib/autodl";
 import { KlingV26WorkbenchPanel } from "@/app/(user)/video/components/kling-v26-workbench-panel";
-import { PromptSelectDialog } from "@/components/prompts/prompt-select-dialog";
-import { VideoSettingsPanel, isKIEKlingV3Config, kieKlingOmniVariant, normalizeVideoResolutionValue, normalizeVideoSizeValue, videoResolutionOptions, videoSizeForResolution, videoSizeOptions } from "@/components/video-settings-panel";
-import { canvasThemes } from "@/lib/canvas-theme";
+import { VideoSettingsPanel, isKIEKlingV3Config, kieKlingOmniVariant, normalizeVideoResolutionValue, normalizeVideoSizeValue, videoResolutionLabel, videoSizeLabel, videoSecondsLabel } from "@/components/video-settings-panel";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
 import { isMiniMaxH3Config } from "@/lib/minimax-video";
 import { ARK_SEEDANCE_REFERENCE_LIMITS, boolConfig, isSeedanceVideoConfig, normalizeSeedanceRatio, seedanceReferenceLabel, seedanceVideoReferenceError, seedanceVideoReferenceHint, SEEDANCE_REFERENCE_LIMITS } from "@/lib/seedance-video";
-import { COGVIDEOX3_DURATIONS, isAgnesVideoV25Model, isCogVideoX3Model, modelKey, SEEDANCE_25_FLASH, normalizeCogVideoX3Duration, supportsVideoAudioGeneration, supportsVideoFrameReferences } from "@/lib/video-model-capabilities";
+import { isAgnesVideoV25Model, isCogVideoX3Model, modelKey, SEEDANCE_25_FLASH, normalizeCogVideoX3Duration, supportsVideoFrameReferences } from "@/lib/video-model-capabilities";
 import { deleteStoredMedia, downloadRemoteMedia, resolveMediaUrl, uploadMediaFile, uploadRemoteMediaToServer } from "@/services/file-storage";
 import { deleteStoredImages, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { deleteVideoGenerationLogs, fetchVideoGenerationLogs, saveVideoGenerationLogs } from "@/services/api/generation-logs";
@@ -28,13 +30,11 @@ import { stopCanvasTask } from "@/services/api/canvas-tasks";
 import { comfyOutputStorageKey, getWorkflowTask, isRetryableWorkflowError, submitWorkflowTask, workflowMediaSource } from "@/services/api/workflow-generation";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { channelProtocolForConfig, normalizeLocalChannels, useConfigStore, useEffectiveConfig, type AiConfig, type VideoElementItem, type VideoElementReference } from "@/stores/use-config-store";
-import { useThemeStore } from "@/stores/use-theme-store";
+import { useCreationTheme } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import { parseWorkflowRef, type WorkflowRef } from "@/lib/workflow-channel";
-
-const cogVideoX3DurationOptions = COGVIDEOX3_DURATIONS.map((value) => ({ value, label: `${value}s` }));
 
 type GeneratedVideo = {
     id: string;
@@ -104,6 +104,15 @@ type GenerationLogConfig = Pick<AiConfig, "channelMode" | "activeChannelId" | "v
 
 type UpdateAiConfig = <K extends keyof AiConfig>(key: K, value: AiConfig[K]) => void;
 type WorkbenchLayout = "side" | "bottom";
+type ReferenceKind = "image" | "video" | "audio";
+
+function promptReferences(kind: ReferenceKind, items: (ReferenceImage | ReferenceVideo | ReferenceAudio)[]): CanvasResourceReference[] {
+    return items.map((item, index) => ({
+        id: item.id, nodeId: item.id, kind, active: true, title: item.name,
+        label: seedanceReferenceLabel(kind, index), previewUrl: "dataUrl" in item ? item.dataUrl : item.url,
+    }));
+}
+
 type AssetPickerTarget = "general" | "image" | "video" | "audio" | "firstFrame" | "lastFrame" | "element";
 type WorkflowPollContext = { token: string; signal: AbortSignal };
 type VideoTaskRun = { id: string; controller: AbortController; backend?: GenerationLog["taskBackend"]; submission?: Promise<GenerationLog>; poll?: Promise<void>; settledLog?: GenerationLog; stopping?: boolean };
@@ -144,11 +153,9 @@ export default function VideoPage() {
     const [results, setResults] = useState<GenerationResult[]>([]);
     const [logs, setLogs] = useState<GenerationLog[]>([]);
     const [running, setRunning] = useState(false);
-    const [workbenchLayout, setWorkbenchLayoutState] = useState<WorkbenchLayout>("side");
-    const [bottomSettingsCollapsed, setBottomSettingsCollapsed] = useState(true);
-    const [promptDialogOpen, setPromptDialogOpen] = useState(false);
-    const [assetPickerOpen, setAssetPickerOpen] = useState(false);
-    const [assetPickerTarget, setAssetPickerTarget] = useState<AssetPickerTarget>("general");
+    const [workbenchLayout, setWorkbenchLayoutState] = useState<WorkbenchLayout>("bottom");
+    const [picker, setPicker] = useState<WorkbenchPicker>(null);
+    const [assetPickerTarget, setAssetPickerTarget] = useState<AssetPickerTarget | null>(null);
     const [elementPickerIndex, setElementPickerIndex] = useState(0);
     const [elementUploadIndex, setElementUploadIndex] = useState(0);
     const [now, setNow] = useState(Date.now());
@@ -255,7 +262,12 @@ export default function VideoPage() {
 
     useEffect(() => {
         if (!isUserReady) return;
-        historySyncRef.current = (token ? loadAccountVideoHistory() : refreshLogs()).then((items) => syncBackendVideoTasks(items));
+        let canceled = false;
+        historySyncRef.current = Promise.resolve().then(() => {
+            if (canceled) return;
+            return (token ? loadAccountVideoHistory() : refreshLogs()).then((items) => syncBackendVideoTasks(items));
+        });
+        return () => { canceled = true; };
     }, [isUserReady, token]);
 
     const setWorkbenchLayout = (layout: WorkbenchLayout) => {
@@ -282,8 +294,8 @@ export default function VideoPage() {
     };
 
     const openAssetPicker = (target: AssetPickerTarget = "general") => {
+        if (target === "general") return setPicker("assets");
         setAssetPickerTarget(target);
-        setAssetPickerOpen(true);
     };
 
     const openElementAssetPicker = (index: number) => {
@@ -356,7 +368,7 @@ export default function VideoPage() {
         updateElementReferences(elementIndex, (value) => moveListItem(value, index, offset));
     };
 
-    const addReferences = async (files?: FileList | null) => {
+    const addReferences = async (files?: FileList | File[] | null) => {
         const selectedFiles = Array.from(files || []);
         const unsupported = isKlingWorkbench ? selectedFiles.filter((file) => (!file.type.startsWith("image/") || referenceImageLimit === 0) && (!file.type.startsWith("video/") || !klingAcceptsVideoReferences)) : selectedFiles.filter((file) => !file.type.startsWith("image/") && !file.type.startsWith("video/") && !isSupportedAudioFile(file));
         if (unsupported.length) message.warning(isKlingWorkbench ? `当前 Kling 模型仅支持${klingAcceptsVideoReferences ? "参考图和参考视频" : "参考图"}` : "已忽略不支持的参考素材，请使用图片、mp4/mov 视频或 mp3/wav 音频");
@@ -389,6 +401,7 @@ export default function VideoPage() {
             setVideoReferences((value) => [...value, ...nextVideoReferences].slice(0, videoReferenceLimit));
             setAudioReferences((value) => [...value, ...nextAudioReferences].slice(0, referenceLimits.audios));
             if (nextReferences.length) message.success(`已上传 ${nextReferences.length} 张参考图`);
+            return nextReferences[0]?.id;
         } catch (error) {
             message.error(error instanceof Error ? error.message : "参考素材上传失败");
         } finally {
@@ -542,9 +555,18 @@ export default function VideoPage() {
         }
     };
 
+    const changeReferences = <Item extends ReferenceImage | ReferenceVideo | ReferenceAudio>(kind: ReferenceKind, items: Item[], next: Item[], setItems: (items: Item[]) => void) => {
+        if (items === next) return;
+        setPrompt((value) => remapPromptReferences(value, promptReferences(kind, items), promptReferences(kind, next)));
+        setItems(next);
+    };
+    const moveImage = (index: number, offset: number) => changeReferences("image", references, moveListItem(references, index, offset), setReferences);
+    const moveVideo = (index: number, offset: number) => changeReferences("video", videoReferences, moveListItem(videoReferences, index, offset), setVideoReferences);
+    const moveAudio = (index: number, offset: number) => changeReferences("audio", audioReferences, moveListItem(audioReferences, index, offset), setAudioReferences);
+
     const removeReference = async (id: string) => {
         const reference = references.find((item) => item.id === id);
-        setReferences((value) => value.filter((ref) => ref.id !== id));
+        changeReferences("image", references, references.filter((ref) => ref.id !== id), setReferences);
         if (!reference?.storageKey || referenceUsedByGeneration(reference, logs, results)) return;
         try {
             await deleteStoredImages([reference.storageKey]);
@@ -566,7 +588,7 @@ export default function VideoPage() {
 
     const removeVideoReference = async (id: string) => {
         const reference = videoReferences.find((item) => item.id === id);
-        setVideoReferences((value) => value.filter((ref) => ref.id !== id));
+        changeReferences("video", videoReferences, videoReferences.filter((ref) => ref.id !== id), setVideoReferences);
         if (!reference?.storageKey || mediaReferenceUsedByGeneration(reference.storageKey, logs, results)) return;
         try {
             await deleteStoredMedia([reference.storageKey]);
@@ -577,7 +599,7 @@ export default function VideoPage() {
 
     const removeAudioReference = async (id: string) => {
         const reference = audioReferences.find((item) => item.id === id);
-        setAudioReferences((value) => value.filter((ref) => ref.id !== id));
+        changeReferences("audio", audioReferences, audioReferences.filter((ref) => ref.id !== id), setAudioReferences);
         if (!reference?.storageKey || mediaReferenceUsedByGeneration(reference.storageKey, logs, results)) return;
         try {
             await deleteStoredMedia([reference.storageKey]);
@@ -945,7 +967,7 @@ export default function VideoPage() {
         message.success("已加入我的素材");
     };
 
-    const insertPickedAsset = async (payload: InsertAssetPayload) => {
+    const insertPickedAsset = async (payload: InsertAssetPayload, target: AssetPickerTarget) => {
         const insertImage = async () => {
             if (!referenceImageLimit) {
                 message.warning("当前 Kling 模型不支持参考图");
@@ -990,22 +1012,22 @@ export default function VideoPage() {
             setAudioReferences((value) => [...value, ...next].slice(0, referenceLimits.audios));
         };
 
-        if (assetPickerTarget === "element") {
+        if (target === "element") {
             const next = elementReferenceFromAsset(payload);
             if (!next) {
                 message.warning("请选择图片、视频或音频素材");
             } else {
                 updateElementReferences(elementPickerIndex, (value) => [...value, next]);
             }
-        } else if (assetPickerTarget === "firstFrame") {
+        } else if (target === "firstFrame") {
             insertFrame("first");
-        } else if (assetPickerTarget === "lastFrame") {
+        } else if (target === "lastFrame") {
             insertFrame("last");
-        } else if (assetPickerTarget === "image") {
+        } else if (target === "image") {
             await insertImage();
-        } else if (assetPickerTarget === "video") {
+        } else if (target === "video") {
             insertVideo();
-        } else if (assetPickerTarget === "audio") {
+        } else if (target === "audio") {
             insertAudio();
         } else if (payload.kind === "text") {
             setPrompt(payload.content);
@@ -1016,7 +1038,7 @@ export default function VideoPage() {
         } else if (payload.kind === "audio") {
             insertAudio();
         }
-        setAssetPickerOpen(false);
+        if (target !== "general") setAssetPickerTarget(null);
     };
 
     const elementReferenceFromAsset = (payload: InsertAssetPayload): VideoElementReference | null => {
@@ -1100,8 +1122,7 @@ export default function VideoPage() {
 
     const loadAccountVideoHistory = async () => {
         try {
-            const localLogs = await readStoredLogs();
-            const remoteLogs = await fetchVideoGenerationLogs<GenerationLog>(token);
+            const [localLogs, remoteLogs] = await Promise.all([readStoredLogs(), fetchVideoGenerationLogs<GenerationLog>(token)]);
             const mergedLogs = await mergeVideoLogs(remoteLogs, localLogs);
             await replaceStoredVideoHistory(mergedLogs);
             setLogs((value) => dedupeVideoLogs([...mergedLogs, ...value.filter((log) => log.status === "停止中" || log.status === "已停止")]));
@@ -1198,7 +1219,7 @@ export default function VideoPage() {
         }
     };
 
-    const previewGenerationLog = (log: GenerationLog) => {
+    const previewGenerationLog = useCallback((log: GenerationLog) => {
         setPreviewLog(log);
         setPrompt(log.prompt);
         setNegativePrompt(log.config.videoNegativePrompt || "");
@@ -1226,7 +1247,14 @@ export default function VideoPage() {
         if (log.config.videoGenerateAudio) updateConfig("videoGenerateAudio", log.config.videoGenerateAudio);
         if (log.config.videoWatermark) updateConfig("videoWatermark", log.config.videoWatermark);
         updateConfig("videoCharacterOrientation", normalizeCharacterOrientation(log.config.videoCharacterOrientation));
-    };
+    }, [effectiveConfig, updateConfig]);
+
+    const works = useMemo(() => picker !== "works" ? [] : logs.map((log) => ({
+        id: log.id,
+        title: log.prompt.trim().slice(0, 60) || log.model || "视频作品",
+        detail: `${log.status} · ${formatLogTime(log.createdAt)}`,
+        onOpen: () => previewGenerationLog(log),
+    })), [picker, logs, previewGenerationLog]);
 
     const retryGenerationLog = (log: GenerationLog, draftTaskId = parseBackendVideoRequest(log.task?.request_body, log.task).sourceDraftId) => {
         if (draftTaskId) {
@@ -1241,11 +1269,9 @@ export default function VideoPage() {
     };
 
     return (
-        <div className="flex h-full flex-col overflow-hidden bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100">
-            <main className={`${workbenchLayout === "side" ? "grid grid-cols-1 lg:grid-cols-[420px_minmax(0,1fr)]" : "relative flex flex-col"} min-h-0 flex-1 gap-3 overflow-y-auto p-3 lg:overflow-hidden`}>
-                {workbenchLayout === "side" ? (
-                    <>
-                        {isKlingWorkbench ? (
+        <WorkbenchFrame picker={picker} onPickerChange={setPicker} onInsertAsset={(payload) => void insertPickedAsset(payload, "general")} onSelectPrompt={setPrompt} works={works}>
+            <main className={`flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-3 pb-4 @min-[640px]/main:px-6 @min-[640px]/main:pb-6 ${workbenchLayout === "side" ? "overflow-y-auto @min-[900px]/main:grid @min-[900px]/main:grid-cols-[360px_minmax(0,1fr)] @min-[900px]/main:overflow-hidden [&>:first-child]:min-h-0 [&>:first-child]:shrink-0 @max-[900px]/main:[&>:first-child]:h-[70dvh] [&_h1]:hidden" : "overflow-hidden"}`}>
+                        {workbenchLayout === "side" && isKlingWorkbench ? (
                             <KlingV26WorkbenchPanel
                                 isKlingV3={klingWorkbenchVariant === "v3"}
                                 klingProvider={klingWorkbenchProvider}
@@ -1257,7 +1283,7 @@ export default function VideoPage() {
                                         <Button size="small" icon={<Upload className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>上传</Button>
                                         <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => openAssetPicker("video")}>我的素材</Button>
                                     </div>
-                                    <ReferenceVideoStrip references={videoReferences} maxCount={1} onRemoveReference={(id) => void removeVideoReference(id)} onMoveReference={(index, offset) => setVideoReferences((value) => moveListItem(value, index, offset))} />
+                                    <ReferenceVideoStrip references={videoReferences} maxCount={1} onRemoveReference={(id) => void removeVideoReference(id)} onMoveReference={moveVideo} />
                                 </div> : undefined}
                                 currentLayout={workbenchLayout}
                                 prompt={prompt}
@@ -1275,14 +1301,14 @@ export default function VideoPage() {
                                 onLayoutChange={setWorkbenchLayout}
                                 onPromptChange={setPrompt}
                                 onNegativePromptChange={(value) => { setNegativePrompt(value); updateConfig("videoNegativePrompt", value); }}
-                                onOpenPromptLibrary={() => setPromptDialogOpen(true)}
+                                onOpenPromptLibrary={() => setPicker("prompts")}
                                 onOpenAssetPicker={openAssetPicker}
                                 onPastePrompt={() => void pastePromptFromClipboard()}
                                 onClearPrompt={() => setPrompt("")}
                                 onPasteReferences={() => void addReferencesFromClipboard()}
                                 onUploadReferences={() => fileInputRef.current?.click()}
                                 onRemoveReference={(id) => void removeReference(id)}
-                                onMoveReference={(index, offset) => setReferences((value) => moveListItem(value, index, offset))}
+                                onMoveReference={moveImage}
                                 onPasteElementReferences={(index) => void addElementReferencesFromClipboard(index)}
                                 onUploadElementReferences={uploadElementReferences}
                                 onOpenElementAssetPicker={openElementAssetPicker}
@@ -1292,8 +1318,7 @@ export default function VideoPage() {
                             />
                         ) : (
                         <WorkbenchPanel
-                            layout="side"
-                            currentLayout={workbenchLayout}
+                            layout={workbenchLayout}
                             prompt={prompt}
                             references={references}
                             firstFrame={firstFrame}
@@ -1303,104 +1328,6 @@ export default function VideoPage() {
                             config={videoConfig}
                             model={model}
                             canGenerate={canGenerate}
-                            running={running}
-                            pendingCount={pendingCount}
-                            taskCount={taskCount}
-                            onTaskCountChange={setTaskCount}
-                            updateConfig={updateVideoConfig}
-                            openConfigDialog={openConfigDialog}
-                            onLayoutChange={setWorkbenchLayout}
-                            onPromptChange={setPrompt}
-                            onOpenPromptLibrary={() => setPromptDialogOpen(true)}
-                            onOpenAssetPicker={openAssetPicker}
-                            onPastePrompt={() => void pastePromptFromClipboard()}
-                            onClearPrompt={() => setPrompt("")}
-                            onPasteReferences={() => void addReferencesFromClipboard()}
-                            onPasteFrame={(slot) => void setFrameFromClipboard(slot)}
-                            onPasteVideoReferences={() => void addVideoReferencesFromClipboard()}
-                            onPasteAudioReferences={() => void addAudioReferencesFromClipboard()}
-                            onUploadReferences={() => fileInputRef.current?.click()}
-                            onUploadFrame={(slot) => (slot === "first" ? firstFrameInputRef.current?.click() : lastFrameInputRef.current?.click())}
-                            onRemoveFrame={(slot) => void removeFrameReference(slot)}
-                            onRemoveReference={(id) => void removeReference(id)}
-                            onMoveReference={(index, offset) => setReferences((value) => moveListItem(value, index, offset))}
-                            onRemoveVideoReference={(id) => void removeVideoReference(id)}
-                            onMoveVideoReference={(index, offset) => setVideoReferences((value) => moveListItem(value, index, offset))}
-                            onRemoveAudioReference={(id) => void removeAudioReference(id)}
-                            onMoveAudioReference={(index, offset) => setAudioReferences((value) => moveListItem(value, index, offset))}
-                            onGenerate={() => void generate()}
-                        />
-                        )}
-                        <ResultsPanel
-                            results={results}
-                            logs={logs}
-                            pendingCount={pendingCount}
-                            now={now}
-                            selectedLogIds={selectedLogIds}
-                            activeLogId={previewLog?.id}
-                            onSelectedLogIdsChange={setSelectedLogIds}
-                            onCreateSession={createSession}
-                            onDeleteSelected={() => setDeleteConfirmOpen(true)}
-                            onDeleteLog={(log) => {
-                                setSelectedLogIds([log.id]);
-                                setDeleteConfirmOpen(true);
-                            }}
-                            onPreviewLog={previewGenerationLog}
-                            onRetryLog={retryGenerationLog}
-                            onPreviewResult={previewGenerationResult}
-                            onRetryResult={retryResult}
-                            onStopResult={(result) => void stopVideoTask(result.taskLogId || result.id)}
-                            onCopyPrompt={(value) => void copyPrompt(value, (content) => message.success(content))}
-                            onDownload={downloadVideo}
-                            onSyncResult={syncResultVideo}
-                            onSyncLog={syncLogVideo}
-                            onSaveAsset={saveResultToAssets}
-                            syncingVideoIds={syncingVideoIds}
-                        />
-                    </>
-                ) : (
-                    <>
-                        <ResultsPanel
-                            className="min-h-[360px] flex-1 pb-40 lg:pb-44"
-                            results={results}
-                            logs={logs}
-                            pendingCount={pendingCount}
-                            now={now}
-                            selectedLogIds={selectedLogIds}
-                            activeLogId={previewLog?.id}
-                            onSelectedLogIdsChange={setSelectedLogIds}
-                            onCreateSession={createSession}
-                            onDeleteSelected={() => setDeleteConfirmOpen(true)}
-                            onDeleteLog={(log) => {
-                                setSelectedLogIds([log.id]);
-                                setDeleteConfirmOpen(true);
-                            }}
-                            onPreviewLog={previewGenerationLog}
-                            onRetryLog={retryGenerationLog}
-                            onPreviewResult={previewGenerationResult}
-                            onRetryResult={retryResult}
-                            onStopResult={(result) => void stopVideoTask(result.taskLogId || result.id)}
-                            onCopyPrompt={(value) => void copyPrompt(value, (content) => message.success(content))}
-                            onDownload={downloadVideo}
-                            onSyncResult={syncResultVideo}
-                            onSyncLog={syncLogVideo}
-                            onSaveAsset={saveResultToAssets}
-                            syncingVideoIds={syncingVideoIds}
-                        />
-                        <WorkbenchPanel
-                            layout="bottom"
-                            currentLayout={workbenchLayout}
-                            prompt={prompt}
-                            negativePrompt={negativePrompt}
-                            references={references}
-                            firstFrame={firstFrame}
-                            lastFrame={lastFrame}
-                            videoReferences={videoReferences}
-                            audioReferences={audioReferences}
-                            config={videoConfig}
-                            model={model}
-                            canGenerate={canGenerate}
-                            running={running}
                             pendingCount={pendingCount}
                             taskCount={taskCount}
                             onTaskCountChange={setTaskCount}
@@ -1409,11 +1336,12 @@ export default function VideoPage() {
                             onLayoutChange={setWorkbenchLayout}
                             onPromptChange={setPrompt}
                             onNegativePromptChange={(value) => { setNegativePrompt(value); updateConfig("videoNegativePrompt", value); }}
-                            onOpenPromptLibrary={() => setPromptDialogOpen(true)}
+                            onOpenPromptLibrary={() => setPicker("prompts")}
                             onOpenAssetPicker={openAssetPicker}
                             onPastePrompt={() => void pastePromptFromClipboard()}
                             onClearPrompt={() => setPrompt("")}
                             onPasteReferences={() => void addReferencesFromClipboard()}
+                            onPasteImage={(file) => addReferences([file])}
                             onPasteFrame={(slot) => void setFrameFromClipboard(slot)}
                             onPasteVideoReferences={() => void addVideoReferencesFromClipboard()}
                             onPasteAudioReferences={() => void addAudioReferencesFromClipboard()}
@@ -1421,17 +1349,43 @@ export default function VideoPage() {
                             onUploadFrame={(slot) => (slot === "first" ? firstFrameInputRef.current?.click() : lastFrameInputRef.current?.click())}
                             onRemoveFrame={(slot) => void removeFrameReference(slot)}
                             onRemoveReference={(id) => void removeReference(id)}
-                            onMoveReference={(index, offset) => setReferences((value) => moveListItem(value, index, offset))}
+                            onMoveReference={moveImage}
                             onRemoveVideoReference={(id) => void removeVideoReference(id)}
-                            onMoveVideoReference={(index, offset) => setVideoReferences((value) => moveListItem(value, index, offset))}
+                            onMoveVideoReference={moveVideo}
                             onRemoveAudioReference={(id) => void removeAudioReference(id)}
-                            onMoveAudioReference={(index, offset) => setAudioReferences((value) => moveListItem(value, index, offset))}
+                            onMoveAudioReference={moveAudio}
                             onGenerate={() => void generate()}
-                            bottomSettingsCollapsed={bottomSettingsCollapsed}
-                            setBottomSettingsCollapsed={setBottomSettingsCollapsed}
                         />
-                    </>
-                )}
+                        )}
+                <ResultsPanel
+                    layout={workbenchLayout}
+                    onLayoutChange={setWorkbenchLayout}
+                    onBrowsePrompts={() => setPicker("prompts")}
+                    results={results}
+                    logs={logs}
+                    pendingCount={pendingCount}
+                    now={now}
+                    selectedLogIds={selectedLogIds}
+                    activeLogId={previewLog?.id}
+                    onSelectedLogIdsChange={setSelectedLogIds}
+                    onCreateSession={createSession}
+                    onDeleteSelected={() => setDeleteConfirmOpen(true)}
+                    onDeleteLog={(log) => {
+                        setSelectedLogIds([log.id]);
+                        setDeleteConfirmOpen(true);
+                    }}
+                    onPreviewLog={previewGenerationLog}
+                    onRetryLog={retryGenerationLog}
+                    onPreviewResult={previewGenerationResult}
+                    onRetryResult={retryResult}
+                    onStopResult={(result) => void stopVideoTask(result.taskLogId || result.id)}
+                    onCopyPrompt={(value) => void copyPrompt(value, (content) => message.success(content))}
+                    onDownload={downloadVideo}
+                    onSyncResult={syncResultVideo}
+                    onSyncLog={syncLogVideo}
+                    onSaveAsset={saveResultToAssets}
+                    syncingVideoIds={syncingVideoIds}
+                />
             </main>
             <input
                 ref={fileInputRef}
@@ -1475,20 +1429,17 @@ export default function VideoPage() {
                     event.target.value = "";
                 }}
             />
-            <PromptSelectDialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen} onSelect={setPrompt} />
-            <AssetPickerModal open={assetPickerOpen} defaultTab="my-assets" onInsert={(payload) => void insertPickedAsset(payload)} onClose={() => setAssetPickerOpen(false)} />
+            <AssetPickerModal open={assetPickerTarget !== null} defaultTab="my-assets" onInsert={(payload) => { if (assetPickerTarget) void insertPickedAsset(payload, assetPickerTarget); }} onClose={() => setAssetPickerTarget(null)} />
             <Modal title="删除生成记录" open={deleteConfirmOpen} onCancel={() => setDeleteConfirmOpen(false)} onOk={deleteSelectedLogs} okText="删除" okButtonProps={{ danger: true }} cancelText="取消">
                 确定删除选中的 {selectedLogIds.length} 条生成记录吗？
             </Modal>
-        </div>
+        </WorkbenchFrame>
     );
 }
 
 function WorkbenchPanel({
     layout,
-    currentLayout,
     prompt,
-    negativePrompt = "",
     references,
     firstFrame,
     lastFrame,
@@ -1497,7 +1448,6 @@ function WorkbenchPanel({
     config,
     model,
     canGenerate,
-    running,
     pendingCount,
     taskCount,
     onTaskCountChange,
@@ -1511,6 +1461,7 @@ function WorkbenchPanel({
     onPastePrompt,
     onClearPrompt,
     onPasteReferences,
+    onPasteImage,
     onPasteFrame,
     onPasteVideoReferences,
     onPasteAudioReferences,
@@ -1524,13 +1475,9 @@ function WorkbenchPanel({
     onRemoveAudioReference,
     onMoveAudioReference,
     onGenerate,
-    bottomSettingsCollapsed = true,
-    setBottomSettingsCollapsed,
 }: {
     layout: WorkbenchLayout;
-    currentLayout: WorkbenchLayout;
     prompt: string;
-    negativePrompt?: string;
     references: ReferenceImage[];
     firstFrame: ReferenceImage | null;
     lastFrame: ReferenceImage | null;
@@ -1539,7 +1486,6 @@ function WorkbenchPanel({
     config: AiConfig;
     model: string;
     canGenerate: boolean;
-    running: boolean;
     pendingCount: number;
     taskCount: number;
     onTaskCountChange: (value: number) => void;
@@ -1547,12 +1493,13 @@ function WorkbenchPanel({
     openConfigDialog: (shouldPromptContinue?: boolean) => void;
     onLayoutChange: (layout: WorkbenchLayout) => void;
     onPromptChange: (value: string) => void;
-    onNegativePromptChange?: (value: string) => void;
+    onNegativePromptChange: (value: string) => void;
     onOpenPromptLibrary: () => void;
     onOpenAssetPicker: (target?: AssetPickerTarget) => void;
     onPastePrompt: () => void;
     onClearPrompt: () => void;
     onPasteReferences: () => void;
+    onPasteImage: (file: File) => Promise<string | undefined>;
     onPasteFrame: (slot: "first" | "last") => void;
     onPasteVideoReferences: () => void;
     onPasteAudioReferences: () => void;
@@ -1566,27 +1513,33 @@ function WorkbenchPanel({
     onRemoveAudioReference: (id: string) => void;
     onMoveAudioReference: (index: number, offset: number) => void;
     onGenerate: () => void;
-    bottomSettingsCollapsed?: boolean;
-    setBottomSettingsCollapsed?: (value: boolean) => void;
 }) {
-    const frameReferencesEnabled = Boolean(config.videoWorkflowRef) || supportsVideoFrameReferences(model, channelProtocolForConfig({ ...config, model }));
+    const [editingPrompt, setEditingPrompt] = useState(false);
+    const mentions = useMemo(() => [
+        ...promptReferences("image", references),
+        ...promptReferences("video", videoReferences),
+        ...promptReferences("audio", audioReferences),
+    ], [references, videoReferences, audioReferences]);
+    const editor = (expanded = false) => (
+        <CanvasPromptChipInput
+            value={prompt}
+            references={mentions}
+            onChange={onPromptChange}
+            onPasteImage={onPasteImage}
+            onSubmit={layout === "bottom" && !expanded && canGenerate ? onGenerate : undefined}
+            quickInsert
+            placeholder="描述镜头运动、主体动作和画面风格，输入 @ 引用素材…"
+            className={`thin-scrollbar px-3 py-2 text-sm leading-6 ${expanded ? "h-[45dvh]" : layout === "side" ? "h-36 rounded-lg border border-border" : "min-h-16 max-h-[22dvh]"}`}
+        />
+    );
+    const theme = useCreationTheme();
     const magi2 = !config.videoWorkflowRef && modelKey(model) === "magi-2" && videoChannelProtocol(config, model) === "apimart";
     const referenceLimits = magi2 ? MAGI2_REFERENCE_LIMITS : !config.videoWorkflowRef && ((modelKey(model) === "apimart-zoe" && channelProtocolForConfig({ ...config, model, videoModel: model }) === "apimart")
         || (channelProtocolForConfig({ ...config, model, videoModel: model }) === "ark" && (modelKey(model).includes("seedance-2-5") || modelKey(model).includes("seedance2-5")))) ? ARK_SEEDANCE_REFERENCE_LIMITS : SEEDANCE_REFERENCE_LIMITS;
-    const autodl = !config.videoWorkflowRef && isAutoDLConfig(config, model);
-    const { data: autodlWorkflow } = useAutoDLWorkflow(config, model);
-    const cogVideoX3 = !config.videoWorkflowRef && isCogVideoX3Model(model);
-    const audioGenerationEnabled = supportsVideoAudioGeneration(model);
-    const generateAudio = boolConfig(config.videoGenerateAudio, false);
     const klingBottomConfig = config.videoWorkflowRef ? null : resolveKlingWorkbenchConfig(config, model);
     const klingBottomVariant = klingBottomConfig?.variant || "";
-    const klingBottomProvider = klingBottomConfig?.provider || "apimart";
-    const klingBottom = Boolean(klingBottomConfig);
-    const showAudioSwitch = klingBottom || audioGenerationEnabled;
+    const frameReferencesEnabled = Boolean(config.videoWorkflowRef) || (!klingBottomConfig && supportsVideoFrameReferences(model, channelProtocolForConfig({ ...config, model })));
     const motionControl = !config.videoWorkflowRef && (isAPIMartKlingMotionControlConfig(config, model) || isKIEKlingMotionControlConfig(config, model) || (videoChannelProtocol(config, model) === "tokendance" && modelKey(model) === "kling-3-0"));
-    const bottomSettingsGridClass = motionControl
-        ? showAudioSwitch ? "lg:grid-cols-[1.3fr_0.8fr_0.8fr_0.7fr_0.8fr_0.8fr_0.7fr_auto_auto]" : "lg:grid-cols-[1.3fr_0.8fr_0.8fr_0.7fr_0.8fr_0.7fr_auto_auto]"
-        : showAudioSwitch ? "lg:grid-cols-[1.3fr_0.8fr_0.8fr_0.7fr_0.8fr_0.7fr_auto_auto]" : "lg:grid-cols-[1.3fr_0.8fr_0.8fr_0.7fr_0.7fr_auto_auto]";
     const initializedKlingV3BottomSecondsRef = useRef(false);
 
     useEffect(() => {
@@ -1596,92 +1549,83 @@ function WorkbenchPanel({
     }, [config.videoSeconds, klingBottomVariant, updateConfig]);
 
     if (layout === "bottom") {
-        return (
-            <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-5 sm:bottom-7 sm:px-10 md:left-[var(--app-sidebar-width,12rem)] lg:px-16">
-                <div className="pointer-events-auto w-full max-w-5xl rounded-[24px] bg-white/65 p-4 shadow-[0_32px_100px_rgba(15,23,42,.22),0_10px_34px_rgba(15,23,42,.10)] ring-1 ring-white/50 backdrop-blur-2xl dark:bg-stone-950/60 dark:ring-white/10 dark:shadow-[0_34px_110px_rgba(0,0,0,.58)]">
-                    <div className="flex flex-col gap-3">
-                        <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
-                            <Input.TextArea
-                                value={prompt}
-                                onChange={(event) => onPromptChange(event.target.value)}
-                                placeholder="描述镜头运动、主体动作、场景氛围和画面风格"
-                                autoSize={{ minRows: 2, maxRows: 4 }}
-                                className="rounded-2xl"
-                                onPressEnter={(event) => {
-                                    if (!event.shiftKey && canGenerate) onGenerate();
-                                }}
-                            />
-                            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                                <Button title="清空输入" icon={<Trash2 className="size-4" />} onClick={onClearPrompt} />
-                                <Button title="提示词库" icon={<BookOpen className="size-4" />} onClick={onOpenPromptLibrary} />
-                                <Button title="我的素材" icon={<FolderPlus className="size-4" />} onClick={() => onOpenAssetPicker()} />
-                                <Button title="参数配置" className={`lg:hidden ${!bottomSettingsCollapsed ? "!border-sky-500/30 !bg-sky-500/10 !text-sky-500" : ""}`} icon={<SlidersHorizontal className="size-4" />} onClick={() => setBottomSettingsCollapsed?.(!bottomSettingsCollapsed)} />
-                                <Button title="切换到侧边工作台" icon={<PanelLeft className="size-4" />} onClick={() => onLayoutChange("side")} />
-                                <Button type="primary" className="h-9 rounded-xl px-4 font-medium lg:!hidden" icon={<Sparkles className="size-4" />} disabled={!canGenerate} onClick={onGenerate}>
-                                    {pendingCount ? `${pendingCount} 生成中` : "开始创作"}
-                                </Button>
-                            </div>
-                        </div>
-                        {klingBottom && klingBottomProvider !== "kie" ? (
-                            <Input.TextArea
-                                value={negativePrompt}
-                                onChange={(event) => onNegativePromptChange?.(event.target.value)}
-                                placeholder="负面提示词"
-                                autoSize={{ minRows: 1, maxRows: 3 }}
-                                className="rounded-2xl"
-                            />
-                        ) : null}
-                        <div className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${bottomSettingsGridClass} ${bottomSettingsCollapsed ? "hidden lg:grid" : "grid"}`}>
-                            <label className="grid gap-1 text-xs text-stone-500 dark:text-stone-400">
-                                模型
-                                <ModelPicker config={config} value={model} channelId={config.videoChannelId} workflowRef={config.videoWorkflowRef} onWorkflowChange={(value) => updateConfig("videoWorkflowRef", value)} onChange={(value, channelId) => { updateConfig("videoModel", value); if (channelId) updateConfig("videoChannelId", channelId); }} capability="video" className="canvas-compact-control !h-11 !rounded-xl" onMissingConfig={() => openConfigDialog(false)} fullWidth />
-                            </label>
-                            {klingBottom ? (
-                                <KlingV26BottomSettings config={config} updateConfig={updateConfig} generateAudio={generateAudio} isKlingV3={klingBottomVariant === "v3"} />
-                            ) : (
-                                <>
-                                    <QuickSelect label="清晰度" value={normalizeVideoResolutionValue(config.vquality)} options={isSeedanceVideoConfig(config) ? videoResolutionOptions.slice(0, 3) : videoResolutionOptions} onChange={(value) => { updateConfig("vquality", value); updateConfig("size", videoSizeForResolution(value, config.size)); }} />
-                                    <QuickSelect label="尺寸" value={videoSizeForResolution(config.vquality, config.size)} options={videoSizeOptions(config.vquality)} onChange={(value) => updateConfig("size", value)} />
-                                    {cogVideoX3 ? <QuickSelect label="秒数" value={normalizeCogVideoX3Duration(config.videoSeconds)} options={cogVideoX3DurationOptions} onChange={(value) => updateConfig("videoSeconds", value)} /> : <QuickNumber label="秒数" value={autodl ? config.videoSeconds ?? "" : normalizeVideoSeconds(config.videoSeconds)} min={1} max={30} onChange={(value) => updateConfig("videoSeconds", value)} clampOnChange={!autodl} normalizeOnBlur={autodl ? (value) => normalizeAutoDLDuration(value, autodlWorkflow) : undefined} />}
-                                    {audioGenerationEnabled ? <QuickSwitch label="生成音频" checked={generateAudio} onChange={(checked) => updateConfig("videoGenerateAudio", String(checked))} /> : null}
-                                    {motionControl ? <QuickSelect label="角色朝向参考" value={normalizeCharacterOrientation(config.videoCharacterOrientation)} options={characterOrientationOptions} onChange={(value) => updateConfig("videoCharacterOrientation", value)} /> : null}
-                                </>
-                            )}
-                            <QuickNumber label="任务" value={String(taskCount)} min={1} max={6} onChange={(value) => onTaskCountChange(normalizeVideoCount(value))} />
-                            <ReferenceQuickActions imageCount={references.length} videoCount={videoReferences.length} audioCount={audioReferences.length} onPasteReferences={onPasteReferences} onUploadReferences={onUploadReferences} />
-                            <Button type="primary" className="hidden h-11 min-w-28 items-center justify-center gap-1.5 rounded-xl lg:flex" icon={<Sparkles className="size-4" />} disabled={!canGenerate} onClick={onGenerate}>
-                                {pendingCount ? `${pendingCount} 生成中` : "开始创作"}
-                            </Button>
-                        </div>
-                        {firstFrame || lastFrame || references.length || videoReferences.length || audioReferences.length ? (
-                            <div className="grid gap-2">
-                                {firstFrame || lastFrame ? <FrameReferenceStrip firstFrame={firstFrame} lastFrame={lastFrame} compact onUploadFrame={onUploadFrame} onRemoveFrame={onRemoveFrame} /> : null}
-                                {references.length ? <ReferenceImageStrip references={references} compact onRemoveReference={onRemoveReference} onMoveReference={onMoveReference} /> : null}
-                                {videoReferences.length ? <ReferenceVideoStrip references={videoReferences} compact onRemoveReference={onRemoveVideoReference} onMoveReference={onMoveVideoReference} /> : null}
-                                {audioReferences.length ? <ReferenceAudioStrip references={audioReferences} compact onRemoveReference={onRemoveAudioReference} onMoveReference={onMoveAudioReference} /> : null}
-                            </div>
-                        ) : null}
-                    </div>
+        const resolution = klingBottomConfig ? (klingBottomVariant === "v3" && config.videoMode === "4k" ? "4K" : config.videoMode === "pro" ? "1080p" : "720p") : videoResolutionLabel(config.vquality);
+        const settings = (
+            <div className="thin-scrollbar max-h-[min(64dvh,620px)] w-[min(320px,calc(100vw-56px))] space-y-4 overflow-y-auto px-1 py-0.5">
+                <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">视频设置</span>
+                    <TaskCountControl value={taskCount} onChange={onTaskCountChange} />
                 </div>
+                {motionControl && <CharacterOrientationSetting value={config.videoCharacterOrientation} onChange={(value) => updateConfig("videoCharacterOrientation", value)} />}
+                <VideoSettingsPanel showAmazonPresets klingVariant={klingBottomConfig?.variant} config={config} modelName={model} theme={theme} showTitle={false} className="space-y-4" hideNegativePrompt={klingBottomConfig?.provider === "kie"} onConfigChange={(key, value) => key === "videoNegativePrompt" ? onNegativePromptChange(value) : updateConfig(key, value)} />
+                {klingBottomVariant === "v3" && <Button type="text" icon={<PanelLeft className="size-4" />} onClick={() => onLayoutChange("side")}>高级设置</Button>}
             </div>
+        );
+        return (
+            <section aria-label="视频创作" className="thin-scrollbar order-last mx-auto flex max-h-[55dvh] w-full max-w-4xl shrink-0 flex-col gap-2 overflow-y-auto rounded-2xl border border-border bg-background p-3 shadow-sm focus-within:border-foreground/30">
+                <div className="thin-scrollbar grid max-h-[18dvh] gap-1 overflow-y-auto empty:hidden">
+                    {frameReferencesEnabled && (firstFrame || lastFrame) && <FrameReferenceStrip firstFrame={firstFrame} lastFrame={lastFrame} compact onUploadFrame={onUploadFrame} onRemoveFrame={onRemoveFrame} />}
+                    {references.length > 0 && <ReferenceImageStrip references={references} compact onRemoveReference={onRemoveReference} onMoveReference={onMoveReference} />}
+                    {videoReferences.length > 0 && <ReferenceVideoStrip references={videoReferences} compact onRemoveReference={onRemoveVideoReference} onMoveReference={onMoveVideoReference} />}
+                    {audioReferences.length > 0 && <ReferenceAudioStrip references={audioReferences} compact onRemoveReference={onRemoveAudioReference} onMoveReference={onMoveAudioReference} />}
+                </div>
+                {editor()}
+                    <div className="order-first flex shrink-0 flex-wrap items-center gap-1">
+                        <Button type="text" title="添加参考素材" aria-label="添加参考素材" className="!px-2" icon={<Upload className="size-4" />} onClick={onUploadReferences}><span className="hidden min-[380px]:inline">参考素材</span></Button>
+                        <Button type="text" title="提示词库" aria-label="提示词库" icon={<BookOpen className="size-4" />} onClick={onOpenPromptLibrary} />
+                        <Button type="text" title="我的素材" aria-label="我的素材" icon={<FolderPlus className="size-4" />} onClick={() => onOpenAssetPicker()} />
+                        <Dropdown trigger={["click"]} placement="topLeft" menu={{ items: [
+                            { key: "text", label: "粘贴提示词", icon: <ClipboardPaste className="size-4" />, onClick: onPastePrompt },
+                            { key: "image", label: "粘贴参考图", icon: <ClipboardPaste className="size-4" />, onClick: onPasteReferences },
+                            !klingBottomConfig ? { key: "video", label: "粘贴参考视频", icon: <VideoIcon className="size-4" />, onClick: onPasteVideoReferences } : null,
+                            !klingBottomConfig ? { key: "audio", label: "粘贴参考音频", icon: <Music2 className="size-4" />, onClick: onPasteAudioReferences } : null,
+                        ] }}>
+                            <Button type="text" title="读取剪贴板" aria-label="读取剪贴板" icon={<ClipboardPaste className="size-4" />} />
+                        </Dropdown>
+                        {frameReferencesEnabled && <Popover trigger="click" placement="top" arrow={false} destroyOnHidden content={
+                            <div className="thin-scrollbar max-h-[60dvh] w-[min(320px,calc(100vw-56px))] overflow-y-auto">
+                                <FrameReferenceStrip firstFrame={firstFrame} lastFrame={lastFrame} onPasteFrame={onPasteFrame} onUploadFrame={onUploadFrame} onOpenAssetPicker={onOpenAssetPicker} onRemoveFrame={onRemoveFrame} />
+                            </div>
+                        }>
+                            <Button type="text" title="首尾帧" aria-label="首尾帧" className="!px-2" icon={<Film className="size-4" />}><span className="hidden sm:inline">首尾帧</span></Button>
+                        </Popover>}
+                        <div className="ml-auto flex gap-1">
+                            {prompt && <Button type="text" title="清空提示词" aria-label="清空提示词" icon={<Trash2 className="size-4" />} onClick={onClearPrompt} />}
+                            <Button type="text" title="放大编辑" aria-label="放大编辑" icon={<Maximize2 className="size-4" />} onClick={() => setEditingPrompt(true)} />
+                        </div>
+                    </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border pt-2">
+                    <div className="min-w-0 flex-1 sm:max-w-56">
+                        <ModelPicker config={config} value={model} channelId={config.videoChannelId} workflowRef={config.videoWorkflowRef} onWorkflowChange={(value) => updateConfig("videoWorkflowRef", value)} onChange={(value, channelId) => { updateConfig("videoModel", value); if (channelId) updateConfig("videoChannelId", channelId); }} capability="video" className="canvas-compact-control" onMissingConfig={() => openConfigDialog(false)} fullWidth />
+                    </div>
+                    <Popover trigger="click" placement="top" arrow={false} destroyOnHidden content={settings}>
+                        <Button type="text" title="视频设置" aria-label="视频设置" className="!px-2" icon={<SlidersHorizontal className="size-4" />}>
+                            <span className="hidden text-xs sm:inline">{resolution} · {videoSizeLabel(config.size)} · {videoSecondsLabel(config.videoSeconds)}{taskCount > 1 && ` ×${taskCount}`}</span><ChevronDown size={13} />
+                        </Button>
+                    </Popover>
+                    <div className="ml-auto"><Button type="primary" icon={<Sparkles className="size-4" />} disabled={!canGenerate} onClick={onGenerate}>生成</Button></div>
+                </div>
+                <Modal title="视频提示词" width={760} open={editingPrompt} footer={null} onCancel={() => setEditingPrompt(false)} destroyOnHidden>
+                    {editor(true)}
+                    <div className="mt-3 flex justify-end"><Button type="primary" onClick={() => setEditingPrompt(false)}>完成</Button></div>
+                </Modal>
+            </section>
         );
     }
 
     return (
-        <div className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-stone-200 bg-card shadow-sm dark:border-stone-800 lg:min-h-0">
-            <div className="shrink-0 p-4 pb-3">
-                <WorkbenchHeader currentLayout={currentLayout} onLayoutChange={onLayoutChange} />
-            </div>
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-border bg-background">
+            <div className="px-4 py-3 font-medium">创作设置</div>
             <div className="thin-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-3">
                 <WorkbenchSection title="提示词">
                     <div className="space-y-2">
                         <div className="flex flex-wrap gap-1">
-                            <Button size="small" icon={<ClipboardPaste className="size-3.5" />} onClick={onPastePrompt}>读取剪贴板</Button>
-                            <Button size="small" icon={<Trash2 className="size-3.5" />} onClick={onClearPrompt}>清空</Button>
-                            <Button size="small" icon={<BookOpen className="size-3.5" />} onClick={onOpenPromptLibrary}>提示词库</Button>
-                            <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => onOpenAssetPicker()}>我的素材</Button>
+                            <Button type="text" size="small" icon={<BookOpen className="size-3.5" />} onClick={onOpenPromptLibrary}>提示词库</Button>
+                            <Button type="text" size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => onOpenAssetPicker()}>我的素材</Button>
+                            <Button type="text" title="读取剪贴板" aria-label="读取剪贴板" size="small" icon={<ClipboardPaste className="size-3.5" />} onClick={onPastePrompt} />
+                            <Button type="text" title="清空提示词" aria-label="清空提示词" disabled={!prompt} size="small" icon={<Trash2 className="size-3.5" />} onClick={onClearPrompt} />
                         </div>
-                        <Input.TextArea value={prompt} onChange={(event) => onPromptChange(event.target.value)} rows={6} placeholder="描述镜头运动、主体动作、场景氛围和画面风格" />
+                        {editor()}
                     </div>
                 </WorkbenchSection>
                 {frameReferencesEnabled ? (
@@ -1725,7 +1669,7 @@ function WorkbenchPanel({
                     <TaskCountControl value={taskCount} onChange={onTaskCountChange} />
                 </WorkbenchSection>
             </div>
-            <div className="shrink-0 border-t border-stone-200 p-4 dark:border-stone-800">
+            <div className="shrink-0 border-t border-border p-4">
                 <Button type="primary" size="large" block icon={<Sparkles className="size-4" />} disabled={!canGenerate} onClick={onGenerate}>
                     {pendingCount ? `生成中（${pendingCount}）` : "开始生成"}
                 </Button>
@@ -1734,26 +1678,14 @@ function WorkbenchPanel({
     );
 }
 
-function WorkbenchHeader({ currentLayout, onLayoutChange }: { currentLayout: WorkbenchLayout; onLayoutChange: (layout: WorkbenchLayout) => void }) {
-    return (
-        <div className="flex items-center justify-between gap-3">
-            <h1 className="text-2xl font-semibold text-stone-950 dark:text-stone-100">视频创作台</h1>
-            <div className="flex shrink-0 rounded-lg border border-stone-200 bg-stone-50 p-1 dark:border-stone-800 dark:bg-stone-900">
-                <Button size="small" type={currentLayout === "side" ? "primary" : "text"} icon={<PanelLeft className="size-3.5" />} onClick={() => onLayoutChange("side")}>侧边</Button>
-                <Button size="small" type={currentLayout === "bottom" ? "primary" : "text"} icon={<PanelBottom className="size-3.5" />} onClick={() => onLayoutChange("bottom")}>底部</Button>
-            </div>
-        </div>
-    );
-}
-
 function WorkbenchSection({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
     return (
-        <section className="overflow-hidden rounded-lg border border-stone-200 bg-background dark:border-stone-800">
-            <div className="flex items-center gap-2 px-3 py-2">
+        <section className="space-y-2">
+            <div className="flex items-center gap-2">
                 <span className="text-sm font-medium">{title}</span>
                 {typeof count === "number" ? <Tag className="m-0 text-xs">{count}</Tag> : null}
             </div>
-            <div className="space-y-2 border-t border-stone-200 p-3 dark:border-stone-800">{children}</div>
+            {children}
         </section>
     );
 }
@@ -1799,7 +1731,7 @@ function FrameReferenceSlot({ label, reference, compact, onUpload, onRemove }: {
                     <img src={reference.dataUrl} alt={reference.name} className="size-full object-cover" />
                     <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">{label}</span>
                     <span className="absolute inset-x-1 bottom-1 truncate rounded bg-black/60 px-1 py-0.5 text-[10px] text-white">{reference.name}</span>
-                    <button type="button" className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/60 text-white group-hover:flex" onClick={onRemove} aria-label={`移除${label}`}>
+                    <button type="button" className="absolute right-1 top-1 grid size-6 place-items-center rounded bg-black/60 text-white focus-visible:opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100" onClick={onRemove} aria-label={`移除${label}`}>
                         <Trash2 className="size-3.5" />
                     </button>
                 </>
@@ -1814,17 +1746,34 @@ function FrameReferenceSlot({ label, reference, compact, onUpload, onRemove }: {
 }
 
 function ReferenceImageStrip({ references, compact = false, maxCount = SEEDANCE_REFERENCE_LIMITS.images, onRemoveReference, onMoveReference }: { references: ReferenceImage[]; compact?: boolean; maxCount?: number; onRemoveReference: (id: string) => void; onMoveReference: (index: number, offset: number) => void }) {
+    const [target, setTarget] = useState("");
+    const dragType = "application/x-image-reference";
     return (
-        <div className={`hover-scrollbar hover-scrollbar-hint flex w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-lg border border-dashed border-stone-300 p-2 overscroll-x-contain dark:border-stone-700 ${compact ? "min-h-14" : "min-h-24 pb-3"}`}>
+        <div className={`thin-scrollbar flex min-w-0 gap-2 overflow-x-auto overscroll-x-contain ${compact ? "p-1" : "min-h-24 rounded-lg border border-dashed border-border p-2"}`}>
             {references.map((item, index) => (
-                <div key={item.id} className={`${compact ? "size-12" : "size-20"} group relative shrink-0 overflow-hidden rounded-md border border-stone-200 dark:border-stone-800`}>
-                    <img src={item.dataUrl} alt={item.name} className="size-full object-cover" />
-                    <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">{seedanceReferenceLabel("image", index)}</span>
-                    <ReferenceOrderButtons index={index} total={references.length} onMove={(offset) => onMoveReference(index, offset)} />
-                    <button type="button" className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/60 text-white group-hover:flex" onClick={() => onRemoveReference(item.id)} aria-label="移除参考图">
-                        <Trash2 className="size-3.5" />
-                    </button>
-                </div>
+                <Popover key={item.id} placement="top" mouseEnterDelay={0.25} content={<img src={item.dataUrl} alt={item.name} className="max-h-52 max-w-64 rounded-md object-contain" />}>
+                    <div draggable tabIndex={0} aria-label={`${seedanceReferenceLabel("image", index)} ${item.name}`} title="拖动或使用左右方向键排序"
+                        className={`${compact ? "size-14" : "size-20"} ${references.length > 1 ? "pointer-coarse:!size-20" : ""} relative shrink-0 cursor-grab overflow-hidden rounded-lg border border-border ${target === item.id ? "ring-2 ring-foreground" : ""}`}
+                        onDragStart={(event) => { event.dataTransfer.setData(dragType, item.id); event.dataTransfer.effectAllowed = "move"; }}
+                        onDragOver={(event) => { if (event.dataTransfer.types.includes(dragType)) { event.preventDefault(); setTarget(item.id); } }}
+                        onDragEnd={() => setTarget("")}
+                        onDrop={(event) => {
+                            event.preventDefault();
+                            setTarget("");
+                            const source = references.findIndex((image) => image.id === event.dataTransfer.getData(dragType));
+                            if (source >= 0 && source !== index) onMoveReference(source, index - source);
+                        }}
+                        onKeyDown={(event) => {
+                            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                            event.preventDefault();
+                            onMoveReference(index, event.key === "ArrowLeft" ? -1 : 1);
+                        }}>
+                        <Image src={item.dataUrl} draggable={false} width="100%" height="100%" alt={item.name} className="object-cover" preview={{ mask: false }} />
+                        <span className="pointer-events-none absolute bottom-0 left-0 rounded-tr-md bg-background/90 px-1 text-[10px] pointer-coarse:top-0 pointer-coarse:bottom-auto">{seedanceReferenceLabel("image", index)}</span>
+                        <div className="hidden pointer-coarse:block"><ReferenceOrderButtons index={index} total={references.length} onMove={(offset) => onMoveReference(index, offset)} /></div>
+                        <button type="button" className="absolute right-0 top-0 grid size-5 place-items-center rounded-bl-md bg-background/90" onClick={() => onRemoveReference(item.id)} aria-label={`移除${seedanceReferenceLabel("image", index)}`}><X size={13} /></button>
+                    </div>
+                </Popover>
             ))}
             {!references.length ? <div className="flex min-w-full items-center justify-center text-sm text-stone-500">暂无参考图，最多 {maxCount} 张</div> : null}
         </div>
@@ -1835,11 +1784,11 @@ function ReferenceVideoStrip({ references, compact = false, maxCount = SEEDANCE_
     return (
         <div className={`hover-scrollbar hover-scrollbar-hint flex w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-lg border border-dashed border-stone-300 p-2 overscroll-x-contain dark:border-stone-700 ${compact ? "min-h-14" : "min-h-24 pb-3"}`}>
             {references.map((item, index) => (
-                <div key={item.id} className={`${compact ? "h-12 w-20" : "h-20 w-32"} group relative shrink-0 overflow-hidden rounded-md border border-stone-200 bg-black dark:border-stone-800`}>
+                <div key={item.id} className={`${compact ? "h-16 w-24" : "h-20 w-32"} group relative shrink-0 overflow-hidden rounded-md border border-border bg-black`}>
                     <video src={item.url} className="size-full object-cover" muted preload="metadata" />
                     <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">{seedanceReferenceLabel("video", index)}</span>
                     <ReferenceOrderButtons index={index} total={references.length} onMove={(offset) => onMoveReference(index, offset)} />
-                    <button type="button" className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/60 text-white group-hover:flex" onClick={() => onRemoveReference(item.id)} aria-label="移除参考视频">
+                    <button type="button" className="absolute right-1 top-1 grid size-6 place-items-center rounded bg-black/60 text-white focus-visible:opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100" onClick={() => onRemoveReference(item.id)} aria-label="移除参考视频">
                         <Trash2 className="size-3.5" />
                     </button>
                 </div>
@@ -1853,7 +1802,7 @@ function ReferenceAudioStrip({ references, compact = false, maxCount = SEEDANCE_
     return (
         <div className={`hover-scrollbar hover-scrollbar-hint flex w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-lg border border-dashed border-stone-300 p-2 overscroll-x-contain dark:border-stone-700 ${compact ? "min-h-14" : "min-h-24 pb-3"}`}>
             {references.map((item, index) => (
-                <div key={item.id} className={`${compact ? "h-12 w-40" : "h-20 w-48"} group relative flex shrink-0 flex-col justify-center gap-2 rounded-md border border-stone-200 bg-stone-50 px-2 dark:border-stone-800 dark:bg-stone-900`}>
+                <div key={item.id} className={`${compact ? "h-16 w-40" : "h-20 w-48"} group relative flex shrink-0 flex-col justify-center gap-2 rounded-md border border-border bg-muted px-2`}>
                     <div className="flex min-w-0 items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
                         <Music2 className="size-4 shrink-0" />
                         <span className="shrink-0 rounded bg-stone-200 px-1 text-[10px] text-stone-700 dark:bg-stone-800 dark:text-stone-200">{seedanceReferenceLabel("audio", index)}</span>
@@ -1861,22 +1810,12 @@ function ReferenceAudioStrip({ references, compact = false, maxCount = SEEDANCE_
                     </div>
                     {!compact ? <audio src={item.url} controls className="h-8 w-full" preload="metadata" /> : null}
                     <ReferenceOrderButtons index={index} total={references.length} onMove={(offset) => onMoveReference(index, offset)} />
-                    <button type="button" className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/60 text-white group-hover:flex" onClick={() => onRemoveReference(item.id)} aria-label="移除参考音频">
+                    <button type="button" className="absolute right-1 top-1 grid size-6 place-items-center rounded bg-black/60 text-white focus-visible:opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100" onClick={() => onRemoveReference(item.id)} aria-label="移除参考音频">
                         <Trash2 className="size-3.5" />
                     </button>
                 </div>
             ))}
             {!references.length ? <div className="flex min-w-full items-center justify-center text-center text-sm text-stone-500">暂无参考音频，最多 {maxCount} 个，mp3/wav，单个 15MB 内</div> : null}
-        </div>
-    );
-}
-
-function ReferenceQuickActions({ imageCount, videoCount, audioCount, onPasteReferences, onUploadReferences }: { imageCount: number; videoCount: number; audioCount: number; onPasteReferences: () => void; onUploadReferences: () => void }) {
-    return (
-        <div className="flex h-11 items-center gap-1 rounded-xl border border-stone-200 bg-background px-2 dark:border-stone-800">
-            {imageCount || videoCount || audioCount ? <span className="min-w-7 text-xs text-stone-500">{imageCount + videoCount + audioCount} 个</span> : null}
-            <Button title="读取剪切板" size="small" type="text" icon={<ClipboardPaste className="size-3.5" />} onClick={onPasteReferences} />
-            <Button title="上传参考素材" size="small" type="text" icon={<Upload className="size-3.5" />} onClick={onUploadReferences} />
         </div>
     );
 }
@@ -1912,75 +1851,23 @@ function optionPillClass(active: boolean) {
     ].join(" ");
 }
 
-function QuickSelect({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) {
-    return (
-        <label className="grid gap-1 text-xs text-stone-500 dark:text-stone-400">
-            {label}
-            <select className="h-11 min-w-0 rounded-xl border border-stone-200 bg-background px-3 text-sm text-stone-900 outline-none dark:border-stone-800 dark:text-stone-100" value={value} onChange={(event) => onChange(event.target.value)}>
-                {options.map((item) => (
-                    <option key={item.value} value={item.value}>
-                        {item.label}
-                    </option>
-                ))}
-            </select>
-        </label>
-    );
-}
-
-function QuickNumber({ label, value, min, max, onChange, clampOnChange = true, normalizeOnBlur }: { label: string; value: string; min: number; max: number; onChange: (value: string) => void; clampOnChange?: boolean; normalizeOnBlur?: (value: string) => string }) {
-    return (
-        <label className="grid gap-1 text-xs text-stone-500 dark:text-stone-400">
-            {label}
-            <input className="h-11 min-w-0 rounded-xl border border-stone-200 bg-background px-3 text-sm text-stone-900 outline-none dark:border-stone-800 dark:text-stone-100" type="number" min={min} max={max} value={value} onChange={(event) => onChange(clampOnChange ? clampQuickNumberValue(event.target.value, min, max) : event.target.value)} onBlur={(event) => onChange(normalizeOnBlur ? normalizeOnBlur(event.target.value) : clampQuickNumberValue(event.target.value, min, max))} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
-        </label>
-    );
-}
-
-function clampQuickNumberValue(value: string, min: number, max: number) {
-    const number = Math.floor(Number(value) || min);
-    return String(Math.max(min, Math.min(max, number)));
-}
-
-function KlingV26BottomSettings({ config, updateConfig, generateAudio, isKlingV3 }: { config: AiConfig; updateConfig: UpdateAiConfig; generateAudio: boolean; isKlingV3: boolean }) {
-    const mode = isKlingV3 && config.videoMode === "4k" ? "4k" : config.videoMode === "pro" ? "pro" : "std";
-    const modeOptions = isKlingV3 ? [{ value: "std", label: "720P" }, { value: "pro", label: "1080P" }, { value: "4k", label: "4K" }] : [{ value: "std", label: "标准(720P 无声)" }, { value: "pro", label: "专业(1080P 音频)" }];
-    return (
-        <>
-            <QuickSelect label="模式选择" value={mode} options={modeOptions} onChange={(value) => updateConfig("videoMode", value)} />
-            <QuickSelect label="尺寸" value={klingBottomSizeValue(config.size)} options={[{ value: "16:9", label: "16:9" }, { value: "9:16", label: "9:16" }, { value: "1:1", label: "1:1" }]} onChange={(value) => updateConfig("size", value === "1:1" ? "1024x1024" : value)} />
-            <QuickNumber label="秒数" value={isKlingV3 ? String(config.videoSeconds ?? "") : normalizeKlingV26Seconds(config.videoSeconds)} min={isKlingV3 ? 3 : 5} max={isKlingV3 ? 15 : 10} onChange={(value) => updateConfig("videoSeconds", isKlingV3 ? value : normalizeKlingV26Seconds(value))} clampOnChange={!isKlingV3} />
-            <QuickSwitch label="生成音频" checked={generateAudio} onChange={(checked) => updateConfig("videoGenerateAudio", String(checked))} />
-        </>
-    );
-}
-
-
-function QuickSwitch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
-    return (
-        <label className="grid gap-1 text-xs text-stone-500 dark:text-stone-400">
-            {label}
-            <span className="flex h-11 items-center justify-center rounded-xl border border-stone-200 bg-background px-3 dark:border-stone-800">
-                <Switch size="small" checked={checked} onChange={onChange} />
-            </span>
-        </label>
-    );
-}
-
 function GenerationSettings({ config, model, updateConfig, openConfigDialog }: { config: AiConfig; model: string; updateConfig: UpdateAiConfig; openConfigDialog: (shouldPromptContinue?: boolean) => void }) {
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const theme = useCreationTheme();
 
     return (
         <div className="space-y-3">
             <WorkbenchSection title="模型">
                 <ModelPicker config={config} value={model} channelId={config.videoChannelId} workflowRef={config.videoWorkflowRef} onWorkflowChange={(value) => updateConfig("videoWorkflowRef", value)} onChange={(value, channelId) => { updateConfig("videoModel", value); if (channelId) updateConfig("videoChannelId", channelId); }} capability="video" fullWidth onMissingConfig={() => openConfigDialog(false)} />
             </WorkbenchSection>
-            <VideoSettingsPanel config={config} modelName={model} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="space-y-3" />
+            <VideoSettingsPanel showAmazonPresets config={config} modelName={model} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="space-y-3" />
         </div>
     );
 }
 
 function ResultsPanel({
-    className = "",
+    layout,
+    onLayoutChange,
+    onBrowsePrompts,
     results,
     logs,
     pendingCount,
@@ -2003,7 +1890,9 @@ function ResultsPanel({
     onSaveAsset,
     syncingVideoIds,
 }: {
-    className?: string;
+    layout: WorkbenchLayout;
+    onLayoutChange: (layout: WorkbenchLayout) => void;
+    onBrowsePrompts: () => void;
     results: GenerationResult[];
     logs: GenerationLog[];
     pendingCount: number;
@@ -2031,28 +1920,28 @@ function ResultsPanel({
     const liveLogIds = new Set(visibleResults.flatMap((result) => [result.taskLogId, result.id]).filter((id): id is string => Boolean(id)));
     const visibleLogs = logs.filter((log) => !liveLogIds.has(log.id) && !videoLogIdentityKeys(log).some((key) => liveResultKeys.has(key)));
     const totalCount = visibleResults.length + visibleLogs.length;
+    const layoutTitle = layout === "bottom" ? "切换到侧边工作台" : "切换到底部工作台";
     const allSelected = Boolean(visibleLogs.length) && visibleLogs.every((log) => selectedLogIds.includes(log.id));
     const selectedVideos = visibleLogs.flatMap((log) => selectedLogIds.includes(log.id) && log.video ? [log.video] : []);
     const toggleVisibleLogs = () => onSelectedLogIdsChange(allSelected ? selectedLogIds.filter((id) => !visibleLogs.some((log) => log.id === id)) : Array.from(new Set([...selectedLogIds, ...visibleLogs.map((log) => log.id)])));
 
     return (
-        <section className={`thin-scrollbar rounded-lg border border-stone-200 bg-card p-4 shadow-sm dark:border-stone-800 lg:min-h-0 lg:overflow-y-auto lg:p-5 ${className}`}>
-            <div className="mb-4 flex items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-2">
-                    <HistoryIcon />
-                    <h2 className="truncate text-xl font-semibold">全部成果</h2>
-                    <Tag className="m-0">{totalCount}</Tag>
-                    {pendingCount ? <Tag className="m-0 px-2 py-1">{pendingCount} 个生成中</Tag> : null}
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                    <Button size="small" icon={<Plus className="size-3.5" />} onClick={onCreateSession}>新建</Button>
-                    <Button size="small" icon={<CheckSquare className="size-3.5" />} disabled={!visibleLogs.length} onClick={toggleVisibleLogs}>{allSelected ? "取消" : "全选"}</Button>
-                    <Button size="small" icon={<Download className="size-3.5" />} disabled={!selectedVideos.length} onClick={() => selectedVideos.forEach(onDownload)}>下载</Button>
-                    <Button size="small" danger icon={<Trash2 className="size-3.5" />} disabled={!selectedLogIds.length} onClick={onDeleteSelected}>删除</Button>
-                </div>
-            </div>
+        <section className={`flex min-w-0 flex-1 flex-col ${layout === "bottom" ? "min-h-0" : "min-h-80 @min-[900px]/main:min-h-0"}`}>
+            <UserPageTools summary={<>
+                <h2 className="!m-0">全部成果</h2>
+                <span className="tabular-nums">{totalCount}</span>
+                {pendingCount > 0 && <span>{pendingCount} 个生成中</span>}
+            </>}>
+                <Button type="text" size="small" icon={<Plus className="size-3.5" />} onClick={onCreateSession}>新建</Button>
+                <Button type="text" size="small" title={layoutTitle} aria-label={layoutTitle} icon={layout === "bottom" ? <PanelLeft size={16} /> : <PanelBottom size={16} />} onClick={() => onLayoutChange(layout === "bottom" ? "side" : "bottom")} />
+                {visibleLogs.length > 0 && <Button size="small" type="text" icon={<CheckSquare className="size-3.5" />} onClick={toggleVisibleLogs}>{allSelected ? "取消" : "全选"}</Button>}
+                {selectedLogIds.length > 0 && <>
+                    <Button size="small" type="text" icon={<Download className="size-3.5" />} disabled={!selectedVideos.length} onClick={() => selectedVideos.forEach(onDownload)}>下载</Button>
+                    <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} onClick={onDeleteSelected}>删除 {selectedLogIds.length}</Button>
+                </>}
+            </UserPageTools>
             {totalCount ? (
-                <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+                <div className="thin-scrollbar grid min-h-0 grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))] items-start gap-4 overflow-y-auto pb-2">
                     {visibleResults.map((result, index) => (result.status === "success" && result.video ? <ResultVideoCard key={result.id} result={result} video={result.video} index={index} syncing={syncingVideoIds.includes(result.video.id)} onCopyPrompt={onCopyPrompt} onDownload={onDownload} onSync={(video) => onSyncResult(result.id, video, index)} onSaveAsset={onSaveAsset} /> : result.status === "failed" ? <FailedVideoCard key={result.id} result={result} error={result.error || "生成失败"} onCopyPrompt={onCopyPrompt} onPreview={() => onPreviewResult(result)} onRetry={() => onRetryResult(result)} /> : <PendingVideoCard key={result.id} result={result} now={now} onCopyPrompt={onCopyPrompt} onStop={() => onStopResult(result)} onRetry={() => onRetryResult(result)} onDelete={() => { const log = logs.find((item) => item.id === (result.taskLogId || result.id)); if (log) onDeleteLog(log); }} />))}
                     {visibleLogs.map((log, index) => {
                         const model = modelKey(log.model);
@@ -2067,17 +1956,19 @@ function ResultsPanel({
                     })}
                 </div>
             ) : (
-                <div className="flex min-h-[320px] flex-col items-center justify-center rounded-lg border border-dashed border-stone-300 text-center dark:border-stone-700 lg:min-h-[560px]">
-                    <VideoIcon className="mb-4 size-11 text-stone-400" />
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有生成视频" />
+                <div className="thin-scrollbar flex min-h-0 flex-1 flex-col items-center overflow-y-auto text-center">
+                    <div className="my-auto flex flex-col items-center gap-3 py-4">
+                        <button type="button" aria-label="浏览提示词灵感" title="浏览提示词灵感" onClick={onBrowsePrompts} className="group relative mb-4 h-24 w-44 [@media(max-height:660px)]:hidden [&>img]:absolute [&>img]:h-[84px] [&>img]:w-[72px] [&>img]:rounded-lg [&>img]:border-2 [&>img]:border-background [&>img]:object-cover [&>img]:shadow-sm [&>img]:transition-transform">
+                            <img src="/commerce-studio.webp" alt="" className="bottom-0 left-2 -rotate-12 group-hover:-translate-x-1" />
+                            <img src="/commerce-paper.webp" alt="" className="right-2 bottom-0 rotate-12 group-hover:translate-x-1" />
+                            <img src="/commerce-mist.webp" alt="" className="top-0 left-1/2 -translate-x-1/2 group-hover:-translate-y-1" />
+                        </button>
+                        <h3 className="text-lg font-medium">还没有生成视频</h3>
+                    </div>
                 </div>
             )}
         </section>
     );
-}
-
-function HistoryIcon() {
-    return <History className="size-4 shrink-0 text-stone-400" />;
 }
 
 function ResultVideoCard({ result, video, index, syncing, onCopyPrompt, onDownload, onSync, onSaveAsset }: { result: GenerationResult; video: GeneratedVideo; index: number; syncing: boolean; onCopyPrompt: (text: string) => void | Promise<void>; onDownload: (video: GeneratedVideo) => void; onSync: (video: GeneratedVideo) => void; onSaveAsset: (video: GeneratedVideo) => void }) {
@@ -2089,7 +1980,7 @@ function ResultVideoCard({ result, video, index, syncing, onCopyPrompt, onDownlo
                     <Tag className="m-0 text-[10px]" color="blue">成功</Tag>
                 </div>
                 <ReferenceThumbnailOverlay references={result.references} className="left-1.5 top-1.5" />
-                <video src={video.url} controls className="size-full object-contain" />
+                <video src={video.url} controls playsInline preload="metadata" className="size-full object-contain" />
             </div>
             <TaskInfo item={result} onCopyPrompt={onCopyPrompt} />
             <VideoMetaBar video={video} index={index} syncing={syncing} onDownload={onDownload} onSync={onSync} onSaveAsset={onSaveAsset} />
@@ -2165,39 +2056,39 @@ function HistoryLogCard({ log, index, selected, active, syncing, onSelectedChang
     const [expanded, setExpanded] = useState(false);
     const [detailOpen, setDetailOpen] = useState(false);
     return (
-        <div className={`overflow-hidden rounded-lg border bg-background dark:bg-stone-950 ${active ? "border-stone-900 dark:border-stone-100" : "border-stone-200 dark:border-stone-800"}`}>
-            <div className="relative aspect-video bg-stone-100 dark:bg-stone-900">
+        <div className={`min-w-0 overflow-hidden rounded-lg border bg-background ${active || selected ? "border-foreground" : "border-border"}`}>
+            <div className="relative bg-muted" style={{ aspectRatio: log.video?.width && log.video.height ? `${log.video.width} / ${log.video.height}` : "16 / 9", maxHeight: "55dvh" }}>
                 <div className="absolute left-1.5 top-1.5 z-10 flex items-center gap-1 rounded-md bg-white/85 px-1.5 py-1 shadow-sm dark:bg-stone-950/80">
-                    <Checkbox checked={selected} onChange={(event) => onSelectedChange(event.target.checked)} />
+                    <Checkbox aria-label={`选择第 ${index + 1} 条视频记录`} checked={selected} onChange={(event) => onSelectedChange(event.target.checked)} />
                     <Button size="small" type="text" danger title="删除" className="!h-6 !w-6 !p-0" icon={<Trash2 className="size-3.5" />} onClick={onDelete} />
                 </div>
                 <div className="absolute right-1.5 top-1.5 z-10 flex gap-1">
                     {log.video ? <VideoSourceTag video={log.video} /> : null}
                     <Tag className="m-0 text-[10px]" color={log.status === "成功" ? "blue" : log.status === "生成中" || log.status === "停止中" ? "processing" : log.status === "已停止" ? undefined : "red"}>{log.status}</Tag>
                 </div>
-                {log.video ? <video src={log.video.url} controls className="size-full bg-black object-contain" /> : log.status === "已停止" ? <div className="flex size-full flex-col items-center justify-center gap-2 text-sm"><Square className="size-7" /><span>已停止</span></div> : <div className="flex size-full flex-col items-center justify-center gap-2 p-5 text-center text-sm text-red-500"><AlertCircle className="size-7" /><span>{log.error || "没有可显示的视频"}</span></div>}
-                <ReferenceThumbnailOverlay references={log.references} className="bottom-1.5 right-1.5" />
+                {log.video ? <video src={log.video.url} controls playsInline preload="metadata" className="absolute inset-0 size-full bg-black object-contain" /> : log.status === "已停止" ? <div className="flex size-full flex-col items-center justify-center gap-2 text-sm"><Square className="size-7" /><span>已停止</span></div> : <div className="flex size-full flex-col items-center justify-center gap-2 p-5 text-center text-sm text-red-500"><AlertCircle className="size-7" /><span>{log.error || "没有可显示的视频"}</span></div>}
+                <ReferenceThumbnailOverlay references={log.references} className="pointer-events-none left-1.5 top-12" />
             </div>
-            <div className="space-y-2 border-t border-stone-200 p-2.5 text-xs dark:border-stone-800">
-                <div className={`${expanded ? "" : "line-clamp-2"} whitespace-pre-wrap text-stone-700 dark:text-stone-200`}>{log.prompt}</div>
-                <div className="flex items-center justify-end gap-1">
-                    <Button size="small" type="text" icon={<Copy className="size-3.5" />} onClick={() => void onCopyPrompt(log.prompt)}>复制</Button>
-                    <Button size="small" type="text" icon={expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />} onClick={() => setExpanded((value) => !value)}>{expanded ? "收起" : "展开"}</Button>
+            <div className="space-y-2 p-2.5 text-xs">
+                <div className="flex items-start gap-1">
+                    <div className={`${expanded ? "" : "line-clamp-2"} mr-auto min-w-0 whitespace-pre-wrap break-words leading-6`}>{log.prompt}</div>
+                    <Button size="small" type="text" title="复制提示词" aria-label="复制提示词" icon={<Copy className="size-3.5" />} onClick={() => void onCopyPrompt(log.prompt)} />
+                    <Button size="small" type="text" title={expanded ? "收起" : "展开参数"} aria-expanded={expanded} icon={expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />} onClick={() => setExpanded((value) => !value)} />
                 </div>
-                <div className="flex flex-wrap gap-1">
-                    <Tag className="m-0 text-[10px]">{formatLogTime(log.createdAt)}</Tag>
-                    <Tag className="m-0 text-[10px]">{log.model}</Tag>
-                    <Tag className="m-0 text-[10px]">{log.size}</Tag>
-                    <Tag className="m-0 text-[10px]">{log.resolution}p</Tag>
-                    <Tag className="m-0 text-[10px]">{log.seconds}s</Tag>
-                    <Tag className="m-0 text-[10px]">数量 {log.taskCount || 1}</Tag>
-                    <Tag className="m-0 text-[10px]">{formatDuration(log.durationMs)}</Tag>
-                </div>
+                {expanded && <div className="flex flex-wrap gap-x-2 gap-y-1 break-all text-muted-foreground">
+                    <span>{formatLogTime(log.createdAt)}</span>
+                    <span>{log.model}</span>
+                    <span>{log.size}</span>
+                    {log.resolution && <span>{videoResolutionLabel(log.resolution)}</span>}
+                    {log.seconds && <span>{videoSecondsLabel(log.seconds)}</span>}
+                    <span>数量 {log.taskCount || 1}</span>
+                    <span>{formatDuration(log.durationMs)}</span>
+                </div>}
                 {log.error ? <div className="flex items-start justify-between gap-2 rounded-md bg-red-100 px-2 py-1 text-red-600 dark:bg-red-950/40 dark:text-red-300"><span className="line-clamp-2 min-w-0">{log.error}</span><Button size="small" type="text" className="!h-auto !p-0 text-xs" onClick={() => setDetailOpen(true)}>详情</Button></div> : null}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-stone-200 px-2.5 py-2 dark:border-stone-800">
                 <div className="flex flex-wrap gap-1">
-                    <Button size="small" onClick={onPreview}>载入</Button>
+                    <Button size="small" type="text" onClick={onPreview}>复用参数</Button>
                     <Button size="small" icon={<RotateCcw className="size-3.5" />} onClick={onRetry}>重试</Button>
                     {draftAction}
                 </div>
@@ -2941,7 +2832,7 @@ function moveListItem<T>(items: T[], index: number, offset: number) {
     const targetIndex = index + offset;
     if (targetIndex < 0 || targetIndex >= items.length) return items;
     const next = [...items];
-    [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
+    next.splice(targetIndex, 0, ...next.splice(index, 1));
     return next;
 }
 
@@ -2949,8 +2840,8 @@ function ReferenceOrderButtons({ index, total, onMove }: { index: number; total:
     if (total <= 1) return null;
     return (
         <div className="absolute inset-x-1 bottom-1 flex justify-between">
-            <Button size="small" className="!h-6 !w-6 !min-w-6 !rounded-full !bg-white/85 !p-0 !shadow-sm" icon={<ArrowLeft className="size-3" />} disabled={index <= 0} onClick={() => onMove(-1)} />
-            <Button size="small" className="!h-6 !w-6 !min-w-6 !rounded-full !bg-white/85 !p-0 !shadow-sm" icon={<ArrowRight className="size-3" />} disabled={index >= total - 1} onClick={() => onMove(1)} />
+            <Button size="small" title="向左移" aria-label="向左移" className="!size-6 !rounded-full !bg-background/90 !p-0" icon={<ArrowLeft className="size-3" />} disabled={index <= 0} onClick={() => onMove(-1)} />
+            <Button size="small" title="向右移" aria-label="向右移" className="!size-6 !rounded-full !bg-background/90 !p-0" icon={<ArrowRight className="size-3" />} disabled={index >= total - 1} onClick={() => onMove(1)} />
         </div>
     );
 }
@@ -3121,13 +3012,6 @@ const characterOrientationOptions = [{ value: "image", label: "图片" }, { valu
 
 function normalizeCharacterOrientation(value: string | undefined) {
     return value === "image" ? "image" : "video";
-}
-
-function klingBottomSizeValue(value: string) {
-    const normalized = String(value || "").trim().toLowerCase();
-    if (["9:16", "720x1280", "1080x1920"].includes(normalized)) return "9:16";
-    if (["1024x1024", "1080x1080"].includes(normalized)) return "1:1";
-    return "16:9";
 }
 
 function normalizeKlingV26Ratio(value: string) {

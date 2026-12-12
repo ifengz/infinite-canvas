@@ -3,7 +3,10 @@ import { App, Button, Input, Switch, Tag } from "antd";
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { ModelPicker } from "@/components/model-picker";
+import { KlingAmazonPresets } from "@/components/video-settings-panel";
 import { boolConfig } from "@/lib/seedance-video";
+import { normalizeKlingV26Ratio } from "@/services/api/protocols/kling-models";
+import { useCreationTheme } from "@/stores/use-theme-store";
 import type { AiConfig, VideoElementItem, VideoElementReference, VideoMultiPromptItem } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
 
@@ -139,7 +142,8 @@ export function KlingV26WorkbenchPanel({
     const { message } = App.useApp();
     const mode = isKlingV3 && config.videoMode === "4k" ? "4k" : config.videoMode === "pro" ? "pro" : "std";
     const seconds = isKlingV3 ? String(config.videoSeconds ?? "") : config.videoSeconds === "10" ? "10" : "5";
-    const ratio = klingRatioValue(config.size);
+    const ratio = normalizeKlingV26Ratio(config.size);
+    const theme = useCreationTheme();
     const generateAudio = boolConfig(config.videoGenerateAudio, false);
     const isKIEKlingV3 = isKlingV3 && klingProvider === "kie";
     const supportsMultiShot = klingOmniVariant !== "transformation";
@@ -326,6 +330,7 @@ export function KlingV26WorkbenchPanel({
                     <OptionGrid columns={isKlingV3 ? 3 : 2} options={isKlingV3 ? [{ value: "std", label: "720P" }, { value: "pro", label: "1080P" }, { value: "4k", label: "4K" }] : [{ value: "std", label: TEXT.std }, { value: "pro", label: TEXT.pro }]} value={mode} onChange={setMode} />
                 </KlingSection>
                 <KlingSection title={TEXT.size}>
+                    <KlingAmazonPresets mode={mode} ratio={ratio} isV3={isKlingV3} theme={theme} onConfigChange={updateConfig} />
                     <OptionGrid columns={3} options={[{ value: "16:9", label: "16:9" }, { value: "9:16", label: "9:16" }, { value: "1:1", label: "1:1" }]} value={ratio} onChange={(value) => updateConfig("size", value === "1:1" ? "1024x1024" : value)} />
                 </KlingSection>
                 <KlingSection title={TEXT.seconds}>
@@ -540,11 +545,4 @@ function normalizeMultiPrompts(value: VideoMultiPromptItem[] | undefined): Video
 function normalizeVideoCount(value: string | number) {
     const count = Math.floor(Number(value) || 1);
     return Math.max(1, Math.min(6, count));
-}
-
-function klingRatioValue(value: string) {
-    const normalized = String(value || "").trim().toLowerCase();
-    if (["9:16", "720x1280", "1080x1920"].includes(normalized)) return "9:16";
-    if (["1024x1024", "1080x1080"].includes(normalized)) return "1:1";
-    return "16:9";
 }

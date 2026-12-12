@@ -44,14 +44,51 @@ type VideoSettingsPanelProps = {
     className?: string;
     hideNegativePrompt?: boolean;
     visualOnly?: boolean;
+    showAmazonPresets?: boolean;
+    klingVariant?: "v26" | "v3";
 };
 
-export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5", hideNegativePrompt = false, visualOnly = false }: VideoSettingsPanelProps) {
+const amazonVideoPresets = [
+    { resolution: "720", ratio: "16:9", label: "品牌推广" },
+    { resolution: "1080", ratio: "16:9", label: "品牌推广 / Prime Video" },
+    { resolution: "4k", ratio: "16:9", label: "品牌推广 4K" },
+    { resolution: "1080", ratio: "9:16", label: "Twitch / APD 竖版" },
+] as const;
+
+function AmazonVideoPresets({ size, theme, allow1080 = true, allow4K = true, onSelect }: {
+    size: string;
+    theme: CanvasTheme;
+    allow1080?: boolean;
+    allow4K?: boolean;
+    onSelect: (resolution: string, ratio: string) => void;
+}) {
+    return (
+        <SettingGroup title="Amazon 广告尺寸" color={theme.node.muted}>
+            <div className="grid grid-cols-2 gap-2">
+                {amazonVideoPresets.map(({ resolution, ratio, label }) => {
+                    if ((resolution === "4k" && !allow4K) || (resolution === "1080" && !allow1080)) return null;
+                    const pixels = seedancePixelLabel(resolution, ratio);
+                    return (
+                        <button key={pixels} type="button" aria-pressed={size === pixels} title={`${label} · ${ratio}`} onClick={() => onSelect(resolution, ratio)}
+                            className="flex min-h-14 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1 text-sm transition hover:opacity-80"
+                            style={{ borderColor: size === pixels ? theme.node.text : theme.node.stroke }}>
+                            <span className="tabular-nums">{pixels.replace("x", "×")}</span>
+                            <span className="text-[11px] leading-4" style={{ color: theme.node.muted }}>{label}</span>
+                        </button>
+                    );
+                })}
+            </div>
+        </SettingGroup>
+    );
+}
+
+export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5", hideNegativePrompt = false, visualOnly = false, showAmazonPresets, klingVariant }: VideoSettingsPanelProps) {
     const model = modelName || config.model || config.videoModel;
     const autodl = isAutoDLConfig(config, model);
     const { data: workflow } = useAutoDLWorkflow(config, model);
-    if (isAPIMartKlingV26Config(config, modelName || config.model || config.videoModel) || isAPIMartKlingV3Config(config, modelName || config.model || config.videoModel) || isKIEKlingV3Config(config, modelName || config.model || config.videoModel)) {
-        return <KlingV26VideoSettingsPanel config={config} modelName={modelName} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} hideNegativePrompt={hideNegativePrompt} visualOnly={visualOnly} />;
+    const isV3 = klingVariant ? klingVariant === "v3" : isAPIMartKlingV3Config(config, model) || isKIEKlingV3Config(config, model);
+    if (isV3 || klingVariant === "v26" || isAPIMartKlingV26Config(config, model)) {
+        return <KlingV26VideoSettingsPanel config={config} isV3={isV3} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} hideNegativePrompt={hideNegativePrompt} visualOnly={visualOnly} showAmazonPresets={showAmazonPresets} />;
     }
     const generationMode = (
         <SettingGroup title="生成模式" color={theme.node.muted}>
@@ -66,7 +103,7 @@ export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, s
         </SettingGroup>
     );
     if (!autodl && isSeedanceVideoModel(model)) {
-        return <SeedanceVideoSettingsPanel generationMode={generationMode} config={config} modelName={modelName} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} visualOnly={visualOnly} />;
+        return <SeedanceVideoSettingsPanel generationMode={generationMode} config={config} modelName={modelName} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} visualOnly={visualOnly} showAmazonPresets={showAmazonPresets} />;
     }
 
     const grokMode = config.videoMode === "fun" || config.videoMode === "spicy" ? config.videoMode : "normal";
@@ -145,6 +182,10 @@ export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, s
                         <span className="text-lg opacity-45">↔</span>
                         <DimensionInput prefix="H" value={dimensions.height} disabled={size === "auto"} theme={theme} onChange={(value) => updateDimension("height", value)} />
                     </div>
+                    {showAmazonPresets && !zoeDraft && <AmazonVideoPresets size={size} theme={theme} onSelect={(quality, ratio) => {
+                        onConfigChange("vquality", quality);
+                        onConfigChange("size", seedancePixelLabel(quality, ratio));
+                    }} />}
                     <div className="grid grid-cols-3 gap-2.5">
                         {seedanceRatioOptions.map((item) => (
                             <button
@@ -195,10 +236,19 @@ export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, s
     );
 }
 
-function KlingV26VideoSettingsPanel({ config, modelName, onConfigChange, theme, showTitle, className, hideNegativePrompt, visualOnly }: VideoSettingsPanelProps) {
-    const isV3 = isAPIMartKlingV3Config(config, modelName || config.model || config.videoModel) || isKIEKlingV3Config(config, modelName || config.model || config.videoModel);
+export function KlingAmazonPresets({ mode, ratio, isV3, theme, onConfigChange }: Pick<VideoSettingsPanelProps, "theme" | "onConfigChange"> & { mode: string; ratio: string; isV3: boolean }) {
+    const resolution = mode === "4k" ? "4k" : mode === "pro" ? "1080" : "720";
+    return <AmazonVideoPresets size={seedancePixelLabel(resolution, ratio)} theme={theme} allow4K={isV3} onSelect={(quality, presetRatio) => {
+        onConfigChange("videoMode", quality === "4k" ? "4k" : quality === "1080" ? "pro" : "std");
+        if (!isV3 && quality === "720") onConfigChange("videoGenerateAudio", "false");
+        onConfigChange("size", presetRatio);
+    }} />;
+}
+
+function KlingV26VideoSettingsPanel({ config, isV3, onConfigChange, theme, showTitle, className, hideNegativePrompt, visualOnly, showAmazonPresets }: VideoSettingsPanelProps & { isV3: boolean }) {
     const mode = isV3 && config.videoMode === "4k" ? "4k" : config.videoMode === "pro" ? "pro" : "std";
     const ratio = normalizeKlingV26Ratio(config.size);
+    const resolution = mode === "4k" ? "4k" : mode === "pro" ? "1080" : "720";
     const generateAudio = boolConfig(config.videoGenerateAudio, false);
 
     return (
@@ -236,6 +286,7 @@ function KlingV26VideoSettingsPanel({ config, modelName, onConfigChange, theme, 
                     </div>
                 </SettingGroup>
                 <SettingGroup title="比例" color={theme.node.muted}>
+                    {showAmazonPresets && <KlingAmazonPresets mode={mode} ratio={ratio} isV3={isV3} theme={theme} onConfigChange={onConfigChange} />}
                     <div className="grid grid-cols-3 gap-2.5">
                         {klingV26RatioOptions.map((item) => (
                             <button
@@ -248,7 +299,7 @@ function KlingV26VideoSettingsPanel({ config, modelName, onConfigChange, theme, 
                             >
                                 <SizePreview width={ratioPreview(item.value).width} height={ratioPreview(item.value).height} color={theme.node.text} />
                                 <span>{item.label}</span>
-                                <span className="text-[10px] leading-none opacity-55">{klingV26RatioLabels[item.value]}</span>
+                                <span className="text-[10px] leading-none opacity-55">{showAmazonPresets ? seedancePixelLabel(resolution, item.value) : klingV26RatioLabels[item.value]}</span>
                             </button>
                         ))}
                     </div>
@@ -266,7 +317,7 @@ function KlingV26VideoSettingsPanel({ config, modelName, onConfigChange, theme, 
     );
 }
 
-function SeedanceVideoSettingsPanel({ config, modelName, onConfigChange, theme, showTitle, className, visualOnly, generationMode }: VideoSettingsPanelProps & { generationMode: ReactNode }) {
+function SeedanceVideoSettingsPanel({ config, modelName, onConfigChange, theme, showTitle, className, visualOnly, generationMode, showAmazonPresets }: VideoSettingsPanelProps & { generationMode: ReactNode }) {
     const model = modelName || config.model || config.videoModel;
     const modelId = modelKey(model);
     const seedance25 = modelId.includes("seedance-2-5") || modelId.includes("seedance2-5") || modelId.includes("sd2-5");
@@ -301,6 +352,10 @@ function SeedanceVideoSettingsPanel({ config, modelName, onConfigChange, theme, 
                     {isSeedanceFastOrMiniModel(model) ? <div className="text-[11px] leading-4 opacity-55">fast / mini 模型不支持 1080p，会自动使用 720p。</div> : null}
                 </SettingGroup>
                 <SettingGroup title="比例" color={theme.node.muted}>
+                    {showAmazonPresets && !draft && <AmazonVideoPresets size={seedancePixelLabel(resolution, ratio)} theme={theme} allow1080={!isSeedanceFastOrMiniModel(model)} allow4K={editableResolution && !isSeedanceFastOrMiniModel(model)} onSelect={(quality, presetRatio) => {
+                        onConfigChange("vquality", editableResolution ? quality : `${quality}p`);
+                        onConfigChange("size", presetRatio);
+                    }} />}
                     <div className="grid grid-cols-3 gap-2.5">
                         {seedanceRatioOptions.map((item) => (
                             <button
