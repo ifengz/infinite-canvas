@@ -39,7 +39,7 @@ export function AppSidebar() {
 
     return (
         <>
-            <aside className="relative flex h-16 shrink-0 items-center justify-between border-b border-border bg-background px-3 text-foreground transition-[width] duration-200 md:z-20 md:h-auto md:min-h-0 md:w-48 md:flex-col md:items-stretch md:justify-start md:border-r md:border-b-0 md:pb-5 md:sidebar-collapsed:w-16">
+            <aside className="relative flex h-16 shrink-0 items-center justify-between border-b border-border bg-background px-3 text-foreground transition-[width] duration-200 dark:bg-sidebar md:z-20 md:h-auto md:min-h-0 md:w-48 md:flex-col md:items-stretch md:justify-start md:border-r md:border-b-0 md:pb-5 md:sidebar-collapsed:w-16">
                 <button
                     type="button"
                     className="hidden size-6 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-colors hover:bg-sidebar-accent hover:text-foreground md:absolute md:-right-3 md:top-[58px] md:z-20 md:inline-flex"
@@ -72,7 +72,7 @@ export function AppSidebar() {
                             {links.map(({ slug: itemSlug, label: name, icon: Icon }) => {
                                 const active = itemSlug === activeToolSlug;
                                 return (
-                                    <Link key={itemSlug} href={`/${itemSlug}`} aria-current={active ? "page" : undefined} title={collapsed ? name : undefined} className={cn(navItemClass, active && "!bg-sidebar-accent font-medium text-sidebar-accent-foreground")}>
+                                    <Link key={itemSlug} href={`/${itemSlug}`} aria-current={active ? "page" : undefined} title={collapsed ? name : undefined} className={cn(navItemClass, active ? "!bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "dark:hover:!bg-secondary")}>
                                         <Icon aria-hidden="true" />
                                         <span className="whitespace-nowrap transition-opacity duration-150 md:sidebar-collapsed:opacity-0">{name}</span>
                                     </Link>

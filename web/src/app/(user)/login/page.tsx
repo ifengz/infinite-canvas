@@ -84,7 +84,7 @@ function LoginContent() {
     };
 
     return (
-        <main className="flex h-full min-h-0 items-center justify-center overflow-y-auto bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] px-6 py-10 [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)]">
+        <main className="page-dot-grid flex h-full min-h-0 items-center justify-center overflow-y-auto bg-background px-6 py-10">
             <section className="w-full max-w-[420px]">
                 <div className="mb-7 text-center">
                     <span
