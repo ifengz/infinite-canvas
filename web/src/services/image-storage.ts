@@ -360,7 +360,24 @@ export function getProxyUrl(url: string): string {
     return `/api/proxy-image?url=${encodeURIComponent(url)}`;
 }
 
+export function localFileKey(prefix: string, userId?: string) {
+    return `${prefix}:${encodeURIComponent(userId || "")}:${nanoid()}`;
+}
+
+export async function unusedLocalFiles(files: LocalForage, used: Set<string>, token: string) {
+    const { user } = useUserStore.getState();
+    if (!user?.id || !token || token !== useUserStore.getState().token) return [];
+    const owner = encodeURIComponent(user.id);
+    const keys = await files.keys();
+    if (token !== useUserStore.getState().token) return [];
+    return keys.filter((key) => {
+        const parts = key.split(":");
+        return parts.length === 3 && parts[0] !== "server" && parts[1] === owner && !used.has(key);
+    });
+}
+
 export async function uploadImage(input: string | Blob, options: UploadImageOptions = {}): Promise<UploadedImage> {
+    const owner = useUserStore.getState().user?.id;
     const url = typeof input === "string" ? getProxyUrl(input) : input;
     let blob: Blob;
     if (typeof url === "string") {
@@ -382,7 +399,7 @@ export async function uploadImage(input: string | Blob, options: UploadImageOpti
         const serverUpload = await maybeUploadImageToServer(blob, options.token);
         if (serverUpload) return serverUpload;
     }
-    const storageKey = `image:${nanoid()}`;
+    const storageKey = localFileKey("image", owner);
     await store.setItem(storageKey, blob);
     const urlObj = URL.createObjectURL(blob);
     objectUrls.set(storageKey, urlObj);
@@ -687,13 +704,11 @@ export async function deleteStoredImages(keys: Iterable<string>, ownerToken?: st
     );
 }
 
-export async function cleanupUnusedImages(usedData: unknown, storageKeys: ReadonlyMap<string, string> = new Map(), ownerToken?: string) {
+export async function cleanupUnusedImages(usedData: unknown, storageKeys: ReadonlyMap<string, string> = new Map(), ownerToken = useUserStore.getState().token) {
     const usedKeys = collectImageStorageKeys(usedData, new Set(), storageKeys);
-    const unused = Array.from(new Set(storageKeys.values())).filter((key) => key.startsWith("server:") && !usedKeys.has(key));
-    await store.iterate((_value, key) => {
-        if (!usedKeys.has(key)) unused.push(key);
-    });
-    await deleteStoredImages(unused, ownerToken);
+    const remote = Array.from(new Set(storageKeys.values())).filter((key) => key.startsWith("server:") && !usedKeys.has(key));
+    const local = await unusedLocalFiles(store, usedKeys, ownerToken);
+    await deleteStoredImages([...remote, ...local], ownerToken);
 }
 
 export function collectImageStorageKeys(value: unknown, keys = new Set<string>(), knownUrls?: ReadonlyMap<string, string>, capturedUrls?: Map<string, string>) {

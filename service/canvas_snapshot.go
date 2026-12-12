@@ -90,10 +90,15 @@ func RestoreCurrentUserCanvasSnapshot(ctx context.Context, projectID string, sna
 		return nil, errors.New("历史版本不存在")
 	}
 	// 回滚会覆盖当前画布，先把当前内容强制存一份，避免回滚本身变成不可逆操作。
-	if current, ok, currentErr := repository.GetUserCanvasProject(user.ID, projectID); currentErr == nil && ok {
-		forceCanvasSnapshot(current)
+	current, ok, err := repository.GetUserCanvasProject(user.ID, projectID)
+	if err != nil {
+		return nil, err
 	}
-	raw, err := withCanvasUpdatedAt(json.RawMessage(snapshot.ProjectData), now())
+	if !ok {
+		return nil, errors.New("画布项目已删除")
+	}
+	forceCanvasSnapshot(current)
+	raw, err := withCanvasUpdatedAt(json.RawMessage(snapshot.ProjectData), time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +106,7 @@ func RestoreCurrentUserCanvasSnapshot(ctx context.Context, projectID string, sna
 	if err != nil {
 		return nil, err
 	}
-	saved, err := repository.SaveUserCanvasProject(project)
+	saved, err := repository.SaveUserCanvasProject(project, current.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}

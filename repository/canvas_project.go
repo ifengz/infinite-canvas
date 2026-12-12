@@ -45,9 +45,9 @@ func GetUserCanvasProject(userID string, id string) (model.CanvasProject, bool, 
 	return project, true, nil
 }
 
-func SaveUserCanvasProject(
-	project model.CanvasProject,
-) (model.CanvasProject, error) {
+var ErrCanvasConflict = errors.New("canvas version conflict")
+
+func SaveUserCanvasProject(project model.CanvasProject, baseUpdatedAt string) (model.CanvasProject, error) {
 	db, err := DB()
 	if err != nil {
 		return project, err
@@ -56,49 +56,28 @@ func SaveUserCanvasProject(
 	project.UserID = strings.TrimSpace(project.UserID)
 	project.ID = strings.TrimSpace(project.ID)
 
-	var current model.CanvasProject
-	err = db.First(
-		&current,
-		"user_id = ? AND id = ?",
-		project.UserID,
-		project.ID,
-	).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return project, db.Create(&project).Error
+	if baseUpdatedAt == "" {
+		result := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&project)
+		if result.Error != nil || result.RowsAffected == 1 {
+			return project, result.Error
+		}
+	} else if baseUpdatedAt != project.UpdatedAt {
+		result := db.Model(&model.CanvasProject{}).
+			Where("user_id = ? AND id = ? AND deleted_at = '' AND updated_at = ?", project.UserID, project.ID, baseUpdatedAt).
+			Updates(map[string]any{"project_data": project.ProjectData, "updated_at": project.UpdatedAt})
+		if result.Error != nil || result.RowsAffected == 1 {
+			return project, result.Error
+		}
 	}
+
+	current, found, err := GetUserCanvasProject(project.UserID, project.ID)
 	if err != nil {
 		return project, err
 	}
-	if current.DeletedAt != "" || current.UpdatedAt > project.UpdatedAt {
+	if found && current.ProjectData == project.ProjectData {
 		return current, nil
 	}
-
-	result := db.Model(&model.CanvasProject{}).
-		Where(
-			"user_id = ? AND id = ? AND deleted_at = '' AND updated_at <= ?",
-			project.UserID,
-			project.ID,
-			project.UpdatedAt,
-		).
-		Updates(map[string]any{
-			"project_data": project.ProjectData,
-			"updated_at":   project.UpdatedAt,
-		})
-	if result.Error != nil {
-		return project, result.Error
-	}
-	if result.RowsAffected == 0 {
-		if err := db.First(
-			&current,
-			"user_id = ? AND id = ?",
-			project.UserID,
-			project.ID,
-		).Error; err != nil {
-			return project, err
-		}
-		return current, nil
-	}
-	return project, nil
+	return current, ErrCanvasConflict
 }
 
 func SaveUserCanvasProjects(
@@ -107,7 +86,7 @@ func SaveUserCanvasProjects(
 ) ([]model.CanvasProject, error) {
 	for _, project := range projects {
 		project.UserID = userID
-		if _, err := SaveUserCanvasProject(project); err != nil {
+		if _, err := SaveUserCanvasProject(project, ""); err != nil && !errors.Is(err, ErrCanvasConflict) {
 			return nil, err
 		}
 	}

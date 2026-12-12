@@ -205,9 +205,10 @@ export const useAssetStore = create<AssetStore>()(
                 if (syncTimer) window.clearTimeout(syncTimer);
                 syncTimer = null;
             },
-            cleanupImages: (extra, storageKeys, ownerToken) => {
+            cleanupImages: (extra, storageKeys, ownerToken = useUserStore.getState().token) => {
                 window.setTimeout(async () => {
                     const { useCanvasStore } = await import("@/app/(user)/canvas/stores/use-canvas-store");
+                    if (!ownerToken || ownerToken !== useUserStore.getState().token || !useCanvasStore.getState().hydrated) return;
                     const { loadLocalAgentSkills, useAgentSkillStore } = await import("@/stores/use-agent-skill-store");
                     const logKeys: string[] = [];
                     try {
@@ -252,7 +253,7 @@ export const useAssetStore = create<AssetStore>()(
                     } catch (error) {
                         console.error("Error gathering Skill keys in cleanupImages", error);
                     }
-                    await cleanupUnusedMedia({ assets: get().assets, projects: useCanvasStore.getState().projects, extra, logKeys });
+                    await cleanupUnusedMedia({ assets: get().assets, projects: useCanvasStore.getState().projects, extra, logKeys }, ownerToken);
                 }, 0);
             },
         }),

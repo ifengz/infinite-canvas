@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { App } from "antd";
 import { usePathname, useRouter } from "next/navigation";
 
 import { AppConfigModal } from "@/components/layout/app-config-modal";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { fetchUserConfig } from "@/services/api/user-config";
 import { useUserStore } from "@/stores/use-user-store";
+import { useCanvasStore } from "./canvas/stores/use-canvas-store";
 
 const publicPaths = ["/", "/login", "/tokendance/callback"];
 
@@ -15,7 +17,8 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const router = useRouter();
     const user = useUserStore((state) => state.user);
     const isReady = useUserStore((state) => state.isReady);
-    const wasLoggedOutRef = useRef(false);
+    const { message } = App.useApp();
+    const canvasError = useCanvasStore((state) => Object.values(state.errors).find(Boolean));
     const isCanvasEditor = /^\/canvas\/[^/]+/.test(pathname);
     const isProtectedPage = !publicPaths.includes(pathname);
 
@@ -25,28 +28,19 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     }, [isProtectedPage, isReady, pathname, router, user]);
 
     useEffect(() => {
-        if (!isReady) return;
-        if (!user) {
-            wasLoggedOutRef.current = true;
-            return;
-        }
-        const syncCanvasAfterLogin = wasLoggedOutRef.current;
+        if (!canvasError) return;
+        message.error({ key: "canvas-save", content: canvasError, duration: 0 });
+        return () => message.destroy("canvas-save");
+    }, [canvasError, message]);
+
+    useEffect(() => {
+        if (!isReady || !user) return;
         const token = useUserStore.getState().token;
         if (!token) return;
-        wasLoggedOutRef.current = false;
         fetchUserConfig(token).then(async (config) => {
             const syncEnabled = config.syncCapabilities?.userData === true;
-            const { useCanvasStore } = await import("@/app/(user)/canvas/stores/use-canvas-store");
-            const canvasStore = useCanvasStore.getState();
-            canvasStore.setSyncEnabled(syncEnabled);
-            if (
-                syncCanvasAfterLogin &&
-                syncEnabled &&
-                canvasStore.hydrated
-            ) {
-                void canvasStore.syncWithRemote(token, true);
-            }
             const { useAssetStore } = await import("@/stores/use-asset-store");
+            if (token !== useUserStore.getState().token) return;
             void useAssetStore.getState().hydrateAccountAssets(token, syncEnabled);
         }).catch(() => { });
     }, [isReady, user]);

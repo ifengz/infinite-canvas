@@ -338,6 +338,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     }, [applyResize, data.id, handleResizeMove, onResize]);
 
     const handleResizeMouseDown = (event: React.MouseEvent, corner: ResizeCorner) => {
+        if (event.button !== 0) return;
         event.stopPropagation();
         event.preventDefault();
         resizeRef.current = {
