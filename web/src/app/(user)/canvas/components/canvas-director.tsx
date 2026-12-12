@@ -1,7 +1,11 @@
 "use client";
 
+import { Modal } from "antd";
+import { Maximize2, Minimize2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
+import { canvasThemes } from "@/lib/canvas-theme";
 import type { CanvasDirectorCapture, CanvasDirectorPanorama, CanvasDirectorVideo } from "../types";
 
 type PanoramaRemoval = Pick<CanvasDirectorPanorama, "edgeId" | "sourceNodeId">;
@@ -33,6 +37,16 @@ export function CanvasDirector({
     const themeRef = useRef(theme);
     const sessionSentRef = useRef(false);
     const [ready, setReady] = useState(false);
+    const [actions, setActions] = useState<Element | null>(null);
+    const [maximized, setMaximized] = useState(false);
+    const palette = canvasThemes[theme];
+
+    useEffect(() => {
+        const stopCanvasShortcut = (event: Event) => event.stopPropagation();
+        const events = ["keydown", "keyup", "copy", "paste"] as const;
+        events.forEach((type) => document.addEventListener(type, stopCanvasShortcut));
+        return () => events.forEach((type) => document.removeEventListener(type, stopCanvasShortcut));
+    }, []);
 
     useEffect(() => {
         projectRef.current = project;
@@ -52,6 +66,7 @@ export function CanvasDirector({
 
             const type = event.data?.type;
             if (type === "storyai:director-ready") {
+                setActions(iframeRef.current?.contentDocument?.querySelector(".top-bar-actions") ?? null);
                 setReady(true);
                 return;
             }
@@ -123,9 +138,47 @@ export function CanvasDirector({
         postToDesk("storyai:director-panoramas", { panoramas });
     }, [panoramas, postToDesk, ready]);
 
+    const sizeLabel = maximized ? "还原" : "最大化";
+    const SizeIcon = maximized ? Minimize2 : Maximize2;
+    const toggleSize = () => setMaximized((current) => !current);
+    const buttonClass = "grid size-9 cursor-pointer place-items-center rounded-md hover:bg-current/10";
+
     return (
-        <div className="fixed inset-0 z-[2000]">
-            <iframe ref={iframeRef} title="3D导演台" src="/director/index.html" className="block h-full w-full border-0" />
-        </div>
+        <Modal
+            open
+            centered
+            title={<span className="sr-only">3D 导演台</span>}
+            footer={null}
+            closable={false}
+            keyboard={false}
+            mask={{ closable: false }}
+            width={maximized ? "100%" : "94vw"}
+            style={{ maxWidth: "none", margin: 0, padding: 0 }}
+            styles={{
+                header: { margin: 0 },
+                container: {
+                    padding: 0, overflow: "hidden", background: palette.node.panel, color: palette.node.text,
+                    borderRadius: maximized ? 0 : 8, border: maximized ? "none" : `1px solid ${palette.node.stroke}`,
+                },
+            }}
+        >
+            <div className={`@container flex flex-col ${maximized ? "h-dvh" : "h-[94dvh]"}`}>
+                <div className={`flex justify-end gap-1 px-1 ${actions ? "@min-[921px]:hidden" : ""}`}>
+                    <button type="button" className={buttonClass} aria-label={sizeLabel} title={sizeLabel} onClick={toggleSize}>
+                        <SizeIcon size={16} />
+                    </button>
+                    <button type="button" className={buttonClass} aria-label="关闭" title="关闭" onClick={onClose}>
+                        <X size={16} />
+                    </button>
+                </div>
+                <iframe ref={iframeRef} title="3D导演台" src="/director/index.html" className="block min-h-0 w-full flex-1 border-0" />
+            </div>
+            {actions && createPortal(
+                <button type="button" className="top-bar-action-button" style={{ order: -1 }} aria-label={sizeLabel} title={sizeLabel} onClick={toggleSize}>
+                    <SizeIcon size={16} strokeWidth={1.8} />
+                </button>,
+                actions,
+            )}
+        </Modal>
     );
 }
