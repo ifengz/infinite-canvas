@@ -1,4 +1,4 @@
-import { FileText, GalleryVerticalEnd, ImagePlus, Images, Maximize2, Video } from "lucide-react";
+import { Box, FileText, GalleryVerticalEnd, ImagePlus, Images, Maximize2, Video } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -15,6 +15,11 @@ export const navigationTools = [
         slug: "video",
         label: "视频创作台",
         icon: Video,
+    },
+    {
+        slug: "3d",
+        label: "3D 创作",
+        icon: Box,
     },
     {
         slug: "gallery",
