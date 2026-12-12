@@ -4,7 +4,7 @@ import { ChevronDown, Upload } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { App, AutoComplete, Button, Form, Input, Modal, Select, Space, Tag, Typography } from "antd";
 
-import { formatBytes, readFileAsDataUrl } from "@/lib/image-utils";
+import { editedAssetOrigin, formatBytes, readFileAsDataUrl } from "@/lib/image-utils";
 import { uploadAssetMediaFile } from "@/services/file-storage";
 import { uploadImage } from "@/services/image-storage";
 import { useAssetStore, type Asset, type AssetKind, type AudioAsset, type ImageAsset, type VideoAsset } from "@/stores/use-asset-store";
@@ -40,6 +40,8 @@ export function AssetFormModal({ open, asset = null, onClose }: AssetFormModalPr
     const [formKind, setFormKind] = useState<AssetKind>("text");
     const [imageDraft, setImageDraft] = useState<ImageDraft>(null);
     const [mediaDraft, setMediaDraft] = useState<MediaDraft>(null);
+    const [saving, setSaving] = useState(false);
+    const [uploading, setUploading] = useState(false);
     const coverUrl = Form.useWatch("coverUrl", form) || "";
     const title = Form.useWatch("title", form) || "";
     const tags = Form.useWatch("tags", form) || [];
@@ -68,30 +70,32 @@ export function AssetFormModal({ open, asset = null, onClose }: AssetFormModalPr
             coverUrl: values.coverUrl?.trim() || (values.kind === "image" && imageDraft ? imageDraft.dataUrl : ""),
             tags: values.tags || [],
             category: values.category?.trim(),
-            source: values.source?.trim(),
-            metadata: asset?.metadata || { source: "manual" },
+            ...editedAssetOrigin(asset, values, imageDraft),
         };
 
+        let nextAsset: Omit<Asset, "id" | "createdAt" | "updatedAt">;
         if (values.kind === "text") {
-            const nextAsset = { ...base, kind: "text" as const, data: { content: (values.content || "").trim() } };
-            asset ? updateAsset(asset.id, nextAsset) : addAsset(nextAsset);
+            nextAsset = { ...base, kind: "text", data: { content: (values.content || "").trim() } };
         } else if (values.kind === "image") {
             const url = (values.content || "").trim();
             if (!imageDraft && !url) {
                 message.error("请选择图片文件或填写图片 URL");
                 return;
             }
-            let data = imageDraft || { dataUrl: url, width: 0, height: 0, bytes: 0, mimeType: "image/*" };
-            if (!imageDraft) {
+            let data = imageDraft;
+            if (!data) {
+                const image = new Image();
+                image.src = url;
                 try {
-                    const blob = await (await fetch(url)).blob();
-                    const bitmap = await createImageBitmap(blob);
-                    data = { dataUrl: url, width: bitmap.width, height: bitmap.height, bytes: blob.size, mimeType: blob.type || "image/*" };
-                    bitmap.close();
-                } catch {}
+                    await image.decode();
+                } catch {
+                    message.error("无法加载图片，请检查图片 URL");
+                    return;
+                }
+                const blob = await fetch(url).then((response) => response.ok ? response.blob() : null).catch(() => null);
+                data = { dataUrl: url, width: image.naturalWidth, height: image.naturalHeight, bytes: blob?.size || 0, mimeType: blob?.type || "image/*" };
             }
-            const nextAsset = { ...base, coverUrl: base.coverUrl || data.dataUrl, kind: "image" as const, data };
-            asset ? updateAsset(asset.id, nextAsset) : addAsset(nextAsset);
+            nextAsset = { ...base, coverUrl: base.coverUrl || data.dataUrl, kind: "image", data };
         } else if (values.kind === "video") {
             const url = (values.content || "").trim();
             if (!mediaDraft && !url) {
@@ -99,8 +103,7 @@ export function AssetFormModal({ open, asset = null, onClose }: AssetFormModalPr
                 return;
             }
             const data = (mediaDraft as VideoAsset["data"] | null) || { url, width: 0, height: 0, bytes: 0, mimeType: "video/mp4" };
-            const nextAsset = { ...base, kind: "video" as const, data };
-            asset ? updateAsset(asset.id, nextAsset) : addAsset(nextAsset);
+            nextAsset = { ...base, kind: "video", data };
         } else {
             const url = (values.content || "").trim();
             if (!mediaDraft && !url) {
@@ -108,10 +111,11 @@ export function AssetFormModal({ open, asset = null, onClose }: AssetFormModalPr
                 return;
             }
             const data = (mediaDraft as AudioAsset["data"] | null) || { url, mimeType: "audio/mpeg" };
-            const nextAsset = { ...base, kind: "audio" as const, data };
-            asset ? updateAsset(asset.id, nextAsset) : addAsset(nextAsset);
+            nextAsset = { ...base, kind: "audio", data };
         }
 
+        if (asset) await updateAsset(asset.id, nextAsset);
+        else addAsset(nextAsset);
         message.success(asset ? "素材已更新" : "素材已保存");
         onClose();
     };
@@ -122,14 +126,25 @@ export function AssetFormModal({ open, asset = null, onClose }: AssetFormModalPr
         form.setFieldValue("coverUrl", dataUrl);
     };
 
+    const changeImage = (url: string, draft: ImageDraft) => {
+        const cover = form.getFieldValue("coverUrl");
+        if (!cover || cover === content || (imageDraft?.storageKey && !imageDraft.dataUrl && cover === asset?.coverUrl)) form.setFieldValue("coverUrl", url);
+        setImageDraft(draft);
+        form.setFieldValue("content", url);
+    };
+
     const readImageFile = async (file?: File) => {
         if (!file || !file.type.startsWith("image/")) return;
-        const image = await uploadImage(file);
-        const draft = { dataUrl: image.url, storageKey: image.storageKey, width: image.width, height: image.height, bytes: image.bytes, mimeType: image.mimeType };
-        setImageDraft(draft);
-        form.setFieldValue("content", draft.dataUrl);
-        if (!form.getFieldValue("coverUrl")) form.setFieldValue("coverUrl", draft.dataUrl);
-        if (!form.getFieldValue("title")) form.setFieldValue("title", file.name);
+        setUploading(true);
+        try {
+            const image = await uploadImage(file);
+            changeImage(image.url, { dataUrl: image.url, storageKey: image.storageKey, width: image.width, height: image.height, bytes: image.bytes, mimeType: image.mimeType });
+            if (!form.getFieldValue("title")) form.setFieldValue("title", file.name);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "图片上传失败");
+        } finally {
+            setUploading(false);
+        }
     };
 
     const readMediaFile = async (file?: File) => {
@@ -144,9 +159,19 @@ export function AssetFormModal({ open, asset = null, onClose }: AssetFormModalPr
     };
 
     return (
-            <Modal title={asset ? "编辑素材" : "新增素材"} open={open} width={980} onCancel={onClose} onOk={() => void saveAsset()} okText="保存" cancelText="取消" destroyOnHidden>
+            <Modal title={asset ? "编辑素材" : "新增素材"} open={open} width={980} onCancel={() => { if (!saving && !uploading) onClose(); }} confirmLoading={saving} okButtonProps={{ disabled: uploading }} onOk={async () => {
+                setSaving(true);
+                try {
+                    await saveAsset();
+                } catch (error) {
+                    if (error instanceof Error) message.error(error.message || "素材保存失败");
+                    else if (!error || typeof error !== "object" || !("errorFields" in error)) message.error("素材保存失败");
+                } finally {
+                    setSaving(false);
+                }
+            }} okText="保存" cancelText="取消" destroyOnHidden>
                 <div className="grid gap-6 pt-1 lg:grid-cols-[minmax(0,1fr)_320px]">
-                    <Form form={form} layout="vertical" requiredMark={false} initialValues={{ kind: "text", tags: [] }}>
+                    <Form form={form} layout="vertical" disabled={saving || uploading} requiredMark={false} initialValues={{ kind: "text", tags: [] }}>
                         <Form.Item name="kind" label="类型">
                             <Select
                                 options={[
@@ -166,9 +191,9 @@ export function AssetFormModal({ open, asset = null, onClose }: AssetFormModalPr
                         <Form.Item name="title" label="标题" rules={[{ required: true, message: "请输入标题" }]}>
                             <Input size="large" placeholder="给素材起一个容易检索的名字" />
                         </Form.Item>
-                        <Form.Item name="coverUrl" label="封面 URL">
+                        <Form.Item label="封面 URL">
                             <Space.Compact className="w-full">
-                                <Input placeholder="可粘贴图片 URL，也可以上传本地封面" />
+                                <Form.Item name="coverUrl" noStyle><Input placeholder="可粘贴图片 URL，也可以上传本地封面" /></Form.Item>
                                 <Button icon={<Upload className="size-3.5" />} onClick={() => coverInputRef.current?.click()}>
                                     上传
                                 </Button>
@@ -190,10 +215,12 @@ export function AssetFormModal({ open, asset = null, onClose }: AssetFormModalPr
                                 <Input.TextArea rows={8} placeholder="保存提示词、说明文案、参考描述等文本素材" />
                             </Form.Item>
                         ) : (
-                            <Form.Item name="content" label={formKind === "image" ? "图片内容" : formKind === "video" ? "视频内容" : "音频内容"} required>
+                            <Form.Item label={formKind === "image" ? "图片内容" : formKind === "video" ? "视频内容" : "音频内容"} required>
                                 <div className="rounded-lg border border-dashed border-stone-300 p-4 dark:border-stone-700">
                                     <Space.Compact className="w-full">
-                                        <Input placeholder={formKind === "image" ? "填写图片 URL，或选择本地图片文件" : formKind === "video" ? "填写视频 URL，或选择本地视频文件" : "填写音频 URL，或选择本地音频文件"} />
+                                        <Form.Item name="content" noStyle>
+                                            <Input onChange={(event) => formKind === "image" ? changeImage(event.target.value, null) : setMediaDraft(null)} placeholder={formKind === "image" ? "填写图片 URL，或选择本地图片文件" : formKind === "video" ? "填写视频 URL，或选择本地视频文件" : "填写音频 URL，或选择本地音频文件"} />
+                                        </Form.Item>
                                         <Button icon={<Upload className="size-4" />} onClick={() => (formKind === "image" ? imageInputRef.current?.click() : mediaInputRef.current?.click())}>
                                             上传
                                         </Button>

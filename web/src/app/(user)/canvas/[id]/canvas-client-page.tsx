@@ -16,11 +16,11 @@ import { isUCloudAudioConfig } from "@/services/api/ucloud";
 import { comfyOutputStorageKey, getWorkflowTask, submitWorkflowTask, workflowMediaSource, type WorkflowGenerationTask } from "@/services/api/workflow-generation";
 import type { WorkflowRef } from "@/lib/workflow-channel";
 import { channelProtocolForConfig, defaultConfig, resolveModelForCapability, type AiConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, preloadImagePreviews, preloadLocalImages, resolveImageUrl, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
+import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, getProxyUrl, preloadImagePreviews, preloadLocalImages, resolveImageUrl, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
 import { uploadAnonymousTemporaryFile } from "@/services/anonymous-storage";
 import { downloadRemoteMedia, readVideoMeta, resolveMediaUrl, uploadMediaFile, uploadRemoteMediaToServer, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
-import { getDataUrlByteSize, readImageMeta } from "@/lib/image-utils";
+import { clearedImageOrigin, clipboardSourceUrl, getDataUrlByteSize, matchesImageImport, MAX_IMPORTED_IMAGE_BYTES, readImageMeta, safeWebUrl, webSource } from "@/lib/image-utils";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { isKIEKlingV3Config, kieKlingOmniVariant } from "@/components/video-settings-panel";
@@ -177,6 +177,35 @@ function formatPreviewTime(value: number) {
     const minutes = Math.floor((seconds % 3600) / 60);
     const rest = String(seconds % 60).padStart(2, "0");
     return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
+function readWebTransfer(data: DataTransfer, drop: boolean) {
+    const text = data.getData("text/plain").trim();
+    const links = data.getData("text/uri-list").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+    const html = data.getData("text/html");
+    const fragment = document.createElement("template");
+    fragment.innerHTML = html;
+    const image = drop ? fragment.content.querySelector("img[src]") : null;
+    const link = links[0] || (/^[a-z][\w+.-]*:\/\//i.test(text) && (!/\s/.test(text) || /\nhttps?:\/\//i.test(text)) ? text : "");
+    const url = safeWebUrl(link);
+    if (links.length > 1 || (link && !url)) return null;
+    const origin = clipboardSourceUrl(html);
+    const src = image?.getAttribute("src");
+    const imageUrl = src ? safeWebUrl(src) : drop && url && /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(new URL(url).pathname) ? url : undefined;
+    if (image && !imageUrl) return null;
+    if (imageUrl) {
+        const page = origin !== imageUrl ? origin : undefined;
+        return { sourceUrl: page, sourceImageUrl: imageUrl, content: image?.getAttribute("alt")?.trim().slice(0, 64) || new URL(imageUrl).hostname };
+    }
+    const anchor = fragment.content.querySelector("a[href]");
+    const href = anchor && (!text || anchor.textContent?.trim() === text) ? safeWebUrl(anchor.getAttribute("href")) : undefined;
+    const sourceUrl = url || href || origin;
+    const content = sourceUrl && text && text !== link && text !== sourceUrl ? `${text}\n来源：${sourceUrl}` : link || text || sourceUrl || "";
+    return { sourceUrl, sourceImageUrl: undefined, content };
+}
+
+function sameCenter(node: CanvasNodeData, position: Position) {
+    return Math.abs(node.position.x + node.width / 2 - position.x) < 0.5 && Math.abs(node.position.y + node.height / 2 - position.y) < 0.5;
 }
 
 function createCanvasNode(type: CanvasNodeType, position: Position, metadata?: CanvasNodeMetadata, nodeId?: string): CanvasNodeData {
@@ -356,6 +385,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const anonymousInputRef = useRef<HTMLInputElement>(null);
     const assetInsertPositionRef = useRef<Position | null>(null);
     const draggedAssetPayloadRef = useRef<InsertAssetPayload | null>(null);
+    const pendingImports = useRef(new Map<string, string | null>());
     const uploadTargetRef = useRef<{ nodeId?: string; position?: Position } | null>(null);
     const clipboardRef = useRef<CanvasClipboard | null>(null);
     const historyRef = useRef<{ past: CanvasHistoryEntry[]; future: CanvasHistoryEntry[] }>({ past: [], future: [] });
@@ -988,6 +1018,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     useLayoutEffect(() => {
         nodesRef.current = nodes;
+        pendingImports.current.forEach((id, key) => {
+            if (id && nodes.some((node) => node.id === id)) pendingImports.current.delete(key);
+        });
         connectionsRef.current = connections;
         selectedNodeIdsRef.current = selectedNodeIds;
         connectingParamsRef.current = connectingParams;
@@ -1415,7 +1448,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         return map;
     }, [connections, nodeById, nodes]);
     const createNode = useCallback(
-        (type: CanvasNodeType, position?: Position, textContent?: string, nodeId?: string) => {
+        (type: CanvasNodeType, position?: Position, textContent?: string, nodeId?: string, source?: ReturnType<typeof webSource>) => {
             const targetPosition = position || getCanvasCenter();
             const workflowRef = isCanvasImageNodeType(type) ? effectiveConfig.imageWorkflowRef : type === CanvasNodeType.Video ? effectiveConfig.videoWorkflowRef : type === CanvasNodeType.Audio ? effectiveConfig.audioWorkflowRef : undefined;
             const configMetadata =
@@ -1431,7 +1464,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 type,
                 targetPosition,
                 type === CanvasNodeType.Text && textContent !== undefined
-                    ? { content: textContent, status: NODE_STATUS_SUCCESS }
+                    ? { ...source, content: textContent, status: NODE_STATUS_SUCCESS }
                     : configMetadata,
                 nodeId,
             );
@@ -1440,6 +1473,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setSelectedNodeIds(new Set([newNode.id]));
             setSelectedConnectionId(null);
             if (type !== CanvasNodeType.Text && type !== CanvasNodeType.Audio && type !== CanvasNodeType.Director) setDialogNodeId(newNode.id);
+            return newNode.id;
         },
         [effectiveConfig.audioWorkflowRef, effectiveConfig.canvasImageCount, effectiveConfig.count, effectiveConfig.imageModel, effectiveConfig.imageWorkflowRef, effectiveConfig.model, effectiveConfig.size, effectiveConfig.videoWorkflowRef, getCanvasCenter],
     );
@@ -2225,7 +2259,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         };
     }, [finishNodeDrag, handleGlobalMouseMove, handleGlobalMouseUp, handleGlobalPointerMove]);
 
-    const appendImportedImageNode = useCallback((image: UploadedImage, title: string, position: Position, type: CanvasNodeType.Image | CanvasNodeType.Panorama) => {
+    const appendImportedImageNode = useCallback((image: UploadedImage, title: string, position: Position, type: CanvasNodeType.Image | CanvasNodeType.Panorama, source?: CanvasNodeMetadata) => {
         const isPanorama = type === CanvasNodeType.Panorama;
         const size = isPanorama ? PANORAMA_NODE_SIZE : fitNodeSize(image.width, image.height);
         const id = type + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
@@ -2236,13 +2270,46 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             position: { x: position.x - size.width / 2, y: position.y - size.height / 2 },
             width: size.width,
             height: size.height,
-            metadata: isPanorama ? { ...imageMetadata(image), size: PANORAMA_IMAGE_SIZE, panoramaProjection: "equirectangular" } : imageMetadata(image),
+            metadata: isPanorama ? { ...imageMetadata(image), size: PANORAMA_IMAGE_SIZE, panoramaProjection: "equirectangular" } : { ...imageMetadata(image), ...source },
         };
         setNodes((prev) => [...prev, newNode]);
+        if (source?.screenshotHash) return id;
         setSelectedNodeIds(new Set([id]));
         setSelectedConnectionId(null);
         setDialogNodeId(id);
+        return id;
     }, []);
+
+    const importReferenceImage = useCallback(async (position: Position, title: string, source: CanvasNodeMetadata, file?: File) => {
+        const { sourceUrl, sourceImageUrl, screenshotHash } = source;
+        const key = screenshotHash || JSON.stringify([sourceUrl, sourceImageUrl, position]);
+        if (pendingImports.current.has(key)) return pendingImports.current.get(key) || undefined;
+        const existing = nodesRef.current.find((node) => node.type === CanvasNodeType.Image && node.metadata?.content
+            && matchesImageImport(node.metadata, source, sameCenter(node, position)));
+        if (existing) return existing.id;
+        pendingImports.current.set(key, null);
+        const hide = file ? undefined : message.loading("正在导入网页图片…", 20);
+        try {
+            let blob: Blob | undefined = file;
+            if (!blob) {
+                if (!sourceImageUrl || getProxyUrl(sourceImageUrl) === sourceImageUrl) throw new Error("无法从本地地址采集图片");
+                blob = await downloadRemoteMedia(sourceImageUrl, { signal: AbortSignal.timeout(20000), imageOnly: true });
+            }
+            if (!blob.type.startsWith("image/") || !blob.size || blob.size > MAX_IMPORTED_IMAGE_BYTES) throw new Error("图片格式或大小不支持");
+            const bitmap = await createImageBitmap(blob);
+            bitmap.close();
+            const image = await uploadImage(blob);
+            const id = appendImportedImageNode(image, title, position, CanvasNodeType.Image, source);
+            pendingImports.current.set(key, id);
+            if (!screenshotHash) message.success("已添加网页图片");
+            return id;
+        } catch {
+            pendingImports.current.delete(key);
+            message.error(screenshotHash ? "截图导入失败，请检查图片后重试" : "网页图片导入失败，请下载后拖入图片文件");
+        } finally {
+            hide?.();
+        }
+    }, [appendImportedImageNode, message]);
 
     const createImageFileNode = useCallback(async (file: File, position: Position, choosePanoramaImport = false, successMessage?: string) => {
         const hideLoading = message.loading("正在上传图片...", 0);
@@ -2373,29 +2440,41 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         }
     }, [createAudioFileNode, message]);
 
-    const createTextNodeFromClipboard = useCallback(
-        (text: string) => {
-            const trimmed = text.trim();
-            if (!trimmed) return false;
-
-            const node = {
-                ...createCanvasNode(CanvasNodeType.Text, getCanvasCenter(), { content: trimmed, status: NODE_STATUS_SUCCESS }),
-                title: trimmed.slice(0, 32) || "剪切板文本",
-            };
-
-            setNodes((prev) => [...prev, node]);
-            setSelectedNodeIds(new Set([node.id]));
-            setSelectedConnectionId(null);
+    const importWebContent = useCallback((input: ReturnType<typeof readWebTransfer>, position?: Position, file?: File) => {
+        if (!input) {
+            message.warning("请使用单个不含账号密码的 HTTP 或 HTTPS 链接");
+            return;
+        }
+        const { content, sourceUrl, sourceImageUrl } = input;
+        if (position && sourceImageUrl) {
+            void importReferenceImage(position, content, { sourceUrl, sourceImageUrl }, file);
+            return;
+        }
+        if (!content) return;
+        const key = JSON.stringify([content, sourceUrl, position]);
+        if (position || sourceUrl) {
+            if (pendingImports.current.has(key)) return;
+            const existing = nodesRef.current.find((node) => node.type === CanvasNodeType.Text && node.metadata?.content === content
+                && node.metadata.sourceUrl === sourceUrl && (!position || sameCenter(node, position)));
+            if (existing) {
+                setSelectedNodeIds(new Set([existing.id]));
+                setSelectedConnectionId(null);
+                if (!position) message.info("画布中已有该链接");
+                return;
+            }
+        }
+        const id = createNode(CanvasNodeType.Text, position, content, undefined, webSource(input));
+        if (position || sourceUrl) pendingImports.current.set(key, id);
+        if (!position) {
             setContextMenu(null);
-            setDialogNodeId(node.id);
-            return true;
-        },
-        [getCanvasCenter],
-    );
+            if (!sourceUrl) setDialogNodeId(id);
+            message.success(sourceUrl ? "已添加链接并保存来源" : "已从剪切板添加文本");
+        }
+    }, [createNode, importReferenceImage, message]);
 
     const pasteSystemClipboard = useCallback(async (data: DataTransfer) => {
         let files = Array.from(data.files);
-        const text = data.getData("text/plain");
+        const input = readWebTransfer(data, false);
         if (data.types.some((type) => type.startsWith("image/")) && navigator.clipboard?.read) {
             try {
                 const items = await navigator.clipboard.read();
@@ -2406,7 +2485,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     files = [new File([blob], "clipboard-image.png", { type: imageType })];
                 }
             } catch {
-                if (!files.length && !text.trim()) {
+                if (!files.length && !input?.content) {
                     message.warning("读取剪贴板图片失败");
                     return;
                 }
@@ -2425,9 +2504,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             return;
         }
 
-        if (createTextNodeFromClipboard(text)) message.success("已从剪切板添加文本");
+        if (!input || input.content) importWebContent(input);
         else if (!files.length) message.warning("剪贴板中没有可粘贴的文本、图片或视频");
-    }, [createImageFileNode, createTextNodeFromClipboard, createVideoFileNode, getCanvasCenter, message]);
+    }, [createImageFileNode, importWebContent, createVideoFileNode, getCanvasCenter, message]);
 
     useEffect(() => {
         const handleShortcut = (event: KeyboardEvent | ClipboardEvent) => {
@@ -2928,10 +3007,26 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     const saveNodeAsset = useCallback(
         async (node: CanvasNodeData, silent = false) => {
+            const origin = webSource(node.metadata);
+            const url = origin.sourceUrl || origin.sourceImageUrl;
+            const source = url ? new URL(url).hostname : node.metadata?.screenshotHash ? "剪贴板截图" : "Canvas";
+            const metadata = { source: "canvas", nodeId: node.id, ...origin };
+            const saved = useAssetStore.getState().assets.some((asset) => {
+                if (asset.metadata?.sourceUrl !== origin.sourceUrl || asset.metadata?.sourceImageUrl !== origin.sourceImageUrl) return false;
+                if (asset.kind === "text" && node.type === CanvasNodeType.Text) {
+                    return (url || asset.metadata?.nodeId === node.id) && asset.data.content === node.metadata?.content?.trim();
+                }
+                if (asset.kind !== "image" || !isCanvasImageNodeType(node.type)) return false;
+                return node.metadata?.storageKey ? asset.data.storageKey === node.metadata.storageKey : asset.coverUrl === node.metadata?.content;
+            });
+            if (saved) {
+                if (!silent) message.info("已在我的素材中");
+                return;
+            }
             if (node.type === CanvasNodeType.Text) {
                 const content = node.metadata?.content?.trim();
                 if (!content) return message.error("没有可保存的文本");
-                addAsset({ kind: "text", title: node.metadata?.prompt?.slice(0, 24) || "画布文本", coverUrl: "", tags: [], source: "Canvas", data: { content }, metadata: { source: "canvas", nodeId: node.id } });
+                addAsset({ kind: "text", title: node.metadata?.prompt?.slice(0, 24) || (url ? node.title : "画布文本"), coverUrl: "", tags: [], source, data: { content }, metadata });
                 message.success("已加入我的素材");
                 return;
             }
@@ -2949,10 +3044,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 const dataUrl = storageKey ? "" : imageUrl;
                 addAsset({
                     kind: "image",
-                    title: node.metadata?.prompt?.slice(0, 24) || "画布图片",
+                    title: node.metadata?.prompt?.slice(0, 24) || (url || node.metadata.screenshotHash ? node.title : "画布图片"),
                     coverUrl: imageUrl,
                     tags: [],
-                    source: "Canvas",
+                    source,
                     data: {
                         dataUrl,
                         storageKey,
@@ -2961,7 +3056,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         bytes: stored?.bytes || node.metadata.bytes || getDataUrlByteSize(dataUrl),
                         mimeType: stored?.mimeType || node.metadata.mimeType || "image/png",
                     },
-                    metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
+                    metadata: { ...metadata, prompt: node.metadata?.prompt },
                 });
                 if (!silent) message.success("已加入我的素材");
             } catch (error) {
@@ -3493,6 +3588,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                     metadata: {
                                         ...node.metadata,
                                         ...imageMetadata(image),
+                                        ...clearedImageOrigin,
                                         clientTaskId: undefined,
                                         taskBackend: undefined,
                                         errorDetails: undefined,
@@ -3545,9 +3641,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     );
 
     function insertAssetAt(payload: InsertAssetPayload, position?: Position, nodeId?: string) {
+        const source = payload.source === "asset" ? webSource(useAssetStore.getState().assets.find((asset) => asset.id === payload.assetId)?.metadata) : undefined;
         const center = position || screenToCanvas((containerRef.current?.getBoundingClientRect().left || 0) + size.width / 2, (containerRef.current?.getBoundingClientRect().top || 0) + size.height / 2);
         if (payload.kind === "text") {
-            createNode(CanvasNodeType.Text, position, payload.content, nodeId);
+            createNode(CanvasNodeType.Text, position, payload.content, nodeId, source);
             return;
         }
         if (payload.kind === "video") {
@@ -3567,7 +3664,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setSelectedConnectionId(null);
             return;
         }
-        return insertAssistantImage({ id: nodeId || `asset-${Date.now()}`, prompt: payload.title, dataUrl: payload.dataUrl, storageKey: payload.storageKey, source: payload.source }, position, nodeId);
+        return insertAssistantImage({ id: nodeId || `asset-${Date.now()}`, prompt: payload.title, dataUrl: payload.dataUrl, storageKey: payload.storageKey, source: payload.source }, position, nodeId, source);
     }
 
     async function handleAnonymousInputChange(event: ReactChangeEvent<HTMLInputElement>) {
@@ -3603,8 +3700,16 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 return;
             }
             const files = Array.from(event.dataTransfer.files).filter((item) => item.type.startsWith("image/") || item.type.startsWith("video/") || isAudioFile(item));
-            if (!files.length) return;
             const pos = screenToCanvas(event.clientX, event.clientY);
+            if (!files.length) {
+                if (event.dataTransfer.files.length || (event.target as Element).closest("[data-node-id], [data-canvas-no-zoom]")) return;
+                importWebContent(readWebTransfer(event.dataTransfer, true), pos);
+                return;
+            }
+            if (files.length === 1 && files[0].type.startsWith("image/")) {
+                const input = readWebTransfer(event.dataTransfer, true);
+                if (input?.sourceImageUrl) return importWebContent(input, pos, files[0]);
+            }
             files.forEach((item, index) => {
                 const nextPosition = { x: pos.x + index * 48, y: pos.y + index * 48 };
                 void (isAudioFile(item)
@@ -3612,16 +3717,24 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     : item.type.startsWith("video/") ? createVideoFileNode(item, nextPosition) : createImageFileNode(item, nextPosition, files.length === 1));
             });
         },
-        [createAudioFileNode, createImageFileNode, createVideoFileNode, insertAssetAt, screenToCanvas],
+        [createAudioFileNode, createImageFileNode, importWebContent, createVideoFileNode, insertAssetAt, screenToCanvas],
     );
 
     const pasteAssistantImage = useCallback(
-        (file: File) => {
-            const position = screenToCanvas((containerRef.current?.getBoundingClientRect().left || 0) + size.width / 2, (containerRef.current?.getBoundingClientRect().top || 0) + size.height / 2);
-            void createImageFileNode(file, position);
-            message.success("已从剪切板添加图片");
+        async (file: File) => {
+            if (!file.size || file.size > MAX_IMPORTED_IMAGE_BYTES) {
+                message.error("请粘贴不超过 32 MB 的非空截图");
+                return;
+            }
+            try {
+                const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+                const screenshotHash = btoa(String.fromCharCode(...new Uint8Array(hash)));
+                return importReferenceImage(getCanvasCenter(), "剪贴板截图", { screenshotHash }, file);
+            } catch {
+                message.error("无法读取截图，请在 HTTPS 或 localhost 下重试");
+            }
         },
-        [createImageFileNode, message, screenToCanvas, size.height, size.width],
+        [getCanvasCenter, importReferenceImage, message],
     );
 
     const handleAssistantSessionsChange = useCallback((sessions: CanvasAssistantSession[], activeId: string | null) => {
@@ -5099,7 +5212,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     );
 
     const insertAssistantImage = useCallback(
-        async (image: CanvasAssistantImage, position?: Position, nodeId?: string) => {
+        async (image: CanvasAssistantImage, position?: Position, nodeId?: string, source?: ReturnType<typeof webSource>) => {
             const storedImage = { url: image.dataUrl || await resolveImageUrl(image.storageKey), storageKey: image.storageKey || "", width: 1, height: 1, bytes: 0, mimeType: "" };
             const meta = storedImage.width === 1 && storedImage.height === 1 ? await readImageMeta(storedImage.url) : storedImage;
             const config = fitNodeSize(meta.width, meta.height);
@@ -5112,7 +5225,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 position: { x: center.x - config.width / 2, y: center.y - config.height / 2 },
                 width: config.width,
                 height: config.height,
-                metadata: { ...imageMetadata({ ...storedImage, width: meta.width, height: meta.height }), prompt: image.prompt },
+                metadata: { ...imageMetadata({ ...storedImage, width: meta.width, height: meta.height }), ...source, prompt: image.prompt },
             };
 
             setNodes((prev) => [...prev, node]);
@@ -6314,6 +6427,7 @@ function audioMetadata(audio: UploadedFile): CanvasNodeMetadata {
 
 function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[]): CanvasNodeMetadata {
     return {
+        ...clearedImageOrigin,
         generationType: type,
         model: config.model,
         channelId: config.imageChannelId || config.activeChannelId,
@@ -6651,6 +6765,7 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
             position: { x: node.position.x + node.width / 2 - imageSize.width / 2, y: node.position.y + node.height / 2 - imageSize.height / 2 },
             metadata: {
                 ...metadata,
+                ...clearedImageOrigin,
                 content: url,
                 storageKey: task.storageKey || "",
                 status: NODE_STATUS_SUCCESS,

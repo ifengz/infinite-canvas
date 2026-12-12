@@ -6,7 +6,7 @@ import { App, Button, Card, Drawer, Empty, Image, Input, Modal, Pagination, Sele
 import { saveAs } from "file-saver";
 
 import { useCopyText } from "@/hooks/use-copy-text";
-import { formatBytes } from "@/lib/image-utils";
+import { formatBytes, webSource } from "@/lib/image-utils";
 import { cn } from "@/lib/utils";
 import { useAssetStore, type Asset, type AssetKind } from "@/stores/use-asset-store";
 import { exportAssets, readAssetPackage } from "./asset-transfer";
@@ -332,6 +332,7 @@ function AssetCard({ asset, onOpen, onEdit, onCopy, onDownload, onDelete }: { as
 }
 
 function AssetDrawer({ asset, onClose, onCopy, onDownload }: { asset: Asset | null; onClose: () => void; onCopy: (asset: Asset) => void; onDownload: (asset: Asset) => void }) {
+    const { sourceUrl, sourceImageUrl } = webSource(asset?.metadata);
     const cover = asset ? asset.coverUrl || (asset.kind === "image" ? asset.data.dataUrl : "") : "";
     return (
         <Drawer title="素材详情" open={Boolean(asset)} size="large" onClose={onClose}>
@@ -352,6 +353,8 @@ function AssetDrawer({ asset, onClose, onCopy, onDownload }: { asset: Asset | nu
                                 <Tag key={tag}>{tag}</Tag>
                             ))}
                         </Space>
+                        {sourceUrl && <div className="mt-2 break-all">来源网页：<Typography.Link href={sourceUrl} target="_blank" rel="noopener noreferrer">{sourceUrl}</Typography.Link></div>}
+                        {sourceImageUrl && <div className="mt-2 break-all">原图地址：<Typography.Link href={sourceImageUrl} target="_blank" rel="noopener noreferrer">{sourceImageUrl}</Typography.Link></div>}
                     </div>
                     <div className="rounded-lg border border-stone-200 p-4 dark:border-stone-800">
                         <Typography.Text type="secondary" className="block text-xs">
@@ -400,7 +403,8 @@ function assetSummary(asset: Asset) {
 }
 
 function assetSearchText(asset: Asset) {
-    return [asset.title, asset.source || "", asset.category || "", (asset.tags || []).join(" "), asset.kind === "text" ? asset.data.content : asset.data.mimeType].join(" ").toLowerCase();
+    const { sourceUrl, sourceImageUrl } = webSource(asset.metadata);
+    return [asset.title, asset.source, sourceUrl, sourceImageUrl, asset.category, (asset.tags || []).join(" "), asset.kind === "text" ? asset.data.content : asset.data.mimeType].join(" ").toLowerCase();
 }
 
 function assetKindLabel(kind: AssetKind) {

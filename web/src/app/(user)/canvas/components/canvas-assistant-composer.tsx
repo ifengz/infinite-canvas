@@ -18,6 +18,7 @@ import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
 export type CanvasAssistantComposerProps = {
     prompt: string;
     isRunning: boolean;
+    pasting?: boolean;
     codexControls?: ReactNode;
     contextUsage?: CanvasAgentContextUsage;
     references: CanvasAssistantReference[];
@@ -36,12 +37,13 @@ export type CanvasAssistantComposerProps = {
     onStop?: () => void;
     onOpenUpload: () => void;
     onOpenAssets: () => void;
-    onPasteImage: (file: File) => void;
+    onPasteImage: (file: File) => void | Promise<string | undefined>;
 };
 
 export function CanvasAssistantComposer({
     prompt,
     isRunning,
+    pasting,
     codexControls,
     contextUsage,
     references,
@@ -85,7 +87,9 @@ export function CanvasAssistantComposer({
             return true;
         });
     }, [availableReferences, references]);
-    const submit = (nextPrompt = prompt, referenceIds = references.map((reference) => reference.id)) => onSubmit(nextPrompt, referenceIds);
+    const submit = (nextPrompt = prompt, referenceIds = references.map((reference) => reference.id)) => {
+        if (!pasting) return onSubmit(nextPrompt, referenceIds);
+    };
 
     return (
         <div className="px-2 pb-2" onWheelCapture={(event) => event.stopPropagation()}>
@@ -208,7 +212,7 @@ export function CanvasAssistantComposer({
                             type="primary"
                             shape="circle"
                             className="!size-10 !min-w-10"
-                            disabled={!isRunning && !prompt.trim() && !selectedSkills?.length}
+                            disabled={!isRunning && (pasting || (!prompt.trim() && !selectedSkills?.length))}
                             onClick={() => (isRunning ? onStop?.() : void submit())}
                             aria-label={isRunning ? "停止" : "发送"}
                             icon={isRunning ? <Square className="size-4 fill-current" /> : <ArrowUp className="size-4" />}

@@ -33,7 +33,7 @@ type AssetBase<T extends AssetKind> = {
 type AssetStore = {
     assets: Asset[];
     addAsset: (asset: Omit<Asset, "id" | "createdAt" | "updatedAt">) => string;
-    updateAsset: (id: string, patch: Partial<Omit<Asset, "id" | "createdAt">>) => void;
+    updateAsset: (id: string, patch: Partial<Omit<Asset, "id" | "createdAt">>) => Promise<void>;
     removeAsset: (id: string) => void;
     hydrateAccountAssets: (token: string, syncEnabled?: boolean) => Promise<void>;
     syncAccountAssets: (token: string) => Promise<void>;
@@ -87,12 +87,16 @@ export const useAssetStore = create<AssetStore>()(
                 scheduleAssetSync(get);
                 return id;
             },
-            updateAsset: (id, patch) =>
+            updateAsset: async (id, patch) => {
+                if (isHydratingAccountAssets) throw new Error("素材正在加载，请稍后再保存");
                 set((state) => {
                     const assets = state.assets.map((asset) => (asset.id === id ? ({ ...asset, ...patch, updatedAt: new Date().toISOString() } as Asset) : asset));
-                    window.setTimeout(() => scheduleAssetSync(get), 0);
                     return { assets };
-                }),
+                });
+                if (syncTimer) window.clearTimeout(syncTimer);
+                syncTimer = null;
+                await get().syncAccountAssets(activeAssetSyncToken);
+            },
             removeAsset: (id) =>
                 set((state) => {
                     const deletedAsset = state.assets.find((asset) => asset.id === id);

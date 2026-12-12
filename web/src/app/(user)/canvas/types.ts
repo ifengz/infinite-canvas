@@ -45,6 +45,9 @@ export type CanvasNodeLayer = {
 
 export type CanvasNodeMetadata = {
     content?: string;
+    sourceUrl?: string;
+    sourceImageUrl?: string;
+    screenshotHash?: string;
     groupId?: string;
     composerContent?: string;
     prompt?: string;

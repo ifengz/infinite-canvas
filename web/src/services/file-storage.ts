@@ -43,9 +43,13 @@ export async function uploadAssetMediaFile(file: File, prefix = "asset-media"): 
     }
 }
 
-export async function downloadRemoteMedia(url: string, options?: { signal?: AbortSignal; direct?: boolean }) {
+export async function downloadRemoteMedia(url: string, options?: { signal?: AbortSignal; direct?: boolean; imageOnly?: boolean }) {
     const response = await fetch(options?.direct ? url : getProxyUrl(url), { signal: options?.signal });
     if (!response.ok) throw new Error(`媒体下载失败：${response.status}`);
+    if (options?.imageOnly && !response.headers.get("content-type")?.toLowerCase().startsWith("image/")) {
+        await response.body?.cancel();
+        throw new Error("网页地址未返回图片");
+    }
     const blob = await response.blob();
     if (blob.type.includes("json") || blob.type.startsWith("text/")) {
         const text = await blob.text().catch(() => "");

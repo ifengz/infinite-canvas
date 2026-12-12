@@ -16,7 +16,7 @@ type CanvasPromptChipInputProps = {
     onChange: (value: string) => void;
     onReferenceIdsChange?: (nodeIds: string[]) => void;
     onSubmit?: (value?: string, referenceIds?: string[]) => void;
-    onPasteImage?: (file: File) => void;
+    onPasteImage?: (file: File) => void | Promise<string | undefined>;
     pendingReferences?: CanvasResourceReference[];
     skills?: CanvasAgentSkillSelection[];
     onSkillRemove?: (id: string, source: CanvasAgentSkillSelection["source"]) => void;
@@ -47,6 +47,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
     const [mention, setMention] = useState<MentionState | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [imagePreview, setImagePreview] = useState<string | null>(null);
+    const [pastedIds, setPastedIds] = useState<string[]>([]);
     const activeReferences = useMemo(() => references.filter((reference) => reference.active), [references]);
     const referenceByLabel = useMemo(() => new Map(activeReferences.map((reference) => [reference.label, reference])), [activeReferences]);
     const activeLabels = useMemo(() => Array.from(new Set(activeReferences.map((reference) => reference.label))).sort((left, right) => right.length - left.length), [activeReferences]);
@@ -98,6 +99,26 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
         if (pendingChips?.length) emitChange(nextValue);
         return { value: nextValue, referenceIds };
     };
+
+    useLayoutEffect(() => {
+        const editor = editorRef.current;
+        if (!editor || !pastedIds.length) return;
+        const ready = activeReferences.filter((item) => pastedIds.includes(item.nodeId));
+        if (!ready.length) return;
+        const currentIds = referenceIdsFromEditor(editor);
+        const selection = document.activeElement === editor ? window.getSelection() : null;
+        const caret = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+        ready.forEach((item) => {
+            if (!currentIds.includes(item.nodeId)) appendReferenceChip(editor, item, theme, setImagePreview, false, caret);
+        });
+        if (caret && selection && editor.contains(caret.startContainer)) {
+            selection.removeAllRanges();
+            selection.addRange(caret);
+        }
+        editor.querySelectorAll<HTMLElement>("[data-pending-reference]").forEach((chip) => delete chip.dataset.pendingReference);
+        emitChange(serializePromptEditor(editor));
+        setPastedIds((ids) => ids.filter((id) => !ready.some((item) => item.nodeId === id)));
+    }, [activeReferences, pastedIds, theme]);
 
     const closeMention = () => {
         setMention(null);
@@ -200,7 +221,9 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
                     const image = Array.from(event.clipboardData.files).find((file) => file.type.startsWith("image/"));
                     if (image && onPasteImage) {
                         event.preventDefault();
-                        onPasteImage(image);
+                        void Promise.resolve(onPasteImage(image)).then((id) => {
+                            if (id) setPastedIds((ids) => [...ids, id]);
+                        });
                         return;
                     }
                     const text = event.clipboardData.getData("text/plain");

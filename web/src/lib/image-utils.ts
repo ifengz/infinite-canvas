@@ -1,4 +1,5 @@
 import type { ReferenceImage } from "@/types/image";
+import type { Asset, ImageAsset } from "@/stores/use-asset-store";
 
 export function formatBytes(bytes: number) {
     if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -37,6 +38,47 @@ export function readFileAsDataUrl(file: File, errorMessage = "读取图片失败
         reader.onerror = () => reject(new Error(errorMessage));
         reader.readAsDataURL(file);
     });
+}
+
+export const MAX_IMPORTED_IMAGE_BYTES = 32 * 1024 * 1024;
+export const clearedImageOrigin = { sourceUrl: undefined, sourceImageUrl: undefined, screenshotHash: undefined };
+
+type ImageOrigin = { screenshotHash?: string; sourceUrl?: string; sourceImageUrl?: string };
+
+export function matchesImageImport(current: ImageOrigin, incoming: ImageOrigin, samePosition: boolean) {
+    if (incoming.screenshotHash) return current.screenshotHash === incoming.screenshotHash;
+    return samePosition && !!incoming.sourceImageUrl && current.sourceImageUrl === incoming.sourceImageUrl && current.sourceUrl === incoming.sourceUrl;
+}
+
+export function safeWebUrl(value: unknown) {
+    if (typeof value !== "string" || !/^https?:\/\/[^\s\\]+$/i.test(value) || !URL.canParse(value)) return;
+    const url = new URL(value);
+    if (!url.username && !url.password) return url.href;
+}
+
+export function clipboardSourceUrl(html: string) {
+    const header = html.slice(0, Math.max(0, html.indexOf("<")));
+    return safeWebUrl(header.match(/^SourceURL:([^\r\n]+)/im)?.[1].trim());
+}
+
+export function webSource(metadata?: { sourceUrl?: unknown; sourceImageUrl?: unknown } | Record<string, unknown>) {
+    return { sourceUrl: safeWebUrl(metadata?.sourceUrl), sourceImageUrl: safeWebUrl(metadata?.sourceImageUrl) };
+}
+
+export function editedAssetOrigin(asset: Asset | null, values: { kind: Asset["kind"]; content?: string; source?: string }, image: ImageAsset["data"] | null) {
+    const source = values.source?.trim();
+    const metadata = asset?.metadata || { source: "manual" };
+    const replaced = asset && (asset.kind !== values.kind
+        || (asset.kind === "text" && asset.data.content.trim() !== values.content?.trim())
+        || (asset.kind === "image" && (!image || image.storageKey !== asset.data.storageKey || image.dataUrl !== asset.data.dataUrl)));
+    if (!replaced || metadata.source !== "canvas") return { source, metadata };
+    const { sourceUrl, sourceImageUrl } = webSource(metadata);
+    const url = sourceUrl || sourceImageUrl;
+    const automatic = url ? new URL(url).hostname : "剪贴板截图";
+    return {
+        source: source === automatic || source === "Canvas" ? "手动添加" : source,
+        metadata: { ...metadata, ...clearedImageOrigin, nodeId: undefined, prompt: undefined, source: "manual" },
+    };
 }
 
 export function readImageMeta(dataUrl: string) {

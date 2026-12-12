@@ -101,7 +101,7 @@ type CanvasAssistantPanelProps = {
     onFocusNode: (nodeId: string) => void;
     onSessionsChange: (sessions: CanvasAssistantSession[], activeSessionId: string | null) => void;
     onAgentConfigChange: (patch: Partial<CanvasAgentConfig>) => void;
-    onPasteImage: (file: File) => void;
+    onPasteImage: (file: File) => Promise<string | undefined>;
     onOpenUpload: () => void;
     onOpenAssets: () => void;
     getAgentContext: (state: CanvasAgentState) => CanvasAgentContext;
@@ -161,6 +161,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const [view, setView] = useState<"chat" | "history" | "connect">("chat");
     const [prompt, setPrompt] = useState("");
     const [isRunning, setIsRunning] = useState(false);
+    const [pendingPastes, setPendingPastes] = useState(0);
+    const pasting = pendingPastes > 0;
     const [replyPreview, setReplyPreview] = useState<{ id: string; text: string } | null>(null);
     const [checkedChatIds, setCheckedChatIds] = useState<string[]>([]);
     const [deleteChatIds, setDeleteChatIds] = useState<string[]>([]);
@@ -400,7 +402,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         },
     });
     const switchMode = () => {
-        if (isRunning) return;
+        if (isRunning || pasting) return;
         const next = mode === "api" ? "codex" : "api";
         if (activeSessionIdRef.current) lastSessionIds.current[mode] = activeSessionIdRef.current;
         drafts.current[mode] = { prompt, references: composerReferenceIds, skills: selectedSkills };
@@ -657,11 +659,12 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
 
     const submit = async (nextPrompt = prompt, referenceIds = composerReferenceIds) => {
         const text = nextPrompt.trim();
-        if ((!text && !selectedSkills.length) || isRunning) return;
+        if ((!text && !selectedSkills.length) || isRunning || pasting) return;
         await sendMessage(text, resolveReferences(referenceIds));
     };
 
     const retryMessage = (message: CanvasAssistantMessage) => {
+        if (pasting) return;
         const index = messages.findIndex((item) => item.id === message.id);
         const user = messages.slice(0, index).findLast((item) => item.role === "user");
         if (user) void sendMessage(user.text, user.references, user.skills || [], user.skillsSelected);
@@ -711,11 +714,11 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         <Bot className="size-4" />
                         {view === "history" ? "历史记录" : mode === "codex" ? "Codex" : "创作 Agent"}
                         <Tooltip title={mode === "codex" ? "切换回创作 Agent" : "切换到 Codex"}>
-                            <Button size="small" className="!h-7 !rounded-md !px-2.5 !shadow-none" style={{ font: "inherit", color: theme.node.text, background: "transparent", borderColor: theme.node.stroke }} icon={<ArrowLeftRight className="size-3.5" />} disabled={isRunning} onClick={switchMode}>{mode === "codex" ? "创作 Agent" : "Codex"}</Button>
+                            <Button size="small" className="!h-7 !rounded-md !px-2.5 !shadow-none" style={{ font: "inherit", color: theme.node.text, background: "transparent", borderColor: theme.node.stroke }} icon={<ArrowLeftRight className="size-3.5" />} disabled={isRunning || pasting} onClick={switchMode}>{mode === "codex" ? "创作 Agent" : "Codex"}</Button>
                         </Tooltip>
                     </div>
                     <div className="flex items-center gap-1">
-                        {mode === "codex" ? <Tooltip title="连接教程"><Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<PlugZap className="size-4" />} aria-label="连接教程" disabled={isRunning} onClick={() => { setView("connect"); messageListRef.current?.scrollTo({ top: 0 }); }} /></Tooltip> : null}
+                        {mode === "codex" ? <Tooltip title="连接教程"><Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<PlugZap className="size-4" />} aria-label="连接教程" disabled={isRunning || pasting} onClick={() => { setView("connect"); messageListRef.current?.scrollTo({ top: 0 }); }} /></Tooltip> : null}
                         {view === "history" ? (
                             <>
                                 <Tooltip title="删除选中">
@@ -727,7 +730,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             </>
                         ) : null}
                         <Tooltip title={view === "history" ? "返回对话" : "历史记录"}>
-                            <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<History className="size-4" />} onClick={() => setView(view === "history" ? "chat" : "history")} />
+                            <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<History className="size-4" />} disabled={pasting} onClick={() => setView(view === "history" ? "chat" : "history")} />
                         </Tooltip>
                         <Tooltip title="新对话">
                             <Button
@@ -736,7 +739,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                                 className="!h-8 !w-8 !min-w-8"
                                 style={iconButtonStyle}
                                 icon={<Plus className="size-4" />}
-                                disabled={!hasMessages}
+                                disabled={pasting || !hasMessages}
                                 onClick={() => {
                                     startChatSession();
                                     setView("chat");
@@ -747,7 +750,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<Settings2 className="size-4" />} onClick={() => setSettingsOpen(true)} />
                         </Tooltip>
                         <Tooltip title="收起对话">
-                            <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<PanelRightClose className="size-4" />} onClick={collapse} />
+                            <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<PanelRightClose className="size-4" />} disabled={pasting} onClick={collapse} />
                         </Tooltip>
                     </div>
                 </div>
@@ -824,7 +827,15 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         onStop={() => abortRef.current?.abort()}
                         onOpenUpload={onOpenUpload}
                         onOpenAssets={onOpenAssets}
-                        onPasteImage={onPasteImage}
+                        pasting={pasting}
+                        onPasteImage={async (file) => {
+                            setPendingPastes((count) => count + 1);
+                            try {
+                                return await onPasteImage(file);
+                            } finally {
+                                setPendingPastes((count) => count - 1);
+                            }
+                        }}
                     />
                 ) : null}
 

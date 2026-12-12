@@ -191,8 +191,14 @@ func AdminMeasureStorageProvider(w http.ResponseWriter, r *http.Request) {
 	OK(w, result)
 }
 
+const maxProxyImageBytes = 32 << 20
+
 // ProxyImage 代理图片请求（解决跨域和机器人检测问题）。
 func ProxyImage(w http.ResponseWriter, r *http.Request) {
+	proxyImage(w, r, service.SafeProxyHTTPClient())
+}
+
+func proxyImage(w http.ResponseWriter, r *http.Request, client *http.Client) {
 	targetURL := r.URL.Query().Get("url")
 	if targetURL == "" {
 		Fail(w, "url 参数不能为空")
@@ -202,8 +208,7 @@ func ProxyImage(w http.ResponseWriter, r *http.Request) {
 		Fail(w, "无效的 url")
 		return
 	}
-	client := service.SafeProxyHTTPClient()
-	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
 		FailError(w, err)
 		return
@@ -225,10 +230,18 @@ func ProxyImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	contentType := resp.Header.Get("Content-Type")
-	isImage := strings.HasPrefix(contentType, "image/")
+	isImage := strings.HasPrefix(strings.ToLower(contentType), "image/")
 	var data []byte
 	if isImage {
-		data, err = io.ReadAll(resp.Body)
+		if resp.ContentLength > maxProxyImageBytes {
+			FailWithStatus(w, http.StatusRequestEntityTooLarge, "图片不能超过 32 MB")
+			return
+		}
+		data, err = io.ReadAll(io.LimitReader(resp.Body, maxProxyImageBytes+1))
+		if len(data) > maxProxyImageBytes {
+			FailWithStatus(w, http.StatusRequestEntityTooLarge, "图片不能超过 32 MB")
+			return
+		}
 		if err != nil {
 			FailWithStatus(w, http.StatusBadGateway, "代理图片请求失败")
 			return
