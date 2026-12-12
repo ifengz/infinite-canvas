@@ -188,7 +188,8 @@ export const CanvasNode = React.memo(function CanvasNode({
     const fontSize = data.metadata?.fontSize || 14;
     const label = data.type === CanvasNodeType.Text ? data.metadata?.content || "双击编辑文字" : "";
     const inlineText = compact && label && !data.metadata?.status && !data.metadata?.layers?.length && label.length * fontSize + 40 <= nodeWidth && 2 * fontSize + 40 <= nodeHeight && !/[\r\n\t]/.test(label);
-    const imageBorderColor = isActive ? selectionBlue : isRelated && !isBatchChild ? theme.node.muted : "transparent";
+    const activeBorder = isSelected || isConnectionTarget ? selectionBlue : `${selectionBlue}80`;
+    const imageBorderColor = isActive ? activeBorder : isRelated && !isBatchChild ? theme.node.muted : "transparent";
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const titleInputRef = useRef<HTMLInputElement>(null);
     const resizeRef = useRef({
@@ -467,8 +468,8 @@ export const CanvasNode = React.memo(function CanvasNode({
                 className={`relative h-full w-full overflow-visible border ${isGroup ? "rounded-xl" : "rounded-3xl border-2"}`}
                 style={{
                     background: isGroup ? theme.node.panel : hasImageContent || hasVideoContent ? "transparent" : theme.node.fill,
-                    borderColor: isGroup ? isGroupDropTarget || isActive ? selectionBlue : theme.node.stroke : hasImageContent ? imageBorderColor : isActive ? selectionBlue : isRelated ? theme.node.muted : theme.node.stroke,
-                    boxShadow: isGroupDropTarget ? `0 0 0 2px ${selectionBlue}66` : isGroup && isSelected ? `0 0 0 1px ${selectionBlue}55` : isActive ? `0 0 0 1px ${selectionBlue}55` : isRelated && !isBatchChild ? `0 0 0 1px ${theme.node.muted}55, 0 18px 48px rgba(0,0,0,.14)` : undefined,
+                    borderColor: isGroup ? isGroupDropTarget || isActive ? selectionBlue : theme.node.stroke : hasImageContent ? imageBorderColor : isActive ? activeBorder : isRelated ? theme.node.muted : theme.node.stroke,
+                    boxShadow: isGroupDropTarget ? `0 0 0 2px ${selectionBlue}66` : isSelected && !isGroup ? `0 0 0 4px ${selectionBlue}26` : isActive ? `0 0 0 1px ${selectionBlue}55` : isRelated && !isBatchChild ? `0 0 0 1px ${theme.node.muted}55, 0 18px 48px rgba(0,0,0,.14)` : undefined,
                 }}
                 onMouseDown={(event) => onMouseDown(event, data.id)}
                 onDoubleClick={(event) => {

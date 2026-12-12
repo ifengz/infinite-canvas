@@ -29,6 +29,20 @@ export function clampOverlayStart(start: number, size: number, viewportSize: num
     return Math.min(Math.max(start, margin), max);
 }
 
+export function controlPanelPosition(button: Pick<DOMRect, "top" | "bottom" | "left">, placement: "topLeft" | "bottomLeft", viewportWidth: number, viewportHeight: number) {
+    const gap = 8;
+    const margin = 12;
+    const width = Math.min(368, viewportWidth - margin * 2);
+    const above = button.top - margin - gap;
+    const below = viewportHeight - button.bottom - margin - gap;
+    const openAbove = placement === "topLeft" ? above >= 540 || above > below : below < 540 && above > below;
+    return {
+        width,
+        left: clampOverlayStart(button.left, width, viewportWidth, margin),
+        ...(openAbove ? { bottom: viewportHeight - button.top + gap, maxHeight: above } : { top: button.bottom + gap, maxHeight: below }),
+    };
+}
+
 /** Measure an overlay so clamping uses its real size (tool counts vary). */
 export function useOverlaySize<T extends HTMLElement>(key?: string | boolean | object) {
     const ref = useRef<T>(null);

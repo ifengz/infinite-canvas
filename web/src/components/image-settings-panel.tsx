@@ -44,6 +44,7 @@ type ImageSettingsPanelProps = {
     onOutputFormatChange?: (format: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
+    compact?: boolean;
     showSize?: boolean;
     showCount?: boolean;
     className?: string;
@@ -51,7 +52,7 @@ type ImageSettingsPanelProps = {
     quickCount?: number;
 };
 
-export function ImageSettingsPanel({ config, onConfigChange, onOutputFormatChange, theme, showTitle = true, showSize = true, showCount = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5", maxCount = 15, quickCount = 10 }: ImageSettingsPanelProps) {
+export function ImageSettingsPanel({ config, onConfigChange, onOutputFormatChange, theme, compact = false, showTitle = true, showSize = true, showCount = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5", maxCount = 15, quickCount = 10 }: ImageSettingsPanelProps) {
     const [snapDimensionToStep, setSnapDimensionToStep] = useState(true);
     const quality = config.quality || "auto";
     const outputFormat = useConfigStore((state) => (onOutputFormatChange ? config : state.config).imageOutputFormat || "");
@@ -59,6 +60,8 @@ export function ImageSettingsPanel({ config, onConfigChange, onOutputFormatChang
     const activeSize = config.size || "auto";
     const selectedAspect = aspectOptions.find((item) => (item.size || item.value) === activeSize || item.value === activeSize);
     const dimensions = readSizeDimensions(activeSize, selectedAspect || aspectOptions[0]);
+    const row = compact ? "space-y-1.5" : "space-y-2.5";
+    const segments = compact ? "grid gap-0.5 rounded-lg bg-current/5 p-0.5" : "grid gap-2.5";
     const selectAspect = (value: string) => {
         const option = aspectOptions.find((item) => item.value === value);
         onConfigChange("size", option?.size || option?.value || "auto");
@@ -82,11 +85,11 @@ export function ImageSettingsPanel({ config, onConfigChange, onOutputFormatChang
                 }}
             >
                 {showTitle ? <div className="text-lg font-semibold">图像设置</div> : null}
-                <div className="space-y-2.5">
-                    <SettingTitle color={theme.node.muted}>质量</SettingTitle>
-                    <div className="grid grid-cols-4 gap-2.5">
+                <div className={row}>
+                    <SettingTitle color={theme.node.muted}>{compact ? "画质" : "质量"}</SettingTitle>
+                    <div className={`${segments} grid-cols-4`}>
                         {qualityOptions.map((item) => (
-                            <OptionPill key={item.value} selected={quality === item.value} theme={theme} onClick={() => onConfigChange("quality", item.value)}>
+                            <OptionPill compact={compact} key={item.value} selected={quality === item.value} theme={theme} onClick={() => onConfigChange("quality", item.value)}>
                                 {item.label}
                             </OptionPill>
                         ))}
@@ -94,64 +97,82 @@ export function ImageSettingsPanel({ config, onConfigChange, onOutputFormatChang
                 </div>
                 {showSize ? (
                     <>
-                        <div className="space-y-2.5">
+                        <div className={row}>
                             <div className="flex items-center justify-between gap-3">
                                 <SettingTitle color={theme.node.muted}>尺寸</SettingTitle>
                                 <div className="flex items-center gap-2">
                                     <span className="text-xs font-medium" style={{ color: theme.node.muted }}>
-                                        16倍数对齐
+                                        {compact ? "16 倍数对齐" : "16倍数对齐"}
                                     </span>
                                     <span title="输入完成后自动向上补成 16 的倍数" onMouseDown={(event) => event.stopPropagation()}>
-                                        <Switch size="small" checked={snapDimensionToStep} onChange={setSnapDimensionToStep} />
+                                        <Switch aria-label="16 倍数对齐" size="small" checked={snapDimensionToStep} onChange={setSnapDimensionToStep} />
                                     </span>
                                 </div>
                             </div>
                             <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5">
                                 <DimensionInput prefix="W" value={dimensions.width} disabled={activeSize === "auto"} theme={theme} alignToStep={snapDimensionToStep} onChange={(value) => updateDimension("width", value)} />
-                                <span className="text-lg opacity-45">↔</span>
+                                <span className="text-lg opacity-45">{compact ? "×" : "↔"}</span>
                                 <DimensionInput prefix="H" value={dimensions.height} disabled={activeSize === "auto"} theme={theme} alignToStep={snapDimensionToStep} onChange={(value) => updateDimension("height", value)} />
                             </div>
                         </div>
-                        <div className="space-y-2.5">
-                            <SettingTitle color={theme.node.muted}>宽高比</SettingTitle>
-                            <div className="grid grid-cols-4 gap-2.5">
-                                {aspectOptions.map((item) => (
+                        <div className={row}>
+                            <SettingTitle color={theme.node.muted}>{compact ? "画面比例" : "宽高比"}</SettingTitle>
+                            <div className={compact ? "grid grid-cols-4 gap-1" : "grid grid-cols-4 gap-2.5"}>
+                                {aspectOptions.map((item) => {
+                                    const active = selectedAspect?.value === item.value;
+                                    return (
                                     <button
                                         key={item.value}
                                         type="button"
-                                        className="flex h-[72px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border bg-transparent text-sm transition hover:opacity-80"
-                                        style={{ borderColor: selectedAspect?.value === item.value ? theme.node.text : theme.node.stroke, background: "transparent", color: theme.node.text }}
+                                        aria-pressed={active}
+                                        title={item.width ? `${item.width} × ${item.height}` : "自动尺寸"}
+                                        className={compact ? "flex h-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md bg-current/5 !text-xs tabular-nums transition-colors hover:bg-current/10" : "flex h-[72px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border bg-transparent text-sm transition hover:opacity-80"}
+                                        style={compact ? active ? { background: theme.node.text, color: theme.node.panel } : undefined : { borderColor: active ? theme.node.text : theme.node.stroke, color: theme.node.text }}
                                         onMouseDown={(event) => event.stopPropagation()}
                                         onClick={() => selectAspect(item.value)}
                                     >
-                                        <AspectIcon type={item.icon} width={item.width} height={item.height} color={theme.node.text} />
-                                        <span>{item.label}</span>
+                                        <AspectIcon compact={compact} type={item.icon} width={item.width} height={item.height} />
+                                        <span>{compact ? item.value === "auto" ? "自动" : item.value.replace("-", " ").toUpperCase() : item.label}</span>
                                     </button>
-                                ))}
+                                    );
+                                })}
                             </div>
                         </div>
                     </>
                 ) : null}
-                <div className="space-y-2.5">
-                    <SettingTitle color={theme.node.muted}>输出格式</SettingTitle>
-                    <div className="grid grid-cols-3 gap-2.5">
+                <div className={row}>
+                    <SettingTitle color={theme.node.muted}>{compact ? "输出格式 · 全局" : "输出格式"}</SettingTitle>
+                    <div className={`${segments} ${compact ? "grid-cols-6" : "grid-cols-3"}`}>
                         {["", "png", "jpeg", "webp", "gif", "svg"].map((format) => (
-                            <OptionPill key={format} selected={outputFormat === format} theme={theme} onClick={() => onOutputFormatChange ? onOutputFormatChange(format) : useConfigStore.getState().updateConfig("imageOutputFormat", format)}>
+                            <OptionPill compact={compact} key={format} selected={outputFormat === format} theme={theme} onClick={() => onOutputFormatChange ? onOutputFormatChange(format) : useConfigStore.getState().updateConfig("imageOutputFormat", format)}>
                                 {format ? imageFormatLabel(format) : "默认"}
                             </OptionPill>
                         ))}
                     </div>
                 </div>
                 {showCount ? (
-                    <div className="space-y-2.5">
+                    <div className={row}>
                         <SettingTitle color={theme.node.muted}>生成张数</SettingTitle>
-                        <div className="grid grid-cols-4 gap-2.5">
+                        <div className={`${segments} ${compact ? "grid-cols-6" : "grid-cols-4"}`}>
                             {Array.from({ length: quickCount }, (_, index) => index + 1).map((value) => (
-                                <OptionPill key={value} selected={count === value} theme={theme} onClick={() => onConfigChange("count", String(value))}>
+                                <OptionPill compact={compact} key={value} selected={count === value} theme={theme} onClick={() => onConfigChange("count", String(value))}>
                                     {value} 张
                                 </OptionPill>
                             ))}
-                            <CountInput value={count} max={maxCount} theme={theme} onChange={(value) => onConfigChange("count", String(value || 1))} />
+                            {compact ? (
+                                <label className="col-span-2 flex items-center gap-1 rounded-md border px-2 text-xs focus-within:border-current" style={{ borderColor: theme.node.stroke }}>
+                                    <input type="number" aria-label="自定义张数" min={1} max={maxCount} key={count} defaultValue={count}
+                                        className="min-w-0 flex-1 text-center tabular-nums outline-none"
+                                        onFocus={(event) => event.target.select()}
+                                        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                                        onBlur={(event) => {
+                                            const next = Math.max(1, Math.min(maxCount, Math.floor(event.target.valueAsNumber || count)));
+                                            event.target.value = String(next);
+                                            if (next !== count) onConfigChange("count", String(next));
+                                        }} />
+                                    <span className="opacity-65">张</span>
+                                </label>
+                            ) : <CountInput value={count} max={maxCount} theme={theme} onChange={(value) => onConfigChange("count", String(value || 1))} />}
                         </div>
                     </div>
                 ) : null}
@@ -184,12 +205,13 @@ export function imageSizeLabel(size: string) {
     return aspectOptions.find((item) => (item.size || item.value) === size || item.value === size)?.label || size;
 }
 
-function OptionPill({ selected, theme, onClick, children }: { selected: boolean; theme: CanvasTheme; onClick: () => void; children: ReactNode }) {
+function OptionPill({ compact, selected, theme, onClick, children }: { compact: boolean; selected: boolean; theme: CanvasTheme; onClick: () => void; children: ReactNode }) {
     return (
         <button
             type="button"
-            className="h-9 cursor-pointer rounded-full border px-2 text-sm transition hover:opacity-80"
-            style={{ background: "transparent", borderColor: selected ? theme.node.text : theme.node.stroke, color: theme.node.text }}
+            aria-pressed={selected}
+            className={compact ? "h-7 cursor-pointer rounded-md !text-xs transition-colors hover:bg-current/5 aria-pressed:font-semibold" : "h-9 cursor-pointer rounded-full border px-2 text-sm transition hover:opacity-80"}
+            style={compact ? selected ? { background: theme.node.text, color: theme.node.panel } : undefined : { background: "transparent", borderColor: selected ? theme.node.text : theme.node.stroke, color: theme.node.text }}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={onClick}
         >
@@ -244,14 +266,15 @@ function CountInput({ value, max, theme, onChange }: { value: number; max: numbe
     );
 }
 
-function AspectIcon({ type, width, height, color }: { type: string; width: number; height: number; color: string }) {
-    if (type === "auto") return null;
+function AspectIcon({ type, width, height, compact }: { type: string; width: number; height: number; compact: boolean }) {
+    if (type === "auto") return compact ? <span className="my-0.5 h-4 w-5 rounded-[3px] border border-current border-dashed" /> : null;
     const ratio = width / Math.max(1, height);
-    const boxWidth = ratio >= 1 ? 24 : Math.max(10, 24 * ratio);
-    const boxHeight = ratio >= 1 ? Math.max(10, 24 / ratio) : 24;
+    const side = compact ? 18 : 24;
+    const boxWidth = ratio >= 1 ? side : Math.max(8, side * ratio);
+    const boxHeight = ratio >= 1 ? Math.max(8, side / ratio) : side;
     return (
-        <span className="grid h-7 w-9 place-items-center">
-            <span className="border-2" style={{ width: boxWidth, height: boxHeight, borderColor: color }} />
+        <span className={compact ? "grid h-5 place-items-center" : "grid h-7 w-9 place-items-center"}>
+            <span className={compact ? "rounded-[2px] border-[1.5px] bg-current/10" : "border-2"} style={{ width: boxWidth, height: boxHeight, borderColor: "currentColor" }} />
         </span>
     );
 }

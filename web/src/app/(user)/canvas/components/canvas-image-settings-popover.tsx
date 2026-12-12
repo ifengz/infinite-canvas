@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Settings2 } from "lucide-react";
+import { ChevronDown, Settings2, X } from "lucide-react";
 import { Button } from "antd";
 
 import { ImageSettingsPanel, imageQualityLabel, imageSizeLabel } from "@/components/image-settings-panel";
@@ -10,123 +10,127 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
 import { useThemeStore } from "@/stores/use-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
+import { controlPanelPosition } from "../utils/canvas-overlay";
 
 type CanvasImageSettingsPopoverProps = {
     config: AiConfig;
-    onConfigChange: (key: keyof AiConfig, value: string) => void;
-    onMissingConfig?: () => void;
+    onConfigChange: (key: "quality" | "size" | "count", value: string) => void;
+    toolbarScope?: string;
     onOpenChange?: (open: boolean) => void;
     buttonClassName?: string;
-    getPopupContainer?: (triggerNode: HTMLElement) => HTMLElement;
-    placement?: "topLeft" | "top" | "topRight" | "bottomLeft" | "bottom" | "bottomRight";
-    autoAdjustOverflow?: boolean;
+    placement?: "topLeft" | "bottomLeft";
     showSize?: boolean;
     showCount?: boolean;
     buttonIcon?: ReactNode;
 };
 
-export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChange, buttonClassName, placement = "topLeft", showSize = true, showCount = true, buttonIcon }: CanvasImageSettingsPopoverProps) {
+export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChange, buttonClassName, placement = "topLeft", showSize = true, showCount = true, buttonIcon, toolbarScope }: CanvasImageSettingsPopoverProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const buttonRef = useRef<HTMLSpanElement>(null);
-    const panelRef = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState(false);
-    const [buttonRect, setButtonRect] = useState<DOMRect | null>(null);
     const quality = config.quality || "auto";
     const count = Math.max(1, Math.min(15, Math.floor(Math.abs(Number(config.count)) || 1)));
     const activeSize = config.size || "auto";
     const layerDecomposition = isKIESeedreamLayerDecompositionModel(config.model);
     const effectiveShowSize = showSize && !layerDecomposition;
     const effectiveShowCount = showCount && !layerDecomposition;
+    const summary = [imageQualityLabel(quality), effectiveShowSize && (activeSize === "auto" ? "自动尺寸" : imageSizeLabel(activeSize)), effectiveShowCount && `${count} 张`].filter(Boolean).join(" · ");
     const updateOpen = (nextOpen: boolean) => {
         setOpen(nextOpen);
         onOpenChange?.(nextOpen);
     };
 
-    useEffect(() => {
-        if (!open) return;
-        const syncPosition = () => setButtonRect(buttonRef.current?.getBoundingClientRect() || null);
-        const closeOnOutsidePointer = (event: PointerEvent) => {
-            const target = event.target;
-            if (!(target instanceof Node)) return;
-            if (buttonRef.current?.contains(target) || panelRef.current?.contains(target)) return;
-            if (document.activeElement instanceof HTMLElement && panelRef.current?.contains(document.activeElement)) document.activeElement.blur();
-            setOpen(false);
-            onOpenChange?.(false);
-        };
-
-        syncPosition();
-        window.addEventListener("resize", syncPosition);
-        window.addEventListener("scroll", syncPosition, true);
-        window.addEventListener("pointerdown", closeOnOutsidePointer, true);
-        return () => {
-            window.removeEventListener("resize", syncPosition);
-            window.removeEventListener("scroll", syncPosition, true);
-            window.removeEventListener("pointerdown", closeOnOutsidePointer, true);
-        };
-    }, [onOpenChange, open]);
-
-    const panel = open && buttonRect ? <ImageSettingsPortal buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} onConfigChange={onConfigChange} showSize={effectiveShowSize} showCount={effectiveShowCount} /> : null;
-
     return (
         <>
-            <span ref={buttonRef} className="inline-flex min-w-0">
-                <Button size="small" type="text" className={buttonClassName || "!h-8 !max-w-[180px] !justify-start !rounded-full !px-2.5"} style={{ background: theme.node.fill, color: theme.node.text }} icon={buttonIcon || <Settings2 className="size-3.5" />} onClick={() => updateOpen(!open)}>
-                    <span className="truncate">
-                        {effectiveShowSize ? (
-                            <>
-                                {imageQualityLabel(quality)} · {imageSizeLabel(activeSize)}
-                                {effectiveShowCount ? <> · {count} 张</> : null}
-                            </>
-                        ) : (
-                            <>
-                                {imageQualityLabel(quality)}
-                                {effectiveShowCount ? <> · {count} 张</> : null}
-                            </>
-                        )}
-                    </span>
-                </Button>
+            <span ref={buttonRef} className={toolbarScope ? "inline-flex shrink-0" : "inline-flex min-w-0"}>
+                {toolbarScope ? (
+                    <button type="button" data-canvas-no-zoom aria-expanded={open} aria-label={`生图参数：${summary}`} title={`${toolbarScope} · ${summary}`}
+                        className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] hover:bg-current/5"
+                        style={open ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.toolbar.item }}
+                        onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={() => updateOpen(!open)}>
+                        <Settings2 className="size-4" />
+                        <span className="hidden whitespace-nowrap tabular-nums @[800px]:inline">{summary}</span>
+                        <ChevronDown className={`hidden size-3 @[800px]:inline ${open ? "rotate-180" : ""}`} />
+                    </button>
+                ) : (
+                    <Button size="small" type="text" aria-expanded={open} title={summary} className={buttonClassName || "!h-8 !max-w-[180px] !justify-start !rounded-full !px-2.5"} style={{ background: theme.node.fill, color: theme.node.text }} icon={buttonIcon || <Settings2 className="size-3.5" />} onClick={() => updateOpen(!open)}>
+                        <span className="truncate">{summary}</span>
+                    </Button>
+                )}
             </span>
-            {panel}
+            {open && <CanvasControlPanel trigger={buttonRef} placement={placement} title="生图参数" scope={toolbarScope} onClose={() => updateOpen(false)}>
+                <ImageSettingsPanel compact config={config} onConfigChange={onConfigChange} theme={theme} className="space-y-3.5" showTitle={false} showSize={effectiveShowSize} showCount={effectiveShowCount} quickCount={4} />
+            </CanvasControlPanel>}
         </>
     );
 }
 
-function ImageSettingsPortal({
-    buttonRect,
-    panelRef,
-    placement,
-    theme,
-    config,
-    onConfigChange,
-    showSize,
-    showCount,
-}: {
-    buttonRect: DOMRect;
-    panelRef: RefObject<HTMLDivElement | null>;
-    placement: CanvasImageSettingsPopoverProps["placement"];
-    theme: (typeof canvasThemes)[keyof typeof canvasThemes];
-    config: AiConfig;
-    onConfigChange: (key: keyof AiConfig, value: string) => void;
-    showSize: boolean;
-    showCount: boolean;
+export function CanvasControlPanel({ trigger, placement, title, scope, onClose, children }: {
+    trigger: RefObject<HTMLElement | null>;
+    placement: "topLeft" | "bottomLeft";
+    title: string;
+    scope?: ReactNode;
+    onClose: () => void;
+    children: ReactNode;
 }) {
-    const width = 356;
-    const gap = 8;
-    const margin = 12;
-    const alignRight = placement?.endsWith("Right");
-    const alignCenter = placement === "top" || placement === "bottom";
-    const left = alignCenter ? buttonRect.left + buttonRect.width / 2 - width / 2 : alignRight ? buttonRect.right - width : buttonRect.left;
-    const topPlacement = placement?.startsWith("top");
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const panelRef = useRef<HTMLDivElement>(null);
+    const [buttonRect, setButtonRect] = useState<DOMRect | null>(null);
+    useLayoutEffect(() => {
+        const button = trigger.current;
+        if (!button) return;
+        const syncPosition = (event?: Event) => {
+            if (event?.target instanceof Node && panelRef.current?.contains(event.target)) return;
+            setButtonRect(button.getBoundingClientRect());
+        };
+        syncPosition();
+        const observer = new ResizeObserver(() => syncPosition());
+        observer.observe(button);
+        window.addEventListener("resize", syncPosition);
+        window.addEventListener("scroll", syncPosition, true);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener("resize", syncPosition);
+            window.removeEventListener("scroll", syncPosition, true);
+        };
+    }, [trigger]);
+
+    useLayoutEffect(() => {
+        const closeOnEscape = (event: KeyboardEvent) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            onClose();
+            const button = trigger.current;
+            (button instanceof HTMLButtonElement ? button : button?.querySelector("button"))?.focus();
+        };
+        const closeOutside = (event: Event) => {
+            const target = event.target;
+            if (!(target instanceof Node) || trigger.current?.contains(target) || panelRef.current?.contains(target)) return;
+            if (document.activeElement instanceof HTMLElement && panelRef.current?.contains(document.activeElement)) document.activeElement.blur();
+            onClose();
+        };
+        window.addEventListener("pointerdown", closeOutside, true);
+        window.addEventListener("focusin", closeOutside, true);
+        window.addEventListener("keydown", closeOnEscape, true);
+        return () => {
+            window.removeEventListener("pointerdown", closeOutside, true);
+            window.removeEventListener("focusin", closeOutside, true);
+            window.removeEventListener("keydown", closeOnEscape, true);
+        };
+    }, [trigger, onClose]);
+
+    const positioned = Boolean(buttonRect);
+    useLayoutEffect(() => {
+        if (positioned) panelRef.current?.focus({ preventScroll: true });
+    }, [positioned]);
+
+    if (!buttonRect) return null;
     const style = {
         position: "fixed",
-        zIndex: 1200,
-        width,
-        left: Math.max(margin, Math.min(window.innerWidth - width - margin, left)),
-        ...(topPlacement ? { bottom: window.innerHeight - buttonRect.top + gap, maxHeight: Math.max(260, buttonRect.top - margin * 2) } : { top: buttonRect.bottom + gap, maxHeight: Math.max(260, window.innerHeight - buttonRect.bottom - margin * 2) }),
-        background: theme.toolbar.panel,
-        borderRadius: 18,
-        boxShadow: "0 18px 54px rgba(28, 25, 23, 0.16)",
-        padding: 18,
+        zIndex: 1300,
+        ...controlPanelPosition(buttonRect, placement, window.innerWidth, window.innerHeight),
+        background: theme.node.panel,
+        borderColor: theme.toolbar.border,
         overflowY: "auto",
         color: theme.node.text,
     } as const;
@@ -134,13 +138,22 @@ function ImageSettingsPortal({
     return createPortal(
         <div
             ref={panelRef}
-            className="canvas-image-settings-popover"
+            data-canvas-no-zoom
+            role="dialog" aria-label={title} tabIndex={-1}
+            className="thin-scrollbar overscroll-contain rounded-[12px] border p-4 text-[13px] shadow-lg outline-none motion-safe:animate-in motion-safe:fade-in motion-safe:duration-[120ms]"
             style={style}
+            onKeyDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
+            onWheel={(event) => event.stopPropagation()}
         >
-            <ImageSettingsPanel config={config} onConfigChange={(key, value) => onConfigChange(key, value)} theme={theme} className="space-y-4" showSize={showSize} showCount={showCount} />
+            <div className="mb-3 flex min-h-6 items-center gap-2">
+                <strong className="mr-auto shrink-0 text-sm font-semibold">{title}</strong>
+                <div className="min-w-0 text-xs" style={{ color: theme.node.muted }}>{scope}</div>
+                <button type="button" title="关闭" aria-label={`关闭${title}`} className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-current/5" onClick={onClose}><X className="size-4" /></button>
+            </div>
+            {children}
         </div>,
         document.body,
     );

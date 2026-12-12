@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { clampOverlayCenter, clampOverlayStart, layoutImageTools } = await import(new URL("./canvas-overlay.ts", import.meta.url).href);
+const { clampOverlayCenter, clampOverlayStart, controlPanelPosition, layoutImageTools } = await import(new URL("./canvas-overlay.ts", import.meta.url).href);
+
+test("canvas controls share the trigger gap, flip and keep a 12px viewport margin", () => {
+    const button = { left: 530, top: 16, bottom: 48 };
+    assert.deepEqual(controlPanelPosition(button, "bottomLeft", 1280, 720), { left: 530, top: 56, width: 368, maxHeight: 652 });
+    for (const width of [390, 391, 392, 393]) {
+        const panel = controlPanelPosition({ ...button, left: width - 40 }, "topLeft", width, 844);
+        assert.equal(panel.width, Math.min(368, width - 24));
+        assert.equal(panel.left + panel.width, width - 12);
+        assert.equal(panel.top, 56);
+    }
+    assert.deepEqual(controlPanelPosition({ left: 0, top: 620, bottom: 660 }, "bottomLeft", 1024, 720), { left: 12, bottom: 108, width: 368, maxHeight: 600 });
+});
 
 test("image toolbar and settings use the same priority, width and overflow", () => {
     const ids = ["download", "crop", "retry", "delete", "uploadImageToCloud"];

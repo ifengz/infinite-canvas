@@ -56,6 +56,7 @@ import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-conne
 import { CanvasConfigComposer, CONFIG_REFERENCE_PATTERN } from "../components/canvas-config-composer";
 import { CanvasConfigNodePanel } from "../components/canvas-config-node-panel";
 import { CanvasDirector } from "../components/canvas-director";
+import { CanvasImageSettingsPopover } from "../components/canvas-image-settings-popover";
 import { CanvasDirectorNodePanel } from "../components/canvas-director-node-panel";
 import { CanvasAssistantPanel } from "../components/canvas-assistant-panel";
 import { CanvasNodeContextMenu } from "../components/canvas-context-menu";
@@ -2727,9 +2728,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         if (type === CanvasNodeType.Image || type === CanvasNodeType.Video) {
             const settings = Object.fromEntries(Object.entries(patch || {}).filter(([key, value]) =>
                 value !== undefined && (key === "size" || key === (type === CanvasNodeType.Image ? "quality" : "vquality"))));
-            if (Object.keys(settings).length) useCanvasUiStore.setState((state) => ({
-                generationDefaults: { ...state.generationDefaults, [type]: { ...state.generationDefaults[type], ...settings } },
-            }));
+            if (Object.keys(settings).length) updateGenerationDefaults(type, settings);
         }
     }, []);
 
@@ -6237,6 +6236,12 @@ function FullscreenPreview({ src, alt, isVideo, isPanorama, proxyGeneratedPanora
     );
 }
 
+function updateGenerationDefaults(type: CanvasNodeType.Image | CanvasNodeType.Video, settings: Pick<CanvasNodeMetadata, "size" | "quality" | "vquality">) {
+    useCanvasUiStore.setState((state) => ({
+        generationDefaults: { ...state.generationDefaults, [type]: { ...state.generationDefaults[type], ...settings } },
+    }));
+}
+
 function CanvasTopBar({
     selectedNode,
     onConfigChange,
@@ -6292,6 +6297,15 @@ function CanvasTopBar({
     const accountRef = useRef<HTMLDivElement>(null);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
     const [accountOpen, setAccountOpen] = useState(false);
+    const config = useEffectiveConfig();
+    const defaults = useCanvasUiStore((state) => state.generationDefaults.image);
+    const imageNode = toolbarModelTarget("image", selectedNode);
+    const imageConfig = buildGenerationConfig(config, imageNode, "image");
+    if (!imageNode) {
+        imageConfig.quality = defaults?.quality || config.quality;
+        imageConfig.size = defaults?.size || defaultConfig.size;
+    }
+    if (imageNode ? imageNode.metadata?.workflowRef : config.imageWorkflowRef) imageConfig.model = "";
 
     useEffect(() => {
         if (!isTitleEditing) return;
@@ -6313,8 +6327,8 @@ function CanvasTopBar({
 
     return (
         <>
-            <div className="@container pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between gap-2 px-4">
-                <div className="pointer-events-auto flex min-w-0 items-center gap-3">
+            <div className="@container pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between gap-1 px-2 sm:px-4">
+                <div className="pointer-events-auto flex min-w-0 items-center gap-1 @[500px]:gap-3">
                     <button type="button" onClick={onToggleSidePanel} className="grid size-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.text }} aria-label={sidePanelOpen ? "收起左侧面板" : "展开左侧面板"}>
                         {sidePanelOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
                     </button>
@@ -6336,12 +6350,12 @@ function CanvasTopBar({
                             ],
                         }}
                     >
-                        <button type="button" className="grid size-9 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.text }} aria-label="打开画布菜单">
+                        <button type="button" className="grid size-7 shrink-0 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10 @[500px]:size-9 @max-[180px]:hidden" style={{ color: theme.node.text }} aria-label="打开画布菜单">
                             <Menu className="size-5" />
                         </button>
                     </Dropdown>
 
-                    <div ref={titleRef} className="flex min-w-0 items-center gap-2">
+                    <div ref={titleRef} className="hidden min-w-0 items-center gap-2 @[500px]:flex">
                         {isTitleEditing ? (
                             <input
                                 autoFocus
@@ -6368,7 +6382,19 @@ function CanvasTopBar({
                     </div>
                 </div>
 
-                <div className="pointer-events-auto flex min-w-0 items-center gap-1">
+                <div className="pointer-events-auto flex min-w-0 items-center gap-1 @max-[380px]:overflow-x-auto @max-[380px]:[scrollbar-width:none] @max-[560px]:[&>button]:min-w-7 @max-[560px]:[&>button]:px-1.5">
+                    <CanvasImageSettingsPopover
+                        key={imageNode?.id || "default"}
+                        toolbarScope={imageNode ? "当前节点" : "新建图片"}
+                        placement="bottomLeft"
+                        config={imageConfig}
+                        showSize={!isPanoramaNodeType(imageNode?.type)}
+                        onConfigChange={(key, value) => {
+                            if (imageNode) onConfigChange(imageNode.id, key === "count" ? { count: Number(value) } : { [key]: value });
+                            else if (key === "count") useConfigStore.getState().updateConfig("canvasImageCount", value);
+                            else updateGenerationDefaults(CanvasNodeType.Image, { [key]: value });
+                        }}
+                    />
                     {(["image", "video", "text"] as const).map((mode) => {
                         const node = toolbarModelTarget(mode, selectedNode);
                         return <CanvasModelPicker key={`${mode}:${node?.id || "default"}`} toolbar mode={mode} node={node} onConfigChange={onConfigChange} />;
@@ -6390,12 +6416,13 @@ function CanvasTopBar({
                             <span className="h-6 w-px" style={{ background: theme.toolbar.border }} />
                             <Button
                                 type="text"
-                                className="!h-10 !rounded-xl !px-3 !font-medium"
+                                aria-label="Agent"
+                                className="!h-10 !rounded-xl !px-3 !font-medium @max-[500px]:!size-8 @max-[500px]:!p-0 @max-[500px]:!gap-0"
                                 style={{ background: theme.toolbar.panel, color: theme.node.text, boxShadow: "0 10px 30px rgba(28,25,23,.10)" }}
                                 icon={<Bot className="size-4" />}
                                 onClick={onExpandAssistant}
                             >
-                                Agent
+                                <span className="hidden @[500px]:inline">Agent</span>
                             </Button>
                         </>
                     ) : null}
