@@ -241,13 +241,6 @@ function canConvertVideoDraft(node: CanvasNodeData) {
 
 export default function CanvasPage() {
     const params = useParams<{ id: string }>();
-    const [mounted, setMounted] = useState(false);
-
-    useEffect(() => {
-        setMounted(true);
-    }, []);
-
-    if (!mounted) return <CanvasRefreshShell />;
 
     return <InfiniteCanvasPage key={params.id} projectId={params.id} />;
 }
@@ -718,20 +711,22 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             return;
         }
 
+        let cancelled = false;
         const restore = async () => {
             const resetNodes = resetInterruptedGeneration(project.nodes);
+            const images = resetNodes.filter((node) => isCanvasImageNodeType(node.type));
             const previewKeys = new Set(
-                resetNodes
-                    .filter((node) => isCanvasImageNodeType(node.type))
-                    .flatMap((node) => [`canvas-node:${projectId}:${node.id}`, ...(node.metadata?.layers || []).map((layer) => canvasLayerPreviewKey(projectId, node.id, layer.id))]),
+                images.flatMap((node) => [`canvas-node:${projectId}:${node.id}`, ...(node.metadata?.layers || []).map((layer) => canvasLayerPreviewKey(projectId, node.id, layer.id))]),
             );
             // 预览和本地图片各用一次批量读取：之前每张图都要单独访问两次 IndexedDB，上千张图要等好几秒才出首屏。
-            await preloadImagePreviews(
-                resetNodes
-                    .filter((node) => isCanvasImageNodeType(node.type) && (node.metadata?.content || node.metadata?.storageKey))
+            await Promise.all([
+                preloadImagePreviews(images
+                    .filter((node) => node.metadata?.content || node.metadata?.storageKey)
                     .map((node) => ({ key: `canvas-node:${projectId}:${node.id}`, source: `${node.metadata?.primaryImageId || ""}:${node.metadata?.imageTaskResultId || ""}:${node.metadata?.storageKey || node.metadata?.content}` })),
-            );
-            await preloadLocalImages(resetNodes.filter((node) => isCanvasImageNodeType(node.type)).flatMap((node) => [node.metadata?.storageKey || "", ...(node.metadata?.layers || []).map((layer) => layer.storageKey || "")]));
+                ),
+                preloadLocalImages(images.flatMap((node) => [node.metadata?.storageKey || "", ...(node.metadata?.layers || []).map((layer) => layer.storageKey || "")])),
+            ]);
+            if (cancelled) return;
             // 清理无用预览放在批量读取之后：删除是逐个事务，排在前面会拖慢打开。
             void deleteUnusedImagePreviews(`canvas-node:${projectId}:`, previewKeys);
             // base64 图转存本地要逐张写库：放到首屏之后再做，结果不回写页面状态，也不进撤销历史。
@@ -743,6 +738,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     }),
                 );
             });
+            if (cancelled) return;
             for (const node of restoredNodes) {
                 const id = node.metadata?.clientTaskId;
                 if (!id) continue;
@@ -783,6 +779,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             }, 0);
         };
         void restore();
+        return () => { cancelled = true; };
     }, [hydrated, openProject, projectId, router, updateProject, withStoredNodeImages]);
 
     const applyRestoredProject = useCallback(

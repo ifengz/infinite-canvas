@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, Download, Pencil, Trash2, X } from "lucide-react";
+import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Input } from "antd";
 
@@ -21,14 +22,19 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const editing = editingId === project.id;
     const selected = selectedIds.includes(project.id);
-    const open = () => router.push(`/canvas/${project.id}`);
+    const href = `/canvas/${project.id}`;
+    const prefetch = () => router.prefetch(href);
+    const [opening, startTransition] = useTransition();
+    const open = () => {
+        if (!opening) startTransition(() => router.push(href));
+    };
     const saveTitle = () => {
         renameProject(project.id, editingTitle);
         stopEditing();
     };
 
     return (
-        <article className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10" onClick={() => !editing && open()}>
+        <article className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10" onPointerEnter={prefetch} onClick={() => !editing && open()}>
             <div className="flex items-start gap-3">
                 <input
                     type="checkbox"
@@ -44,14 +50,15 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
                     <button
                         type="button"
                         className="min-w-0 cursor-pointer text-left"
+                        onFocus={prefetch}
                         onClick={(event) => {
                             event.stopPropagation();
                             open();
                         }}
                     >
                         <h2 className="truncate text-xl font-semibold">{project.title}</h2>
-                        <p className="mt-3 text-sm leading-6 text-stone-600 dark:text-stone-400">
-                            {project.nodes.length} 个节点 · {project.connections.length} 条连线
+                        <p aria-live="polite" aria-busy={opening} className="mt-3 text-sm leading-6 text-stone-600 dark:text-stone-400">
+                            {opening ? "正在打开…" : `${project.nodes.length} 个节点 · ${project.connections.length} 条连线`}
                         </p>
                     </button>
                 )}

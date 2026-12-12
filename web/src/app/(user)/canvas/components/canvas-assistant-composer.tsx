@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowUp, Brain, FolderOpen, ImageIcon, Menu, Square, Upload, Video } from "lucide-react";
+import { ArrowUp, Brain, FolderOpen, ImageIcon, Menu, Plus, Square, Upload, Video } from "lucide-react";
 import { Button, Dropdown, Popover, Progress, Tooltip } from "antd";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -16,6 +16,7 @@ import { CanvasPromptChipInput } from "./canvas-prompt-chip-input";
 import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
 
 export type CanvasAssistantComposerProps = {
+    homeMode?: "canvas" | "image";
     quickInsert?: boolean;
     prompt: string;
     isRunning: boolean;
@@ -42,6 +43,7 @@ export type CanvasAssistantComposerProps = {
 };
 
 export function CanvasAssistantComposer({
+    homeMode,
     quickInsert,
     prompt,
     isRunning,
@@ -94,8 +96,8 @@ export function CanvasAssistantComposer({
     };
 
     return (
-        <div className="px-2 pb-2" onWheelCapture={(event) => event.stopPropagation()}>
-            <div className="rounded-2xl border px-3 pb-3 pt-3" style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
+        <div className={homeMode ? undefined : "px-2 pb-2"} onWheelCapture={(event) => event.stopPropagation()}>
+            <div className={homeMode ? undefined : "rounded-2xl border px-3 pb-3 pt-3"} style={homeMode ? undefined : { background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
                 <CanvasPromptChipInput
                     quickInsert={quickInsert}
                     onSkillSelect={onSkillSelect}
@@ -108,10 +110,10 @@ export function CanvasAssistantComposer({
                     onReferenceIdsChange={onReferenceIdsChange}
                     onPasteImage={onPasteImage}
                     onSubmit={submit}
-                    className="thin-scrollbar min-h-20 max-h-[220px] w-full px-1 py-0 text-sm leading-5"
+                    className={`thin-scrollbar max-h-[220px] w-full px-1 py-0 ${homeMode ? "min-h-12 text-base leading-6" : "min-h-20 text-sm leading-5"}`}
                     style={{ color: theme.node.text }}
-                    placeholder="描述创作目标，或让我继续操作画布"
-                    placeholderClassName="!left-1 !top-0"
+                    placeholder={homeMode === "image" ? "描述你想生成的图片…" : homeMode ? "描述你想创作的画面…" : "描述创作目标，或让我继续操作画布"}
+                    placeholderClassName={`!left-1 !top-0 ${homeMode ? "!text-base !leading-6" : ""}`}
                 />
                 <div className="@container mt-2 flex items-center justify-between gap-2">
                     <div className={`flex min-w-0 flex-1 items-center gap-1${codexMode ? " @max-[340px]:gap-px @max-[340px]:[&_.ant-btn]:!size-[30px] @max-[340px]:[&_.ant-btn]:!min-w-[30px] @max-[340px]:[&_.ant-btn]:!px-0 @max-[340px]:[&_.ant-btn]:!justify-center" : ""}`}>
@@ -125,7 +127,7 @@ export function CanvasAssistantComposer({
                                 onClick: ({ key }) => (key === "upload" ? onOpenUpload() : onOpenAssets()),
                             }}
                         >
-                            <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={{ color: theme.node.text }} icon={<Menu className="size-4" />} aria-label="添加素材" />
+                            <Button type={homeMode ? "default" : "text"} shape="circle" className="!h-8 !w-8 !min-w-8" style={{ color: theme.node.text }} icon={homeMode ? <Plus className="size-4" /> : <Menu className="size-4" />} aria-label="添加素材" />
                         </Dropdown>
                         {onSkillSelect && onSkillRemove ? <CanvasAgentSkillPopover selectedSkills={selectedSkills} canvasNodes={canvasNodes} actionLog={actionLog} onSelect={onSkillSelect} onDeleteSelected={onSkillRemove} /> : null}
                         {codexControls}
@@ -140,7 +142,7 @@ export function CanvasAssistantComposer({
                                 else if (key === "size") onAgentConfigChange({ imageSize: value });
                             }}
                         />
-                        <CanvasVideoSettingsPopover
+                        {homeMode !== "image" && <CanvasVideoSettingsPopover
                             config={videoConfig}
                             placement="topLeft"
                             visualOnly
@@ -150,10 +152,10 @@ export function CanvasAssistantComposer({
                                 if (key === "vquality") onAgentConfigChange({ videoQuality: value });
                                 else if (key === "size") onAgentConfigChange({ videoSize: value });
                             }}
-                        />
+                        />}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                        {!codexControls ? (
+                        {!codexControls && homeMode !== "image" ? (
                         <Button
                             type="text"
                             shape="circle"
@@ -166,7 +168,7 @@ export function CanvasAssistantComposer({
                             onClick={() => onAgentConfigChange({ textReasoningEnabled: !reasoningEnabled })}
                         />
                         ) : null}
-                        <Popover
+                        {!homeMode && <Popover
                             trigger="click"
                             placement="topRight"
                             arrow={false}
@@ -211,7 +213,7 @@ export function CanvasAssistantComposer({
                                     <span className={codexMode ? "@max-[340px]:sr-only" : "@max-[294px]:sr-only"}>{contextLabel}</span>
                                 </Button>
                             </Tooltip>
-                        </Popover>
+                        </Popover>}
                         <Button
                             type="primary"
                             shape="circle"
