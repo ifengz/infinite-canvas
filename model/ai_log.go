@@ -17,6 +17,7 @@ type AICallLog struct {
 	UpstreamPoints  float64 `json:"upstreamPoints,omitempty" gorm:"-"`
 	CostSource      string  `json:"costSource,omitempty" gorm:"-"`
 	ClientReported  bool    `json:"clientReported,omitempty" gorm:"-"`
+	MediaTask       bool    `json:"mediaTask,omitempty" gorm:"-"`
 	RequestBody     string  `json:"requestBody" gorm:"type:text"`
 	ResponseBody    string  `json:"responseBody" gorm:"type:text"`
 	Error           string  `json:"error" gorm:"type:text"`

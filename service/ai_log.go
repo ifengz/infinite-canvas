@@ -57,6 +57,8 @@ type AICallLogInput struct {
 	Error           string `json:"error"`
 	OutcomeKnown    bool   `json:"-"`
 	ClientReported  bool   `json:"-"`
+	MediaTask       bool   `json:"-"`
+	Unsettled       bool   `json:"-"`
 	Billing         *model.ModelChannelBilling `json:"-"`
 }
 
@@ -86,11 +88,12 @@ func SaveAICallLog(input AICallLogInput) {
 		Error:           truncateLogText(errorText, aiLogErrorTextLimit),
 		CreatedAt:       now(),
 		ClientReported:  input.ClientReported,
+		MediaTask:       input.MediaTask,
 	}
 	if isTextCall(item) && input.Billing != nil {
 		if points, amount, _, ok := ActualUpstreamCost(input.Billing, []byte(input.ResponseBody)); ok {
 			item.UpstreamPoints, item.AmountCNY, item.CostSource = points, amount, UpstreamCostSourceActual
-		} else if !failed && item.Status >= 200 && item.Status < 300 && input.Billing.Unit == "request" {
+		} else if !failed && !input.Unsettled && item.Status >= 200 && item.Status < 300 && input.Billing.Unit == "request" {
 			if points, amount, label := ChannelUpstreamCost(input.Billing, 1, 0); label != "" {
 				item.UpstreamPoints, item.AmountCNY, item.CostSource = points, amount, UpstreamCostSourceChannel
 			}

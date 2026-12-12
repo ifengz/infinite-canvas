@@ -14,7 +14,7 @@ import (
 )
 
 func isTextCall(item model.AICallLog) bool {
-	if item.ClientReported || item.Method != "POST" {
+	if item.ClientReported || item.MediaTask || item.Method != "POST" {
 		return false
 	}
 	switch item.Endpoint {

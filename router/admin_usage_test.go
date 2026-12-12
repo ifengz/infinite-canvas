@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -181,6 +182,79 @@ func TestAdminUsage(t *testing.T) {
 		delete(expected, group.Model)
 		if group.Date != day || group.Count != want.count || group.ActualCount != want.actualCount || group.EstimatedCount != want.estimatedCount || group.Actual != want.actual || group.Estimated != want.estimated {
 			t.Errorf("usage mismatch: %+v", group)
+		}
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		var input struct{ Model string }
+		if err := json.NewDecoder(req.Body).Decode(&input); err != nil {
+			t.Error(err)
+			return
+		}
+		if strings.HasPrefix(input.Model, "stream-") {
+			writer.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(writer, ": "+strings.Repeat("x", 70000)+"\n\n")
+			if input.Model != "stream-unknown" {
+				fmt.Fprintf(writer, "data: {\"type\":\"response.%s\"}\n\n", strings.TrimPrefix(input.Model, "stream-"))
+			}
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(writer, `{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}],"usage":{"credits":25}}`)
+	}))
+	defer upstream.Close()
+	channel := model.ModelChannel{ID: "usage", Name: "fixture", Protocol: "openai", BaseURL: upstream.URL, APIKey: rand.Text(), Enabled: true, Weight: 1,
+		Models: []string{"media-chat", "media-responses", "stream-failed", "stream-incomplete", "stream-unknown", "stream-completed"},
+		Billing: &model.ModelChannelBilling{Unit: "request", UnitPriceCNY: 2, CostPath: "usage.credits", PointsPerCNY: 100}}
+	if _, err := repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel}}}, stamp); err != nil {
+		t.Fatal(err)
+	}
+	for name, endpoint := range map[string]string{"media-chat": "/chat/completions", "media-responses": "/responses"} {
+		request("POST", "/api/v1/canvas/image-tasks", fmt.Sprintf(`{"channelId":"usage","endpoint":%q,"clientTaskId":%q,"request":{"model":%q}}`, endpoint, name, name), admin.Token, nil)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			task, found, err := service.GetUserCanvasImageTask(admin.User.ID, name)
+			if err != nil || !found || task.Status == "failed" || time.Now().After(deadline) {
+				t.Fatalf("%s image status=%s found=%t err=%v", name, task.Status, found, err)
+			}
+			if task.Status == "completed" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	for _, name := range channel.Models[2:] {
+		req, err := http.NewRequest("POST", server.URL+"/api/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":true}`, name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+admin.Token)
+		req.Header.Set("X-Model-Channel-ID", channel.ID)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body strings.Builder
+		_, err = io.Copy(&body, res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 200 || body.Len() < 70000 {
+			t.Fatalf("%s stream not forwarded: %d bytes, %v", name, body.Len(), err)
+		}
+	}
+	request("GET", "/api/admin/ai-logs?type=usage&"+dates, "", admin.Token, &groups)
+	for _, name := range channel.Models {
+		var calls, estimates int
+		for _, group := range groups {
+			if group.Model == name {
+				calls += group.Count
+				estimates += group.EstimatedCount
+				if strings.HasPrefix(name, "media-") && (group.Kind != "图片" || group.Actual != 0.25) {
+					t.Errorf("%s unexpected %s fee %v", name, group.Kind, group.Actual)
+				}
+			}
+		}
+		if calls != 1 || (name == "stream-completed" && estimates != 1) || (name != "stream-completed" && estimates != 0) {
+			t.Errorf("%s calls=%d estimates=%d", name, calls, estimates)
 		}
 	}
 	if err := db.Create(&model.CanvasAudioTask{ID: "active-audio", Status: "running", UserID: user.ID, CreatedAt: stamp}).Error; err != nil {

@@ -236,6 +236,7 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 	copyAIResponse(w, request, channel, aiLogContext{
 		StartedAt:       startedAt,
 		Endpoint:        path,
+		MediaTask:       r.Context().Value(mediaTaskKey{}) == true,
 		Method:          http.MethodPost,
 		Model:           modelName,
 		Channel:         channel,
@@ -270,6 +271,8 @@ type aiLogContext struct {
 	Credits         float64
 	RequestBody     string
 	OutcomeKnown    bool
+	MediaTask       bool
+	Unsettled       bool
 }
 
 func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.ModelChannel, logContext aiLogContext, onFailure func()) {
@@ -313,11 +316,77 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 		}
 	}
 	w.WriteHeader(response.StatusCode)
-	responseBody := copyAIResponseBody(w, response.Body, !strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "video/"))
-	saveAIProxyLog(logContext, response.StatusCode, responseBody, "")
+	contentType := strings.ToLower(response.Header.Get("Content-Type"))
+	var stream *streamOutcome
+	if strings.HasPrefix(contentType, "text/event-stream") && !logContext.MediaTask {
+		stream = &streamOutcome{}
+	}
+	responseBody, err := copyAIResponseBody(w, response.Body, !strings.HasPrefix(contentType, "video/"), stream)
+	message := ""
+	if err != nil {
+		message = "上游响应传输中断"
+	} else if stream != nil {
+		stream.read([]byte{'\n'})
+		logContext.Unsettled = !stream.completed
+		if stream.failed {
+			message = "流式响应失败或未完成"
+		}
+	}
+	saveAIProxyLog(logContext, response.StatusCode, responseBody, message)
 }
 
-func copyAIResponseBody(w http.ResponseWriter, body io.Reader, capture bool) string {
+type streamOutcome struct {
+	line []byte
+	completed, failed, oversized bool
+}
+
+func (stream *streamOutcome) read(chunk []byte) {
+	for len(chunk) > 0 {
+		part, rest, end := bytes.Cut(chunk, []byte{'\n'})
+		chunk = rest
+		if len(stream.line)+len(part) > 256*1024 {
+			stream.oversized = true
+		} else if !stream.oversized {
+			stream.line = append(stream.line, part...)
+		}
+		if !end {
+			return
+		}
+		line := bytes.TrimSpace(stream.line)
+		stream.line = stream.line[:0]
+		if stream.oversized {
+			stream.oversized = false
+			if bytes.HasPrefix(line, []byte("data:")) {
+				stream.failed = true
+			}
+			continue
+		}
+		data, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok {
+			continue
+		}
+		data = bytes.TrimSpace(data)
+		if string(data) == "[DONE]" {
+			stream.completed = true
+			continue
+		}
+		var event struct {
+			Type string `json:"type"`
+			Error any `json:"error"`
+		}
+		if json.Unmarshal(data, &event) != nil || event.Error != nil {
+			stream.failed = true
+		}
+		switch event.Type {
+		case "response.completed":
+			stream.completed = true
+		case "response.failed", "response.incomplete", "error":
+			stream.failed = true
+		}
+	}
+}
+
+func copyAIResponseBody(w http.ResponseWriter, body io.Reader, capture bool, stream *streamOutcome) (string, error) {
 	flusher, canFlush := w.(http.Flusher)
 	buffer := make([]byte, 32*1024)
 	var logBuffer strings.Builder
@@ -325,7 +394,10 @@ func copyAIResponseBody(w http.ResponseWriter, body io.Reader, capture bool) str
 		n, err := body.Read(buffer)
 		if n > 0 {
 			if _, writeErr := w.Write(buffer[:n]); writeErr != nil {
-				return logBuffer.String()
+				return logBuffer.String(), writeErr
+			}
+			if stream != nil {
+				stream.read(buffer[:n])
 			}
 			if capture && logBuffer.Len() < 64*1024 {
 				_, _ = logBuffer.Write(buffer[:min(n, 64*1024-logBuffer.Len())])
@@ -334,8 +406,11 @@ func copyAIResponseBody(w http.ResponseWriter, body io.Reader, capture bool) str
 				flusher.Flush()
 			}
 		}
+		if err == io.EOF {
+			return logBuffer.String(), nil
+		}
 		if err != nil {
-			return logBuffer.String()
+			return logBuffer.String(), err
 		}
 	}
 }
@@ -366,6 +441,8 @@ func saveAIProxyLog(context aiLogContext, status int, responseBody string, error
 		ResponseBody:    responseBody,
 		Error:           errorMessage,
 		OutcomeKnown:    context.OutcomeKnown,
+		MediaTask:       context.MediaTask,
+		Unsettled:       context.Unsettled,
 		Billing:         context.Channel.Billing,
 	})
 }
