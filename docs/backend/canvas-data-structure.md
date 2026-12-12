@@ -1,22 +1,23 @@
 ---
 title: 画布数据结构
-description: 画布本地存储、节点结构、媒体文件与清理机制
+description: 画布项目存储、节点结构、媒体文件与清理机制
 ---
 
 # 画布数据结构
 
-本文档说明当前画布在前端本地保存的数据结构、图片文件的存储和清理方式，以及后续接入后端存储时建议保持的兼容边界。
+本文档说明画布项目的数据结构、图片文件的存储和清理方式。
 
 ## 当前存储位置
 
-当前画布项目主要保存在浏览器本地：
+未登录只能访问首页，画布及其他二级页面需登录。画布项目以账号云端存储为准，浏览器本地作为缓存：
 
-- 画布项目 JSON：`localForage`，数据库名 `infinite-canvas`，storeName `app_state`，key 为 `infinite-canvas:canvas_store`。
-- 我的素材 JSON：`localForage`，数据库名 `infinite-canvas`，storeName `app_state`，key 为 `infinite-canvas:asset_store`。
-- 图片 Blob：单独存到 `localForage` 实例，数据库名 `infinite-canvas`，storeName `image_files`。
-- 视频等媒体 Blob：单独存到 `localForage` 实例，数据库名 `infinite-canvas`，storeName `media_files`。
+- 画布项目：登录后经 `/api/v1/canvas/projects` 保存到后端数据库（`CanvasProject` 表），本地 `localForage` 作为缓存；打开时按 `updatedAt` 时间戳合并本地与远程项目，本地数据损坏会回退到远程恢复。
+- 历史快照：`/api/v1/canvas/projects/:id/snapshots`，每个画布保留最近若干份，可回滚。
+- 图片 / 媒体 Blob：仍保存在浏览器 `localForage`（`image_files`、`media_files`）；配置对象存储后可转存云端并按 `storageKey` 读取，未配置时/base64 回退都在浏览器本地。
 
 画布 JSON 不直接长期保存大体积 base64 图片或视频。图片节点、视频节点、助手图片和素材媒体只保存展示 URL、`storageKey` 和元信息，真实 Blob 通过 `storageKey` 读取。
+
+> 视口状态（`x/y/k`）已从画布项目移入画布舞台 store，平移缩放不再写回项目数据；下方 `CanvasProject` 结构中的 `viewport` 字段为历史遗留字段。
 
 ## 画布项目结构
 
