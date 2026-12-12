@@ -19,6 +19,7 @@ type CanvasPromptChipInputProps = {
     onChange: (value: string) => void;
     onReferenceIdsChange?: (nodeIds: string[]) => void;
     onSubmit?: (value?: string, referenceIds?: string[]) => void;
+    submitShortcut?: "enter" | "ctrl-enter" | "both";
     onPasteImage?: (file: File) => void | Promise<string | undefined>;
     pendingReferences?: CanvasResourceReference[];
     skills?: CanvasAgentSkillSelection[];
@@ -45,7 +46,7 @@ type PromptToken =
     | { type: "text"; value: string }
     | { type: "reference"; label: string };
 
-export function CanvasPromptChipInput({ value, references, canvasPicker, onChange, onReferenceIdsChange, onSubmit, onPasteImage, pendingReferences, skills, quickInsert, onSkillSelect, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
+export function CanvasPromptChipInput({ value, references, canvasPicker, onChange, onReferenceIdsChange, onSubmit, submitShortcut = "enter", onPasteImage, pendingReferences, skills, quickInsert, onSkillSelect, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const editorRef = useRef<HTMLDivElement>(null);
     const caretRangeRef = useRef<Range | null>(null);
@@ -377,7 +378,8 @@ export function CanvasPromptChipInput({ value, references, canvasPicker, onChang
                         return;
                     }
 
-                    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && onSubmit) {
+                    const shortcut = event.ctrlKey ? "ctrl-enter" : "enter";
+                    if (event.key === "Enter" && !event.shiftKey && !event.metaKey && onSubmit && (submitShortcut === shortcut || submitShortcut === "both")) {
                         event.preventDefault();
                         onSubmit(committed.value, committed.referenceIds);
                         return;

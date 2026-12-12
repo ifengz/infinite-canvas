@@ -110,6 +110,7 @@ export function CanvasAssistantComposer({
                     onReferenceIdsChange={onReferenceIdsChange}
                     onPasteImage={onPasteImage}
                     onSubmit={submit}
+                    submitShortcut={homeMode ? "enter" : "both"}
                     className={`thin-scrollbar max-h-[220px] w-full px-1 py-0 ${homeMode ? "min-h-12 text-base leading-6" : "min-h-20 text-sm leading-5"}`}
                     style={{ color: theme.node.text }}
                     placeholder={homeMode === "image" ? "描述你想生成的图片…" : homeMode ? "描述你想创作的画面…" : "描述创作目标，或让我继续操作画布"}

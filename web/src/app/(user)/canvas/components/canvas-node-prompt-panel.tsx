@@ -153,6 +153,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                 canvasPicker={canvasPicker}
                 onChange={updatePrompt}
                 onSubmit={submit}
+                submitShortcut="ctrl-enter"
                 className="thin-scrollbar w-full rounded-xl px-2 py-2 text-sm leading-5 outline-none"
                 style={{ background: "transparent", color: theme.node.text, height: `var(--prompt-height, ${size.height}px)`, maxHeight: maxPromptHeight }}
                 placeholder={isPanorama ? "描述想生成的全景，或上传/连接图片作为参考" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
@@ -237,6 +238,8 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                         references={mentionReferences}
                         canvasPicker={canvasPicker}
                         onChange={updatePrompt}
+                        onSubmit={submit}
+                        submitShortcut="ctrl-enter"
                         className="thin-scrollbar h-[52dvh] min-h-80 w-full cursor-text overflow-y-auto rounded-2xl border p-4 text-[15px] leading-6 outline-none"
                         style={{ background: "transparent", borderColor: theme.toolbar.border, color: theme.node.text }}
                         placeholder={isPanorama ? "描述想生成的全景，或上传/连接图片作为参考" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
