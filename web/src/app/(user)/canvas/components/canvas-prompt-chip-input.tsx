@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Image } from "antd";
 import { FileText, Image as ImageIcon, Music2, Video, Wrench } from "lucide-react";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { fetchPrompts, type Prompt } from "@/services/api/prompts";
+import { useAgentSkillStore, visualSkills } from "@/stores/use-agent-skill-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import type { CanvasAgentSkillSelection } from "../types";
+import { MAX_CANVAS_AGENT_SKILLS, type CanvasAgentSkillSelection } from "../types";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
 
 type CanvasPromptChipInputProps = {
@@ -19,6 +21,8 @@ type CanvasPromptChipInputProps = {
     onPasteImage?: (file: File) => void | Promise<string | undefined>;
     pendingReferences?: CanvasResourceReference[];
     skills?: CanvasAgentSkillSelection[];
+    quickInsert?: boolean | "text";
+    onSkillSelect?: (skill: CanvasAgentSkillSelection) => void;
     onSkillRemove?: (id: string, source: CanvasAgentSkillSelection["source"]) => void;
     readOnly?: boolean;
     className?: string;
@@ -28,15 +32,19 @@ type CanvasPromptChipInputProps = {
 };
 
 type MentionState = {
+    trigger: "@" | "/";
     query: string;
     rect: DOMRect | null;
 };
+
+type Shortcut = Prompt | (CanvasAgentSkillSelection & { description: string; content: string });
+type MenuItem = CanvasResourceReference | Shortcut;
 
 type PromptToken =
     | { type: "text"; value: string }
     | { type: "reference"; label: string };
 
-export function CanvasPromptChipInput({ value, references, onChange, onReferenceIdsChange, onSubmit, onPasteImage, pendingReferences, skills, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
+export function CanvasPromptChipInput({ value, references, onChange, onReferenceIdsChange, onSubmit, onPasteImage, pendingReferences, skills, quickInsert, onSkillSelect, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const editorRef = useRef<HTMLDivElement>(null);
     const caretRangeRef = useRef<Range | null>(null);
@@ -45,6 +53,39 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
     const [isComposing, setIsComposing] = useState(false);
     const lastEmittedRef = useRef(value);
     const [mention, setMention] = useState<MentionState | null>(null);
+    const menuId = useId();
+    const keyword = mention?.trigger === "/" ? mention.query : undefined;
+    const includeSkills = quickInsert === "text" || Boolean(onSkillSelect && (skills?.length || 0) < MAX_CANVAS_AGENT_SKILLS);
+    const [shortcuts, setShortcuts] = useState<{ keyword: string; items: Shortcut[]; error: string; pending: number }>();
+    useEffect(() => {
+        if (keyword === undefined) return;
+        let cancelled = false;
+        const finish = (items: Shortcut[], error = "") => {
+            if (cancelled) return;
+            setShortcuts((current) => current?.keyword === keyword ? {
+                keyword, items: [...current.items, ...items], pending: current.pending - 1,
+                error: [current.error, error].filter(Boolean).join("，"),
+            } : current);
+        };
+        setShortcuts({ keyword, items: [], error: "", pending: includeSkills ? 2 : 1 });
+        if (includeSkills) {
+            const match = (skill: typeof visualSkills[number]) => skill.enabled
+                && !skills?.some((item) => item.id === skill.id && item.source === skill.source)
+                && `${skill.name} ${skill.description}`.toLowerCase().includes(keyword.toLowerCase());
+            if (quickInsert === "text") finish(visualSkills.filter(match));
+            else useAgentSkillStore.getState().loadSkills().then(() => {
+                const { systemSkills, userSkills } = useAgentSkillStore.getState();
+                finish([...userSkills, ...systemSkills].filter(match));
+            }, () => finish([], "技能加载失败"));
+        }
+        const timer = window.setTimeout(() => {
+            fetchPrompts({ keyword, page: 1, pageSize: 12 }).then((result) => finish(result.items), () => finish([], "提示词加载失败"));
+        }, 180);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [keyword, includeSkills, quickInsert, skills]);
     const [activeIndex, setActiveIndex] = useState(0);
     const [imagePreview, setImagePreview] = useState<string | null>(null);
     const [pastedIds, setPastedIds] = useState<string[]>([]);
@@ -52,12 +93,16 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
     const referenceByLabel = useMemo(() => new Map(activeReferences.map((reference) => [reference.label, reference])), [activeReferences]);
     const activeLabels = useMemo(() => Array.from(new Set(activeReferences.map((reference) => reference.label))).sort((left, right) => right.length - left.length), [activeReferences]);
     const tokens = useMemo(() => parsePromptTokens(value, activeLabels), [activeLabels, value]);
-    const candidates = useMemo(() => {
+    const candidates = useMemo<MenuItem[]>(() => {
         if (!mention) return [];
+        if (mention.trigger === "/") return shortcuts?.keyword === mention.query ? shortcuts.items : [];
         const query = mention.query.trim().toLowerCase();
         if (!query) return activeReferences;
         return activeReferences.filter((reference) => `${reference.label} ${reference.title} ${reference.kind} ${reference.text || ""}`.toLowerCase().includes(query));
-    }, [activeReferences, mention]);
+    }, [activeReferences, mention, shortcuts]);
+    const status = keyword === undefined ? "" : shortcuts?.keyword !== keyword ? "搜索中…" : shortcuts.error || (candidates.length ? "" : shortcuts.pending ? "搜索中…" : "没有匹配项");
+    const menuOpen = Boolean(mention && (candidates.length || status));
+    const selectedIndex = Math.min(activeIndex, candidates.length - 1);
 
     useLayoutEffect(() => {
         const editor = editorRef.current;
@@ -122,20 +167,24 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
 
     const closeMention = () => {
         setMention(null);
+        setShortcuts(undefined);
         setActiveIndex(0);
     };
 
     const syncMention = () => {
         const selection = window.getSelection();
         const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-        if (range?.collapsed && editorRef.current?.contains(range.startContainer)) caretRangeRef.current = range.cloneRange();
+        if (composingRef.current || !range?.collapsed || !editorRef.current?.contains(range.startContainer)) return closeMention();
+        caretRangeRef.current = range.cloneRange();
         const text = textBeforeCaret();
-        const match = /@([^\s@]*)$/.exec(text);
-        if (!match || !activeReferences.length) {
+        const slash = quickInsert && /(?:^|\s)\/([^\s/@]*)$/.exec(text);
+        const match = slash || /@([^\s@]*)$/.exec(text);
+        if (!match || (!slash && !activeReferences.length)) {
             closeMention();
             return;
         }
         setMention({
+            trigger: slash ? "/" : "@",
             query: match[1] || "",
             rect: getCaretRect(),
         });
@@ -154,28 +203,37 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
         syncMention();
     };
 
-    const insertReference = (reference: CanvasResourceReference) => {
+    const insertItem = (item: MenuItem) => {
         const editor = editorRef.current;
-        if (!editor) return;
-        removeActiveMention();
-        const leadingSpace = document.createTextNode(" ");
-        const chip = createReferenceChip(reference, theme, setImagePreview);
-        chip.dataset.refLabel = `@${reference.label}`;
-        const trailingSpace = document.createTextNode(" ");
-        const selection = window.getSelection();
-        const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-        if (range) {
-            range.insertNode(trailingSpace);
-            range.insertNode(chip);
-            range.insertNode(leadingSpace);
-            range.setStartAfter(trailingSpace);
-            range.collapse(true);
-            selection?.removeAllRanges();
-            selection?.addRange(range);
-        } else {
-            editor.append(leadingSpace, chip, trailingSpace);
-            placeCaretAtEnd(editor);
+        const range = caretRangeRef.current;
+        if (!editor || !mention || !range || !editor.contains(range.startContainer)) return closeMention();
+        editor.normalize();
+        const command = mention.trigger + mention.query;
+        const start = range.startOffset - command.length;
+        if (!(range.startContainer instanceof Text) || start < 0 || range.startContainer.data.slice(start, range.startOffset) !== command) return closeMention();
+        range.setStart(range.startContainer, start);
+        const text = "prompt" in item ? item.prompt : quickInsert === "text" && "name" in item ? item.content : undefined;
+        if (text !== undefined) {
+            window.getSelection()?.removeAllRanges();
+            window.getSelection()?.addRange(range);
+            if (document.execCommand("insertText", false, text)) return closeMention();
         }
+        range.deleteContents();
+        const tail = document.createTextNode(text ?? " ");
+        range.insertNode(tail);
+        if ("nodeId" in item) {
+            const chip = createReferenceChip(item, theme, setImagePreview);
+            chip.dataset.refLabel = `@${item.label}`;
+            tail.before(" ", chip);
+        } else if ("name" in item && onSkillSelect && skillIconRef.current) {
+            const skill = { id: item.id, name: item.name, source: item.source };
+            tail.before(createSkillChip(skill, theme, skillIconRef.current));
+            onSkillSelect(skill);
+        }
+        range.setStart(tail, tail.length);
+        range.collapse(true);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
         closeMention();
         emitChange(serializePromptEditor(editor));
     };
@@ -199,6 +257,9 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
                 aria-multiline="true"
                 aria-readonly={readOnly}
                 aria-label={placeholder}
+                aria-autocomplete="list"
+                aria-controls={menuOpen ? menuId : undefined}
+                aria-activedescendant={menuOpen && selectedIndex >= 0 ? `${menuId}-${selectedIndex}` : undefined}
                 className={`${className || ""} overflow-y-auto whitespace-pre-wrap break-words outline-none [&_[data-pending-reference=true]]:opacity-50`}
                 style={{ ...style, cursor: "text" }}
                 onFocus={commitPendingReferences}
@@ -247,6 +308,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
                     syncFromEditor();
                 }}
                 onCompositionStart={() => {
+                    closeMention();
                     composingRef.current = true;
                     setIsComposing(true);
                 }}
@@ -262,31 +324,28 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
                     const nativeEvent = event.nativeEvent;
                     const isComposing = composingRef.current || nativeEvent.isComposing || nativeEvent.keyCode === 229;
                     if (isComposing) return;
+                    if (quickInsert && event.key === "Enter" && event.repeat && !event.shiftKey) {
+                        event.preventDefault();
+                        return;
+                    }
 
-                    if (mention && candidates.length) {
-                        if (event.key === "ArrowDown") {
-                            event.preventDefault();
-                            setActiveIndex((index) => (index + 1) % candidates.length);
-                            return;
-                        }
-
-                        if (event.key === "ArrowUp") {
-                            event.preventDefault();
-                            setActiveIndex((index) => (index - 1 + candidates.length) % candidates.length);
-                            return;
-                        }
-
-                        if (event.key === "Enter") {
-                            event.preventDefault();
-                            insertReference(candidates[Math.min(activeIndex, candidates.length - 1)]);
-                            return;
-                        }
-
+                    if (menuOpen) {
                         if (event.key === "Escape") {
                             event.preventDefault();
                             closeMention();
                             return;
                         }
+                        if (event.key === "Enter" && !event.shiftKey) {
+                            event.preventDefault();
+                            if (selectedIndex >= 0) insertItem(candidates[selectedIndex]);
+                            return;
+                        }
+                    }
+                    if (candidates.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                        event.preventDefault();
+                        const step = event.key === "ArrowDown" ? 1 : -1;
+                        setActiveIndex((index) => (index + step + candidates.length) % candidates.length);
+                        return;
                     }
 
                     const deletedChip = (event.key === "Backspace" || event.key === "Delete") ? deleteAdjacentChip(event.key) : null;
@@ -302,7 +361,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
                         return;
                     }
 
-                    requestAnimationFrame(syncMention);
+                    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) requestAnimationFrame(syncMention);
                 }}
                 onPointerUp={() => {
                     requestAnimationFrame(syncMention);
@@ -312,13 +371,15 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
                 }}
             />
 
-            {mention && candidates.length ? (
+            {mention && menuOpen ? (
                 <MentionMenu
+                    id={menuId}
+                    status={status}
                     rect={mention.rect}
-                    references={candidates}
-                    activeIndex={Math.min(activeIndex, candidates.length - 1)}
+                    items={candidates}
+                    activeIndex={selectedIndex}
                     theme={theme}
-                    onSelect={insertReference}
+                    onSelect={insertItem}
                 />
             ) : null}
 
@@ -338,36 +399,40 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
 }
 
 function MentionMenu({
+    id,
+    status,
     rect,
-    references,
+    items,
     activeIndex,
     theme,
     onSelect,
 }: {
+    id: string;
+    status: string;
     rect: DOMRect | null;
-    references: CanvasResourceReference[];
+    items: MenuItem[];
     activeIndex: number;
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
-    onSelect: (reference: CanvasResourceReference) => void;
+    onSelect: (item: MenuItem) => void;
 }) {
     const selectedRef = useRef(false);
     const activeItemRef = useRef<HTMLButtonElement | null>(null);
 
     useEffect(() => {
         activeItemRef.current?.scrollIntoView({ block: "nearest" });
-    }, [activeIndex, references]);
+    }, [activeIndex, items]);
 
-    const selectReference = (reference: CanvasResourceReference) => {
+    const selectItem = (item: MenuItem) => {
         if (selectedRef.current) return;
         selectedRef.current = true;
-        onSelect(reference);
+        onSelect(item);
     };
     const stopCanvasInteraction = (event: PointerEvent | MouseEvent) => {
         event.stopPropagation();
     };
-    const menuWidth = 256;
+    const menuWidth = Math.min(items[0] && "nodeId" in items[0] ? 256 : 340, window.innerWidth - 16);
     const maxMenuHeight = 224;
-    const menuHeight = Math.min(maxMenuHeight, references.length * 48 + 8);
+    const menuHeight = Math.min(maxMenuHeight, items.length * 48 + 10 + (status ? 32 : 0));
     const gap = 6;
     const anchor = rect || new DOMRect(16, 16, 0, 0);
     const left = clamp(anchor.left, 8, window.innerWidth - menuWidth - 8);
@@ -376,9 +441,13 @@ function MentionMenu({
 
     return createPortal(
         <div
+            id={id}
+            role="listbox"
+            aria-label="快捷插入"
             data-canvas-resource-mention-menu="true"
-            className="fixed z-[1100] max-h-56 w-64 overflow-y-auto rounded-xl border p-1 shadow-2xl backdrop-blur-md"
+            className="fixed z-[1100] max-h-56 overflow-y-auto rounded-xl border p-1 shadow-2xl backdrop-blur-md"
             style={{
+                width: menuWidth,
                 left,
                 top,
                 background: theme.toolbar.panel,
@@ -391,12 +460,17 @@ function MentionMenu({
                 event.stopPropagation();
             }}
         >
-            {references.map((reference, index) => (
+            {status && <div role="status" className="px-2 py-2 text-xs opacity-70">{status}</div>}
+            {items.map((item, index) => (
                 <button
-                    key={reference.id}
+                    key={"name" in item ? `${item.source}:${item.id}` : item.id}
+                    id={`${id}-${index}`}
+                    role="option"
+                    aria-selected={index === activeIndex}
+                    tabIndex={-1}
                     ref={index === activeIndex ? activeItemRef : undefined}
                     type="button"
-                    className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition"
+                    className="flex h-12 w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:brightness-110"
                     style={{
                         background: index === activeIndex ? theme.toolbar.activeBg : "transparent",
                         color: index === activeIndex ? theme.toolbar.activeText : theme.node.text,
@@ -404,20 +478,20 @@ function MentionMenu({
                     onPointerDown={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
-                        selectReference(reference);
+                        selectItem(item);
                     }}
                     onClick={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
-                        selectReference(reference);
+                        selectItem(item);
                     }}
                 >
-                    <ReferencePreview reference={reference} />
-
-                    <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{reference.label}</span>
-                        <span className="block truncate opacity-65">{reference.text || reference.title}</span>
+                    {"nodeId" in item ? <ReferencePreview reference={item} /> : "name" in item ? <Wrench className="size-4 shrink-0" /> : <FileText className="size-4 shrink-0" />}
+                    <span className="min-w-0 flex-1 text-xs leading-4">
+                        <span className="block truncate font-medium">{"nodeId" in item ? item.label : "name" in item ? item.name : item.title}</span>
+                        <span className="block truncate opacity-65">{"nodeId" in item ? item.text || item.title : "name" in item ? item.description : item.prompt}</span>
                     </span>
+                    {!("nodeId" in item) && <span className="shrink-0 text-xs opacity-65">{"name" in item ? "技能" : "提示词"}</span>}
                 </button>
             ))}
         </div>,
@@ -593,17 +667,6 @@ function serializePromptNodes(nodes: NodeListOf<ChildNode>, state = { text: "", 
     return state.text;
 }
 
-function removeActiveMention() {
-    const selection = window.getSelection();
-    if (!selection?.rangeCount) return;
-    const range = selection.getRangeAt(0);
-    const text = textBeforeCaret();
-    const match = /@([^\s@]*)$/.exec(text);
-    if (!match) return;
-    range.setStart(range.startContainer, Math.max(0, range.startOffset - (match[1] || "").length - 1));
-    range.deleteContents();
-}
-
 function deleteAdjacentChip(key: string) {
     const selection = window.getSelection();
     if (!selection?.rangeCount || !selection.isCollapsed) return false;
@@ -669,15 +732,6 @@ function getCaretRect(): DOMRect | null {
 function closestPromptEditor(node: Node) {
     const element = node instanceof Element ? node : node.parentElement;
     return element?.closest("[contenteditable='true']") || null;
-}
-
-function placeCaretAtEnd(element: HTMLElement) {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    range.collapse(false);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
 }
 
 function parsePromptTokens(value: string, labels: string[]): PromptToken[] {

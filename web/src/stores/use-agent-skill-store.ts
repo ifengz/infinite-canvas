@@ -31,6 +31,33 @@ type AgentSkillStore = {
 
 const localSkillStore = localforage.createInstance({ name: "infinite-canvas", storeName: "agent_skills" });
 const localSkillKey = "items";
+export const visualSkills: AgentSkill[] = [
+    {
+        id: "canvas-product-hero",
+        name: "电商主图策划",
+        description: "商品白底主图、场景副图与拍摄提示词",
+        content: `根据商品参考图和已确认的资料，规划一张主图和两张用途不同的副图。先列出必须保持的外形、比例、配色、标识与实际销售件数。缺少关键信息时只问影响画面的必要问题，不猜规格。
+主图优先完整展示商品，默认纯白背景、自然接触阴影，不添加文字、装饰或非随附配件。副图分别表现使用场景和一个有依据的细节。平台规则未提供时不要承诺合规。
+逐张给出目的、比例、机位、构图、光线、可直接使用的生图提示词和应避免的变化。最后列出与原图逐项比对的检查清单。只输出方案，未经确认不出图。`,
+    },
+    {
+        id: "canvas-product-detail",
+        name: "电商详情页策划",
+        description: "从购买疑问到分屏文案、配图和留白",
+        content: `根据产品资料、目标受众和销售地区，先整理买家最关心的三个问题，区分已证实卖点与待确认项。不要虚构参数、认证、功效、评价或竞品结论。
+按首屏价值、使用情境、细节证据、规格与包装、购买答疑规划详情页。合并没有独立信息的屏幕，每屏只解决一个问题。
+每屏给出短标题、一句正文、依据、画面主体、构图留白和独立可用的无字配图提示词。各屏保持同一款式、色彩和光向，文字单独交付方便排版。仅提供策划稿，不自动生成图片。`,
+    },
+    {
+        id: "canvas-visual-prompt",
+        name: "图片提示词反推",
+        description: "从参考图拆解构图、光线、质感和风格",
+        content: `请根据实际可见的参考图反推可编辑的生图提示词。看不到图片时请先索取图片，不要凭文件名或网址猜测。
+按主体与位置、前中后景、视角与景别、主光方向与软硬、材质、配色、风格分项描述。区分可观察事实和推测，不虚构镜头参数、品牌和看不清的文字。
+输出一段完整的中文提示词、一段等义英文提示词，并列出必须保留的特征和可替换的变量。说明这是一种近似重建，不声称获得了原始提示词，不执行生图。`,
+    },
+].map((skill, sort) => ({ ...skill, sort, source: "system", enabled: true, ownerUserId: "", coverUrl: "", coverStorageKey: "", createdAt: "", updatedAt: "" }));
+
 let loadedSkillsKey = "";
 let loadSkillsPromise: Promise<void> | null = null;
 
@@ -54,7 +81,8 @@ export const useAgentSkillStore = create<AgentSkillStore>((set, get) => ({
             token ? fetchUserAgentSkills(token) : loadLocalAgentSkills(),
         ]).then(([systemSkills, userSkills]) => {
             loadedSkillsKey = key;
-            set({ systemSkills, userSkills });
+            const bundled = visualSkills.filter((item) => !systemSkills.some((skill) => skill.id === item.id || skill.name === item.name));
+            set({ systemSkills: [...bundled, ...systemSkills], userSkills });
         }).finally(() => {
             loadSkillsPromise = null;
             set({ isLoading: false });

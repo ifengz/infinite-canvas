@@ -802,6 +802,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 ) : null}
                 {view === "chat" && !showCodexConnection ? (
                     <CanvasAssistantComposer
+                        quickInsert
                         prompt={prompt}
                         isRunning={isRunning}
                         codexControls={codexControls}

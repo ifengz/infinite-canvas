@@ -16,6 +16,7 @@ import { CanvasPromptChipInput } from "./canvas-prompt-chip-input";
 import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
 
 export type CanvasAssistantComposerProps = {
+    quickInsert?: boolean;
     prompt: string;
     isRunning: boolean;
     pasting?: boolean;
@@ -41,6 +42,7 @@ export type CanvasAssistantComposerProps = {
 };
 
 export function CanvasAssistantComposer({
+    quickInsert,
     prompt,
     isRunning,
     pasting,
@@ -95,6 +97,8 @@ export function CanvasAssistantComposer({
         <div className="px-2 pb-2" onWheelCapture={(event) => event.stopPropagation()}>
             <div className="rounded-2xl border px-3 pb-3 pt-3" style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
                 <CanvasPromptChipInput
+                    quickInsert={quickInsert}
+                    onSkillSelect={onSkillSelect}
                     value={prompt}
                     references={promptReferences}
                     pendingReferences={pendingReferences}
