@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight, MousePointer2 } from "lucide-react";
 import { type ChangeEvent, type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Image, Masonry, Segmented, Tag } from "antd";
 import { nanoid } from "nanoid";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { usePromptList } from "@/components/prompts/use-prompt-list";
@@ -11,6 +12,8 @@ import { ALL_PROMPTS_OPTION, type Prompt } from "@/services/api/prompts";
 import { uploadAssetMediaFile } from "@/services/file-storage";
 import { promptThumbnail, retryImageWithProxy, uploadImage } from "@/services/image-storage";
 import { useEffectiveConfig } from "@/stores/use-config-store";
+import { useUserStore } from "@/stores/use-user-store";
+import styles from "./home.module.css";
 import { AssetPickerModal } from "./canvas/components/asset-picker-modal";
 import { CanvasAssistantComposer } from "./canvas/components/canvas-assistant-composer";
 import { useCanvasStore } from "./canvas/stores/use-canvas-store";
@@ -99,6 +102,8 @@ function HomePromptCard({ item, priority, onOpen }: { item: Prompt; priority: bo
 export default function IndexPage() {
     const { message } = App.useApp();
     const router = useRouter();
+    const ready = useUserStore((state) => state.isReady);
+    const signedIn = useUserStore((state) => !!state.user);
     const effectiveConfig = useEffectiveConfig();
     const createProject = useCanvasStore((state) => state.createProject);
     const hydrated = useCanvasStore((state) => state.hydrated);
@@ -228,10 +233,20 @@ export default function IndexPage() {
     };
 
     return (
-        <main onScroll={loadMorePrompts} className="relative h-full overflow-x-hidden overflow-y-auto bg-background bg-[radial-gradient(#d8dce2_1px,transparent_1px)] [background-size:16px_16px] text-stone-950 dark:bg-[radial-gradient(rgba(245,245,244,.22)_1px,transparent_1px)] dark:text-stone-100">
-            <section className="relative mx-auto min-h-[calc(100vh-4rem)] max-w-7xl px-6">
-                <section className="relative flex min-h-[400px] flex-col items-center justify-center py-10 sm:py-14">
-                    <div className="w-full max-w-[820px]">
+        <main onScroll={loadMorePrompts} className={`${styles.home} relative h-full overflow-x-hidden overflow-y-auto bg-background text-foreground`}>
+            <section className="relative mx-auto min-h-[calc(100vh-4rem)] max-w-7xl px-4 sm:px-6">
+                <section className="relative flex min-h-[400px] flex-col items-center justify-center py-10" aria-busy={!ready}>
+                    {ready && !signedIn && (
+                        <div className="flex flex-col items-center gap-10">
+                            <h1 className="text-[44px] leading-tight font-bold sm:text-[72px]">
+                                无限<span className={styles.selection}>画布<MousePointer2 aria-hidden className={styles.pointer} /></span>
+                            </h1>
+                            <Link href="/login" className="group inline-flex items-center gap-3 rounded-lg bg-primary! px-6 py-3 text-base font-medium text-primary-foreground!">
+                                登录开始创作 <ArrowRight className="size-5 motion-safe:transition-transform motion-safe:group-hover:translate-x-1" />
+                            </Link>
+                        </div>
+                    )}
+                    {ready && signedIn && <div className={`${styles.composer} w-full max-w-[820px]`}>
                         <div className="mb-3 flex justify-center">
                             <Segmented
                                 value={submitTarget}
@@ -255,21 +270,23 @@ export default function IndexPage() {
                             onOpenAssets={() => setAssetPickerOpen(true)}
                             onPasteImage={(file) => void uploadFile(file)}
                         />
-                    </div>
+                    </div>}
+                    {ready && <div className={styles.stickers} aria-hidden="true">
+                        <span className={styles.flower} />
+                        <span className={styles.loop} />
+                        {!signedIn && <span className={styles.pencil} />}
+                        {!signedIn && <span className={styles.star} />}
+                    </div>}
                     <input ref={uploadInputRef} hidden type="file" accept="image/*,video/*,audio/*" onChange={onUploadInputChange} />
                 </section>
 
-                <section className="relative mx-auto mb-20 max-w-6xl border-t border-stone-200 pt-12 dark:border-stone-800">
-                    <div className="mb-8 grid gap-4 md:grid-cols-[1fr_auto_1fr] md:items-start">
-                        <div />
-                        <div className="max-w-2xl text-center">
-                            <div className="flex flex-wrap items-center justify-center gap-3">
-                                <h2 className="text-3xl font-semibold text-stone-950 dark:text-stone-100">沉淀每一次好结果</h2>
-                                <Button type="primary" size="middle" href="https://prompts.tdeh.top/" target="_blank" className="-translate-y-[6px]">提示词仓库</Button>
-                            </div>
-                            <p className="mt-3 text-base leading-7 text-stone-500 dark:text-stone-400">收藏稳定出图的提示词、参考风格和结果图片，让下一次创作从已有经验开始。</p>
-                        </div>
-                        <Button type="link" href="/prompts" className="justify-self-center md:justify-self-end" icon={<ArrowRight className="size-4" />} iconPlacement="end">
+                <section className="relative mx-auto mb-20 max-w-6xl border-t border-border pt-6">
+                    <div className="mb-5 flex flex-wrap items-center gap-3">
+                        <h2 className="mr-auto text-xl font-semibold sm:text-2xl">灵感画廊</h2>
+                        <a href="https://prompts.tdeh.top/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+                            提示词仓库 <ArrowUpRight className="size-4" />
+                        </a>
+                        <Button type="link" href="/prompts" icon={<ArrowRight className="size-4" />} iconPlacement="end">
                             提示词库
                         </Button>
                     </div>

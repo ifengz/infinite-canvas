@@ -1,0 +1,95 @@
+.home {
+    background-image: radial-gradient(color-mix(in srgb, var(--foreground) 8%, transparent) 1px, transparent 1px);
+    background-size: 24px 24px;
+    container-type: inline-size;
+}
+
+.selection {
+    position: relative;
+    display: inline-block;
+    margin-left: .12em;
+    padding: 0 .08em;
+    color: light-dark(#007d68, #69edc2);
+    border: 2px solid;
+    rotate: -4deg;
+}
+
+.selection::before,
+.selection::after {
+    content: "";
+    position: absolute;
+    left: -5px;
+    width: 8px;
+    height: 8px;
+    background: currentColor;
+    box-shadow: calc(2.16em + 2px) 0 currentColor;
+}
+
+.selection::before { top: -5px; }
+.selection::after { bottom: -5px; }
+
+.pointer {
+    position: absolute;
+    right: -.42em;
+    bottom: -.48em;
+    width: .62em;
+    height: .62em;
+    fill: currentColor;
+    stroke: var(--background);
+    stroke-width: 1.25;
+    z-index: 1;
+}
+
+.stickers {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.stickers span {
+    position: absolute;
+    width: 15%;
+    aspect-ratio: 1;
+    background-image: url('/home-stickers.webp');
+    background-size: 200% 200%;
+    pointer-events: auto;
+}
+
+.flower { left: 6%; top: 14%; rotate: -10deg; }
+.loop { right: 6%; bottom: 12%; background-position: right top; }
+.stickers .pencil { left: 21%; bottom: 10%; width: 11%; background-position: left bottom; rotate: -8deg; }
+.stickers .star { right: 21%; top: 12%; width: 9%; background-position: right bottom; rotate: 18deg; }
+
+.composer + .stickers span { width: 10%; }
+.composer + .stickers .flower { left: 0; top: 20%; }
+.composer + .stickers .loop { right: 0; bottom: 20%; }
+.composer:focus-within + .stickers { opacity: .35; }
+
+@container (width < 1130px) {
+    .composer + .stickers { display: none; }
+}
+
+@container (width < 920px) {
+    .pencil, .star { display: none; }
+}
+
+@container (width < 720px) {
+    .stickers span { width: 78px; }
+    .flower { left: 4%; top: 5%; }
+    .loop { right: 4%; bottom: 4%; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .stickers span, .pointer { animation: settle 480ms cubic-bezier(.2,.85,.35,1.25) backwards; }
+    .stickers .loop { animation-delay: 70ms; }
+    .stickers .pencil { animation-delay: 140ms; }
+    .stickers .star { animation-delay: 210ms; }
+    .pointer { animation-delay: 300ms; }
+    .stickers { transition: opacity 200ms; }
+    .stickers span { transition: transform 220ms; }
+    .stickers span:hover { transform: translateY(-6px) rotate(8deg); }
+}
+
+@keyframes settle {
+    from { opacity: 0; transform: translateY(16px) scale(.94); }
+}
