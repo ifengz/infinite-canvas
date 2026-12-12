@@ -85,7 +85,7 @@ import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, useCanvasStore, 
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
 import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
-import { markGuideStep, useCanvasGuide } from "../stores/use-canvas-guide";
+import { markGuideStep, useCanvasGuide, useCanvasPreference } from "../stores/use-canvas-guide";
 import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, buildInputResourceNodesByNodeId, getConnectedConfigResourceNodes, getContextResourceNodes, isCanvasReferenceNode, setNodeReferenceOrder } from "../utils/canvas-resource-references";
 import { buildCanvasNodeLayers, canvasLayerPreviewKey, moveCanvasNodeLayer, toggleCanvasNodeLayer } from "../utils/canvas-layers";
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
@@ -375,6 +375,8 @@ function NodeCreateMenu({
     );
 }
 
+const validSnapPreference = (value: unknown): value is boolean => typeof value === "boolean";
+
 function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const { message } = App.useApp();
     const router = useRouter();
@@ -419,7 +421,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         initialSelectedNodes: [],
     });
     // 拖拽时只记录最新指针坐标，重活统一放到 rAF 里做，避免每次 mousemove 都全量扫描节点。
-    const dragPointerRef = useRef({ x: 0, y: 0 });
+    const dragPointerRef = useRef({ x: 0, y: 0, altKey: false });
+    const [snapEnabled, setSnapEnabled] = useCanvasPreference<boolean>("smart-snap", true, validSnapPreference);
     // 框选和拉连线共用的最新指针坐标与各自的待执行帧。
     const pointerRef = useRef({ x: 0, y: 0 });
     const selectionFrameRef = useRef<number | null>(null);
@@ -1970,6 +1973,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [cancelPendingConnectionCreate, screenToCanvas],
     );
 
+    const getAlignmentContext = useCallback((movingIds: Set<string>) => {
+        if (!snapEnabled) return null;
+        const current = nodesRef.current;
+        const hidden = hiddenBatchChildIds(current);
+        return createCanvasAlignmentContext(current.filter(node => !hidden.has(node.id)), movingIds);
+    }, [snapEnabled]);
+
     const handleNodeMouseDown = useCallback((event: ReactMouseEvent, nodeId: string) => {
         if (event.button !== 0) return;
         event.stopPropagation();
@@ -2015,17 +2025,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             startY: event.clientY,
             initialSelectedNodes: currentNodes.filter((node) => dragIds.has(node.id)).map((node) => ({ id: node.id, x: node.position.x, y: node.position.y })),
         };
-        const hiddenBatchIds = hiddenBatchChildIds(currentNodes);
-        alignmentContextRef.current = createCanvasAlignmentContext(
-            currentNodes.filter((node) => !hiddenBatchIds.has(node.id)),
-            dragIds,
-        );
         historyPausedRef.current = true;
         nodeDraggingRef.current = true;
         useCanvasStageStore.setState({ draggingNode: true });
     }, []);
 
-    const finishNodeDrag = useCallback((clientX?: number, clientY?: number) => {
+    const finishNodeDrag = useCallback((clientX?: number, clientY?: number, altKey = false) => {
         if (rafRef.current) {
             cancelAnimationFrame(rafRef.current);
             rafRef.current = null;
@@ -2043,7 +2048,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             y: clientY == null ? 0 : (clientY - dragRef.current.startY) / currentViewport.k,
         };
         const { x: dx, y: dy } = calculateCanvasAlignment(
-            alignmentContextRef.current,
+            altKey ? null : alignmentContextRef.current,
             rawOffset,
             7 / currentViewport.k,
         ).offset;
@@ -2116,8 +2121,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 // 只记录最新指针位置；全量计算合并到每帧一次，避免 mousemove 频率高于帧率时重复扫描所有节点。
                 dragPointerRef.current.x = event.clientX;
                 dragPointerRef.current.y = event.clientY;
-                if (Math.abs(event.clientX - dragRef.current.startX) > 3 || Math.abs(event.clientY - dragRef.current.startY) > 3) {
+                dragPointerRef.current.altKey = event.altKey;
+                if (!dragRef.current.hasMoved) {
+                    if (Math.abs(event.clientX - dragRef.current.startX) <= 3 && Math.abs(event.clientY - dragRef.current.startY) <= 3) return;
                     dragRef.current.hasMoved = true;
+                    alignmentContextRef.current = getAlignmentContext(new Set(dragRef.current.initialSelectedNodes.map(node => node.id)));
                 }
                 if (rafRef.current) return;
                 rafRef.current = requestAnimationFrame(() => {
@@ -2129,11 +2137,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         x: (dragPointerRef.current.x - drag.startX) / currentViewport.k,
                         y: (dragPointerRef.current.y - drag.startY) / currentViewport.k,
                     };
-                    const aligned = calculateCanvasAlignment(alignmentContextRef.current, rawOffset, 7 / currentViewport.k);
+                    const aligned = calculateCanvasAlignment(dragPointerRef.current.altKey ? null : alignmentContextRef.current, rawOffset, 7 / currentViewport.k);
                     const { x: dx, y: dy } = aligned.offset;
-                    const nextGuides = drag.hasMoved ? aligned.guides : {};
+                    const nextGuides = aligned.guides;
                     const previous = drag.lastPreview;
-                    if (previous?.source === nodesRef.current && previous.offset.x === dx && previous.offset.y === dy && previous.guides.vertical === nextGuides.vertical && previous.guides.horizontal === nextGuides.horizontal) return;
+                    if (previous?.source === nodesRef.current && previous.offset.x === dx && previous.offset.y === dy && previous.guides.vertical === nextGuides.vertical && previous.guides.horizontal === nextGuides.horizontal && !!previous.guides.spacing === !!nextGuides.spacing) return;
                     drag.lastPreview = { source: nodesRef.current, offset: aligned.offset, guides: nextGuides };
                     const positions: Record<string, Position> = {};
                     drag.initialSelectedNodes.forEach((item) => {
@@ -2163,7 +2171,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 if (connectionFrameRef.current == null) connectionFrameRef.current = requestAnimationFrame(updateConnectionTarget);
             }
         },
-        [updateConnectionTarget],
+        [getAlignmentContext, updateConnectionTarget],
     );
 
     const updateSelectionBox = useCallback(() => {
@@ -2212,7 +2220,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     const handleGlobalMouseUp = useCallback(
         (event: MouseEvent) => {
-            finishNodeDrag(event.clientX, event.clientY);
+            finishNodeDrag(event.clientX, event.clientY, event.altKey);
 
             // 松手前补上最后一帧，选区停在指针最终位置。
             if (selectionFrameRef.current != null) {
@@ -2245,7 +2253,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     useEffect(() => {
         const handlePointerUp = (event: PointerEvent) => {
             if (selectionBoxRef.current) handleGlobalMouseUp(event);
-            else finishNodeDrag(event.clientX, event.clientY);
+            else finishNodeDrag(Math.floor(event.clientX), Math.floor(event.clientY), event.altKey);
         };
         const cancelNodeDrag = () => {
             finishNodeDrag();
@@ -5461,7 +5469,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [handleGenerateNode]);
 
     // 页面每次渲染都要给每个节点一个元素：props 没变的节点直接复用上次的元素，上千个节点不必每次全建一遍。
-    const nodeCallbacks = [handleNodeMouseDown, hoverNode, unhoverNode, handleConnectStart, handleNodeResize, handleNodeContentChange, handleNodeTitleChange, toggleBatchExpanded, setBatchPrimary, retryNode, convertVideoDraft, viewNodeImage, selectNodeReference, openNodeContextMenu, openDirector, handleConfigNodeChange, toggleNodeComposer, generateConfigNode];
+    const nodeCallbacks = [handleNodeMouseDown, hoverNode, unhoverNode, handleConnectStart, getAlignmentContext, handleNodeResize, handleNodeContentChange, handleNodeTitleChange, toggleBatchExpanded, setBatchPrimary, retryNode, convertVideoDraft, viewNodeImage, selectNodeReference, openNodeContextMenu, openDirector, handleConfigNodeChange, toggleNodeComposer, generateConfigNode];
     if (nodeCallbacks.some((callback, index) => callback !== nodeCallbacksRef.current.list[index])) nodeCallbacksRef.current = { list: nodeCallbacks, version: nodeCallbacksRef.current.version + 1 };
     const cachedNodeElement = (node: CanvasNodeData, build: () => ReactElement) => {
         // 被裁出可视范围的节点不留缓存的元素，不留着旧节点数据。
@@ -5602,6 +5610,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onHoverStart={hoverNode}
                     onHoverEnd={unhoverNode}
                     onConnectStart={handleConnectStart}
+                    getAlignmentContext={getAlignmentContext}
                     onResize={handleNodeResize}
                     onContentChange={handleNodeContentChange}
                     onTitleChange={handleNodeTitleChange}
@@ -5797,6 +5806,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onCanvasToolChange={setCanvasTool}
                     onBackgroundModeChange={setBackgroundMode}
                     onShowImageInfoChange={setShowImageInfo}
+                    snapEnabled={snapEnabled}
+                    onSnapChange={setSnapEnabled}
                     onOpenMyAssets={() => {
                         setAssetPickerTab("my-assets");
                         setAssetPickerOpen(true);

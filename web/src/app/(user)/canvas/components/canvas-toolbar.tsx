@@ -30,6 +30,8 @@ export function CanvasToolbar(props: {
     canRedo: boolean;
     backgroundMode: CanvasBackgroundMode;
     showImageInfo: boolean;
+    snapEnabled: boolean;
+    onSnapChange: (enabled: boolean) => void;
     onAddImage: () => void;
     onAddVideo: () => void;
     onAddAudio: () => void;
@@ -168,6 +170,7 @@ export function CanvasToolbar(props: {
                         </div>
                         <Segmented block value={props.backgroundMode} onChange={props.onBackgroundModeChange} options={[{ value: "dots", label: "点", icon: <CircleDot size={14} className="inline" /> }, { value: "lines", label: "线", icon: <Grid2x2 size={14} className="inline" /> }, { value: "blank", label: "空白", icon: <Square size={14} className="inline" /> }]} />
                         <label className="flex items-center justify-between">图片信息<Switch size="small" checked={props.showImageInfo} onChange={props.onShowImageInfoChange} /></label>
+                        <label className="flex items-center justify-between">智能吸附<Tooltip title="按住 Alt 临时关闭吸附"><Switch aria-label="智能吸附" size="small" checked={props.snapEnabled} onChange={props.onSnapChange} /></Tooltip></label>
                     </div>}
                     {panel === "lens" && <>
                         <div className="px-2 pb-2 text-sm">{props.selectedCount ? "请选择单张图片或视频" : "镜头风格"}</div>

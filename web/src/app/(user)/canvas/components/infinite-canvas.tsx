@@ -1,6 +1,7 @@
 "use client";
 
 import React, { forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { theme as antdTheme } from "antd";
 
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -355,7 +356,9 @@ const CanvasScroller = forwardRef<HTMLDivElement, { mode: CanvasBackgroundMode; 
 function CanvasAlignmentGuides() {
     const verticalRef = useRef<HTMLDivElement>(null);
     const horizontalRef = useRef<HTMLDivElement>(null);
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const { token } = antdTheme.useToken();
+    const spacing = useCanvasStageStore(state => state.alignmentGuides?.spacing);
+    const viewport = useCanvasStageStore(state => state.alignmentGuides?.spacing ? state.viewport : null);
     useLayoutEffect(() => {
         const sync = ({ alignmentGuides, viewport }: ReturnType<typeof useCanvasStageStore.getState>) => {
             const vertical = verticalRef.current;
@@ -376,8 +379,19 @@ function CanvasAlignmentGuides() {
     }, []);
     return (
         <>
-            <div ref={verticalRef} hidden className="pointer-events-none absolute inset-y-0 left-0 z-[90] w-px opacity-[.48]" style={{ backgroundImage: `repeating-linear-gradient(to bottom, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)` }} />
-            <div ref={horizontalRef} hidden className="pointer-events-none absolute inset-x-0 top-0 z-[90] h-px opacity-[.48]" style={{ backgroundImage: `repeating-linear-gradient(to right, ${theme.canvas.selectionStroke} 0 5px, transparent 5px 10px)` }} />
+            <div ref={verticalRef} hidden data-guide="vertical" className="pointer-events-none absolute inset-y-0 left-0 z-[90] w-px opacity-80" style={{ background: token.magenta }} />
+            <div ref={horizontalRef} hidden data-guide="horizontal" className="pointer-events-none absolute inset-x-0 top-0 z-[90] h-px opacity-80" style={{ background: token.magenta }} />
+            {spacing && viewport && spacing.starts.map((start, index) => {
+                const row = spacing.axis === "x";
+                const length = spacing.gap * viewport.k;
+                return <div key={index} data-guide="spacing" className="pointer-events-none absolute z-[90]" style={{
+                    left: viewport.x + (row ? start : spacing.cross) * viewport.k,
+                    top: viewport.y + (row ? spacing.cross : start) * viewport.k,
+                    width: row ? length : 1, height: row ? 1 : length, background: token.magenta,
+                }}>
+                    <span className={`absolute rounded px-1 text-[11px] leading-4 whitespace-nowrap tabular-nums ${row ? "bottom-1 left-1/2 -translate-x-1/2" : "top-1/2 left-1 -translate-y-1/2"}`} style={{ background: token.colorBgElevated, color: token.magenta }}>{Math.round(spacing.gap * 10) / 10} px</span>
+                </div>;
+            })}
         </>
     );
 }

@@ -19,6 +19,7 @@ import { LayerStackContent } from "./canvas-layer-node-content";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
 import { CanvasNodeType, type CanvasNodeData, type Position, type ViewportTransform } from "../types";
 import { clampOverlayCenter, editorOffset, useOverlaySize } from "../utils/canvas-overlay";
+import { alignResize, type CanvasAlignmentContext } from "../utils/canvas-alignment";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
 
@@ -52,6 +53,7 @@ type CanvasNodeProps = {
     batchRecovering?: boolean;
     batchMotion?: { x: number; y: number; index: number };
     onMouseDown: (event: React.MouseEvent, nodeId: string) => void;
+    getAlignmentContext: (movingIds: Set<string>) => CanvasAlignmentContext | null;
     onHoverStart: (nodeId: string) => void;
     onHoverEnd: (nodeId: string) => void;
     onConnectStart: (event: React.MouseEvent, nodeId: string, handleType: "source" | "target") => void;
@@ -124,6 +126,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     onHoverStart,
     onHoverEnd,
     onConnectStart,
+    getAlignmentContext,
     onResize,
     onContentChange,
     onTitleChange,
@@ -197,6 +200,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const titleInputRef = useRef<HTMLInputElement>(null);
     const resizeRef = useRef({
         isResizing: false,
+        alignment: null as CanvasAlignmentContext | null,
         corner: "bottom-right" as ResizeCorner,
         startX: 0,
         startY: 0,
@@ -272,7 +276,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     }, [isEditingContent]);
 
     const resizeFrameRef = useRef<number | null>(null);
-    const resizePointerRef = useRef({ x: 0, y: 0 });
+    const resizePointerRef = useRef({ x: 0, y: 0, altKey: false });
     const resizeResultRef = useRef<{ width: number; height: number; position: Position } | null>(null);
     // 调整大小过程中只更新舞台 store 里的预览（本节点和相连的连线重渲染），松手才写回 nodes。
     const applyResize = useCallback(() => {
@@ -290,46 +294,34 @@ export const CanvasNode = React.memo(function CanvasNode({
         const fromTop = resizeRef.current.corner.includes("top");
         const rawWidth = Math.max(minWidth, resizeRef.current.startWidth + (fromLeft ? -dx : dx));
         const rawHeight = Math.max(minHeight, resizeRef.current.startHeight + (fromTop ? -dy : dy));
-        let width = rawWidth;
-        let height = rawHeight;
-        if (resizeRef.current.keepRatio) {
-            const ratio = resizeRef.current.ratio;
-            if (Math.abs(dx) >= Math.abs(dy)) {
-                height = width / ratio;
-            } else {
-                width = height * ratio;
-            }
-            if (height < minHeight) {
-                height = minHeight;
-                width = height / ratio;
-            }
-            if (width < minWidth) {
-                width = minWidth;
-                height = width / ratio;
-            }
-        }
+        const ratio = resizeRef.current.keepRatio ? resizeRef.current.ratio : 0;
+        const scaledWidth = ratio ? Math.max(minWidth, minHeight * ratio, Math.abs(dx) >= Math.abs(dy) ? rawWidth : rawHeight * ratio) : rawWidth;
+        const { width, height, guides } = alignResize(resizePointerRef.current.altKey ? null : resizeRef.current.alignment,
+            scaledWidth, ratio ? scaledWidth / ratio : rawHeight, fromLeft, fromTop, ratio, 7 / scale);
 
         resizeResultRef.current = { width, height, position: { x: fromLeft ? startRight - width : resizeRef.current.startLeft, y: fromTop ? startBottom - height : resizeRef.current.startTop } };
-        useCanvasStageStore.getState().setResizePreview({ nodeId: data.id, ...resizeResultRef.current });
+        useCanvasStageStore.getState().setResizePreview({ nodeId: data.id, ...resizeResultRef.current }, guides);
     }, [data.id]);
 
     // 高回报率鼠标的 mousemove 远多于帧数，按帧合并后再写尺寸。
     const handleResizeMove = useCallback(
         (event: MouseEvent) => {
             if (!resizeRef.current.isResizing) return;
-            resizePointerRef.current = { x: event.clientX, y: event.clientY };
+            resizePointerRef.current = { x: event.clientX, y: event.clientY, altKey: event.altKey };
             if (resizeFrameRef.current == null) resizeFrameRef.current = requestAnimationFrame(applyResize);
         },
         [applyResize],
     );
 
-    const handleResizeUp = useCallback(() => {
+    const handleResizeUp = useCallback((event: MouseEvent) => {
         // 松手前补上最后一帧，尺寸停在指针最终位置。
-        if (resizeFrameRef.current != null) {
-            cancelAnimationFrame(resizeFrameRef.current);
+        if (resizeFrameRef.current != null || resizeResultRef.current) {
+            if (resizeFrameRef.current != null) cancelAnimationFrame(resizeFrameRef.current);
+            resizePointerRef.current = { x: event.clientX, y: event.clientY, altKey: event.altKey };
             applyResize();
         }
         resizeRef.current.isResizing = false;
+        resizeRef.current.alignment = null;
         window.removeEventListener("mousemove", handleResizeMove);
         window.removeEventListener("mouseup", handleResizeUp);
         const result = resizeResultRef.current;
@@ -348,6 +340,7 @@ export const CanvasNode = React.memo(function CanvasNode({
         event.preventDefault();
         resizeRef.current = {
             isResizing: true,
+            alignment: getAlignmentContext(new Set([data.id])),
             corner,
             startX: event.clientX,
             startY: event.clientY,

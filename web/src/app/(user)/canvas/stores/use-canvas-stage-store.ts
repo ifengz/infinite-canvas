@@ -27,7 +27,7 @@ type CanvasStageStore = {
     setHoveredNodeId: (nodeId: string | null) => void;
     /** 调整大小中的节点尺寸预览，同一时间只有一个节点在调整；松手后写回 nodes 并清空。 */
     resizePreview: { nodeId: string; width: number; height: number; position: Position } | null;
-    setResizePreview: (preview: CanvasStageStore["resizePreview"]) => void;
+    setResizePreview: (preview: CanvasStageStore["resizePreview"], alignmentGuides?: CanvasAlignmentGuides) => void;
 };
 
 export const useCanvasStageStore = create<CanvasStageStore>((set) => ({
@@ -45,7 +45,7 @@ export const useCanvasStageStore = create<CanvasStageStore>((set) => ({
     setSelectionBox: (selectionBox) => set({ selectionBox }),
     setPanning: (panning) => set({ panning }),
     setHoveredNodeId: (hoveredNodeId) => set({ hoveredNodeId }),
-    setResizePreview: (resizePreview) => set({ resizePreview }),
+    setResizePreview: (resizePreview, alignmentGuides) => set({ resizePreview, alignmentGuides }),
 }));
 
 const isCompact = (state: CanvasStageStore) => state.viewport.k < 0.4;

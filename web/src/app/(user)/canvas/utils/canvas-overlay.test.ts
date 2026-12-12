@@ -2,6 +2,45 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const { canvasDockSpace, clampOverlayCenter, clampOverlayStart, controlPanelPosition, editorMaxHeight, layoutImageTools } = await import(new URL("./canvas-overlay.ts", import.meta.url).href);
+const { alignResize, calculateCanvasAlignment, createCanvasAlignmentContext } = await import(new URL("./canvas-alignment.ts", import.meta.url).href);
+
+function rectangle(id: string, left: number, top: number, width = 300, height = 200) {
+    return { id, position: { x: left, y: top }, width, height };
+}
+
+test("opposing edges snap at seven screen pixels and release beyond the threshold", () => {
+    const context = createCanvasAlignmentContext([rectangle("a", 0, 0), rectangle("b", 500, 500)], new Set(["a"]));
+    for (const zoom of [0.5, 1, 2]) {
+        const threshold = 7 / zoom;
+        const aligned = calculateCanvasAlignment(context, { x: 200 - threshold, y: 700 + threshold }, threshold);
+        assert.deepEqual(aligned.offset, { x: 200, y: 700 });
+        assert.deepEqual(aligned.guides, { vertical: 500, horizontal: 700 });
+        const beyond = { x: 200 - 8 / zoom, y: 700 + 8 / zoom };
+        assert.deepEqual(calculateCanvasAlignment(context, beyond, threshold).offset, beyond);
+    }
+});
+
+test("equal gaps insert, extend and preserve multi-selection bounds", () => {
+    const context = createCanvasAlignmentContext([rectangle("a", 0, 0), rectangle("b", 648, 0, 400), rectangle("moving", 0, 0)], new Set(["moving"]));
+    const row = calculateCanvasAlignment(context, { x: 329, y: 4 }, 7);
+    assert.deepEqual(row.offset, { x: 324, y: 0 });
+    assert.equal(row.guides.spacing.gap, 24);
+    assert.deepEqual(row.guides.spacing.starts, [300, 624]);
+    assert.equal(calculateCanvasAlignment(context, { x: 329, y: 55 }, 7).guides.spacing, undefined);
+    const column = createCanvasAlignmentContext([rectangle("a", 0, 0), rectangle("b", 0, 230), rectangle("first", 0, 0), rectangle("last", 0, 210)], new Set(["first", "last"]));
+    assert.equal(calculateCanvasAlignment(column, { x: 0, y: 464 }, 7).offset.y, 460);
+    assert.equal(calculateCanvasAlignment(column, { x: 0, y: -443 }, 7).offset.y, -440);
+});
+
+test("resize snaps the moving corner without changing the locked ratio", () => {
+    const context = createCanvasAlignmentContext([rectangle("a", 0, 0), rectangle("b", 400, 205)], new Set(["a"]));
+    const locked = alignResize(context, 404, 202, false, false, 2, 7);
+    assert.deepEqual(locked, { width: 400, height: 200, guides: { vertical: 400 } });
+    const free = alignResize(context, 404, 202, false, false, 0, 7);
+    assert.deepEqual(free, { width: 400, height: 205, guides: { vertical: 400, horizontal: 205 } });
+    const wide = alignResize(context, 2000, 200, false, false, 10, 7);
+    assert.deepEqual(wide, { width: 2000, height: 200, guides: {} });
+});
 
 test("prompt panel leaves room for the selected tools and both bottom rows", () => {
     for (const width of [390, 879, 880, 1280]) {
