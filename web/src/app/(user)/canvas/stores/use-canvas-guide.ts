@@ -12,7 +12,7 @@ type Progress = Partial<Record<Step, true>>;
 const hintSteps: Step[] = ["link", "dismissed"];
 const progressKey = (userId: string, step: Step) => `infinite-canvas:guide:${userId}:${step}`;
 
-export const useCanvasGuide = create<{ open: boolean; progress: Record<string, Progress> }>()(() => ({ open: false, progress: {} }));
+export const useCanvasGuide = create<{ open: boolean; replay?: CanvasLesson; lesson?: CanvasLesson; progress: Record<string, Progress> }>()(() => ({ open: false, progress: {} }));
 
 function remember(userId: string, steps: Step[]) {
     const { progress } = useCanvasGuide.getState();
@@ -92,9 +92,8 @@ export function useFeatureGuide(hidden: string[]) {
     const used = useGuideProgress(usedSteps);
     const [visits, save] = useCanvasPreference<Visits>("feature-visits", {}, validVisits);
     const [now, setNow] = useState(Date.now);
-    const [dismissedAt, setDismissedAt] = useState(0);
     let nextDue = Infinity;
-    let reminder: { feature: Feature; dismiss: () => void } | undefined;
+    const reminders: Partial<Record<Feature, number>> = {};
     for (const feature of features) {
         const visit = visits[feature];
         if (!visit || hidden.includes(feature) || used?.[`used:${feature}`]) continue;
@@ -105,12 +104,7 @@ export function useFeatureGuide(hidden: string[]) {
                 nextDue = Math.min(nextDue, due);
                 continue;
             }
-            if (due > dismissedAt) {
-                reminder ??= { feature, dismiss: () => {
-                    save({ ...visits, [feature]: { ...visit, closed: day } });
-                    setDismissedAt(Date.now());
-                } };
-            }
+            reminders[feature] = day;
             break;
         }
     }
@@ -127,8 +121,15 @@ export function useFeatureGuide(hidden: string[]) {
         };
     }, [nextDue, now]);
     const unseen = (feature: Feature) => !visits[feature] && !used?.[`used:${feature}`];
-    const watched = (feature: Feature) => {
-        if (unseen(feature)) save({ ...visits, [feature]: { watched: Date.now(), closed: 0 } });
+    const acknowledge = (feature: Feature) => {
+        const visit = visits[feature];
+        const day = reminders[feature];
+        if (visit && day) save({ ...visits, [feature]: { ...visit, closed: day } });
     };
-    return { unseen, watched, reminder };
+    const watched = (feature: Feature) => {
+        if (!unseen(feature)) return;
+        save({ ...visits, [feature]: { watched: Date.now(), closed: 0 } });
+        useCanvasGuide.setState({ replay: feature === "director" ? "angle" : feature });
+    };
+    return { unseen, watched, reminders, acknowledge };
 }

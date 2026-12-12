@@ -5,7 +5,7 @@ import { Button, theme } from "antd";
 import { ArrowRight, BookOpen, Bot, Box, Brush, Camera, Check, Copy, Crop, FolderPlus, Grid2x2, Group, Images, Layers, Pause, Play, RotateCcw, ScanText, Sparkles, Spline, SquareDashedMousePointer, Video, View, WandSparkles, type LucideIcon } from "lucide-react";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { markGuideStep, useGuideProgress } from "../stores/use-canvas-guide";
+import { markGuideStep, useCanvasGuide, useGuideProgress } from "../stores/use-canvas-guide";
 import { createFilm } from "./canvas-guide-film";
 
 type Target = [number, number, number, number, number?, number?];
@@ -94,7 +94,7 @@ const groups: Record<string, CanvasLesson[]> = {
 const lessonIds = Object.keys(lessons) as CanvasLesson[];
 
 export default function CanvasGuide({ preview, onWatched }: { preview?: CanvasLesson; onWatched?: () => void }) {
-    const [current, setCurrent] = useState<CanvasLesson>("link");
+    const [current, setCurrent] = useState<CanvasLesson>(() => useCanvasGuide.getState().lesson ?? "link");
     const progress = useGuideProgress(lessonIds);
     const { token } = theme.useToken();
     if (preview) return <Film key={preview} lesson={preview} compact onWatched={onWatched} />;

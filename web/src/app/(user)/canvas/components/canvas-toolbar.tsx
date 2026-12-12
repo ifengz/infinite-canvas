@@ -5,7 +5,7 @@ import { Aperture, ArrowUpRight, Box, CircleDot, Ellipsis, Eraser, Globe2, Grid2
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
-import { features, useCanvasGuide, useCanvasPreference, useFeatureGuide, type Feature } from "../stores/use-canvas-guide";
+import { features, useCanvasPreference, useFeatureGuide, type Feature } from "../stores/use-canvas-guide";
 import { CanvasNodeType, type CanvasNodeData, type CameraControlOptions } from "../types";
 import { CanvasCameraControl } from "./canvas-camera-control";
 import { canvasDockSpace } from "../utils/canvas-overlay";
@@ -57,16 +57,12 @@ export function CanvasToolbar(props: {
     const { toolbar, node } = canvasThemes[colorTheme];
     const { token } = antdTheme.useToken();
     const [hidden, saveHidden] = useCanvasPreference("hidden-tools", defaults, validHidden);
-    const { unseen, watched, reminder } = useFeatureGuide(hidden);
-    const helpOpen = useCanvasGuide(state => state.open);
+    const { unseen, watched, reminders, acknowledge } = useFeatureGuide(hidden);
     const [panel, setPanel] = useState<"more" | "settings" | "style" | "upload" | "lens" | Feature | null>(null);
     const [anchor, setAnchor] = useState(0);
-    const [busy, setBusy] = useState(false);
     const selected = props.selectedNode;
     const cameraNode = selected && !selected.metadata?.layers?.length && (selected.type === CanvasNodeType.Image || selected.type === CanvasNodeType.Video) ? selected : null;
     const preview = features.find(feature => feature === panel);
-    const pending = !!reminder;
-    const tip = !panel && !busy && pending && !helpOpen ? reminder : undefined;
     const dock = { background: toolbar.panel, borderColor: toolbar.border, color: toolbar.item };
     const tools: Tool[] = [
         { id: "undo", label: "撤销", icon: Undo2, run: props.onUndo, disabled: !props.canUndo },
@@ -87,39 +83,30 @@ export function CanvasToolbar(props: {
     const open = (tool: Tool) => {
         setPanel(null);
         if (panel === tool.id || (panel === "lens" && tool.id === "camera")) return;
-        if (tool.feature && unseen(tool.feature)) setPanel(tool.feature);
-        else tool.run();
+        if (tool.feature && (unseen(tool.feature) || reminders[tool.feature])) {
+            acknowledge(tool.feature);
+            setPanel(tool.feature);
+        } else tool.run();
     };
-    const featureTool = tools.find(tool => tool.feature && tool.feature === (preview || tip?.feature));
+    const featureTool = preview && tools.find(tool => tool.feature === preview);
     useEffect(() => {
-        if (!panel && !pending) return;
+        if (!panel) return;
         const outside = (event: PointerEvent) => {
             if (root.current?.contains(event.target as Node) || (event.target as Element).closest("[data-camera-panel]")) return;
             setPanel(null);
-            if (pending) setBusy(true);
         };
-        const idle = () => setBusy(Boolean(document.activeElement?.matches("input,textarea,[contenteditable=true]")));
         const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setPanel(null); };
         document.addEventListener("pointerdown", outside, true);
-        if (pending) {
-            idle();
-            document.addEventListener("pointerup", idle, true);
-            document.addEventListener("pointercancel", idle, true);
-            document.addEventListener("focusin", idle);
-        }
         document.addEventListener("keydown", escape);
         return () => {
             document.removeEventListener("pointerdown", outside, true);
-            document.removeEventListener("pointerup", idle, true);
-            document.removeEventListener("pointercancel", idle, true);
-            document.removeEventListener("focusin", idle);
             document.removeEventListener("keydown", escape);
         };
-    }, [panel, pending]);
+    }, [panel]);
     const row = "flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-sm hover:bg-current/5 disabled:opacity-40";
     const width = preview ? 370 : 264;
     return (
-        <div ref={root} aria-label="画布底部工具栏" role="toolbar" data-canvas-no-zoom className="pointer-events-none absolute inset-x-3 z-[75] flex justify-center" style={compact ? { bottom: 84 } : { bottom: 20, left: 300 }}>
+        <div ref={root} aria-label="画布底部工具栏" role="toolbar" data-canvas-no-zoom data-compact-dock={compact} className="pointer-events-none absolute inset-x-3 z-[75] flex justify-center" style={compact ? { bottom: 84 } : { bottom: 20, left: 300 }}>
             <style>{`@keyframes canvas-discover{0%,100%{opacity:.26;transform:scale(.9)}45%{opacity:.95;transform:scale(1.12)}}`}</style>
             <div className="pointer-events-auto flex h-14 max-w-full items-center gap-1 rounded-xl border px-2 shadow-lg backdrop-blur" style={dock}>
                 <div className="thin-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-2 [&>*]:shrink-0">
@@ -127,13 +114,14 @@ export function CanvasToolbar(props: {
                         <Button type="text" aria-label={props.canvasTool === "select" ? "选择" : "移动"} style={{ background: toolbar.activeBg, color: toolbar.activeText }} icon={props.canvasTool === "select" ? <MousePointer2 size={18} /> : <Hand size={18} />} onClick={() => run(() => props.onCanvasToolChange(props.canvasTool === "select" ? "pan" : "select"))} />
                     </Tooltip>
                     {tools.filter(tool => !hidden.includes(tool.id)).sort((first, second) => compact ? Number(!!second.feature) - Number(!!first.feature) : 0).map(tool => (
-                        <Tooltip key={tool.id} title={panel || tip ? null : tool.label}>
-                            <button type="button" aria-label={tool.label} disabled={tool.disabled} className="group relative grid size-9 place-items-center rounded-lg hover:bg-current/5 disabled:opacity-30" onClick={event => {
+                        <Tooltip key={tool.id} title={panel ? null : tool.label}>
+                            <button type="button" aria-label={tool.label} data-replay-source={tool.feature === preview ? preview : undefined} disabled={tool.disabled} className="group relative grid size-9 place-items-center rounded-lg hover:bg-current/5 disabled:opacity-30" onClick={event => {
                                 const rect = event.currentTarget.getBoundingClientRect();
                                 setAnchor(rect.left + rect.width / 2 - root.current!.getBoundingClientRect().left);
                                 open(tool);
                             }}>
                                 {tool.feature && unseen(tool.feature) && <span aria-hidden data-discover={tool.id} className="pointer-events-none absolute inset-0.5 rounded-full border-[1.5px] motion-safe:animate-[canvas-discover_3s_ease-in-out_infinite] group-hover:[animation-play-state:paused]" style={{ borderColor: token.colorPrimary, animationDelay: `${-features.indexOf(tool.feature)}s` }} />}
+                                {tool.feature && reminders[tool.feature] && <span aria-hidden data-reminder={tool.feature} className="pointer-events-none absolute inset-0.5 rounded-full border-[1.5px] opacity-75 motion-safe:animate-spin" style={{ borderColor: toolbar.item, maskImage: "conic-gradient(transparent, black)", animationDuration: "4s" }} />}
                                 <tool.icon size={18} />
                             </button>
                         </Tooltip>
@@ -141,13 +129,13 @@ export function CanvasToolbar(props: {
                     {props.selectedCount > 0 && <Tooltip title="删除选中"><Button type="text" danger aria-label="删除选中" icon={<Trash2 size={18} />} onClick={() => run(props.onDelete)} /></Tooltip>}
                 </div>
                 <span className="h-5 border-l" style={{ borderColor: toolbar.border }} />
-                <Button type="text" aria-label="更多画布工具" aria-expanded={panel === "more"} icon={<Ellipsis size={18} />} onClick={event => {
+                <Button type="text" aria-label="更多画布工具" data-replay-source={preview && hidden.includes(preview) ? preview : undefined} aria-expanded={panel === "more"} icon={<Ellipsis size={18} />} onClick={event => {
                     setAnchor(event.currentTarget.getBoundingClientRect().left + 16 - root.current!.getBoundingClientRect().left);
                     setPanel(panel === "more" ? null : "more");
                 }} />
             </div>
-            {panel === "lens" && cameraNode ? <CanvasCameraControl key={cameraNode.id} dockRef={root} onClose={() => setPanel(null)} value={cameraNode.metadata?.cameraControl} onChange={cameraControl => props.onCameraChange(cameraNode.id, { cameraControl })} /> : (panel || tip) && (
-                <div className="thin-scrollbar pointer-events-auto absolute bottom-[66px] max-w-full -translate-x-1/2 overflow-y-auto rounded-xl border p-3 shadow-xl backdrop-blur" style={{ ...dock, width, maxHeight: `calc(100dvh - ${compact ? 170 : 106}px)`, left: tip ? "50%" : `clamp(min(50%, ${width / 2}px), ${anchor}px, 100% - ${width / 2}px)` }}>
+            {panel === "lens" && cameraNode ? <CanvasCameraControl key={cameraNode.id} dockRef={root} onClose={() => setPanel(null)} value={cameraNode.metadata?.cameraControl} onChange={cameraControl => props.onCameraChange(cameraNode.id, { cameraControl })} /> : panel && (
+                <div data-replay-panel={preview} className="thin-scrollbar pointer-events-auto absolute bottom-[66px] max-w-full -translate-x-1/2 overflow-y-auto rounded-xl border p-3 shadow-xl backdrop-blur" style={{ ...dock, width, maxHeight: `calc(100dvh - ${compact ? 170 : 106}px)`, left: `clamp(min(50%, ${width / 2}px), ${anchor}px, 100% - ${width / 2}px)` }}>
                     {panel === "more" && <>
                         {tools.filter(tool => hidden.includes(tool.id)).map(tool => <button key={tool.id} type="button" className={row} disabled={tool.disabled} onClick={() => open(tool)}><tool.icon size={16} />{tool.label}</button>)}
                         <hr className="my-1" style={{ borderColor: toolbar.border }} />
@@ -177,17 +165,14 @@ export function CanvasToolbar(props: {
                         <button type="button" className={row} onClick={props.onAddImage}><ImageIcon size={16} />新建图片</button>
                         <button type="button" className={row} onClick={props.onAddVideo}><Video size={16} />新建视频</button>
                     </>}
-                    {featureTool && <>
+                    {preview && featureTool && <>
                         <div className="mb-2 flex items-center gap-2 text-sm font-medium"><featureTool.icon size={16} />{featureTool.label}
-                            <Button className="!ml-auto" type="text" size="small" aria-label={tip ? "关闭试用提醒" : "关闭演示"} icon={<X size={15} />} onClick={() => {
-                                tip?.dismiss();
-                                setPanel(null);
-                            }} />
+                            <Button className="!ml-auto" type="text" size="small" aria-label="关闭演示" icon={<X size={15} />} onClick={() => setPanel(null)} />
                         </div>
-                        {preview && <CanvasGuide key={preview} preview={preview === "director" ? "angle" : preview} onWatched={() => watched(preview)} />}
+                        <CanvasGuide key={preview} preview={preview === "director" ? "angle" : preview} onWatched={() => watched(preview)} />
                         <div className="mt-2 flex items-center justify-between gap-2 text-xs" style={{ color: node.muted }}>
-                            {descriptions[featureTool.feature!]}
-                            <Button type="link" className="!px-0" size="small" icon={<ArrowUpRight size={14} />} onClick={() => run(featureTool.run)}>{tip ? "去试试" : "立即体验"}</Button>
+                            {descriptions[preview]}
+                            <Button type="link" className="!px-0" size="small" icon={<ArrowUpRight size={14} />} onClick={() => run(featureTool.run)}>立即体验</Button>
                         </div>
                     </>}
                 </div>
