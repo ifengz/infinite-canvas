@@ -337,7 +337,7 @@ const CanvasScroller = forwardRef<HTMLDivElement, { mode: CanvasBackgroundMode; 
     return (
         <div
             ref={ref}
-            className="absolute inset-0 overflow-auto"
+            className="absolute inset-0 overflow-auto hide-scrollbar"
             style={{ overflowAnchor: "none", scrollbarWidth: "none", touchAction: "none", backgroundImage, backgroundSize: `${gridSize}px ${gridSize}px`, backgroundPosition: backgroundImage ? `${gridOffset} ${gridOffset}` : undefined, backgroundAttachment: backgroundImage ? "local" : undefined }}
         >
             <div className="relative" style={{ width: SCROLL_SIZE, height: SCROLL_SIZE }}>
