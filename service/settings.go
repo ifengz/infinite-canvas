@@ -74,6 +74,68 @@ func SaveSettings(settings model.Settings) (model.Settings, error) {
 	return hidePrivateAPIKeys(result), err
 }
 
+type ModelCapabilityChange struct {
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+func SaveModelCapabilities(channelID string, changes map[string]ModelCapabilityChange) error {
+	if channelID == "" || len(changes) == 0 {
+		return safeMessageError{"请选择渠道和模型"}
+	}
+	return repository.UpdatePrivateSetting(now(), func(setting *model.PrivateSetting) (bool, error) {
+		var target *model.ModelChannel
+		for index := range setting.Channels {
+			channel := &setting.Channels[index]
+			if channel.ID != channelID {
+				continue
+			}
+			if target != nil {
+				return false, safeMessageError{"渠道 ID 重复，请先检查渠道配置"}
+			}
+			target = channel
+		}
+		if target == nil || isWorkflowChannelProtocol(target.Protocol) {
+			return false, safeMessageError{"渠道不存在或不支持模型分类，请刷新后重试"}
+		}
+		return applyModelCapabilities(target, changes)
+	})
+}
+
+func applyModelCapabilities(channel *model.ModelChannel, changes map[string]ModelCapabilityChange) (bool, error) {
+	valid := []string{"auto", "image", "video", "text", "audio"}
+	models := make(map[string]bool, len(channel.Models))
+	for _, name := range channel.Models {
+		models[name] = true
+	}
+	changed := false
+	for name, change := range changes {
+		if name == "" || !models[name] || !slices.Contains(valid, change.Before) || !slices.Contains(valid, change.After) {
+			return false, safeMessageError{"模型不存在或分类无效"}
+		}
+		current, manual := channel.ModelCapabilities[name]
+		if !manual {
+			current = "auto"
+		}
+		if current == change.After {
+			continue
+		}
+		if current != change.Before {
+			return false, safeMessageError{fmt.Sprintf("模型 %s 的分类已变化，请刷新后重试", name)}
+		}
+		if change.After == "auto" {
+			delete(channel.ModelCapabilities, name)
+		} else {
+			if channel.ModelCapabilities == nil {
+				channel.ModelCapabilities = make(map[string]string)
+			}
+			channel.ModelCapabilities[name] = change.After
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
 func AdminChannelModels(index *int, channel model.ModelChannel) ([]string, error) {
 	resolved, err := resolveAdminChannel(index, channel)
 	if err != nil {

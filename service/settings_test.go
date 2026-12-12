@@ -10,6 +10,34 @@ import (
 	"github.com/tigerowo/infinite-canvas/model"
 )
 
+func TestApplyModelCapabilities(t *testing.T) {
+	channel := model.ModelChannel{Models: []string{"one", "two"}}
+	changes := map[string]ModelCapabilityChange{"one": {Before: "auto", After: "video"}}
+	for _, want := range []bool{true, false} {
+		changed, err := applyModelCapabilities(&channel, changes)
+		if err != nil || changed != want || channel.ModelCapabilities["one"] != "video" {
+			t.Fatalf("save or replay: changed=%v err=%v capabilities=%v", changed, err, channel.ModelCapabilities)
+		}
+	}
+	for _, invalid := range []map[string]ModelCapabilityChange{
+		{"one": {Before: "auto", After: "image"}},
+		{"missing": {Before: "auto", After: "text"}},
+		{"two": {Before: "auto", After: "other"}},
+		{"one": {Before: "video"}},
+	} {
+		if _, err := applyModelCapabilities(&channel, invalid); err == nil {
+			t.Fatalf("accepted invalid change: %v", invalid)
+		}
+	}
+	changed, err := applyModelCapabilities(&channel, map[string]ModelCapabilityChange{
+		"one": {Before: "video", After: "auto"},
+		"two": {Before: "auto", After: "audio"},
+	})
+	if err != nil || !changed || !reflect.DeepEqual(channel.ModelCapabilities, map[string]string{"two": "audio"}) {
+		t.Fatalf("reset and edit: changed=%v err=%v capabilities=%v", changed, err, channel.ModelCapabilities)
+	}
+}
+
 func TestFetchAdminChannelModelsParsesOpenAIModels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {

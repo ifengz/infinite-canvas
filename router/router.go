@@ -184,6 +184,7 @@ func New() *gin.Engine {
 	admin.DELETE("/ai-logs", gin.WrapF(handler.AdminDeleteAICallLogs))
 	admin.GET("/settings", gin.WrapF(handler.AdminSettings))
 	admin.POST("/settings", gin.WrapF(handler.AdminSaveSettings))
+	admin.POST("/settings/model-capabilities", gin.WrapF(handler.AdminSaveModelCapabilities))
 	admin.POST("/settings/model-prices/sync", gin.WrapF(handler.AdminSyncModelPrices))
 	admin.POST("/settings/channel-models", gin.WrapF(handler.AdminChannelModels))
 	admin.POST("/settings/channel-test", gin.WrapF(handler.AdminTestChannelModel))

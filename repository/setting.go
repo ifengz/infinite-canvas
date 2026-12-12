@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/tigerowo/infinite-canvas/model"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -26,6 +27,33 @@ func GetSettings() (model.Settings, error) {
 		}
 	}
 	return result, nil
+}
+
+func UpdatePrivateSetting(now string, update func(*model.PrivateSetting) (bool, error)) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		var row model.Setting
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, map[string]any{"key": model.SettingKeyPrivate}).Error; err != nil {
+			return err
+		}
+		var setting model.PrivateSetting
+		if err := json.Unmarshal(row.Value, &setting); err != nil {
+			return err
+		}
+		changed, err := update(&setting)
+		if err != nil || !changed {
+			return err
+		}
+		row.Value, err = json.Marshal(setting)
+		if err != nil {
+			return err
+		}
+		row.UpdatedAt = now
+		return tx.Select("Value", "UpdatedAt").Save(&row).Error
+	})
 }
 
 // SaveSettings 保存 public 和 private 两行配置。

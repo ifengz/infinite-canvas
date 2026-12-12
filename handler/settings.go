@@ -47,6 +47,22 @@ func AdminSaveSettings(w http.ResponseWriter, r *http.Request) {
 	OK(w, result)
 }
 
+func AdminSaveModelCapabilities(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ChannelID string                                   `json:"channelId"`
+		Changes   map[string]service.ModelCapabilityChange `json:"changes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		Fail(w, "模型分类参数无效")
+		return
+	}
+	if err := service.SaveModelCapabilities(request.ChannelID, request.Changes); err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, true)
+}
+
 func AdminSyncModelPrices(w http.ResponseWriter, r *http.Request) {
 	if err := service.SyncModelPricesFromUpstreamWithLock(); err != nil {
 		FailError(w, err)

@@ -1,5 +1,5 @@
 import type { ModelChannelProtocol } from "@/lib/model-channel";
-import type { ModelCapabilities } from "@/stores/use-config-store";
+import type { ModelCapabilities, ModelCapability } from "@/stores/use-config-store";
 import type { WorkflowEntry, WorkflowSummary } from "@/lib/workflow-channel";
 import { apiDelete, apiGet, apiPost, compactApiParams } from "@/services/api/request";
 import type { Prompt, PromptListResponse } from "@/services/api/prompts";
@@ -499,6 +499,17 @@ export async function fetchAdminSettings(token: string) {
 
 export async function saveAdminSettings(token: string, settings: AdminSettings) {
     return apiPost<AdminSettings>("/api/admin/settings", settings, token);
+}
+
+export async function saveModelCapabilities(token: string, channel: AdminModelChannel, draft: ModelCapabilities) {
+    const changes: Record<string, { before: ModelCapability | "auto"; after: ModelCapability | "auto" }> = {};
+    for (const model of channel.models) {
+        const before = channel.modelCapabilities?.[model] ?? "auto";
+        const after = draft[model] ?? "auto";
+        if (before !== after) changes[model] = { before, after };
+    }
+    const saved = await apiPost<boolean>("/api/admin/settings/model-capabilities", { channelId: channel.id, changes }, token);
+    if (saved !== true) throw new Error("未确认模型分类保存结果，请刷新后检查");
 }
 
 export type AdminChannelActionRequest = {

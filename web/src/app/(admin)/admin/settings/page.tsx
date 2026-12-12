@@ -1,8 +1,8 @@
 "use client";
 
-import { CheckCircleOutlined, DeleteOutlined, FormatPainterOutlined, LoadingOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, DeleteOutlined, DownOutlined, FormatPainterOutlined, LoadingOutlined, PlusOutlined, ReloadOutlined, SaveOutlined, SearchOutlined } from "@ant-design/icons";
 import { json } from "@codemirror/lang-json";
-import { App, Button, Card, Col, Drawer, Flex, Form, Input, InputNumber, Modal, Row, Segmented, Select, Space, Switch, Table, Tabs, Tag, Typography } from "antd";
+import { App, Button, Card, Col, Drawer, Dropdown, Empty, Flex, Form, Input, InputNumber, Modal, Row, Segmented, Select, Space, Switch, Table, Tabs, Tag, Typography } from "antd";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { EditorView } from "@uiw/react-codemirror";
@@ -13,11 +13,11 @@ import type { WorkflowChannelSettings } from "@/components/workflow/workflow-cha
 import { useAutoDLWorkflowNames } from "@/hooks/use-autodl-workflow";
 import { isWorkflowProtocol, modelChannelApiKeyUrls, modelChannelDefaultBaseUrls, modelChannelProtocolOptions } from "@/lib/model-channel";
 import { startTokenDanceOAuth } from "@/lib/tokendance-oauth";
-import { fetchAdminSettings, fetchChannelModels, measureAdminStorageProvider, saveAdminSettings, testChannelModel, type AdminModelChannel, type AdminModelCost, type AdminSettings, type AdminStorageProvider } from "@/services/api/admin";
+import { fetchAdminSettings, fetchChannelModels, measureAdminStorageProvider, saveAdminSettings, saveModelCapabilities, testChannelModel, type AdminModelChannel, type AdminModelCost, type AdminSettings, type AdminStorageProvider } from "@/services/api/admin";
 import { clearStorageConfigCache as clearMediaStorageConfigCache } from "@/services/file-storage";
 import { clearStorageConfigCache as clearImageStorageConfigCache } from "@/services/image-storage";
 import { useUserStore } from "@/stores/use-user-store";
-import { filterChannelModelsByCapability, useConfigStore, type ModelCapabilities } from "@/stores/use-config-store";
+import { filterChannelModelsByCapability, modelMatchesCapability, useConfigStore, type ModelCapabilities, type ModelCapability } from "@/stores/use-config-store";
 
 const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), { ssr: false });
 const WorkflowChannelPane = dynamic(() => import("@/components/workflow/workflow-channel-pane").then((module) => module.WorkflowChannelPane), { ssr: false });
@@ -62,6 +62,25 @@ const emptyWebDAVStorageProvider: AdminStorageProvider = { ...emptyS3StorageProv
 
 type SettingsTabKey = "public" | "private";
 type EditorMode = "visual" | "json";
+const modelTypes = [
+    { key: "image", label: "图片", color: "blue" },
+    { key: "video", label: "视频", color: "purple" },
+    { key: "text", label: "文本", color: "green" },
+    { key: "audio", label: "音频", color: "orange" },
+] as const;
+const unclassified = { key: "unknown", label: "未分类", color: "default" } as const;
+
+function channelModelRows(channel: AdminModelChannel, keyword: string, capabilities = channel.modelCapabilities) {
+    const query = keyword.trim().toLowerCase();
+    return uniqueModels(channel.models).filter((model) => model.toLowerCase().includes(query)).map((model) => ({
+        model,
+        type: modelTypes.find(({ key }) => modelMatchesCapability(model, key, channel.protocol, capabilities)) ?? unclassified,
+    }));
+}
+
+function modelGroups(rows: ReturnType<typeof channelModelRows>) {
+    return [...modelTypes, unclassified].map((type) => ({ ...type, count: rows.filter((row) => row.type === type).length }));
+}
 
 export default function AdminSettingsPage() {
     const token = useUserStore((state) => state.token);
@@ -71,6 +90,8 @@ export default function AdminSettingsPage() {
     const [editorMode, setEditorMode] = useState<Record<SettingsTabKey, EditorMode>>({ public: "visual", private: "visual" });
     const [jsonText, setJsonText] = useState<Record<SettingsTabKey, string>>({ public: "", private: "" });
     const [channels, setChannels] = useState<AdminModelChannel[]>([]);
+    const [modelSearch, setModelSearch] = useState("");
+    const [modelDrawer, setModelDrawer] = useState<{ index: number; tab: string } | null>(null);
     const [channelForm] = Form.useForm<AdminModelChannel>();
     const [editingChannelIndex, setEditingChannelIndex] = useState<number | null>(null);
     const [isChannelDrawerOpen, setIsChannelDrawerOpen] = useState(false);
@@ -111,7 +132,10 @@ export default function AdminSettingsPage() {
         return source?.name ? `${label} · ${source.name}` : label;
     };
     const channelWorkflows = useMemo(() => collectChannelWorkflows(channels), [channels]);
-    const channelTableData = useMemo(() => channels.map((channel, index) => ({ ...channel, _index: index, _rowKey: `${index}-${channel.name}-${channel.baseUrl}` })), [channels]);
+    const channelTableData = useMemo(() => channels.map((channel, index) => ({
+        ...channel, _index: index, _rowKey: `${index}-${channel.name}-${channel.baseUrl}`,
+        matches: isWorkflowProtocol(channel.protocol) ? [] : channelModelRows(channel, modelSearch),
+    })).filter(({ matches }) => !modelSearch.trim() || matches.length), [channels, modelSearch]);
     const activeMode = editorMode[activeTab];
     const activeJsonText = jsonText[activeTab];
     const jsonError = activeMode === "json" ? getJsonError(activeJsonText) : "";
@@ -367,6 +391,23 @@ export default function AdminSettingsPage() {
 
     const testChannel = testChannelIndex === null ? null : normalizeChannel(channels[testChannelIndex]);
     const testModels = (testChannel?.models || []).filter((model) => `${model} ${modelLabel(model, testChannel)}`.toLowerCase().includes(testKeyword.trim().toLowerCase()));
+
+    async function saveModelTypes(index: number, draft: ModelCapabilities) {
+        if (!token) throw new Error("请先登录");
+        const channel = channels[index];
+        await saveModelCapabilities(token, channel, draft);
+        const next = [...channels];
+        next[index] = { ...channel, modelCapabilities: draft };
+        setChannels(next);
+        form.setFieldValue(["private", "channels"], next);
+        setModelDrawer(null);
+        try {
+            await useConfigStore.getState().loadPublicSettings();
+            message.success("模型分类已保存");
+        } catch {
+            message.warning("模型分类已保存，公开配置刷新失败，请刷新页面后查看");
+        }
+    }
 
     async function persistChannels(nextChannels: AdminModelChannel[]) {
         if (!token) throw new Error("请先登录");
@@ -929,25 +970,54 @@ export default function AdminSettingsPage() {
                                         )}
                                     </Form.List>
                                 </Card>
-                                <Button type="primary" icon={<PlusOutlined />} onClick={() => openChannelDrawer(null)}>
-                                    新增渠道
-                                </Button>
+                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                    <Typography.Title level={5} className="!mb-0">模型与工作流渠道</Typography.Title>
+                                    <Flex gap={8} wrap>
+                                        <Input allowClear prefix={<SearchOutlined />} placeholder="跨渠道搜索模型名称" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} style={{ width: 230 }} />
+                                        <Button icon={<PlusOutlined />} onClick={() => openChannelDrawer(null)}>新增渠道</Button>
+                                    </Flex>
+                                </div>
                                 <Table
+                                    className="mb-5"
                                     rowKey="_rowKey"
+                                    size="small"
+                                    scroll={{ x: 1020 }}
+                                    locale={{ emptyText: modelSearch.trim() ? "没有匹配的模型" : "暂无渠道" }}
                                     pagination={false}
                                     dataSource={channelTableData}
                                     columns={[
-                                        { title: "名称", dataIndex: "name", render: (value) => value || "未命名渠道" },
+                                        { title: "名称", dataIndex: "name", width: 164, ellipsis: true, render: (value) => value || "未命名渠道" },
                                         { title: "协议", dataIndex: "protocol", width: 96, render: (value) => <Tag>{value || "openai"}</Tag> },
                                         { title: "状态", dataIndex: "enabled", width: 120, render: (value, item) => isWorkflowProtocol(item.protocol) ? <Tag>{`启用 ${(item.workflows || []).filter((entry) => entry.enabled).length} / ${(item.workflows || []).length} 条`}</Tag> : <Tag color={value ? "success" : "default"}>{value ? "已启用" : "已停用"}</Tag> },
                                         {
-                                            title: "模型",
+                                            title: "模型 / 工作流",
                                             dataIndex: "models",
-                                            render: (value: string[], item) => (
-                                                <Typography.Text ellipsis style={{ maxWidth: 360 }}>
-                                                    {isWorkflowProtocol(item.protocol) ? (item.workflows || []).map((entry) => entry.title || entry.workflowId).join("、") || "未配置工作流" : modelSummary(value || [])}
-                                                </Typography.Text>
-                                            ),
+                                            ellipsis: true,
+                                            render: (_, item) => {
+                                                if (isWorkflowProtocol(item.protocol)) return (item.workflows || []).map((entry) => entry.title || entry.workflowId).join("、") || "未配置工作流";
+                                                const { matches } = item;
+                                                if (!matches.length) return "未配置模型";
+                                                const open = (tab: string) => setModelDrawer({ index: item._index, tab });
+                                                if (modelSearch.trim()) {
+                                                    const match = matches.find(({ model }) => model.toLowerCase() === modelSearch.trim().toLowerCase()) ?? matches[0];
+                                                    return (
+                                                        <button type="button" className="flex w-full cursor-pointer items-center gap-2 hover:underline" onClick={() => open("all")}>
+                                                            <Tag color={match.type.color}>{match.type.label}</Tag>
+                                                            <span className="truncate" title={match.model}>{match.model}</span>
+                                                            {matches.length > 1 && <Typography.Text type="secondary">另 {matches.length - 1} 个</Typography.Text>}
+                                                        </button>
+                                                    );
+                                                }
+                                                return (
+                                                    <Flex gap={6} align="center">
+                                                        {modelGroups(matches).filter(({ count }) => count).map(({ key, color, label, count }) => (
+                                                            <button key={key} type="button" className="cursor-pointer hover:underline" onClick={() => open(key)}>
+                                                                <Tag color={color}>{label} {count}</Tag>
+                                                            </button>
+                                                        ))}
+                                                    </Flex>
+                                                );
+                                            },
                                         },
                                         { title: "权重", dataIndex: "weight", width: 88 },
                                         { title: "超时", dataIndex: "timeout", width: 96, render: (value) => `${value || 600}s` },
@@ -992,6 +1062,10 @@ export default function AdminSettingsPage() {
                         </div>
                     )}
                 </Card>
+                {modelDrawer && channels[modelDrawer.index] && (
+                    <ModelTypeDrawer channel={channels[modelDrawer.index]} initialTab={modelDrawer.tab} initialSearch={modelSearch}
+                        onClose={() => setModelDrawer(null)} onSave={(draft) => saveModelTypes(modelDrawer.index, draft)} />
+                )}
                 <Drawer
                     title={editingChannelIndex === null ? "新增渠道" : "编辑渠道"}
                     open={isChannelDrawerOpen}
@@ -1483,10 +1557,79 @@ function filterModels(models: string[], options: string[]) {
     return uniqueModels(models).filter((model) => optionSet.has(model));
 }
 
-function modelSummary(models: string[]) {
-    if (!models.length) return "未配置模型";
-    const preview = models.slice(0, 3).join(", ");
-    return models.length > 3 ? `${models.length} 个模型：${preview}...` : preview;
+function ModelTypeDrawer({ channel, initialTab, initialSearch, onClose, onSave }: {
+    channel: AdminModelChannel;
+    initialTab: string;
+    initialSearch: string;
+    onClose: () => void;
+    onSave: (draft: ModelCapabilities) => Promise<void>;
+}) {
+    const { message } = App.useApp();
+    const [tab, setTab] = useState(initialTab);
+    const [keyword, setKeyword] = useState(initialSearch);
+    const [draft, setDraft] = useState<ModelCapabilities>(() => ({ ...channel.modelCapabilities }));
+    const [saving, setSaving] = useState(false);
+    const rows = useMemo(() => channelModelRows(channel, keyword, draft), [channel, keyword, draft]);
+    const groups = modelGroups(rows);
+    const visible = tab === "all" ? rows : rows.filter(({ type }) => type.key === tab);
+    const changes = channel.models.filter((model) => draft[model] !== channel.modelCapabilities?.[model]).length;
+
+    const save = async () => {
+        if (saving || !changes) return;
+        setSaving(true);
+        try {
+            await onSave(draft);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "保存模型分类失败");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <Drawer open title={`${channel.name || "未命名渠道"} · 模型管理`} size={520} onClose={saving ? undefined : onClose}
+            styles={{ body: { display: "flex", flexDirection: "column", overflow: "hidden" } }}
+            footer={
+                <Flex justify="space-between" align="center">
+                    <Typography.Text type="secondary">{changes ? `已修改 ${changes} 个模型` : `共 ${channel.models.length} 个模型`}</Typography.Text>
+                    <Space>
+                        <Button disabled={saving} onClick={onClose}>取消</Button>
+                        <Button type="primary" loading={saving} disabled={!changes} onClick={save}>保存修改</Button>
+                    </Space>
+                </Flex>
+            }>
+            <Input allowClear prefix={<SearchOutlined />} placeholder="搜索当前渠道模型" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+            <Tabs size="small" activeKey={tab} onChange={setTab} tabBarGutter={18} items={[
+                { key: "all", label: `全部 ${rows.length}` },
+                ...groups.filter(({ key, count }) => key !== "unknown" || tab === key || count)
+                    .map(({ key, label, count }) => ({ key, label: `${label} ${count}` })),
+            ]} />
+            <div key={tab} className="min-h-0 overflow-y-auto overscroll-contain">
+                {!visible.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的模型" />}
+                {visible.map(({ model, type }) => (
+                    <div key={model} className="flex items-center gap-3 border-b border-[var(--ant-color-border-secondary)] py-2 pr-1">
+                        <span className="min-w-0 flex-1 break-all">{model}</span>
+                        <Typography.Text type="secondary" className="!text-xs">{draft[model] ? "手动" : "自动"}</Typography.Text>
+                        <Dropdown trigger={["click"]} disabled={saving} menu={{
+                            selectable: true,
+                            selectedKeys: [draft[model] ?? "auto"],
+                            items: [{ key: "auto", label: "自动识别" }, ...modelTypes.map(({ key, label }) => ({ key, label }))],
+                            onClick: ({ key }) => {
+                                const next = { ...draft };
+                                if (key === "auto") delete next[model];
+                                else next[model] = key as ModelCapability;
+                                setDraft(next);
+                            },
+                        }}>
+                            <button type="button" aria-label={`${model} 分类：${type.label}`} className="cursor-pointer">
+                                <Tag color={type.color}>{type.label} <DownOutlined className="!text-[10px]" /></Tag>
+                            </button>
+                        </Dropdown>
+                    </div>
+                ))}
+            </div>
+        </Drawer>
+    );
 }
 
 function formatStorageBytes(bytes: number) {
