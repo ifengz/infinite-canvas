@@ -15,8 +15,6 @@ import (
 )
 
 const videoTaskPollInterval = 5 * time.Second
-const videoTaskFinishedRetention = 10 * time.Minute
-const videoTaskCleanupInterval = 10 * time.Minute
 const runningHubWorkflowPageSize = 200
 
 var (
@@ -61,6 +59,8 @@ type VideoTaskCreateInput struct {
 }
 
 type VideoTaskPollUpdate struct {
+	Billing                      *model.ModelChannelBilling
+	UpstreamResponse             []byte
 	ParameterTranslationSnapshot string
 	Status                       string
 	Progress                     int
@@ -91,9 +91,6 @@ func CreateVideoTask(input VideoTaskCreateInput) (model.VideoTask, error) {
 		points, amount, label = ChannelUpstreamCost(input.Billing, 1, seconds)
 		if label != "" {
 			source = UpstreamCostSourceChannel
-		}
-		if actualPoints, actualAmount, actualLabel, ok := ActualUpstreamCost(input.Billing, input.UpstreamResponse); ok {
-			points, amount, label, source = actualPoints, actualAmount, actualLabel, UpstreamCostSourceActual
 		}
 	}
 	task := model.VideoTask{
@@ -136,6 +133,7 @@ func CreateVideoTask(input VideoTaskCreateInput) (model.VideoTask, error) {
 		task.Status = "failed"
 		task.CompletedAt = videoTaskTime(time.Now())
 	}
+	settleVideoCost(&task, input.Billing, input.UpstreamResponse)
 	var saved model.VideoTask
 	var err error
 	if input.WorkflowRef != "" {
@@ -167,7 +165,7 @@ func ListUserVideoTasks(userID string, source string, limit int) ([]map[string]a
 }
 
 func DeleteUserVideoTask(userID string, id string) error {
-	return repository.DeleteUserVideoTask(strings.TrimSpace(userID), strings.TrimSpace(id))
+	return repository.DeleteUserVideoTask(strings.TrimSpace(userID), strings.TrimSpace(id), now())
 }
 
 func VideoTaskResponse(task model.VideoTask) map[string]any {
@@ -250,12 +248,9 @@ func WakeVideoTaskPoller() {
 
 func runVideoTaskPoller() {
 	inFlight := sync.Map{}
-	lastCleanupAt := time.Time{}
-	lastAudioCleanupAt := time.Time{}
 	workflowCursorCreatedAt, workflowCursorID := "", ""
 	for range videoTaskPollWake {
 		for {
-			current := time.Now()
 			tasks, err := repository.ListDueVideoTasks(200)
 			if err != nil {
 				log.Printf("list due video tasks failed err=%v", err)
@@ -298,18 +293,6 @@ func runVideoTaskPoller() {
 				videoTaskRunning = false
 				videoTaskRunningMu.Unlock()
 				break
-			}
-			if (len(tasks) > 0 || len(workflowTasks) > 0) && (lastCleanupAt.IsZero() || current.Sub(lastCleanupAt) >= videoTaskCleanupInterval) {
-				if err := repository.DeleteFinishedVideoTasksBefore(videoTaskTime(current.Add(-videoTaskFinishedRetention))); err != nil {
-					log.Printf("cleanup finished video tasks failed err=%v", err)
-				}
-				lastCleanupAt = current
-			}
-			if hasAudioTasks && (lastAudioCleanupAt.IsZero() || current.Sub(lastAudioCleanupAt) >= videoTaskCleanupInterval) {
-				if err := repository.DeleteFinishedCanvasAudioTasksBefore(videoTaskTime(current.Add(-videoTaskFinishedRetention))); err != nil {
-					log.Printf("cleanup finished canvas audio tasks failed err=%v", err)
-				}
-				lastAudioCleanupAt = current
 			}
 			for _, task := range tasks {
 				if _, loaded := inFlight.LoadOrStore(task.ID, true); loaded {
@@ -371,6 +354,18 @@ func waitForNextVideoTaskPoll() {
 	time.Sleep(videoTaskPollInterval)
 }
 
+func settleVideoCost(task *model.VideoTask, billing *model.ModelChannelBilling, body []byte) {
+	if task.WorkflowRef != "" {
+		return
+	}
+	if points, amount, label, ok := ActualUpstreamCost(billing, body); ok {
+		task.UpstreamPoints, task.AmountCNY, task.UpstreamBilling, task.CostSource = points, amount, label, UpstreamCostSourceActual
+	}
+	if IsFailedVideoTaskStatus(task.Status) && task.CostSource != UpstreamCostSourceActual {
+		task.UpstreamPoints, task.AmountCNY, task.UpstreamBilling, task.CostSource = 0, 0, "", ""
+	}
+}
+
 func UpdateVideoTaskFromPoll(task model.VideoTask, update VideoTaskPollUpdate) error {
 	if update.ParameterTranslationSnapshot != "" {
 		task.ParameterTranslationSnapshot = update.ParameterTranslationSnapshot
@@ -412,6 +407,9 @@ func UpdateVideoTaskFromPoll(task model.VideoTask, update VideoTaskPollUpdate) e
 	} else if task.Error != "" || IsFailedVideoTaskStatus(task.Status) {
 		task.Status = "failed"
 		task.CompletedAt = videoTaskTime(time.Now())
+	}
+	if task.Status == "completed" || task.Status == "failed" {
+		settleVideoCost(&task, update.Billing, update.UpstreamResponse)
 	}
 	if task.Status == "failed" {
 		extra, _ := json.Marshal(map[string]string{"model": task.Model, "path": "/videos"})
@@ -482,6 +480,7 @@ func clampProgress(value int) int {
 // sanitizeAdminVideoTasks 对后台查看/导出的请求返回做脱敏和可读化。
 func sanitizeAdminVideoTasks(tasks []model.VideoTask) {
 	for i := range tasks {
+		settleVideoCost(&tasks[i], nil, nil)
 		tasks[i].RequestBody = formatAICallLogPayload(tasks[i].RequestBody)
 		tasks[i].ResponseBody = formatAICallLogPayload(tasks[i].ResponseBody)
 		tasks[i].LastResponse = ""
@@ -498,8 +497,10 @@ func ListAdminVideoTasks(q model.Query) (model.VideoTaskList, error) {
 	return model.VideoTaskList{Items: tasks, Total: int(total)}, nil
 }
 
-// ExportAdminVideoTasks 返回全量视频生成记录（不分页），用于导出。
 func ExportAdminVideoTasks(q model.Query) ([]model.VideoTask, error) {
+	if q.Page < 1 || q.PageSize < 1 || q.PageSize > model.MaxPageSize {
+		return nil, safeMessageError{message: "导出分页参数无效，请刷新页面后重新导出"}
+	}
 	tasks, err := repository.ListAdminVideoTasksForExport(q)
 	if err != nil {
 		return nil, err

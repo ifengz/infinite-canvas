@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -59,6 +60,7 @@ func UpdateVideoTask(task model.VideoTask) error {
 		Select(
 			"UpstreamTaskID", "Status", "Progress", "Seconds", "Size",
 			"VideoURL", "Error", "ErrorDetail",
+			"AmountCNY", "UpstreamPoints", "UpstreamBilling", "CostSource",
 			"ParameterTranslationSnapshot", "LastResponse",
 			"UpdatedAt", "LastPolledAt", "CompletedAt",
 		).
@@ -78,17 +80,19 @@ func GetVideoTask(id string) (model.VideoTask, bool, error) {
 	return task, true, nil
 }
 
+const visibleVideoTask = "NOT EXISTS (SELECT 1 FROM video_generation_logs WHERE user_id = video_tasks.user_id AND task_id = video_tasks.id AND deleted_at <> '')"
+
 func GetUserVideoTask(userID string, id string) (model.VideoTask, bool, error) {
 	db, err := DB()
 	if err != nil {
 		return model.VideoTask{}, false, err
 	}
 	var task model.VideoTask
-	err = db.First(&task, "user_id = ? AND (id = ? OR upstream_task_id = ? OR upstream_video_id = ?)", userID, id, id, id).Error
-	if err != nil {
+	err = db.Where(visibleVideoTask).First(&task, "user_id = ? AND (id = ? OR upstream_task_id = ? OR upstream_video_id = ?)", userID, id, id, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.VideoTask{}, false, nil
 	}
-	return task, true, nil
+	return task, err == nil, err
 }
 
 func ListUserVideoTasks(userID string, source string, limit int) ([]model.VideoTask, error) {
@@ -100,7 +104,7 @@ func ListUserVideoTasks(userID string, source string, limit int) ([]model.VideoT
 		limit = 100
 	}
 	var tasks []model.VideoTask
-	query := db.Where("user_id = ?", userID)
+	query := db.Where("user_id = ?", userID).Where(visibleVideoTask)
 	if source != "" {
 		if source == "video-workbench" {
 			query = query.Where("(source = ? OR source = '' OR source IS NULL)", source)
@@ -116,12 +120,13 @@ func ListUserVideoTasks(userID string, source string, limit int) ([]model.VideoT
 	return tasks, err
 }
 
-func DeleteUserVideoTask(userID string, id string) error {
+func DeleteUserVideoTask(userID, id, deletedAt string) error {
 	db, err := DB()
 	if err != nil {
 		return err
 	}
-	return db.Where("user_id = ? AND (id = ? OR upstream_task_id = ? OR upstream_video_id = ?)", userID, id, id, id).Delete(&model.VideoTask{}).Error
+	tasks := db.Model(&model.VideoTask{}).Where("user_id = ? AND (id = ? OR upstream_task_id = ? OR upstream_video_id = ?)", userID, id, id, id)
+	return hideGenerationTask(tasks, &model.VideoGenerationLog{}, userID, deletedAt)
 }
 
 func ListDueVideoTasks(limit int) ([]model.VideoTask, error) {
@@ -138,17 +143,6 @@ func ListDueVideoTasks(limit int) ([]model.VideoTask, error) {
 		Limit(limit).
 		Find(&tasks).Error
 	return tasks, err
-}
-
-func DeleteFinishedVideoTasksBefore(before string) error {
-	db, err := DB()
-	if err != nil {
-		return err
-	}
-	return db.
-		Where("completed_at <> ? AND completed_at < ?", "", before).
-		Where("status IN ?", []string{"completed", "failed", "cancelled", "canceled"}).
-		Delete(&model.VideoTask{}).Error
 }
 
 // adminVideoTaskSelect 是后台视频生成记录列表/导出共用的字段集合。
@@ -190,7 +184,7 @@ func ListAdminVideoTasks(q model.Query) ([]model.VideoTask, int64, error) {
 		return nil, 0, err
 	}
 	var tasks []model.VideoTask
-	err = tx.Select(adminVideoTaskSelect).Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	err = tx.Select(adminVideoTaskSelect).Order("created_at DESC, id DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, total, err
 }
 
@@ -201,6 +195,7 @@ func ListAdminVideoTasksForExport(q model.Query) ([]model.VideoTask, error) {
 	}
 	tx := applyAdminVideoTaskFilters(db.Model(&model.VideoTask{}), q)
 	var tasks []model.VideoTask
-	err = tx.Select(adminVideoTaskSelect).Order("created_at DESC").Find(&tasks).Error
+	q.Normalize()
+	err = tx.Select(adminVideoTaskSelect).Order("created_at DESC, id DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, err
 }

@@ -33,17 +33,19 @@ func UpdateCanvasImageTask(task model.CanvasImageTask) (model.CanvasImageTask, e
 		Updates(&task).Error
 }
 
+const visibleImageTask = "NOT EXISTS (SELECT 1 FROM image_generation_logs WHERE user_id = canvas_image_tasks.user_id AND task_id = canvas_image_tasks.id AND deleted_at <> '')"
+
 func GetUserCanvasImageTask(userID string, id string) (model.CanvasImageTask, bool, error) {
 	db, err := DB()
 	if err != nil {
 		return model.CanvasImageTask{}, false, err
 	}
 	var task model.CanvasImageTask
-	err = db.First(&task, "user_id = ? AND id = ?", userID, id).Error
-	if err != nil {
+	err = db.Where(visibleImageTask).First(&task, "user_id = ? AND id = ?", userID, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.CanvasImageTask{}, false, nil
 	}
-	return task, true, nil
+	return task, err == nil, err
 }
 
 func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]model.CanvasImageTask, error) {
@@ -55,7 +57,7 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]mod
 		limit = 100
 	}
 	var tasks []model.CanvasImageTask
-	query := db.Where("user_id = ?", userID)
+	query := db.Where("user_id = ?", userID).Where(visibleImageTask)
 	if len(sources) > 0 {
 		query = query.Where("source IN ?", sources)
 	}
@@ -66,9 +68,6 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]mod
 		Find(&tasks).Error
 	return tasks, err
 }
-
-// adminImageTaskExportLimit 是导出接口的单次条数上限。
-const adminImageTaskExportLimit = 2000
 
 // adminImageTaskListSelect 是后台列表用的字段集合：不含请求/返回体、失败详情与图片数据。
 // 图片数据常是整段 base64，直接进列表会把响应体撑到几十 MB；列表只给 has_image 标记，缩略图走独立接口。
@@ -123,7 +122,7 @@ func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, e
 	// 外链图（http/https）把原地址带回前端，让浏览器直连（可用缓存、不依赖服务器出网）；
 	// base64 内联图仍返回空，由缩略图接口在服务端缩放，避免整段 base64 进列表。
 	listSelect := append(append([]string{}, adminImageTaskListSelect...), "(CASE WHEN image_url LIKE 'http%' THEN image_url ELSE '' END) AS image_url")
-	err = tx.Select(listSelect).Order("created_at DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	err = tx.Select(listSelect).Order("created_at DESC, id DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, total, err
 }
 
@@ -161,8 +160,6 @@ func GetAdminCanvasImageTask(id string) (model.CanvasImageTask, bool, error) {
 	return task, true, nil
 }
 
-// ListAdminCanvasImageTasksForExport 返回导出用生成记录：按时间倒序，最多 2000 条。
-// 记录含 request_body/response_body（base64 大图），不设上限一次导出会撑爆内存和响应。
 func ListAdminCanvasImageTasksForExport(q model.Query) ([]model.CanvasImageTask, error) {
 	db, err := DB()
 	if err != nil {
@@ -170,7 +167,8 @@ func ListAdminCanvasImageTasksForExport(q model.Query) ([]model.CanvasImageTask,
 	}
 	tx := applyAdminImageTaskFilters(db.Model(&model.CanvasImageTask{}), q)
 	var tasks []model.CanvasImageTask
-	err = tx.Select(adminImageTaskSelect).Order("created_at DESC").Limit(adminImageTaskExportLimit).Find(&tasks).Error
+	q.Normalize()
+	err = tx.Select(adminImageTaskSelect).Order("created_at DESC, id DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
 	return tasks, err
 }
 
@@ -184,16 +182,17 @@ func BatchUserCanvasImageTasks(userID string, ids []string) ([]model.CanvasImage
 		return []model.CanvasImageTask{}, nil
 	}
 	var tasks []model.CanvasImageTask
-	err = db.Where("user_id = ? AND id IN ?", userID, keys).Find(&tasks).Error
+	err = db.Where("user_id = ? AND id IN ?", userID, keys).Where(visibleImageTask).Find(&tasks).Error
 	return tasks, err
 }
 
-func DeleteUserCanvasImageTask(userID string, id string) error {
+func DeleteUserCanvasImageTask(userID, id, deletedAt string) error {
 	db, err := DB()
 	if err != nil {
 		return err
 	}
-	return db.Where("user_id = ? AND id = ?", userID, strings.TrimSpace(id)).Delete(&model.CanvasImageTask{}).Error
+	tasks := db.Model(&model.CanvasImageTask{}).Where("user_id = ? AND id = ?", userID, strings.TrimSpace(id))
+	return hideGenerationTask(tasks, &model.ImageGenerationLog{}, userID, deletedAt)
 }
 
 func HasActiveCanvasImageTasks() (bool, error) {

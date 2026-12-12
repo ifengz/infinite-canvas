@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -99,10 +100,10 @@ func ReadUpstreamCost(body []byte, path string) (float64, bool) {
 	}
 	switch value := current.(type) {
 	case float64:
-		return value, value > 0
+		return value, value >= 0
 	case string:
 		parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		return parsed, err == nil && parsed > 0
+		return parsed, err == nil && parsed >= 0 && !math.IsInf(parsed, 0)
 	}
 	return 0, false
 }

@@ -212,7 +212,7 @@ func proxyAIVideoTaskRequest(w http.ResponseWriter, r *http.Request) {
 		ResponseBody:    string(transformed),
 		Credits:          credits,
 		Billing:          channel.Billing,
-		UpstreamResponse: transformed,
+		UpstreamResponse: payload,
 		BillingSeconds:   billingSeconds,
 	})
 	if err != nil {
@@ -381,7 +381,7 @@ func pollVideoTaskFromUpstream(ctx context.Context, task model.VideoTask) (servi
 			return service.VideoTaskPollUpdate{Status: task.Status, ErrorDetail: message, ResponseBody: string(payload)}, nil
 		}
 		saveAIProxyLog(logContext, status, string(payload), strings.TrimSpace(string(payload)))
-		return service.VideoTaskPollUpdate{Status: "failed", Error: message, ErrorDetail: message, ResponseBody: string(payload)}, nil
+		return service.VideoTaskPollUpdate{Status: "failed", Error: message, ErrorDetail: message, ResponseBody: string(payload), Billing: channel.Billing, UpstreamResponse: payload}, nil
 	}
 	transformed := transformVideoStatusPayload(payload, request, channel, task.Model)
 	parsed := parseVideoTaskPayload(transformed, task.Model)
@@ -404,6 +404,8 @@ func pollVideoTaskFromUpstream(ctx context.Context, task model.VideoTask) (servi
 		saveAIProxyLog(logContext, status, string(transformed), firstNonEmpty(parsed.Error, ""))
 	}
 	return service.VideoTaskPollUpdate{
+		Billing:          channel.Billing,
+		UpstreamResponse: payload,
 		Status:       parsed.Status,
 		Progress:     parsed.Progress,
 		Seconds:      parsed.Seconds,

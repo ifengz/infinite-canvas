@@ -139,8 +139,10 @@ func GetAdminCanvasImageTask(id string) (model.CanvasImageTask, bool, error) {
 	return tasks[0], true, nil
 }
 
-// ExportAdminCanvasImageTasks 返回全量生成记录（不分页），用于导出。
 func ExportAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, error) {
+	if q.Page < 1 || q.PageSize < 1 || q.PageSize > model.MaxPageSize {
+		return nil, safeMessageError{message: "导出分页参数无效，请刷新页面后重新导出"}
+	}
 	tasks, err := repository.ListAdminCanvasImageTasksForExport(q)
 	if err != nil {
 		return nil, err
@@ -162,7 +164,7 @@ func BatchUserCanvasImageTasks(userID string, ids []string) ([]map[string]any, e
 }
 
 func DeleteUserCanvasImageTask(userID string, id string) error {
-	return repository.DeleteUserCanvasImageTask(strings.TrimSpace(userID), strings.TrimSpace(id))
+	return repository.DeleteUserCanvasImageTask(strings.TrimSpace(userID), strings.TrimSpace(id), now())
 }
 
 func SaveCanvasImageTask(task model.CanvasImageTask) (model.CanvasImageTask, error) {

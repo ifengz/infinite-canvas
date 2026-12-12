@@ -52,13 +52,3 @@ func HasActiveCanvasAudioTasks() (bool, error) {
 		Find(&task)
 	return query.RowsAffected > 0, query.Error
 }
-
-func DeleteFinishedCanvasAudioTasksBefore(before string) error {
-	db, err := DB()
-	if err != nil {
-		return err
-	}
-	return db.Where("completed_at <> ? AND completed_at < ?", "", before).
-		Where("status IN ?", []string{"completed", "failed", "cancelled"}).
-		Delete(&model.CanvasAudioTask{}).Error
-}

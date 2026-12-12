@@ -3,8 +3,33 @@ package repository
 import (
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/tigerowo/infinite-canvas/model"
+	"gorm.io/gorm"
 )
+
+func hideGenerationTask(tasks *gorm.DB, history any, userID, deletedAt string) error {
+	var ids []string
+	if err := tasks.Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return err
+	}
+	return tasks.Session(&gorm.Session{NewDB: true}).Transaction(func(tx *gorm.DB) error {
+		for _, id := range ids {
+			values := map[string]any{"deleted_at": deletedAt, "updated_at": deletedAt, "payload_json": ""}
+			result := tx.Model(history).Where("user_id = ? AND task_id = ?", userID, id).Updates(values)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				values["id"], values["user_id"], values["task_id"] = uuid.NewString(), userID, id
+				if err := tx.Model(history).Create(values).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
 
 func ListVideoGenerationLogs(userID string, limit int) ([]model.VideoGenerationLog, error) {
 	db, err := DB()
@@ -105,7 +130,8 @@ func CleanupDeletedVideoGenerationLogs(before string) error {
 	if err != nil {
 		return err
 	}
-	return db.Where("deleted_at <> ? AND deleted_at < ?", "", before).Delete(&model.VideoGenerationLog{}).Error
+	return db.Where("deleted_at <> ? AND deleted_at < ?", "", before).
+		Where("NOT EXISTS (SELECT 1 FROM video_tasks WHERE video_tasks.id = video_generation_logs.task_id AND video_tasks.user_id = video_generation_logs.user_id)").Delete(&model.VideoGenerationLog{}).Error
 }
 
 func ListImageGenerationLogs(userID string, limit int) ([]model.ImageGenerationLog, error) {
@@ -207,7 +233,8 @@ func CleanupDeletedImageGenerationLogs(before string) error {
 	if err != nil {
 		return err
 	}
-	return db.Where("deleted_at <> ? AND deleted_at < ?", "", before).Delete(&model.ImageGenerationLog{}).Error
+	return db.Where("deleted_at <> ? AND deleted_at < ?", "", before).
+		Where("NOT EXISTS (SELECT 1 FROM canvas_image_tasks WHERE canvas_image_tasks.id = image_generation_logs.task_id AND canvas_image_tasks.user_id = image_generation_logs.user_id)").Delete(&model.ImageGenerationLog{}).Error
 }
 
 func isDeletedVideoGenerationLog(userID string, log model.VideoGenerationLog) bool {

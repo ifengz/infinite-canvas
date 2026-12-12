@@ -45,7 +45,17 @@ func TestReadUpstreamCost(t *testing.T) {
 	if got, ok := ReadUpstreamCost(body, "cost"); !ok || got != 8 {
 		t.Fatalf("cost = (%v, %v), want (8, true)", got, ok)
 	}
-	for _, path := range []string{"", "usage.missing", "free", "usage.credits.deep"} {
+	for _, value := range []string{`0`, `"0"`} {
+		if got, ok := ReadUpstreamCost([]byte(`{"cost":`+value+`}`), "cost"); !ok || got != 0 {
+			t.Fatalf("explicit zero = (%v, %v)", got, ok)
+		}
+	}
+	for _, value := range []string{`null`, `-1`, `"+Inf"`, `"NaN"`, `""`} {
+		if _, ok := ReadUpstreamCost([]byte(`{"cost":`+value+`}`), "cost"); ok {
+			t.Fatalf("accepted invalid cost %s", value)
+		}
+	}
+	for _, path := range []string{"", "usage.missing", "usage.credits.deep"} {
 		if _, ok := ReadUpstreamCost(body, path); ok {
 			t.Fatalf("path %q should not resolve", path)
 		}

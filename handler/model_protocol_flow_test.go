@@ -81,6 +81,10 @@ func TestModelProtocolChannelFlow(t *testing.T) {
 			test.body = firstNonEmpty(test.body, `{"model":"future-model"}`)
 			test.wantBody = firstNonEmpty(test.wantBody, test.body)
 			channel := model.ModelChannel{ID: "channel", Name: "fixture", Protocol: test.protocol, BaseURL: "https://upstream.invalid", APIKey: "remote-key", Models: []string{test.modelName}, Enabled: true, Weight: 1}
+			if test.endpoint == "/videos" && test.pollPath != "" && !test.local {
+				channel.Billing = &model.ModelChannelBilling{Unit: "request", UnitPriceCNY: 2, CostPath: "usage.credits", PointsPerCNY: 100}
+				test.pollPayload = `{"usage":{"credits":35},` + test.pollPayload[1:]
+			}
 			if _, err := repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel}}}, "fixture"); err != nil {
 				t.Fatal(err)
 			}
@@ -167,6 +171,13 @@ func TestModelProtocolChannelFlow(t *testing.T) {
 					update, err := pollVideoTaskFromUpstream(context.Background(), task)
 					if err != nil || update.Status != "completed" || update.VideoURL != "https://media.invalid/video" {
 						t.Fatalf("poll response: %#v, %v", update, err)
+					}
+					if err := service.UpdateVideoTaskFromPoll(task, update); err != nil {
+						t.Fatal(err)
+					}
+					saved, found, err := repository.GetVideoTask(taskID)
+					if err != nil || !found || (!test.local && (saved.AmountCNY != 0.35 || saved.CostSource != "actual" || saved.UpstreamPoints != 35)) || (test.local && saved.CostSource != "") {
+						t.Fatalf("poll cost: %v %s %v, err=%v", saved.AmountCNY, saved.CostSource, saved.UpstreamPoints, err)
 					}
 				}
 			case test.endpoint == "/audio/speech":

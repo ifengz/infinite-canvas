@@ -410,7 +410,7 @@ func PollParameterTranslationVideo(ctx context.Context, task model.VideoTask, ch
 			result, err = translation.Send(ctx, "video", true, id)
 			if err != nil {
 				if !result.Retryable && result.StatusCode != http.StatusTooManyRequests {
-					return VideoTaskPollUpdate{Status: "failed", Error: err.Error(), ErrorDetail: err.Error(), ResponseBody: result.ResponseBody, StatusCode: result.StatusCode}, nil
+					return VideoTaskPollUpdate{Status: "failed", Error: err.Error(), ErrorDetail: err.Error(), ResponseBody: result.ResponseBody, StatusCode: result.StatusCode, Billing: channel.Billing, UpstreamResponse: []byte(result.ResponseBody)}, nil
 				}
 				update.ErrorDetail = err.Error()
 			}
@@ -422,6 +422,9 @@ func PollParameterTranslationVideo(ctx context.Context, task model.VideoTask, ch
 		update.ResponseBody, update.StatusCode = result.ResponseBody, result.StatusCode
 	}
 	update.Progress = progress / len(snapshot.TaskIDs)
+	if len(snapshot.TaskIDs) == 1 {
+		update.Billing, update.UpstreamResponse = channel.Billing, []byte(update.ResponseBody)
+	}
 	if len(snapshot.Completed) == len(snapshot.TaskIDs) {
 		result := snapshot.Completed[snapshot.TaskIDs[0]]
 		update.Status, update.Progress = "completed", 100

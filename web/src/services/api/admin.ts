@@ -389,6 +389,20 @@ export async function fetchAdminAICallLogs(token: string, query: AdminUserQuery 
     return apiGet<AdminAICallLogListResponse>("/api/admin/ai-logs", compactApiParams(query), token);
 }
 
+type TaskQuery = AdminUserQuery & { date?: string; from?: string; to?: string };
+
+async function exportTaskPages<Task extends { id: string }>(path: string, token: string, query: TaskQuery, total: number) {
+    const rows: Task[] = [];
+    const pageSize = 50;
+    for (let page = 1; rows.length < total; page++) {
+        const batch = await apiGet<Task[]>(path, compactApiParams({ ...query, page, pageSize }), token);
+        if (batch.length !== Math.min(pageSize, total - rows.length)) throw new Error("记录数量已变化，请重新查询后导出");
+        rows.push(...batch);
+    }
+    if (new Set(rows.map((row) => row.id)).size !== total) throw new Error("导出期间记录发生变化，请重新查询后导出");
+    return rows;
+}
+
 export type AdminImageTask = {
     id: string;
     userId: string;
@@ -433,8 +447,8 @@ export async function fetchAdminImageTasks(token: string, query: AdminUserQuery 
     return apiGet<{ items: AdminImageTask[]; total: number }>("/api/admin/image-tasks", compactApiParams(query), token);
 }
 
-export async function fetchAdminImageTasksExport(token: string, query: AdminUserQuery & { date?: string; from?: string; to?: string } = {}) {
-    return apiGet<AdminImageTask[]>("/api/admin/image-tasks/export", compactApiParams(query), token);
+export function fetchAdminImageTasksExport(token: string, query: TaskQuery, total: number) {
+    return exportTaskPages<AdminImageTask>("/api/admin/image-tasks/export", token, query, total);
 }
 
 export async function fetchAdminImageTask(token: string, id: string) {
@@ -484,8 +498,8 @@ export async function fetchAdminVideoTasks(token: string, query: AdminUserQuery 
     return apiGet<{ items: AdminVideoTask[]; total: number }>("/api/admin/video-tasks", compactApiParams(query), token);
 }
 
-export async function fetchAdminVideoTasksExport(token: string, query: AdminUserQuery & { date?: string; from?: string; to?: string } = {}) {
-    return apiGet<AdminVideoTask[]>("/api/admin/video-tasks/export", compactApiParams(query), token);
+export function fetchAdminVideoTasksExport(token: string, query: TaskQuery, total: number) {
+    return exportTaskPages<AdminVideoTask>("/api/admin/video-tasks/export", token, query, total);
 }
 
 export type AdminSettings = {
