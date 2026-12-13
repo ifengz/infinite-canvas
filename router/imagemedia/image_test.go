@@ -154,7 +154,8 @@ func TestImageArchive(t *testing.T) {
 	var simultaneous atomic.Int32
 	startedRead := make(chan struct{})
 	var second bytes.Buffer
-	if err := png.Encode(&second, photo.SubImage(image.Rect(0, 0, 320, 320))); err != nil {
+	encoder := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := encoder.Encode(&second, photo.SubImage(image.Rect(0, 0, 320, 320))); err != nil {
 		t.Fatal(err)
 	}
 	var active, peak, writes atomic.Int32
