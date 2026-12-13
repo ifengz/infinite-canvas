@@ -66,8 +66,7 @@ export const useUserStore = create<UserStore>()(
                 }
                 // 有缓存用户时先放行渲染，网络请求仅在后台刷新用户态；失效后照常清空并跳转登录。
                 const cached = get().user || readCachedUser();
-                if (cached) set({ user: cached, isReady: true });
-                set({ isLoading: true });
+                set(cached ? { user: cached, isReady: true, isLoading: true } : { isLoading: true });
                 try {
                     const user = await fetchCurrentUser(token);
                     if (user.role === "guest") {

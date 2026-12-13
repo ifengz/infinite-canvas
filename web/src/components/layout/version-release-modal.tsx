@@ -74,7 +74,7 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
                 </div>
                 <div className="max-h-[56vh] overflow-y-auto pr-2">
                     <Timeline
-                        items={releases.map((release) => ({
+                        items={open ? releases.map((release) => ({
                             content: (
                                 <div>
                                     <div className="flex flex-wrap items-center gap-2">
@@ -97,7 +97,7 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
                                     </div>
                                 </div>
                             ),
-                        }))}
+                        })) : []}
                     />
                 </div>
             </Modal>

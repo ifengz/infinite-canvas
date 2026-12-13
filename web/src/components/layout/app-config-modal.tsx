@@ -122,9 +122,9 @@ export function AppConfigModal() {
         const accountId = user.id;
         const translationRevision = useChannelTranslationStore.getState().revisions[accountId] || 0;
         let canceled = false;
-        void fetchUserConfig(accountToken)
+        void Promise.resolve().then(() => canceled ? undefined : fetchUserConfig(accountToken))
             .then(async (payload) => {
-                if (canceled || useUserStore.getState().token !== accountToken || useUserStore.getState().user?.id !== accountId) return;
+                if (canceled || !payload || useUserStore.getState().token !== accountToken || useUserStore.getState().user?.id !== accountId) return;
                 const remoteConfig = payload.modelConfig;
                 const remoteWorkflowChannels = remoteConfig?.workflowChannels;
                 const syncS3 = remoteConfig?.syncStorageConfig === true;

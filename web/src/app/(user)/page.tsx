@@ -5,6 +5,7 @@ import { type ChangeEvent, memo, useCallback, useEffect, useMemo, useRef, useSta
 import { App, Button, Input, Masonry, Select, Tooltip } from "antd";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { nanoid } from "nanoid";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -20,7 +21,6 @@ import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import styles from "./home.module.css";
-import { AssetPickerModal } from "./canvas/components/asset-picker-modal";
 import { CanvasAssistantComposer } from "./canvas/components/canvas-assistant-composer";
 import { useCanvasStore } from "./canvas/stores/use-canvas-store";
 import { canvasResourceLabel } from "./canvas/utils/canvas-resource-references";
@@ -39,10 +39,12 @@ const MASONRY_COLUMNS = { xs: 2, sm: 2, lg: 3, xl: 4 };
 const HOME_IMAGE_HANDOFF_KEY = "infinite-canvas:home-image-handoff";
 const commerceCategory = "电商创意库";
 const commerceTabs = ["全部", "Amazon 主图", "Amazon 副图", "Amazon A+", "独立站 Banner", "产品场景图", "高端产品摄影", "社媒广告", "产品视频"];
+const AssetPickerModal = dynamic(() => import("./canvas/components/asset-picker-modal").then((module) => module.AssetPickerModal), { ssr: false });
 const galleryTags: Record<string, string[]> = {
     全部: [], 电商产品: ["e-commerce", "ecommerce"], 广告创意: ["ad creative", "ad-creative"],
     海报: ["poster"], 摄影: ["photography"], 插画: ["illustration"],
 };
+
 const tools = [
     ...navigationTools.filter(tool => tool.slug === "canvas" || tool.slug === "assets"),
     ...navigationTools.filter(tool => tool.slug !== "canvas" && tool.slug !== "assets"),
@@ -289,7 +291,7 @@ export default function IndexPage() {
     const [prompt, setPrompt] = useState("");
     const [pendingAssets, setPendingAssets] = useState<PendingAgentAsset[]>([]);
     const [selectedSkills, setSelectedSkills] = useState<CanvasAgentSkillSelection[]>([]);
-    const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+    const [assetPickerOpen, setAssetPickerOpen] = useState<boolean>();
     const [submitting, setSubmitting] = useState(false);
     const [submitTarget, setSubmitTarget] = useState<"canvas" | "image">("canvas");
     const [agentConfig, setAgentConfig] = useState<CanvasAgentConfig>(() => ({
@@ -479,7 +481,7 @@ export default function IndexPage() {
                     <input ref={uploadInputRef} hidden type="file" accept="image/*,video/*,audio/*" onChange={onUploadInputChange} />
             </section>
             {view && <HomeCollection key={view} library={library} onApply={applyTemplate} />}
-            <AssetPickerModal
+            {assetPickerOpen !== undefined && <AssetPickerModal
                 open={assetPickerOpen}
                 defaultTab="my-assets"
                 onInsert={(payload) => {
@@ -487,7 +489,7 @@ export default function IndexPage() {
                     setAssetPickerOpen(false);
                 }}
                 onClose={() => setAssetPickerOpen(false)}
-            />
+            />}
         </main>
     );
 }

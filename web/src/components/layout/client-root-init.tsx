@@ -20,7 +20,8 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
     const handledConfigParams = useRef(false);
     const pathname = usePathname();
     const token = useUserStore((state) => state.token);
-    const user = useUserStore((state) => state.user);
+    const userId = useUserStore((state) => state.user?.id || "");
+    const role = useUserStore((state) => state.user?.role);
     const hydrateUser = useUserStore((state) => state.hydrateUser);
     const loadPublicSettings = useConfigStore((state) => state.loadPublicSettings);
     const publicSettings = useConfigStore((state) => state.publicSettings);
@@ -30,7 +31,7 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
     const isLoginPage = pathname === "/login" || pathname === "/admin/login";
     const isTokenDanceCallback = pathname === "/tokendance/callback";
     const adminRemoteTokenRef = useRef("");
-    const accountSessionRef = useRef({ token, userId: user?.id || "" });
+    const accountSessionRef = useRef({ token, userId });
 
     useEffect(() => {
         const onSyncFailed = (event: Event) => {
@@ -76,36 +77,35 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
 			adminRemoteTokenRef.current = token;
 			return;
 		}
-		if (user?.role !== "admin") return;
+		if (role !== "admin") return;
 		adminRemoteTokenRef.current = token;
 		if (channelMode !== "remote") updateConfig("channelMode", "remote");
-	}, [channelMode, isTokenDanceCallback, token, updateConfig, user?.role]);
+	}, [channelMode, isTokenDanceCallback, token, updateConfig, role]);
 
 	useLayoutEffect(() => {
 		const previous = accountSessionRef.current;
-		const userId = user?.id || "";
 		if ((previous.token && !token) || (previous.userId && userId && previous.userId !== userId)) {
 			useConfigStore.setState({ config: defaultConfig });
 		} else {
 			updateConfig("workflowSyncTouched", false);
 		}
 		accountSessionRef.current = { token, userId };
-	}, [token, updateConfig, user?.id]);
+	}, [token, updateConfig, userId]);
 
 	useEffect(() => {
-        if (isTokenDanceCallback || !token || !user?.id) return;
+        if (isTokenDanceCallback || !token || !userId) return;
         const accountToken = token;
-        const accountId = user.id;
+        const accountId = userId;
         const translationRevision = useChannelTranslationStore.getState().revisions[accountId] || 0;
         let canceled = false;
-		void fetchUserConfig(accountToken)
+		void fetchUserConfig(accountToken, "startup")
 			.then(async (payload) => {
 				if (canceled || useUserStore.getState().token !== accountToken || useUserStore.getState().user?.id !== accountId) return;
 				let workflowsReady = true;
 				const syncS3 = payload.modelConfig?.syncStorageConfig === true;
                 const syncWebDAV = payload.modelConfig?.syncWebDAVStorageConfig === true;
+                const { workflowChannels, channelTranslations, ...modelConfig } = payload.modelConfig ?? {};
                 if (payload.modelConfig) {
-                    const { workflowChannels, channelTranslations, ...modelConfig } = payload.modelConfig;
 					await useChannelTranslationStore.getState().replace(accountId, channelTranslations || [], translationRevision);
 					if (canceled || useUserStore.getState().token !== accountToken || useUserStore.getState().user?.id !== accountId) return;
 					if (workflowChannels !== undefined) {
@@ -116,12 +116,12 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
 						}
 					}
                     if (canceled || useUserStore.getState().token !== accountToken || useUserStore.getState().user?.id !== accountId) return;
-					Object.entries(modelConfig)
-						.forEach(([key, value]) => updateConfig(key as keyof AiConfig, value as never));
 				}
-				updateConfig("workflowSyncTouched", workflowsReady);
-				updateConfig("syncStorageConfig", syncS3);
-                updateConfig("syncWebDAVStorageConfig", syncWebDAV);
+                const patch = { ...modelConfig, workflowSyncTouched: workflowsReady, syncStorageConfig: syncS3, syncWebDAVStorageConfig: syncWebDAV };
+                const { config } = useConfigStore.getState();
+                if (Object.entries(patch).some(([key, value]) => !Object.is(config[key as keyof AiConfig], value))) {
+                    useConfigStore.setState({ config: { ...config, ...patch } });
+                }
                 if (syncS3 && payload.storageProvider?.s3) {
                     saveUserStorageProvider({
                         ...defaultUserStorageProvider(),
@@ -141,7 +141,7 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
         return () => {
             canceled = true;
         };
-    }, [isTokenDanceCallback, token, updateConfig, user?.id]);
+    }, [isTokenDanceCallback, token, userId]);
 
     useEffect(() => {
         if (handledConfigParams.current) return;

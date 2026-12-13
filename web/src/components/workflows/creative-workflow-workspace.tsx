@@ -271,7 +271,11 @@ export function CreativeWorkflowWorkspace({
 
     useEffect(() => {
         if (!isUserReady) return;
-        void refreshWorkflows();
+        let canceled = false;
+        queueMicrotask(() => {
+            if (!canceled) void refreshWorkflows("startup");
+        });
+        return () => { canceled = true; };
     }, [isUserReady, token]);
 
     useEffect(() => {
@@ -290,10 +294,10 @@ export function CreativeWorkflowWorkspace({
         void workflowStore.setItem(seriesDraftStorageKey(runningWorkflow.id), seriesDrafts);
     }, [runningWorkflow?.id, runningWorkflow?.mode, seriesDrafts]);
 
-    const refreshWorkflows = async () => {
+    const refreshWorkflows = async (purpose?: "startup") => {
         if (token) {
             try {
-                const config = await fetchUserConfig(token);
+                const config = await fetchUserConfig(token, purpose);
                 workflowSyncEnabledRef.current = config.syncCapabilities?.workflows === true;
                 if (!workflowSyncEnabledRef.current) throw new Error("workflow sync unavailable");
                 const remote = await fetchUserWorkflows<CreativeWorkflow>(token);

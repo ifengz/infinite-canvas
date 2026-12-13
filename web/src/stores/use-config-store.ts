@@ -415,20 +415,24 @@ export const useConfigStore = create<ConfigStore>()(
             isPublicSettingsLoading: false,
             isConfigOpen: false,
             shouldPromptContinue: false,
-            updateConfig: (key, value) =>
+            updateConfig: (key, value) => {
+                if (Object.is(get().config[key], value)) return;
                 set((state) => ({
                     config: {
                         ...state.config,
                         [key]: value,
                     },
-                })),
+                }));
+            },
             loadPublicSettings: async () => {
                 if (get().isPublicSettingsLoading) return;
                 set({ isPublicSettingsLoading: true });
                 try {
-                    set({ publicSettings: await apiGet<AdminPublicSettings>("/api/settings") });
-                } finally {
+                    const publicSettings = await apiGet<AdminPublicSettings>("/api/settings");
+                    set({ publicSettings, isPublicSettingsLoading: false });
+                } catch (error) {
                     set({ isPublicSettingsLoading: false });
+                    throw error;
                 }
             },
             isAiConfigReady: (config, model) => isAiConfigReady(config, model),
@@ -512,9 +516,7 @@ function normalizeModelList(models: string[]) {
 export function useEffectiveConfig() {
     const config = useConfigStore((state) => state.config);
     const modelChannel = useConfigStore((state) => state.publicSettings?.modelChannel || null);
-    const token = useUserStore((state) => state.token);
-    const user = useUserStore((state) => state.user);
-    const canUseRemoteChannel = Boolean(token && user && (user.role === "admin" || modelChannel?.allowUserRemoteChannel === true));
+    const canUseRemoteChannel = useUserStore((state) => Boolean(state.token && state.user && (state.user.role === "admin" || modelChannel?.allowUserRemoteChannel === true)));
     return useMemo(() => resolveEffectiveConfig(config, modelChannel, canUseRemoteChannel), [canUseRemoteChannel, config, modelChannel]);
 }
 

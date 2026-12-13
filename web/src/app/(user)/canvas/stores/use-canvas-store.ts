@@ -147,7 +147,7 @@ async function loadProjects(owner: Session) {
     const readCache = owner.cache.iterate<CachedProject, void>((entry, key) => {
         if (entry?.project?.id && Array.isArray(entry.project.nodes)) local.set(key, entry);
     });
-    const [cached, config, remote] = await Promise.allSettled([readCache, fetchUserConfig(owner.token), listCanvasProjects(owner.token)]);
+    const [cached, config, remote] = await Promise.allSettled([readCache, fetchUserConfig(owner.token, "startup"), listCanvasProjects(owner.token)]);
     if (session !== owner) return;
     owner.enabled = config.status === "fulfilled" && config.value.syncCapabilities?.userData === true;
     const online = remote.status === "fulfilled" && Array.isArray(remote.value);
