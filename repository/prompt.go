@@ -142,7 +142,10 @@ func ListPrompts(q model.Query, categories []model.PromptCategory) ([]model.Prom
 	}
 
 	var items []model.Prompt
-	if err := tx.Order("updated_at desc").Offset(q.Offset()).Limit(q.PageSize).Find(&items).Error; err != nil {
+	if q.Type == "gallery" {
+		tx = tx.Order("CASE WHEN updated_at LIKE '____-__-__%' THEN 0 ELSE 1 END")
+	}
+	if err := tx.Order("updated_at desc, id asc").Offset(q.Offset()).Limit(q.PageSize).Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
 	githubURLs := map[string]string{}
@@ -228,6 +231,9 @@ func ReplacePromptCategory(category model.PromptCategory, items []model.Prompt) 
 
 // applyPromptFilters 应用提示词列表的搜索条件。
 func applyPromptFilters(tx *gorm.DB, q model.Query, categories []model.PromptCategory) *gorm.DB {
+	if q.Type == "gallery" {
+		tx = tx.Where("TRIM(cover_url) <> ''")
+	}
 	if q.Keyword != "" {
 		like := "%" + q.Keyword + "%"
 		tx = tx.Where("title LIKE ? OR prompt LIKE ?", like, like)

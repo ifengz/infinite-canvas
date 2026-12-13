@@ -157,6 +157,7 @@ const HomeCollection = memo(function HomeCollection({ library, onApply }: { libr
             keyword,
             category: group ? commerceCategory : category,
             exclude: library ? undefined : commerceCategory,
+            type: library ? undefined : "gallery",
             tag: library ? (group ? [tab] : tags) : pageParam === 0 ? [...galleryTags.电商产品, ...galleryTags.广告创意] : galleryTags[tab],
         }),
         getNextPageParam: (last, pages, page) => {
@@ -182,7 +183,7 @@ const HomeCollection = memo(function HomeCollection({ library, onApply }: { libr
     const shown = material === ALL_PROMPTS_OPTION ? items : items.filter(item => item.tags[1] === material);
     const masonryItems = useMemo(() => items.map(item => ({ key: item.id, data: item })), [items]);
     const lastVisible = items.at(-1);
-    const autoLoad = library || data?.pageParams.at(-1) === 0 || (lastVisible && data?.pages.at(-1)?.items.includes(lastVisible));
+    const autoLoad = library || !data || data.pages.length < 3 || data.pages.slice(-3).some(page => lastVisible && page.items.includes(lastVisible));
     const noCovers = !library && !items.length && data?.pages.some(page => page.items.length > 0);
 
     useEffect(() => {
@@ -265,7 +266,7 @@ const HomeCollection = memo(function HomeCollection({ library, onApply }: { libr
                     </article>
                 )} />
             )}
-            {(isError || (noCovers && !isFetching && !autoLoad)) && <Button onClick={() => { setFailedCovers(new Set()); void refetch(); }}>加载失败，重试</Button>}
+            {(isError || (noCovers && !isFetching && !hasNextPage)) && <Button onClick={() => { setFailedCovers(new Set()); void refetch(); }}>加载失败，重试</Button>}
             {!isError && hasNextPage ? (
                 <button ref={moreRef} type="button" className="mx-auto mt-6 block cursor-pointer text-sm text-muted-foreground" disabled={isFetching} onClick={() => void fetchNextPage()}>{isFetching ? "正在加载更多…" : "加载更多"}</button>
             ) : !isPending && !isError && !noCovers && !shown.length && <p className="py-8 text-sm text-muted-foreground" role="status">没有匹配的内容</p>}

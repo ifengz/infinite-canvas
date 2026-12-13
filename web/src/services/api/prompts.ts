@@ -22,10 +22,11 @@ export type PromptListResponse = {
     total: number;
 };
 
-export async function fetchPrompts({ keyword = "", tag = [], category = ALL_PROMPTS_OPTION, exclude, page, pageSize, signal }: { keyword?: string; tag?: string[]; category?: string; exclude?: string; page?: number; pageSize?: number; signal?: AbortSignal } = {}) {
+export async function fetchPrompts({ keyword = "", tag = [], category = ALL_PROMPTS_OPTION, exclude, type, page, pageSize, signal }: { keyword?: string; tag?: string[]; category?: string; exclude?: string; type?: "gallery"; page?: number; pageSize?: number; signal?: AbortSignal } = {}) {
     return apiGet<PromptListResponse>(
         "/api/prompts",
         compactApiParams({
+            type,
             exclude,
             ...(keyword ? { keyword } : {}),
             ...(tag.length ? { tag } : {}),
