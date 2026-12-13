@@ -71,6 +71,7 @@ import { deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ens
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { ReferenceImage } from "@/types/image";
+import { batchTaskIds, historyGroupId, matchesCategory, retryCount, reuseCount } from "./image-history";
 
 type GeneratedImage = {
     id: string;
@@ -85,6 +86,7 @@ type GeneratedImage = {
 
 type GenerationResult = {
     id: string;
+    categoryIds?: string[];
     taskLogId?: string;
     status: "pending" | "success" | "failed";
     createdAt: number;
@@ -152,10 +154,6 @@ const CATEGORY_STORE_KEY = "infinite-canvas:image_generation_categories";
 const WORKBENCH_LAYOUT_KEY = "infinite-canvas:image-workbench-layout";
 const HISTORY_COLLAPSED_KEY = "infinite-canvas:image-history-collapsed";
 
-function batchTaskIds(count: number) {
-    const batch = nanoid();
-    return Array.from({ length: count }, (_, index) => count === 1 ? batch : `batch_${batch}_${index}`);
-}
 const RESULT_VIEW_MODE_KEY = "infinite-canvas:image-result-view-mode";
 const IMAGE_TASK_POLL_INTERVAL_MS = 10000;
 const HOME_IMAGE_HANDOFF_KEY = "infinite-canvas:home-image-handoff";
@@ -440,7 +438,7 @@ export default function ImagePage() {
 
     const retryLog = async (log: GenerationLog) => {
         const retryChannelId = imageTaskChannelId(log.task);
-        const snapshot = buildRequestSnapshot({ promptText: log.prompt, referenceItems: log.references, taskCount: Number(log.config.count) || 1, configOverride: { ...log.config, ...(retryChannelId ? { imageChannelId: retryChannelId, activeChannelId: retryChannelId } : {}) }, workflowRef: log.providerWorkflowRef || null });
+        const snapshot = buildRequestSnapshot({ promptText: log.prompt, referenceItems: log.references, taskCount: retryCount(log), configOverride: { ...log.config, ...(retryChannelId ? { imageChannelId: retryChannelId, activeChannelId: retryChannelId } : {}) }, workflowRef: log.providerWorkflowRef || null });
         if (!snapshot) return;
         await submitGenerationBatch(snapshot);
     };
@@ -493,7 +491,7 @@ export default function ImagePage() {
                 id,
                 prompt: snapshot.text,
                 model: snapshot.displayConfig.imageModel || snapshot.displayConfig.model,
-                config: { ...snapshot.displayConfig, count: "1" },
+                config: snapshot.displayConfig,
                 references: snapshot.references,
                 durationMs: 0,
                 successCount: 0,
@@ -575,7 +573,7 @@ export default function ImagePage() {
         }
         const taskCount = Math.max(1, Number(snapshot.displayConfig.count) || 1);
         const taskIds = batchTaskIds(taskCount);
-        const pendingTasks = taskIds.map((id) => createPendingResult(id, snapshot));
+        const pendingTasks = taskIds.map((id) => createPendingResult(id, snapshot, activeResultCategoryId));
         setActiveGroupId(historyGroupId(pendingTasks[0]));
         setResults((value) => [...pendingTasks, ...value]);
         setNow(Date.now());
@@ -610,7 +608,7 @@ export default function ImagePage() {
                         id,
                         prompt: snapshot.text,
                         model: snapshot.displayConfig.imageModel || snapshot.displayConfig.model,
-                        config: { ...snapshot.displayConfig, count: "1" },
+                        config: snapshot.displayConfig,
                         references: snapshot.references,
                         durationMs: performance.now() - taskStartedAt,
                         successCount: 1,
@@ -633,7 +631,7 @@ export default function ImagePage() {
                         id,
                         prompt: snapshot.text,
                         model: snapshot.displayConfig.imageModel || snapshot.displayConfig.model,
-                        config: { ...snapshot.displayConfig, count: "1" },
+                        config: snapshot.displayConfig,
                         references: snapshot.references,
                         durationMs: performance.now() - taskStartedAt,
                         successCount: 0,
@@ -1064,7 +1062,7 @@ export default function ImagePage() {
         await updateLogCategories(log, nextCategoryIds);
     };
 
-    const reuseGeneration = (log: GenerationLog | GenerationResult) => {
+    const reuseGeneration = (log: HistoryItem, count: string | undefined) => {
         setComposer({ prompt: log.prompt, references: log.references || [] });
         updateConfig("imageWorkflowRef", log.providerWorkflowRef);
         const nextModel = log.config.imageModel || log.model;
@@ -1077,7 +1075,7 @@ export default function ImagePage() {
         updateConfig("imageOutputFormat", log.config.imageOutputFormat || "");
         if (log.config.quality) updateConfig("quality", log.config.quality);
         if (log.config.size) updateConfig("size", log.config.size);
-        if (log.config.count) updateConfig("count", log.config.count);
+        if (count) updateConfig("count", count);
         if (log.config.apiMode) updateConfig("apiMode", log.config.apiMode);
         if (typeof log.config.streamImages === "boolean") updateConfig("streamImages", log.config.streamImages);
         if (log.config.streamPartialImages) updateConfig("streamPartialImages", log.config.streamPartialImages);
@@ -1432,13 +1430,6 @@ function ReferenceStrip({ references, uploadingCount, onRemove, onChange }: { re
 
 type HistoryItem = GenerationLog | GenerationResult;
 
-function historyGroupId(item: HistoryItem) {
-    const batch = /^(batch_[\w-]{21})_\d+(?::\d+)?$/.exec(item.id);
-    if (batch) return batch[1];
-    if (item.task?.parent_task_id) return item.task.parent_task_id;
-    return item.workflowTaskId && item.workflowTaskId !== item.workflowId ? item.workflowTaskId : item.id;
-}
-
 function historyGroups(items: HistoryItem[]) {
     const groups = new Map<string, HistoryItem[]>();
     for (const item of items.sort((first, second) => second.createdAt - first.createdAt)) {
@@ -1458,7 +1449,7 @@ function historyGroups(items: HistoryItem[]) {
             const images = "images" in item ? item.images : item.image ? [item.image] : [];
             return (images.length ? images : [undefined]).map((image) => ({ item, image }));
         });
-        return { id, frames, day, cover: frames.find((frame) => frame.image)?.image };
+        return { id, frames, day, count: reuseCount(entries), cover: frames.find((frame) => frame.image)?.image };
     });
 }
 
@@ -1521,7 +1512,7 @@ function ResultsPanel({
     onClearLogCategories: (log: GenerationLog) => void;
     onDeleteSelected: () => void;
     onDeleteLog: (log: GenerationLog) => void;
-    onReuse: (item: HistoryItem) => void;
+    onReuse: (item: HistoryItem, count: string | undefined) => void;
     onRetryLog: (log: GenerationLog) => void;
     onCopyPrompt: (text: string) => void | Promise<void>;
     onEdit: (image: GeneratedImage, index: number) => void;
@@ -1538,7 +1529,7 @@ function ResultsPanel({
     const [managing, setManaging] = useState(false);
     const [search, setSearch] = useState("");
     const [collapsed, setCollapsed] = useState(false);
-    const [focus, setFocus] = useState<{ group: string; index: number } | null>(null);
+    const [focus, setFocus] = useState<{ group: string; key: string } | null>(null);
     useEffect(() => {
         try {
             setCollapsed(localStorage.getItem(HISTORY_COLLAPSED_KEY) === "true");
@@ -1568,20 +1559,41 @@ function ResultsPanel({
     const groups = useMemo(() => historyGroups([...results, ...savedLogs]), [results, savedLogs]);
     const current = groups.find((group) => group.id === activeGroupId) ?? groups[0];
     const frames = current?.frames ?? [];
-    const index = focus && focus.group === current?.id && frames[focus.index] ? focus.index : 0;
-    const comparing = frames.length > 1 && focus?.group !== current?.id;
+    const focusedIndex = focus && focus.group === current?.id ? frames.findIndex(({ item, image }) => (image?.id || item.id) === focus.key) : -1;
+    const index = Math.max(0, focusedIndex);
+    const comparing = frames.length > 1 && focusedIndex < 0;
     const frame = frames[index];
-    const selectGroup = (id: string) => {
+    const focusFrame = (position: number) => {
+        const target = frames[position];
+        setFocus({ group: current.id, key: target.image?.id || target.item.id });
+    };
+    const selectGroup = (id: string, key?: string) => {
         onActiveGroupChange(id);
-        setFocus(null);
+        setFocus(key ? { group: id, key } : null);
     };
     const query = search.trim().toLowerCase();
-    const matches = (item: HistoryItem) => item.prompt.toLowerCase().includes(query);
-    const baseVisibleLogs = savedLogs.filter(matches);
-    const visibleResults = results.filter(matches);
-    const categoryGroups = categories.map((category) => ({ category, logs: baseVisibleLogs.filter((log) => log.categoryIds.includes(category.id)) }));
+    const { visibleLogs, visibleResults, categoryGroups } = useMemo(() => {
+        const byCategory = new Map<string, GenerationLog[]>();
+        if (!managing) return { visibleLogs: [], visibleResults: [], categoryGroups: byCategory };
+        const matches = (item: HistoryItem) => !query || item.prompt.toLowerCase().includes(query);
+        const inCategory = (item: HistoryItem) => resultViewMode === "all" || matchesCategory(item.categoryIds ?? [], activeCategoryId);
+        const filtered = query ? savedLogs.filter(matches) : savedLogs;
+        if (resultViewMode === "category" && !activeCategoryId) {
+            for (const log of filtered) {
+                for (const id of log.categoryIds) {
+                    const group = byCategory.get(id);
+                    if (group) group.push(log);
+                    else byCategory.set(id, [log]);
+                }
+            }
+        }
+        return {
+            visibleLogs: resultViewMode === "all" ? filtered : filtered.filter(inCategory),
+            visibleResults: results.filter((item) => matches(item) && inCategory(item)),
+            categoryGroups: byCategory,
+        };
+    }, [managing, query, savedLogs, results, resultViewMode, activeCategoryId]);
     const activeCategory = activeCategoryId ? categories.find((category) => category.id === activeCategoryId) : null;
-    const visibleLogs = resultViewMode === "category" ? (activeCategoryId ? baseVisibleLogs.filter((log) => log.categoryIds.includes(activeCategoryId)) : baseVisibleLogs.filter((log) => !log.categoryIds.length)) : baseVisibleLogs;
     const totalCount = visibleResults.length + (resultViewMode === "category" ? (activeCategoryId ? visibleLogs.length : categories.length + visibleLogs.length) : visibleLogs.length);
     const shouldShowGrid = totalCount > 0;
     const allVisibleLogsSelected = Boolean(visibleLogs.length) && visibleLogs.every((log) => selectedLogIds.includes(log.id));
@@ -1624,7 +1636,7 @@ function ResultsPanel({
                             const retry = () => "images" in item ? onRetryLog(item) : onRetry(item);
                             return <div key={image?.id || item.id} className="group relative flex min-h-0 min-w-0 items-center justify-center overflow-hidden">
                                 {image ? comparing ? (
-                                    <button type="button" className="size-full cursor-zoom-in" onClick={() => setFocus({ group: current.id, index: position })}>
+                                    <button type="button" className="size-full cursor-zoom-in" onClick={() => focusFrame(position)}>
                                         <img className="size-full object-contain" src={image.dataUrl} alt={`查看第 ${position + 1} 张`} />
                                     </button>
                                 ) : <>
@@ -1642,16 +1654,16 @@ function ResultsPanel({
                     <div className="flex shrink-0 flex-wrap items-center justify-center gap-1 text-xs">
                         {frames.length > 1 && (comparing ? <span className="text-muted-foreground">{frames.length} 张对比</span> : <>
                             <Button type="text" title="返回对比" icon={<LayoutGrid size={16} />} onClick={() => setFocus(null)} />
-                            <Button type="text" title="上一张" icon={<ChevronLeft size={16} />} onClick={() => setFocus({ group: current.id, index: (index + frames.length - 1) % frames.length })} />
+                            <Button type="text" title="上一张" icon={<ChevronLeft size={16} />} onClick={() => focusFrame((index + frames.length - 1) % frames.length)} />
                             <span>{index + 1} / {frames.length}</span>
-                            <Button type="text" title="下一张" icon={<ChevronRight size={16} />} onClick={() => setFocus({ group: current.id, index: (index + 1) % frames.length })} />
+                            <Button type="text" title="下一张" icon={<ChevronRight size={16} />} onClick={() => focusFrame((index + 1) % frames.length)} />
                         </>)}
                         {!comparing && frame.image && <>
                             <Button type="text" title="下载" icon={<Download size={16} />} onClick={() => onDownload(frame.image!, index)} />
                             <Button type="text" title="保存到素材" icon={<FolderPlus size={16} />} onClick={() => onSaveAsset(frame.image!, index)} />
                             <Button type="text" title="重新生成" icon={<RotateCcw size={16} />} onClick={() => "images" in frame.item ? onRetryLog(frame.item) : onRetry(frame.item)} />
                         </>}
-                        <Button type="text" icon={<SlidersHorizontal size={15} />} onClick={() => onReuse(frame.item)}>复用参数</Button>
+                        <Button type="text" icon={<SlidersHorizontal size={15} />} onClick={() => onReuse(frame.item, current.count)}>复用参数</Button>
                     </div>
                 </>}
             </div>
@@ -1710,8 +1722,8 @@ function ResultsPanel({
                     {resultViewMode === "category" ? (
                         <>
                             {!activeCategoryId
-                                ? categoryGroups.map(({ category, logs: categoryLogs }) => (
-                                      <CategoryCard key={category.id} category={category} logs={categoryLogs} onRename={onRenameCategory} onDelete={onDeleteCategory} onOpen={() => onActiveCategoryChange(category.id)} />
+                                ? categories.map((category) => (
+                                      <CategoryCard key={category.id} category={category} logs={categoryGroups.get(category.id) ?? []} onRename={onRenameCategory} onDelete={onDeleteCategory} onOpen={() => onActiveCategoryChange(category.id)} />
                                   ))
                                 : null}
                         </>
@@ -1729,7 +1741,7 @@ function ResultsPanel({
                             onToggleCategory={(categoryId) => onToggleLogCategory(log, categoryId)}
                             onClearCategories={() => onClearLogCategories(log)}
                             onCreateCategory={onCreateCategory}
-                            onPreview={() => { selectGroup(historyGroupId(log)); closeHistory(); }}
+                            onPreview={(imageId) => { selectGroup(historyGroupId(log), imageId || log.id); closeHistory(); }}
                             onRetry={() => onRetryLog(log)}
                             onCopyPrompt={onCopyPrompt}
                             onEdit={onEdit}
@@ -2022,7 +2034,7 @@ function HistoryLogCard({
     onToggleCategory: (categoryId: string) => void;
     onClearCategories: () => void;
     onCreateCategory: (name: string) => Promise<GenerationCategory | null>;
-    onPreview: () => void;
+    onPreview: (imageId?: string) => void;
     onRetry: () => void;
     onCopyPrompt: (text: string) => void | Promise<void>;
     onEdit: (image: GeneratedImage, index: number) => void;
@@ -2139,7 +2151,7 @@ function HistoryLogCard({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-2">
                 <div ref={categoryMenuRef} className="relative flex flex-wrap gap-1">
-                    <Button size="small" type="text" title="在工作台查看" onClick={() => closeThen(onPreview)}>
+                    <Button size="small" type="text" title="在工作台查看" onClick={() => closeThen(() => onPreview(firstImage?.id))}>
                         查看
                     </Button>
                     <Button size="small" type="text" title="按原参数重新生成" icon={<RotateCcw className="size-3.5" />} onClick={() => closeThen(onRetry)}>
@@ -2196,9 +2208,10 @@ function ReferenceThumbnailOverlay({ references, className = "" }: { references?
     );
 }
 
-function createPendingResult(id: string, snapshot: RequestSnapshot): GenerationResult {
+function createPendingResult(id: string, snapshot: RequestSnapshot, categoryId: string | null): GenerationResult {
     return {
         id,
+        categoryIds: categoryId ? [categoryId] : [],
         status: "pending",
         createdAt: Date.now(),
         prompt: snapshot.text,
@@ -2251,7 +2264,7 @@ function mergePendingLogResults(results: GenerationResult[], logs: GenerationLog
     const updatedResults = results.map((result) => {
         const resultKeys = new Set(imageResultIdentityKeys(result));
         const log = logs.find((item) => imageLogIdentityKeys(item).some((key) => resultKeys.has(key)));
-        return log ? { ...result, id: log.id, taskLogId: log.id, task: log.task, progress: log.task?.progress ?? result.progress, durationMs: log.durationMs || result.durationMs, lastPolledAt: log.lastPolledAt || result.lastPolledAt } : result;
+        return log ? { ...result, id: log.id, categoryIds: log.categoryIds, taskLogId: log.id, task: log.task, progress: log.task?.progress ?? result.progress, durationMs: log.durationMs || result.durationMs, lastPolledAt: log.lastPolledAt || result.lastPolledAt } : result;
     });
     const existingIds = new Set(updatedResults.flatMap(imageResultIdentityKeys));
     const pendingResults = logs.filter((log) => !imageLogIdentityKeys(log).some((key) => existingIds.has(key))).map((log) => createResultFromImageLog(log, "pending"));
@@ -2376,6 +2389,7 @@ function dedupeGenerationResults(results: GenerationResult[]) {
 function createResultFromImageLog(log: GenerationLog, status: GenerationResult["status"]): GenerationResult {
     return {
         id: log.id,
+        categoryIds: log.categoryIds,
         taskLogId: log.id,
         status,
         createdAt: log.createdAt,
@@ -2844,7 +2858,7 @@ function buildLog({
         durationMs,
         successCount,
         failCount,
-        imageCount: status === "生成中" ? 0 : Number(logConfig.count) || successCount,
+        imageCount: status === "生成中" ? 0 : successCount + failCount,
         size: logConfig.size,
         quality: logConfig.quality,
         unitPriceCNY: cost?.unitPriceCNY,
