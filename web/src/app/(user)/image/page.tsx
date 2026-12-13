@@ -1304,10 +1304,8 @@ export default function ImagePage() {
                     onSyncResult={syncResultImage}
                     onSyncLog={syncLogImage}
                     onRetry={retryResult}
-                    tools={<>
-                        <Button type="text" size="small" title="创作工作流" icon={<WandSparkles size={15} />} onClick={() => setWorkflowDrawerOpen(true)}>工作流</Button>
-                        <Button type="text" size="small" className="!hidden @min-[900px]/main:!inline-flex" title={layoutTitle} aria-label={layoutTitle} icon={side ? <PanelBottom size={16} /> : <PanelLeft size={16} />} onClick={() => setWorkbenchLayout(side ? "bottom" : "side")} />
-                    </>}
+                    layoutAction={<Button type="text" size="small" className="!hidden @min-[900px]/main:!inline-flex" title={layoutTitle} aria-label={layoutTitle} icon={side ? <PanelBottom size={16} /> : <PanelLeft size={16} />} onClick={() => setWorkbenchLayout(side ? "bottom" : "side")} />}
+                    tools={<Button type="text" size="small" title="创作工作流" icon={<WandSparkles size={15} />} onClick={() => setWorkflowDrawerOpen(true)}>工作流</Button>}
                     onBrowsePrompts={() => setPicker("prompts")}
                 />
                 <section aria-label="图片创作" className={`thin-scrollbar mx-auto flex max-h-[55dvh] w-full max-w-4xl shrink-0 flex-col gap-2 overflow-y-auto rounded-2xl border border-border bg-background p-3 shadow-sm focus-within:border-foreground/30 ${side ? "@min-[900px]/main:mt-3 @min-[900px]/main:max-h-none @min-[900px]/main:w-[360px]" : ""}`}>
@@ -1432,6 +1430,7 @@ function ReferenceStrip({ references, uploadingCount, onRemove, onChange }: { re
 
 function ResultsPanel({
     tools,
+    layoutAction,
     onBrowsePrompts,
     results,
     logs,
@@ -1466,6 +1465,7 @@ function ResultsPanel({
     onRetry,
 }: {
     tools: ReactNode;
+    layoutAction: ReactNode;
     onBrowsePrompts: () => void;
     results: GenerationResult[];
     logs: GenerationLog[];
@@ -1536,8 +1536,8 @@ function ResultsPanel({
     }, [logs, results]);
 
     return (
-        <div className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-            <UserPageTools summary={<>
+        <div role="region" aria-label="图片选片区" className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto border-y border-border/60 bg-background/55 p-3 @min-[640px]/main:p-4">
+            <UserPageTools layoutAction={layoutAction} summary={<>
                 <h2 className="!m-0 truncate" title={activeCategory?.name}>{activeCategory ? activeCategory.name : resultViewMode === "category" ? "分类" : "全部成果"}</h2>
                 <span className="tabular-nums">{totalCount}</span>
                 {pendingCount > 0 && <span>{pendingCount} 个生成中</span>}
@@ -1778,13 +1778,6 @@ function PendingImageCard({ result, now, onCopyPrompt }: { result: GenerationRes
     return (
         <div className="overflow-hidden rounded-lg border border-dashed border-stone-300 bg-stone-50 dark:border-stone-700 dark:bg-stone-900">
             <div className="relative aspect-[4/3]">
-                <div
-                    className="absolute inset-0 opacity-60"
-                    style={{
-                        backgroundImage: "radial-gradient(circle, rgba(120,113,108,0.35) 1.4px, transparent 1.6px)",
-                        backgroundSize: "16px 16px",
-                    }}
-                />
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-stone-500 dark:text-stone-400">
                     <LoaderCircle className="size-6 animate-spin" />
                     <span>生成中</span>

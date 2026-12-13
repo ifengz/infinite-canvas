@@ -160,7 +160,7 @@
     }
 }
 
-:is(.workbench-image-light, .workbench-image-dark, .workbench-video-light, .workbench-video-dark) {
+:is(.workbench-image-light, .workbench-image-dark, .workbench-video-light, .workbench-video-dark, .workbench-3d-light, .workbench-3d-dark) {
     --background: var(--ant-color-bg-container);
     --foreground: var(--ant-color-text);
     --border: var(--ant-color-border);

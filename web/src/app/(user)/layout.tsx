@@ -26,7 +26,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const { message } = App.useApp();
     const canvasError = useCanvasStore((state) => Object.values(state.errors).find(Boolean));
     const isCanvasEditor = /^\/canvas\/[^/]+/.test(pathname);
-    const isWorkbench = pathname === "/image" || pathname === "/video";
+    const isWorkbench = pathname === "/image" || pathname === "/video" || pathname === "/3d";
     const isProtectedPage = !publicPaths.includes(pathname);
 
     useEffect(() => {

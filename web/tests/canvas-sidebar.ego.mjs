@@ -6,7 +6,7 @@ const devCanvas = /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/canvas\/[^/]+
 const routes = {
     '/': '套用提示词', '/prompts': 'Amazon 主图', '/login': '账号登录', '/tokendance/callback': '授权信息已失效',
     '/canvas': 'Sidebar-E2E-208', '/canvas/vSbMsBJRcmlDNXyzpW0tq': '回归配置',
-    '/3d': '3D 视窗',
+    '/3d': 'AI 导演台', '/3d/modeling': '3D 视窗',
     '/assets': '我的素材', '/asset-library': '素材库', '/image': '生图工作台', '/video': '视频创作台', '/workflows': '新建工作流',
     '/admin': '用户管理', '/admin/users': '用户管理', '/admin/usage': '使用统计', '/admin/credit-logs': '算力点日志',
     '/admin/image-tasks': '图片记录', '/admin/video-tasks': '视频记录', '/admin/model-prices': '模型成本价',
@@ -42,11 +42,11 @@ export async function measurePages(page, paths = Object.keys(routes)) {
                 return loaded('/api/admin/') && document.querySelector('header')?.innerText.includes(label) && document.querySelector('main')?.innerText.trim() && !document.querySelector('main .ant-spin-spinning');
             }
             if (target.startsWith('/canvas/')) return document.querySelector(`aside button[title="${label}"]`)?.offsetWidth && document.querySelector('aside h2 span')?.textContent === '208';
-            if (target === '/3d') {
+            if (target === '/3d/modeling') {
                 const canvas = document.querySelector(`canvas[aria-label="${label}"]`);
                 return canvas?.clientWidth && canvas.width === Math.floor(canvas.clientWidth * Math.min(devicePixelRatio, 2)) && !document.querySelector('main [role=alert]');
             }
-            if (target === '/image' || target === '/video') return document.querySelector(`header button[aria-label="切换页面，当前：${label}"]`)?.offsetWidth && document.querySelector('main [contenteditable=true], main textarea')?.offsetWidth;
+            if (['/image', '/video', '/3d'].includes(target)) return document.querySelector('header button[aria-label="打开工作台菜单"]')?.closest('header').innerText.includes(label) && document.querySelector('main [contenteditable=true], main textarea')?.offsetWidth;
             if (['/assets', '/asset-library', '/login'].includes(target)) return [...document.querySelectorAll('h1')].some((title) => title.innerText.includes(label));
             return document.body.innerText.includes(label);
         }, { target, label, reads }, { timeout: 20000 }).catch((error) => { throw new Error(`${path}: ${error.message}`); });

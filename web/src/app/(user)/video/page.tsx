@@ -1927,13 +1927,12 @@ function ResultsPanel({
 
     return (
         <section className={`flex min-w-0 flex-1 flex-col ${layout === "bottom" ? "min-h-0" : "min-h-80 @min-[900px]/main:min-h-0"}`}>
-            <UserPageTools summary={<>
+            <UserPageTools layoutAction={<Button type="text" size="small" title={layoutTitle} aria-label={layoutTitle} icon={layout === "bottom" ? <PanelLeft size={16} /> : <PanelBottom size={16} />} onClick={() => onLayoutChange(layout === "bottom" ? "side" : "bottom")} />} summary={<>
                 <h2 className="!m-0">全部成果</h2>
                 <span className="tabular-nums">{totalCount}</span>
                 {pendingCount > 0 && <span>{pendingCount} 个生成中</span>}
             </>}>
                 <Button type="text" size="small" icon={<Plus className="size-3.5" />} onClick={onCreateSession}>新建</Button>
-                <Button type="text" size="small" title={layoutTitle} aria-label={layoutTitle} icon={layout === "bottom" ? <PanelLeft size={16} /> : <PanelBottom size={16} />} onClick={() => onLayoutChange(layout === "bottom" ? "side" : "bottom")} />
                 {visibleLogs.length > 0 && <Button size="small" type="text" icon={<CheckSquare className="size-3.5" />} onClick={toggleVisibleLogs}>{allSelected ? "取消" : "全选"}</Button>}
                 {selectedLogIds.length > 0 && <>
                     <Button size="small" type="text" icon={<Download className="size-3.5" />} disabled={!selectedVideos.length} onClick={() => selectedVideos.forEach(onDownload)}>下载</Button>

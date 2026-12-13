@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 export async function checkViewportDraws(page) {
-    assert.match(await page.url(), /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/3d$/);
+    assert.match(await page.url(), /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/3d\/modeling$/);
     const probe = () => {
         window.gridDraws = 0;
         const gl = WebGL2RenderingContext.prototype;
@@ -35,7 +35,7 @@ export async function checkViewportDraws(page) {
 }
 
 export async function checkEditor(page) {
-    assert.match(await page.url(), /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/3d$/);
+    assert.match(await page.url(), /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/3d\/modeling$/);
     const button = (label) => `button[aria-label="${label}"]`;
     const field = (label) => `input[aria-label="${label}"]`;
     const list = 'select[aria-label="场景对象"]';
@@ -77,7 +77,7 @@ export async function checkEditor(page) {
 }
 
 export async function exportScene(page, format) {
-    assert.match(await page.url(), /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/3d$/);
+    assert.match(await page.url(), /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/3d\/modeling$/);
     const labels = { png: "图片 · PNG", mp4: "环绕视频 · 10 秒 MP4", blend: "Blender 工程" };
     await page.click('loc=role:button[name="导出"]');
     const start = await page.evaluate(() => performance.now());

@@ -66,7 +66,7 @@ export function WorkbenchFrame({ picker, onPickerChange, onInsertAsset, onSelect
                 <AssetPickerModal open={picker === "assets"} defaultTab="my-assets" onInsert={(payload) => { onInsertAsset(payload); close(); }} onClose={close} />
                 <PromptSelectDialog open={picker === "prompts"} onOpenChange={(open) => onPickerChange(open ? "prompts" : null)} onSelect={onSelectPrompt} />
             </>}
-            <div className="@container/main workspace-dots flex min-w-0 flex-1 flex-col">
+            <div className="@container/main flex min-w-0 flex-1 flex-col">
                 <UserPageHeader pathname={pathname} toolsRef={setToolsHost} />
                 <UserPageToolsContext.Provider value={toolsHost}>{children}</UserPageToolsContext.Provider>
             </div>

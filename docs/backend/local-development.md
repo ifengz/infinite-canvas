@@ -53,7 +53,11 @@ http://localhost:2325
 
 需保留正在运行的 2325 服务时，另开 `bun run dev:compare`，访问 `http://127.0.0.1:2327`。它使用独立的编译目录，但共用后端。不同端口的浏览器登录、本地配置和未同步草稿不共享，不要在两个窗口同时编辑同一个项目。
 
-## 可选：3D 开发环境导出
+## 可选：AI 导演台与 3D 建模
+
+`/3d` 新场景仅供开发环境管理员建模和渲染。选文本渠道、输入需求，图片需单独勾选才发送。模型返回几何、材质与相机数据，不执行模型脚本。Three.js 预览可点选部件，拖动后采用当前机位。默认先看模型，可切换自动渲染。Next.js 经 `/api/3d/render` 校验并调用 `web/scripts/render-director.py`，输出 PNG 或 Blender 工程。需保持页面打开。导出的导演工程 JSON 不含参考图，可重新导入。此路径不生成视频。
+
+旧静图草稿使用 Remotion Player 预览，FFmpeg 导出需要 `libx264`、`zoompan` 和 `drawtext`。可用 `FFMPEG_PATH` 指定程序，`DIRECTOR_FONT` 指定支持中文的字体；默认 Windows 使用微软雅黑，Linux 使用 Noto Sans CJK。商用前核对 [Remotion 许可](https://www.remotion.dev/license)。
 
 只有运行 Next.js 的开发机需要安装 Blender 的 Python 模块。浏览器端无需安装。Windows 在仓库根目录执行：
 
@@ -62,7 +66,7 @@ uv venv --python 3.13 data/blender-5
 uv pip install --python data/blender-5/Scripts/python.exe bpy==5.3.1
 ```
 
-在 `web` 目录启动前端，登录后进入 `/3d`，添加物体并导出。开发模式默认从上述环境运行 `web/scripts/render-scene.py`。自定义环境需将 `BLENDER_PYTHON` 指向装有 `bpy` 的 Python 解释器，不是 Blender 可执行文件。该接口在 Next.js 所在机器执行，不会连接宝塔上的试渲容器。
+在 `web` 目录启动前端，登录后进入 `/3d/modeling`，添加物体并导出。开发模式默认从上述环境运行 `web/scripts/render-scene.py`。自定义环境需将 `BLENDER_PYTHON` 指向装有 `bpy` 的 Python 解释器，不是 Blender 可执行文件。该接口在 Next.js 所在机器执行，不会连接宝塔上的试渲容器。
 
 ## 常见场景
 

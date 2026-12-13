@@ -1,7 +1,7 @@
 "use client";
 
 import { Dropdown, Popover } from "antd";
-import { ArrowLeft, Check, ChevronDown, Ellipsis, LoaderCircle } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Ellipsis, Home, LoaderCircle, Menu } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, memo, useContext, useEffect, useState, useTransition, type ReactNode, type Ref } from "react";
@@ -11,13 +11,14 @@ import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { navigationHref, navigationTools } from "@/constant/navigation-tools";
 
 const pageTitles: Record<string, string> = {
+    "/3d/modeling": "3D 建模",
     "/asset-library": "素材库",
     "/workflows": "创作工作流",
 };
 
 export const UserPageToolsContext = createContext<HTMLDivElement | null>(null);
 
-export function UserPageTools({ summary, children }: { summary: ReactNode; children: ReactNode }) {
+export function UserPageTools({ summary, layoutAction, children }: { summary: ReactNode; layoutAction?: ReactNode; children: ReactNode }) {
     const host = useContext(UserPageToolsContext);
     const [wide, setWide] = useState(false);
     const [open, setOpen] = useState(false);
@@ -29,7 +30,7 @@ export function UserPageTools({ summary, children }: { summary: ReactNode; child
     }, [host]);
     if (!host) return null;
 
-    return createPortal(wide ? (
+    const tools = wide ? (
         <>
             <div className="ml-2 flex min-w-0 items-center gap-2 border-l border-border pl-4 text-xs text-muted-foreground">{summary}</div>
             <div className="ml-auto flex shrink-0 items-center gap-1">{children}</div>
@@ -43,11 +44,12 @@ export function UserPageTools({ summary, children }: { summary: ReactNode; child
                 }}>{children}</div>
             </div>
         }>
-            <button type="button" aria-label="更多工具" title="更多工具" aria-expanded={open} className="grid size-8 place-items-center rounded-lg hover:bg-muted">
+            <button type="button" aria-label="更多工具" title="更多工具" aria-expanded={open} className="ml-auto grid size-8 shrink-0 place-items-center rounded-lg hover:bg-muted">
                 <Ellipsis className="size-5" />
             </button>
         </Popover>
-    ), host);
+    );
+    return createPortal(<>{layoutAction}{tools}</>, host);
 }
 
 export const UserPageHeader = memo(function UserPageHeader({ pathname, toolsRef }: { pathname: string; toolsRef?: Ref<HTMLDivElement> }) {
@@ -63,11 +65,25 @@ export const UserPageHeader = memo(function UserPageHeader({ pathname, toolsRef 
 
     return (
         <header className={`flex shrink-0 items-center gap-1 whitespace-nowrap px-2 ${toolsRef ? "h-16 @min-[500px]/main:px-4" : "h-13 bg-background sm:px-5"}`}>
-            <Link href="/" aria-label="返回首页" title="返回首页" className="inline-flex h-9 min-w-9 items-center justify-center gap-2 rounded-lg px-2 text-sm !text-muted-foreground transition-colors hover:bg-muted hover:!text-foreground">
-                <ArrowLeft className="size-[18px]" />
-                {!title && "返回首页"}
-            </Link>
-            {title && (
+            {toolsRef ? (
+                <div className="flex shrink-0 items-center gap-1 @min-[500px]/main:gap-3">
+                    <Dropdown trigger={["click"]} placement="bottomLeft" menu={{
+                        items: [{ key: "/", icon: <Home className="size-4" />, label: "主页" }, { type: "divider" }, ...items],
+                        onClick: ({ key }) => startTransition(() => router.push(key)),
+                    }}>
+                        <button type="button" aria-label="打开工作台菜单" title="打开工作台菜单" aria-haspopup="menu" aria-busy={pending} className="grid size-7 place-items-center rounded-full transition hover:bg-current/5 @min-[500px]/main:size-9">
+                            {pending ? <LoaderCircle className="size-5 animate-spin" /> : <Menu className="size-5" />}
+                        </button>
+                    </Dropdown>
+                    <span className="text-[15px] font-semibold @min-[500px]/main:text-lg">{title}</span>
+                </div>
+            ) : (
+                <Link href="/" aria-label="返回首页" title="返回首页" className="inline-flex h-9 min-w-9 items-center justify-center gap-2 rounded-lg px-2 text-sm !text-muted-foreground transition-colors hover:bg-muted hover:!text-foreground">
+                    <ArrowLeft className="size-[18px]" />
+                    {!title && "返回首页"}
+                </Link>
+            )}
+            {title && !toolsRef && (
                 <Dropdown trigger={["click"]} placement="bottomLeft" menu={{ items, onClick: ({ key }) => startTransition(() => router.push(key)) }}>
                     <button type="button" aria-label={`切换页面，当前：${title}`} aria-haspopup="menu" aria-busy={pending} className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-[15px] font-semibold transition-colors hover:bg-muted">
                         {title}
@@ -76,7 +92,7 @@ export const UserPageHeader = memo(function UserPageHeader({ pathname, toolsRef 
                 </Dropdown>
             )}
             {title && <>
-                <div ref={toolsRef} className="flex min-w-0 flex-1 items-center justify-end gap-3 not-empty:mr-1 not-empty:border-r not-empty:border-border not-empty:pr-1 sm:not-empty:mr-2 sm:not-empty:pr-3" />
+                <div ref={toolsRef} className="flex min-w-0 flex-1 items-center gap-1 not-empty:mr-1 not-empty:border-r not-empty:border-border not-empty:pr-1 sm:not-empty:mr-2 sm:not-empty:pr-3" />
                 <UserStatusActions variant={toolsRef ? "canvas" : "default"} showVersionAndGitHub={false} />
             </>}
         </header>

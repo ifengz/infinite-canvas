@@ -77,15 +77,19 @@ function workbench(mode: CanvasColorTheme, background: string, panel: string, fi
 
 const workbenchThemes = {
     "/image": {
-        light: workbench("light", "#eff6f1", "#f8fcf9", "#e9f3ed", "#ccdcd2", "#1b3026", "#576e60", "#206346", "#d7ecdf"),
-        dark: workbench("dark", "#191f1c", "#212b26", "#2b3932", "#405348", "#e4f0e9", "#a6bcaf", "#9dd9b6", "#324e3f"),
+        light: workbench("light", "#fbefe9", "#fffbf8", "#f8e9e1", "#e6cfc4", "#382725", "#795c55", "#974533", "#f5d9cd"),
+        dark: workbench("dark", "#241c1b", "#302523", "#3b2e2a", "#58443e", "#f7eae5", "#d5b9ae", "#f2b19b", "#55382f"),
     },
     "/video": {
         light: workbench("light", "#eef3f9", "#f7faff", "#e7eff9", "#c8d7e9", "#1c3049", "#536a84", "#265a99", "#d7e7fa"),
         dark: workbench("dark", "#191c21", "#212832", "#2b3543", "#414f63", "#e2ebf8", "#a8bad2", "#a3c9fa", "#304765"),
     },
+    "/3d": {
+        light: workbench("light", "#f2eff8", "#fcfaff", "#eee9f7", "#d9d0e8", "#302743", "#68597e", "#684993", "#e6dff5"),
+        dark: workbench("dark", "#1e1b25", "#2a2534", "#362e43", "#514762", "#f1eafa", "#c3b7d6", "#d4baf8", "#4a395f"),
+    },
 };
 
 export function workbenchTheme(pathname: string, mode: CanvasColorTheme) {
-    return pathname === "/image" || pathname === "/video" ? workbenchThemes[pathname][mode] : undefined;
+    return pathname === "/image" || pathname === "/video" || pathname === "/3d" ? workbenchThemes[pathname][mode] : undefined;
 }
