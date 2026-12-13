@@ -16,7 +16,7 @@ type Props = {
     onPickerChange: (picker: WorkbenchPicker) => void;
     onInsertAsset: (payload: InsertAssetPayload) => void;
     onSelectPrompt: (prompt: string) => void;
-    works: { id: string; title: string; detail: string; onOpen: () => void }[];
+    works?: { id: string; title: string; detail: string; onOpen: () => void }[];
     children: ReactNode;
 };
 
@@ -47,12 +47,12 @@ export function WorkbenchFrame({ picker, onPickerChange, onInsertAsset, onSelect
     return (
         <div className="flex h-full overflow-hidden text-foreground" style={{ background: theme.canvas.background }}>
             {desktop ? (
-                <CreationSidePanel workbench tab={picker ?? "assets"} open={picker !== null} pinned={pinned} onPin={setPinned} width={width} onWidthChange={setWidth} onClose={close}
+                <CreationSidePanel workbench hideWorks={!works} tab={picker ?? "assets"} open={picker !== null} pinned={pinned} onPin={setPinned} width={width} onWidthChange={setWidth} onClose={close}
                     onSelect={(key) => { if (key !== "canvas" && key !== "inspiration") onPickerChange(key); }}>
                     <div className="min-h-0 flex-1">
                         {picker === "assets" && <CanvasAssetsTab theme={theme} onPick={(payload) => { onInsertAsset(payload); if (!pinned) close(); }} />}
                         {picker === "prompts" && userId && <CanvasPromptsTab key={userId} userId={userId} theme={theme} onPick={(prompt) => { onSelectPrompt(prompt); if (!pinned) close(); }} />}
-                        {picker === "works" && <div className="thin-scrollbar h-full overflow-y-auto px-2 pb-3">
+                        {picker === "works" && works && <div className="thin-scrollbar h-full overflow-y-auto px-2 pb-3">
                             {works.length ? works.map((work) => (
                                 <button key={work.id} type="button" title="复用生成参数" className="flex w-full flex-col gap-1 rounded-md px-2 py-2 text-left hover:bg-current/5" onClick={() => { work.onOpen(); if (!pinned) close(); }}>
                                     <span className="w-full truncate text-sm">{work.title}</span>

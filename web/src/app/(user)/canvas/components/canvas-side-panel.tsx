@@ -160,12 +160,13 @@ type CreationSidePanelProps = Pick<Props, "open" | "width" | "onWidthChange" | "
     pinned: boolean;
     nodeCount?: number;
     workbench?: boolean;
+    hideWorks?: boolean;
     onClose: () => void;
     onSelect: (key: PanelTab) => void;
     children: ReactNode;
 };
 
-export function CreationSidePanel({ tab, open, pinned, width, onWidthChange, onPin, onClose, onSelect, children, nodeCount, workbench }: CreationSidePanelProps) {
+export function CreationSidePanel({ tab, open, pinned, width, onWidthChange, onPin, onClose, onSelect, children, nodeCount, workbench, hideWorks }: CreationSidePanelProps) {
     const theme = useCreationTheme();
     const root = useRef<HTMLDivElement>(null);
     const titleFor = (key: PanelTab) => workbench && key === "works" ? "作品" : tabs[key].title;
@@ -199,6 +200,7 @@ export function CreationSidePanel({ tab, open, pinned, width, onWidthChange, onP
         <div ref={root} className="relative z-[60] flex h-full shrink-0" style={{ color: theme.node.text }} data-canvas-no-zoom>
             <nav aria-label={workbench ? "创作工具" : "画布工具"} className="flex w-12 flex-col items-center gap-2 overflow-y-auto border-r py-2" style={{ background: theme.node.panel, borderColor: theme.toolbar.border }}>
                 {(Object.keys(tabs) as PanelTab[]).map((key) => {
+                    if (hideWorks && key === "works") return null;
                     const { label, Icon } = tabs[key];
                     const active = open && key === tab;
                     const className = "flex h-12 w-10 shrink-0 flex-col items-center justify-center gap-1 rounded-lg hover:bg-current/5";
