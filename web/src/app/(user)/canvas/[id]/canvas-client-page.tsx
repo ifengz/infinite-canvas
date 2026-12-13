@@ -545,6 +545,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const previewLayerIdsRef = useRef(new Map<string, string[]>());
     const autoSavedSourcesRef = useRef(new Map<string, string>());
     const autoSavedImageKeysRef = useRef(new Set<string>());
+    const savedBlobsRef = useRef(new Map<string, string | null>());
     const autoSaveInitializedRef = useRef<string | null>(null);
     const consumedAgentRequestProjectRef = useRef<string | null>(null);
     const connectionsRef = useRef(connections);
@@ -3058,13 +3059,19 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const url = origin.sourceUrl || origin.sourceImageUrl;
             const source = url ? new URL(url).hostname : node.metadata?.screenshotHash ? "剪贴板截图" : "Canvas";
             const metadata = { source: "canvas", nodeId: node.id, ...origin };
+            const originalBlob = !node.metadata?.storageKey && node.metadata?.content?.startsWith("blob:") ? node.metadata.content : undefined;
+            const previousAsset = originalBlob ? savedBlobsRef.current.get(originalBlob) : undefined;
+            if (previousAsset === null) return;
             const saved = useAssetStore.getState().assets.some((asset) => {
+                if ((asset.kind === "video" && node.type === CanvasNodeType.Video) || (asset.kind === "audio" && node.type === CanvasNodeType.Audio)) {
+                    return node.metadata?.storageKey ? asset.data.storageKey === node.metadata.storageKey : asset.data.url === node.metadata?.content;
+                }
                 if (asset.metadata?.sourceUrl !== origin.sourceUrl || asset.metadata?.sourceImageUrl !== origin.sourceImageUrl) return false;
                 if (asset.kind === "text" && node.type === CanvasNodeType.Text) {
                     return (url || asset.metadata?.nodeId === node.id) && asset.data.content === node.metadata?.content?.trim();
                 }
                 if (asset.kind !== "image" || !isCanvasImageNodeType(node.type)) return false;
-                return node.metadata?.storageKey ? asset.data.storageKey === node.metadata.storageKey : asset.coverUrl === node.metadata?.content;
+                return node.metadata?.storageKey ? asset.data.storageKey === node.metadata.storageKey : asset.coverUrl === node.metadata?.content || asset.id === previousAsset;
             });
             if (saved) {
                 if (!silent) message.info("已在我的素材中");
@@ -3083,13 +3090,21 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 message.success("已加入我的素材");
                 return;
             }
+            if (node.type === CanvasNodeType.Audio) {
+                if (!node.metadata?.content) return message.error("没有可保存的音频");
+                const { content, storageKey, bytes, mimeType, durationMs, prompt } = node.metadata;
+                addAsset({ kind: "audio", title: node.title || "画布音频", coverUrl: "", tags: [], source: "Canvas", data: { url: content, storageKey, bytes, mimeType: mimeType || "audio/mpeg", durationMs }, metadata: { ...metadata, prompt } });
+                message.success("已加入我的素材");
+                return;
+            }
             if (!node.metadata?.content) return message.error("没有可保存的图片");
+            if (originalBlob) savedBlobsRef.current.set(originalBlob, null);
             try {
-                const stored = !node.metadata.storageKey && node.metadata.content.startsWith("blob:") ? await uploadImage(node.metadata.content, { localOnly: true }) : null;
+                const stored = originalBlob ? await uploadImage(originalBlob, { localOnly: true }) : null;
                 const imageUrl = stored?.url || node.metadata.content;
                 const storageKey = stored?.storageKey || node.metadata.storageKey;
                 const dataUrl = storageKey ? "" : imageUrl;
-                addAsset({
+                const assetId = addAsset({
                     kind: "image",
                     title: node.metadata?.prompt?.slice(0, 24) || (url || node.metadata.screenshotHash ? node.title : "画布图片"),
                     coverUrl: imageUrl,
@@ -3105,8 +3120,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     },
                     metadata: { ...metadata, prompt: node.metadata?.prompt },
                 });
+                if (originalBlob) savedBlobsRef.current.set(originalBlob, assetId);
                 if (!silent) message.success("已加入我的素材");
             } catch (error) {
+                if (originalBlob) savedBlobsRef.current.delete(originalBlob);
                 message.error(error instanceof Error ? `图片加入素材失败：${error.message}` : "图片加入素材失败");
             }
         },
