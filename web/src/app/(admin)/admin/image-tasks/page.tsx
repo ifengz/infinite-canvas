@@ -8,18 +8,18 @@ import { costAmount, formatAmount, taskCsv, useAdminTasks } from "../use-admin-t
 import { adminImageMediaUrl, adminImageThumbUrl, fetchAdminImageTask, fetchAdminImageTasks, fetchAdminImageTasksExport, type AdminImageTask } from "@/services/api/admin";
 import { useUserStore } from "@/stores/use-user-store";
 
-function TaskImage({ item }: { item: AdminImageTask }) {
+function TaskImage({ item, position = 0 }: { item: AdminImageTask; position?: number }) {
     const [source, setSource] = useState<"server" | "direct" | "failed">("server");
     if (source === "failed") {
         return <button type="button" className="cursor-pointer text-xs" title="图片暂不可用，点击重新加载" onClick={() => setSource("server")}>重试</button>;
     }
-    const direct = source === "direct" && item.imageUrl;
+    const direct = source === "direct" && position === 0 && item.imageUrl;
     return (
         <Image
-            src={direct || adminImageThumbUrl(item.id)}
-            preview={{ src: direct || adminImageMediaUrl(item.id) }}
+            src={direct || adminImageThumbUrl(item.id, position)}
+            preview={{ src: direct || adminImageMediaUrl(item.id, position) }}
             referrerPolicy="no-referrer"
-            onError={() => setSource(source === "server" && item.imageUrl ? "direct" : "failed")}
+            onError={() => setSource(source === "server" && position === 0 && item.imageUrl ? "direct" : "failed")}
             alt="生成图"
             width={56}
             height={42}
@@ -92,7 +92,22 @@ export default function AdminImageTasksPage() {
 
     const columns = useMemo(
         () => [
-            { title: "生成图", key: "image", width: 80, render: (_: unknown, item: AdminImageTask) => item.hasImage ? (
+            { title: "生成图", key: "image", width: 148, render: (_: unknown, item: AdminImageTask) => item.archives?.length ? (
+                <Image.PreviewGroup>
+                    <Flex gap={6} wrap>
+                        {item.archives.map(({ position, status, error }) => (
+                            <Flex key={`${item.id}:${position}:${status}`} vertical align="center" gap={2}>
+                                <TaskImage item={item} position={position} />
+                                <Tooltip title={error}>
+                                    <Typography.Text style={{ fontSize: 12 }} type={status === "failed" ? "danger" : error ? "warning" : "secondary"}>
+                                        {status === "ready" ? "已归档" : status === "failed" ? "归档失败" : error ? "待重试" : "归档中"}
+                                    </Typography.Text>
+                                </Tooltip>
+                            </Flex>
+                        ))}
+                    </Flex>
+                </Image.PreviewGroup>
+            ) : item.hasImage ? (
                 <TaskImage key={item.id + item.imageUrl} item={item} />
             ) : <Typography.Text type="secondary">-</Typography.Text> },
             { title: "时间", dataIndex: "createdAt", width: 170, render: (value: string) => formatTime(value) },

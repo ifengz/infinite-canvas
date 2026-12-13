@@ -266,6 +266,22 @@ func UploadStorageObjectWithProvider(ctx context.Context, filename string, conte
 	objectKey := strings.Trim(strings.Trim(provider.PathPrefix, "/")+"/"+userID+"/"+nowTime.Format("2006/01/02")+"/"+objectID+ext, "/")
 	sum := sha256.Sum256(data)
 	payloadHash := hex.EncodeToString(sum[:])
+	if !usingUserProvider && provider.Type == model.StorageProviderTypeWebDAV && strings.HasPrefix(contentType, "image/") {
+		defer lockImageContent(payloadHash)()
+		stored, found, err := repository.StoredImage(userID, provider.ID, payloadHash)
+		if err != nil {
+			return UploadedStorageObject{}, err
+		}
+		if found {
+			protected, err := repository.ImageArchiveUsesObject(stored.ID)
+			if err != nil {
+				return UploadedStorageObject{}, err
+			}
+			if protected {
+				return UploadedStorageObject{ID: stored.ID, URL: "/api/files/" + stored.ID + "/content", StorageKey: "server:" + stored.ID, Bytes: stored.Bytes, MimeType: stored.MimeType}, nil
+			}
+		}
+	}
 	if err := putStorageObject(provider, objectKey, contentType, data, payloadHash); err != nil {
 		return UploadedStorageObject{}, err
 	}
@@ -342,6 +358,12 @@ func DeleteStorageObject(ctx context.Context, id string, providerInput *StorageO
 	}
 	if user, ok := UserFromContext(ctx); ok && object.CreatedBy != "" && object.CreatedBy != user.ID {
 		return errors.New("无权删除该对象")
+	}
+	if object.SHA256 != "" {
+		defer lockImageContent(object.SHA256)()
+		if protected, err := repository.ImageArchiveUsesObject(id); err != nil || protected {
+			return err
+		}
 	}
 	settings, err := repository.GetSettings()
 	if err != nil {

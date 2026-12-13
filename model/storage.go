@@ -11,7 +11,7 @@ type StorageObject struct {
 	Bytes      int64  `json:"bytes"`
 	Width      int    `json:"width"`
 	Height     int    `json:"height"`
-	SHA256     string `json:"sha256" gorm:"size:64"`
+	SHA256     string `json:"sha256" gorm:"size:64;index"`
 	Direct     bool   `json:"direct"`
 	CreatedBy  string `json:"createdBy" gorm:"index"`
 	CreatedAt  string `json:"createdAt" gorm:"size:64"`

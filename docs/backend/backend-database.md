@@ -32,6 +32,7 @@ description: 当前后端主要数据表与字段说明
 - `video_generation_logs`
 - `image_generation_logs`
 - `canvas_image_tasks`
+- `image_archives`
 - `canvas_audio_tasks`
 - `comfy_bridges`
 - `comfy_bridge_requests`
@@ -263,6 +264,10 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 | `created_at` | string | 创建时间 |
 | `updated_at` | string | 更新时间 |
 | `deleted_at` | string | 软删除时间，空字符串表示未删除 |
+
+### image_archives
+
+新图片任务完成时同事务写入。`task_id` 和从 0 开始的 `position` 组成主键，顺序与生成结果一致。`status` 为 `pending`、`ready` 或 `failed`，`attempts` 记录已处理次数，`error` 只保存安全错误。`next_at` 为下次可领取时间或租约到期时间（毫秒），与状态组成索引。`object_id` 索引指向经回读校验的 `storage_objects`，按同账号、同全局 WebDAV 和 `sha256` 索引查重。队列不存图片。
 
 ### canvas_image_tasks
 

@@ -90,6 +90,9 @@ func CompleteWorkflowTask(taskID, status string, urls []string, failure string, 
 			if update.RowsAffected == 0 {
 				return nil
 			}
+			if err := enqueueImageArchives(tx, task); err != nil {
+				return err
+			}
 			credits, workflowRef, userID, changed = task.Credits, task.WorkflowRef, task.UserID, true
 		case strings.HasPrefix(taskID, "wf-video-"):
 			var task model.VideoTask

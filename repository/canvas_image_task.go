@@ -23,14 +23,89 @@ func UpdateCanvasImageTask(task model.CanvasImageTask) (model.CanvasImageTask, e
 		return task, err
 	}
 
-	return task, db.Model(&model.CanvasImageTask{}).
-		Where("user_id = ? AND id = ? AND status <> ?", task.UserID, task.ID, "cancelled").
-		Select(
-			"Status", "Progress", "ResponseBody", "Error", "ErrorDetail",
-			"ImageURL", "ImageURLs", "StorageKey", "Width", "Height",
-			"MimeType", "Bytes", "Credits", "AmountCNY", "UpstreamBilling", "UpstreamPoints", "CostSource", "UpdatedAt", "StartedAt", "CompletedAt",
-		).
-		Updates(&task).Error
+	return task, db.Transaction(func(tx *gorm.DB) error {
+		update := tx.Model(&model.CanvasImageTask{}).
+			Where("user_id = ? AND id = ? AND status NOT IN ?", task.UserID, task.ID, []string{"cancelled", "completed"}).
+			Select(
+				"Status", "Progress", "ResponseBody", "Error", "ErrorDetail",
+				"ImageURL", "ImageURLs", "StorageKey", "Width", "Height",
+				"MimeType", "Bytes", "Credits", "AmountCNY", "UpstreamBilling", "UpstreamPoints", "CostSource", "UpdatedAt", "StartedAt", "CompletedAt",
+			).
+			Updates(&task)
+		if update.Error != nil || update.RowsAffected == 0 {
+			return update.Error
+		}
+		return enqueueImageArchives(tx, task)
+	})
+}
+
+func enqueueImageArchives(tx *gorm.DB, task model.CanvasImageTask) error {
+	if task.Status != "completed" {
+		return nil
+	}
+	jobs := make([]model.ImageArchive, max(1, len(task.ImageURLs)))
+	for position := range jobs {
+		jobs[position] = model.ImageArchive{TaskID: task.ID, Position: position, Status: "pending", NextAt: time.Now().UnixMilli()}
+	}
+	return tx.Create(&jobs).Error
+}
+
+func ImageArchiveOwner(taskID string) (model.AuthUser, error) {
+	var owner model.AuthUser
+	db, err := DB()
+	if err != nil {
+		return owner, err
+	}
+	err = db.Model(&model.User{}).Select("users.id, users.role").
+		Joins("JOIN canvas_image_tasks ON canvas_image_tasks.user_id = users.id").
+		Where("canvas_image_tasks.id = ? AND canvas_image_tasks.status = 'completed'", taskID).Take(&owner).Error
+	return owner, err
+}
+
+func ClaimImageArchive() (model.ImageArchive, bool, error) {
+	var job model.ImageArchive
+	db, err := DB()
+	if err != nil {
+		return job, false, err
+	}
+	now := time.Now()
+	result := db.Where("status = ? AND next_at <= ?", "pending", now.UnixMilli()).Order("next_at, task_id, position").Limit(1).Find(&job)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return job, false, result.Error
+	}
+	lease := now.Add(15 * time.Minute).UnixMilli()
+	result = archiveLease(db, job).Update("next_at", lease)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return model.ImageArchive{}, false, gorm.ErrRecordNotFound
+	}
+	job.NextAt = lease
+	return job, result.RowsAffected == 1, result.Error
+}
+
+func archiveLease(db *gorm.DB, job model.ImageArchive) *gorm.DB {
+	return db.Model(&model.ImageArchive{}).Where("task_id = ? AND position = ? AND status = 'pending' AND next_at = ?", job.TaskID, job.Position, job.NextAt)
+}
+
+func FinishImageArchive(job model.ImageArchive, next int64) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	result := archiveLease(db, job).Updates(map[string]any{"status": job.Status, "object_id": job.ObjectID, "next_at": next, "attempts": job.Attempts, "error": job.Error})
+	if result.Error == nil && result.RowsAffected == 0 {
+		return errors.New("归档租约已失效")
+	}
+	return result.Error
+}
+
+func ImageArchives(ids []string) ([]model.ImageArchive, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var jobs []model.ImageArchive
+	err = db.Where("task_id IN ?", ids).Order("position").Find(&jobs).Error
+	return jobs, err
 }
 
 const visibleImageTask = "NOT EXISTS (SELECT 1 FROM image_generation_logs WHERE user_id = canvas_image_tasks.user_id AND task_id = canvas_image_tasks.id AND deleted_at <> '')"
@@ -123,6 +198,22 @@ func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, e
 	// base64 内联图仍返回空，由缩略图接口在服务端缩放，避免整段 base64 进列表。
 	listSelect := append(append([]string{}, adminImageTaskListSelect...), "(CASE WHEN image_url LIKE 'http%' THEN image_url ELSE '' END) AS image_url")
 	err = tx.Select(listSelect).Order("created_at DESC, id DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	if err == nil && len(tasks) > 0 {
+		ids := make([]string, len(tasks))
+		byID := make(map[string]*model.CanvasImageTask, len(tasks))
+		for index := range tasks {
+			ids[index] = tasks[index].ID
+			byID[ids[index]] = &tasks[index]
+		}
+		jobs, loadErr := ImageArchives(ids)
+		if loadErr != nil {
+			return nil, 0, loadErr
+		}
+		for _, job := range jobs {
+			task := byID[job.TaskID]
+			task.Archives = append(task.Archives, job)
+		}
+	}
 	return tasks, total, err
 }
 
@@ -133,7 +224,7 @@ func GetAdminCanvasImageTaskImage(id string) (model.CanvasImageTask, bool, error
 		return model.CanvasImageTask{}, false, err
 	}
 	var task model.CanvasImageTask
-	err = db.Select("id", "user_id", "source", "source_id", "node_id", "status", "image_url", "storage_key", "mime_type", "CASE WHEN image_url LIKE 'http%' THEN image_urls END AS image_urls").First(&task, "id = ?", strings.TrimSpace(id)).Error
+	err = db.Select("id", "user_id", "source", "source_id", "node_id", "status", "image_url", "storage_key", "mime_type", "image_urls").First(&task, "id = ?", strings.TrimSpace(id)).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return model.CanvasImageTask{}, false, nil
@@ -161,6 +252,7 @@ func ArchiveCanvasImageTask(task model.CanvasImageTask, original string) error {
 	}
 	return db.Model(&model.CanvasImageTask{}).
 		Where("id = ? AND status = 'completed' AND image_url = ? AND COALESCE(storage_key, '') = ''", task.ID, original).
+		Where("NOT EXISTS (SELECT 1 FROM image_archives WHERE task_id = ?)", task.ID).
 		Select("ImageURL", "ImageURLs", "MimeType", "Bytes").UpdateColumns(task).Error
 }
 

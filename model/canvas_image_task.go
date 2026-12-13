@@ -1,6 +1,7 @@
 package model
 
 type CanvasImageTask struct {
+	Archives        []ImageArchive `json:"archives,omitempty" gorm:"-"`
 	ID              string   `json:"id" gorm:"primaryKey"`
 	UserID          string   `json:"userId" gorm:"index:idx_canvas_image_tasks_user_source_node,priority:1;index:idx_canvas_image_tasks_user_source_status_created_at,priority:1"`
 	UserDisplayName string   `json:"userDisplayName" gorm:"size:191"`
@@ -39,6 +40,16 @@ type CanvasImageTask struct {
 	UpdatedAt       string   `json:"updatedAt" gorm:"size:64"`
 	StartedAt       string   `json:"startedAt" gorm:"size:64"`
 	CompletedAt     string   `json:"completedAt" gorm:"size:64;index:idx_canvas_image_tasks_status_completed_at,priority:2"`
+}
+
+type ImageArchive struct {
+	TaskID    string `json:"-" gorm:"primaryKey;size:191"`
+	Position  int    `json:"position" gorm:"primaryKey;autoIncrement:false"`
+	Status    string `json:"status" gorm:"size:16;index:idx_archive_due,priority:1"`
+	NextAt    int64  `json:"-" gorm:"index:idx_archive_due,priority:2"`
+	Attempts  int    `json:"attempts"`
+	Error     string `json:"error,omitempty" gorm:"size:191"`
+	ObjectID  string `json:"-" gorm:"size:191;index"`
 }
 
 type CanvasImageTaskList struct {

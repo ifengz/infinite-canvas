@@ -2,6 +2,7 @@ package imagemedia
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -26,9 +27,11 @@ import (
 	"github.com/tigerowo/infinite-canvas/repository"
 	"github.com/tigerowo/infinite-canvas/router"
 	"github.com/tigerowo/infinite-canvas/service"
+	"golang.org/x/net/webdav"
 )
 
 func TestImageArchive(t *testing.T) {
+	t.Chdir(t.TempDir())
 	gin.SetMode(gin.TestMode)
 	gin.DefaultWriter = io.Discard
 	config.Cfg = config.Config{StorageDriver: "sqlite", DatabaseDSN: ":memory:", AILogDir: t.TempDir(), JWTSecret: rand.Text(), JWTExpireHours: 1}
@@ -45,12 +48,48 @@ func TestImageArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	var expired atomic.Bool
+	var second bytes.Buffer
+	if err := png.Encode(&second, photo.SubImage(image.Rect(0, 0, 320, 320))); err != nil {
+		t.Fatal(err)
+	}
+	var active, peak, writes atomic.Int32
+	var corrupt atomic.Bool
+	corrupt.Store(true)
+	dav := &webdav.Handler{FileSystem: webdav.NewMemFS(), LockSystem: webdav.NewMemLS()}
+	storage := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == "PUT" {
+			writes.Add(1)
+		}
+		if request.Method == "GET" && corrupt.Load() {
+			writer.Write(second.Bytes())
+			return
+		}
+		dav.ServeHTTP(writer, request)
+	}))
+	defer storage.Close()
 	var downloads, generations atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
+		case "/batch.png", "/second.png":
+			current := active.Add(1)
+			defer active.Add(-1)
+			for previous := peak.Load(); current > previous && !peak.CompareAndSwap(previous, current); previous = peak.Load() {
+			}
+			time.Sleep(100 * time.Millisecond)
+			if expired.Load() {
+				writer.WriteHeader(http.StatusGone)
+			} else if request.URL.Path == "/second.png" {
+				writer.Write(second.Bytes())
+			} else {
+				writer.Write(original.Bytes())
+			}
 		case "/v1/images/generations":
-			generations.Add(1)
+			generation := generations.Add(1)
 			writer.Header().Set("Content-Type", "application/json")
+			if generation == 2 {
+				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/batch.png"},{"url":"http://%s/second.png"}]}`, request.Host, request.Host)
+				return
+			}
 			fmt.Fprintf(writer, `{"data":[{"url":"http://%s/result.png"}]}`, request.Host)
 		case "/result.png":
 			downloads.Add(1)
@@ -76,6 +115,7 @@ func TestImageArchive(t *testing.T) {
 	client.Transport = upstream.Client().Transport
 	defer func() { client.Transport = previous }()
 	settings := model.Settings{}
+	settings.Private.Storage = model.PrivateStorageSetting{AllowUserGlobalProvider: true, AutoSyncAllAssets: true, Providers: []model.StorageProvider{{ID: rand.Text(), Type: "webdav", Enabled: true, Endpoint: storage.URL, Username: "test", Password: rand.Text(), AllowPrivateNetwork: true}}}
 	allowed := true
 	settings.Public.ModelChannel.AllowUserRemoteChannel = &allowed
 	settings.Public.ModelChannel.DefaultImageModel = "gpt-image-2.6"
@@ -93,6 +133,9 @@ func TestImageArchive(t *testing.T) {
 	}
 	connection.SetMaxOpenConns(1)
 	t.Cleanup(func() {
+		if err := database.Where("task_id IN (?)", database.Model(&model.CanvasImageTask{}).Select("id").Where("user_display_name = ?", "operator")).Delete(&model.ImageArchive{}).Error; err != nil {
+			t.Error(err)
+		}
 		if err := database.Where("user_display_name = ?", "operator").Delete(&model.CanvasImageTask{}).Error; err != nil {
 			t.Error(err)
 		}
@@ -141,6 +184,7 @@ func TestImageArchive(t *testing.T) {
 	call("POST", "/api/auth/login", fmt.Sprintf(`{"username":"operator","password":%q}`, password), "", &user)
 	call("POST", "/api/auth/login", fmt.Sprintf(`{"username":"reviewer","password":%q}`, password), "", &admin)
 	var task struct{ ID, Status string }
+	started := time.Now()
 	call("POST", "/api/v1/canvas/image-tasks", `{"source":"image","channelId":"fixture","prompt":"颜色校验图","request":{"model":"gpt-image-2.6","prompt":"颜色校验图"}}`, user.Token, &task)
 	deadline := time.Now().Add(10 * time.Second)
 	for task.Status != "completed" {
@@ -150,7 +194,63 @@ func TestImageArchive(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		call("GET", "/api/v1/canvas/image-tasks/"+task.ID, "", user.Token, &task)
 	}
+	if downloads.Load() != 0 || writes.Load() != 0 {
+		t.Fatal("generation waited for archive I/O")
+	}
+	t.Logf("generation visible after %v with worker stopped, zero archive I/O", time.Since(started))
+	await := func(id, status string, count, attempts int) []model.ImageArchive {
+		t.Helper()
+		until := time.Now().Add(10 * time.Second)
+		for {
+			jobs, err := repository.ImageArchives([]string{id})
+			if err != nil || len(jobs) != count {
+				t.Fatalf("expected %d jobs, got %d: %v", count, len(jobs), err)
+			}
+			ok := true
+			for index, job := range jobs {
+				ok = ok && job.Position == index && job.Status == status && job.Attempts == attempts
+			}
+			if ok {
+				return jobs
+			}
+			if time.Now().After(until) {
+				t.Fatalf("expected %s, got %+v", status, jobs)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	await(task.ID, "pending", 1, 0)
+	start := func() func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		wait := service.StartImageArchives(ctx)
+		return func() { cancel(); wait() }
+	}
+	stop := start()
+	defer stop()
+	failed := await(task.ID, "pending", 1, 1)[0]
+	stop()
+	if failed.Error != "WebDAV 内容校验失败" || failed.ObjectID != "" || failed.NextAt <= time.Now().UnixMilli() {
+		t.Fatalf("bad retry state %+v", failed)
+	}
 	expired.Store(true)
+	corrupt.Store(false)
+	if err := database.Model(&model.ImageArchive{}).Where("task_id = ?", task.ID).Update("next_at", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	stop = start()
+	defer stop()
+	ready := await(task.ID, "ready", 1, 2)[0]
+	ctx := service.WithUser(context.Background(), user.User)
+	shared, err := service.UploadStorageObjectWithProvider(ctx, "same.png", "image/png", original.Bytes(), nil)
+	if err != nil || shared.ID != ready.ObjectID || writes.Load() != 2 {
+		t.Fatal("duplicate upload", err, writes.Load())
+	}
+	if err := service.DeleteStorageObject(ctx, shared.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.DeleteUserCanvasImageTask(user.User.ID, task.ID); err != nil {
+		t.Fatal(err)
+	}
 	check := func(id, kind string, width, height int) {
 		t.Helper()
 		response, err := server.Client().Get(server.URL + "/api/image-tasks/" + id + "/" + kind)
@@ -172,7 +272,7 @@ func TestImageArchive(t *testing.T) {
 	for range 3 {
 		var list model.CanvasImageTaskList
 		call("GET", "/api/admin/image-tasks", "", admin.Token, &list)
-		if list.Total != 1 || len(list.Items) != 1 || list.Items[0].ID != task.ID || list.Items[0].UserID != user.User.ID || !list.Items[0].HasImage || strings.HasPrefix(list.Items[0].ImageURL, "data:") {
+		if list.Total != 1 || len(list.Items) != 1 || len(list.Items[0].Archives) != 1 || list.Items[0].Archives[0].Status != "ready" || list.Items[0].ID != task.ID || list.Items[0].UserID != user.User.ID || !list.Items[0].HasImage || strings.HasPrefix(list.Items[0].ImageURL, "data:") {
 			t.Fatal("wrong task, owner or list payload")
 		}
 		check(task.ID, "thumb", 160, 100)
@@ -274,6 +374,93 @@ func TestImageArchive(t *testing.T) {
 		}
 	}
 	t.Log("canvas and workbench: 3 reads each, no upstream requests or task changes; foreign, stale and reference-only excluded")
+	stop()
+	expired.Store(false)
+	batch := model.CanvasImageTask{ID: "wf-image-" + rand.Text(), UserID: user.User.ID, UserDisplayName: "operator", Status: "running", Source: "canvas", SourceID: project, Prompt: "多图归档校验", CreatedAt: time.Now().Add(time.Second).UTC().Format(time.RFC3339)}
+	if _, err := repository.SaveCanvasImageTask(batch); err != nil {
+		t.Fatal(err)
+	}
+	urls := []string{upstream.URL + "/batch.png", upstream.URL + "/second.png", upstream.URL + "/batch.png"}
+	for index := range 2 {
+		changed, _, _, _, err := repository.CompleteWorkflowTask(batch.ID, "completed", urls, "", nil)
+		if err != nil || changed != (index == 0) {
+			t.Fatal("workflow replay", err)
+		}
+	}
+	if err := database.Where("id = ? AND user_id = ?", project, user.User.ID).Delete(&model.CanvasProject{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	stop = start()
+	defer stop()
+	jobs := await(batch.ID, "ready", 3, 1)
+	expired.Store(true)
+	if jobs[0].ObjectID != shared.ID || jobs[2].ObjectID != shared.ID || jobs[1].ObjectID == shared.ID || writes.Load() != 3 || peak.Load() != 2 {
+		t.Fatalf("wrong objects or concurrency: %+v writes=%d peak=%d", jobs, writes.Load(), peak.Load())
+	}
+	for range 3 {
+		check(batch.ID, "thumb", 160, 100)
+		check(batch.ID, "thumb?position=1", 160, 160)
+		check(batch.ID, "image?position=1", 320, 320)
+		check(batch.ID, "image?position=2", 640, 400)
+	}
+	t.Log("workflow replay, deleted canvas, 3 positions, 2 distinct files, peak=2; corrupt readback and restart recovered")
+	stop()
+	expired.Store(false)
+	var multi struct{ ID, Status string }
+	call("POST", "/api/v1/canvas/image-tasks", `{"source":"image-workbench","channelId":"fixture","prompt":"工作台双图","request":{"model":"gpt-image-2.6","prompt":"工作台双图","n":2}}`, user.Token, &multi)
+	deadline = time.Now().Add(10 * time.Second)
+	for multi.Status != "completed" {
+		if time.Now().After(deadline) || multi.Status == "failed" {
+			t.Fatalf("batch generation status: %s", multi.Status)
+		}
+		time.Sleep(20 * time.Millisecond)
+		call("GET", "/api/v1/canvas/image-tasks/"+multi.ID, "", user.Token, &multi)
+	}
+	await(multi.ID, "pending", 2, 0)
+	staleLease, claimed, err := repository.ClaimImageArchive()
+	if err != nil || !claimed || staleLease.TaskID != multi.ID {
+		t.Fatal("claim", err)
+	}
+	if err := database.Model(&model.ImageArchive{}).Where("task_id = ?", multi.ID).Update("next_at", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.FinishImageArchive(staleLease, 0); err == nil {
+		t.Fatal("stale lease accepted")
+	}
+	stop = start()
+	defer stop()
+	await(multi.ID, "ready", 2, 1)
+	stop()
+	expired.Store(true)
+	check(multi.ID, "image", 640, 400)
+	check(multi.ID, "image?position=1", 320, 320)
+	broken := model.CanvasImageTask{ID: rand.Text(), UserID: user.User.ID, UserDisplayName: "operator", Status: "running", Prompt: "归档失败校验"}
+	if _, err := repository.SaveCanvasImageTask(broken); err != nil {
+		t.Fatal(err)
+	}
+	broken.Status, broken.ImageURL = "completed", upstream.URL+"/invalid.png"
+	for range 2 {
+		if err := service.CompleteCanvasImageTask(ctx, broken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for attempt := 1; attempt <= 5; attempt++ {
+		if err := database.Model(&model.ImageArchive{}).Where("task_id = ?", broken.ID).Update("next_at", 0).Error; err != nil {
+			t.Fatal(err)
+		}
+		stop = start()
+		defer stop()
+		status := "pending"
+		if attempt == 5 {
+			status = "failed"
+		}
+		await(broken.ID, status, 1, attempt)
+		stop()
+	}
+	if _, claimed, err := repository.ClaimImageArchive(); err != nil || claimed || generations.Load() != 2 || writes.Load() != 3 {
+		t.Fatal("unexpected regeneration, upload or retry", err)
+	}
+	t.Log("workbench 2 positions, stale lease rejected, failure stopped after 5 attempts; 2 generation requests total")
 	if os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {
 		frontend, err := url.Parse("http://127.0.0.1:2325")
 		if err != nil {
@@ -288,7 +475,6 @@ func TestImageArchive(t *testing.T) {
 			expired.Store(true)
 			fmt.Fprintf(writer, "generations=%d downloads=%d", generations.Load(), downloads.Load())
 		})
-		expired.Store(false)
 		browser := httptest.NewServer(mux)
 		defer browser.Close()
 		reviewer := httptest.NewServer(mux)

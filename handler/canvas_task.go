@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"net/textproto"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -649,7 +650,7 @@ func readWrappedTaskError(payload []byte) string {
 }
 
 func imageBytesFromAIResponse(payload []byte) ([]byte, string, error) {
-	candidates, err := imageCandidatesFromAIResponse(payload, "", false)
+	candidates, _, err := imageCandidatesFromAIResponse(payload, "", false)
 	if err != nil {
 		return nil, "", err
 	}
@@ -663,7 +664,7 @@ func imageBytesFromAIResponse(payload []byte) ([]byte, string, error) {
 }
 
 func imageURLsFromAIResponse(payload []byte, contentType string, collectAll bool, includeChatImages bool) ([]string, string, int64, error) {
-	candidates, err := imageCandidatesFromAIResponse(payload, contentType, includeChatImages)
+	candidates, batch, err := imageCandidatesFromAIResponse(payload, contentType, includeChatImages)
 	if err != nil {
 		return nil, "", 0, err
 	}
@@ -686,7 +687,7 @@ func imageURLsFromAIResponse(payload []byte, contentType string, collectAll bool
 				url = "data:" + mimeType + ";base64," + candidate
 			}
 		}
-		if seen[url] {
+		if !batch && seen[url] {
 			continue
 		}
 		seen[url] = true
@@ -695,7 +696,7 @@ func imageURLsFromAIResponse(payload []byte, contentType string, collectAll bool
 			firstMimeType = mimeType
 			firstBytes = bytes
 		}
-		if !collectAll {
+		if !collectAll && !batch {
 			return urls, firstMimeType, firstBytes, nil
 		}
 	}
@@ -710,32 +711,51 @@ type serverSentJSONEvent struct {
 	data any
 }
 
-func imageCandidatesFromAIResponse(payload []byte, contentType string, includeChatImages bool) ([]string, error) {
+func imageCandidatesFromAIResponse(payload []byte, contentType string, includeChatImages bool) ([]string, bool, error) {
 	if !isServerSentEventResponse(payload, contentType) {
 		var root any
 		if err := json.Unmarshal(payload, &root); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return collectImageCandidates(root, 0, includeChatImages), nil
+		response, _ := root.(map[string]any)
+		outputs, _ := response["data"].([]any)
+		if !includeChatImages && len(outputs) > 1 {
+			batch := make([]string, 0, len(outputs))
+			for _, output := range outputs {
+				item, _ := output.(map[string]any)
+				value, _ := item["url"].(string)
+				if value == "" {
+					value, _ = item["b64_json"].(string)
+				}
+				if value == "" {
+					break
+				}
+				batch = append(batch, strings.TrimSpace(value))
+			}
+			if len(batch) == len(outputs) {
+				return batch, true, nil
+			}
+		}
+		return collectImageCandidates(root, 0, includeChatImages), false, nil
 	}
 
 	events, err := parseServerSentJSONEvents(payload)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var candidates []string
 	for index := len(events) - 1; index >= 0; index-- {
 		event := events[index]
 		encoded, _ := json.Marshal(event.data)
 		if message := readWrappedTaskError(encoded); message != "" {
-			return nil, errors.New(message)
+			return nil, false, errors.New(message)
 		}
 		if strings.EqualFold(event.name, "error") {
-			return nil, errors.New("图片流式接口返回错误")
+			return nil, false, errors.New("图片流式接口返回错误")
 		}
 		candidates = append(candidates, collectImageCandidates(event.data, 0, includeChatImages)...)
 	}
-	return candidates, nil
+	return candidates, false, nil
 }
 
 func isServerSentEventResponse(payload []byte, contentType string) bool {
@@ -901,15 +921,32 @@ func AdminCanvasImageTask(w http.ResponseWriter, r *http.Request, id string) {
 	OK(w, task)
 }
 
+func firstImagePosition(r *http.Request) string {
+	if !r.URL.Query().Has("position") {
+		return "0"
+	}
+	return r.URL.Query().Get("position")
+}
+
 // AdminCanvasImageThumb 输出生成记录的缩略图，供后台列表表格使用。
 func AdminCanvasImageThumb(w http.ResponseWriter, r *http.Request, id string) {
-	data, contentType, err := service.AdminCanvasImageThumb(id)
+	position, err := strconv.Atoi(firstImagePosition(r))
+	if err != nil || position < 0 {
+		http.Error(w, "图片序号无效", http.StatusBadRequest)
+		return
+	}
+	data, contentType, err := service.AdminCanvasImageThumb(id, position)
 	writeAdminImage(w, contentType, data, err)
 }
 
 // AdminCanvasImageMedia 输出生成记录的原图，供缩略图点开的预览使用。
 func AdminCanvasImageMedia(w http.ResponseWriter, r *http.Request, id string) {
-	data, contentType, err := service.AdminCanvasImageFile(id)
+	position, err := strconv.Atoi(firstImagePosition(r))
+	if err != nil || position < 0 {
+		http.Error(w, "图片序号无效", http.StatusBadRequest)
+		return
+	}
+	data, contentType, err := service.AdminCanvasImageFile(id, position)
 	writeAdminImage(w, contentType, data, err)
 }
 

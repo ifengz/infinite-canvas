@@ -422,6 +422,7 @@ async function* exportTaskPages<Task extends { id: string }>(path: string, token
 }
 
 export type AdminImageTask = {
+    archives?: { position: number; status: "pending" | "ready" | "failed"; attempts: number; error?: string }[];
     id: string;
     userId: string;
     userDisplayName: string;
@@ -473,12 +474,12 @@ export async function fetchAdminImageTask(token: string, id: string) {
     return apiGet<AdminImageTask>(`/api/admin/image-tasks/${encodeURIComponent(id)}`, undefined, token);
 }
 
-export function adminImageThumbUrl(id: string) {
-    return `/api/image-tasks/${encodeURIComponent(id)}/thumb`;
+export function adminImageThumbUrl(id: string, position = 0) {
+    return `/api/image-tasks/${encodeURIComponent(id)}/thumb${position ? `?position=${position}` : ""}`;
 }
 
-export function adminImageMediaUrl(id: string) {
-    return `/api/image-tasks/${encodeURIComponent(id)}/image`;
+export function adminImageMediaUrl(id: string, position = 0) {
+    return `/api/image-tasks/${encodeURIComponent(id)}/image${position ? `?position=${position}` : ""}`;
 }
 
 export type AdminVideoTask = {

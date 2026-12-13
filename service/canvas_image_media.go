@@ -14,6 +14,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,17 +43,18 @@ var adminImageThumbSlots = make(chan struct{}, 2)
 var adminImageReads singleflight.Group
 
 // AdminCanvasImageThumb 返回后台列表用的缩略图，缩放失败（如 webp）时回原图。
-func AdminCanvasImageThumb(id string) ([]byte, string, error) {
+func AdminCanvasImageThumb(id string, position int) ([]byte, string, error) {
 	id = strings.TrimSpace(id)
-	if data, ok := adminImageThumbCached(id); ok {
+	key := strconv.Itoa(position) + ":" + id
+	if data, ok := adminImageThumbCached(key); ok {
 		return data, "image/jpeg", nil
 	}
 	adminImageThumbSlots <- struct{}{}
 	defer func() { <-adminImageThumbSlots }()
-	if data, ok := adminImageThumbCached(id); ok {
+	if data, ok := adminImageThumbCached(key); ok {
 		return data, "image/jpeg", nil
 	}
-	data, contentType, err := AdminCanvasImageFile(id)
+	data, contentType, err := AdminCanvasImageFile(id, position)
 	if err != nil {
 		return nil, "", err
 	}
@@ -60,19 +62,19 @@ func AdminCanvasImageThumb(id string) ([]byte, string, error) {
 	if len(thumb) == 0 {
 		return data, contentType, nil
 	}
-	adminImageThumbCachePut(id, thumb)
+	adminImageThumbCachePut(key, thumb)
 	return thumb, "image/jpeg", nil
 }
 
 // AdminCanvasImageFile 读取生成记录的原图字节，兼容 data url、本地存储和上游链接。
-func AdminCanvasImageFile(id string) ([]byte, string, error) {
+func AdminCanvasImageFile(id string, position int) ([]byte, string, error) {
 	type media struct {
 		data []byte
 		mime string
 	}
 	id = strings.TrimSpace(id)
-	result, err, _ := adminImageReads.Do(id, func() (any, error) {
-		data, mime, err := readAdminImage(id)
+	result, err, _ := adminImageReads.Do(strconv.Itoa(position)+":"+id, func() (any, error) {
+		data, mime, err := readAdminImage(id, position)
 		return media{data, mime}, err
 	})
 	if err != nil {
@@ -82,7 +84,34 @@ func AdminCanvasImageFile(id string) ([]byte, string, error) {
 	return file.data, file.mime, nil
 }
 
-func readAdminImage(id string) ([]byte, string, error) {
+func readAdminImage(id string, position int) ([]byte, string, error) {
+	jobs, err := repository.ImageArchives([]string{id})
+	if err != nil {
+		return nil, "", err
+	}
+	if position < 0 || position >= max(1, len(jobs)) {
+		return nil, "", errors.New("图片序号无效")
+	}
+	if len(jobs) > 0 {
+		job := jobs[position]
+		if job.Position != position {
+			return nil, "", errors.New("图片序号无效")
+		}
+		if job.Status == "ready" {
+			download, err := DownloadStorageObject(job.ObjectID, "")
+			if err != nil {
+				return nil, "", err
+			}
+			defer download.Stream.Close()
+			data, err := readImageBytes(download.Stream)
+			if err != nil || sha256Hex(data) != download.Object.SHA256 {
+				return nil, "", errors.New("归档内容校验失败")
+			}
+			return data, http.DetectContentType(data), nil
+		}
+		data, err := archiveSource(job)
+		return data, http.DetectContentType(data), err
+	}
 	task, found, err := repository.GetAdminCanvasImageTaskImage(id)
 	if err != nil {
 		return nil, "", err
@@ -120,10 +149,16 @@ func readAdminImage(id string) ([]byte, string, error) {
 				return data, mime, nil
 			}
 		}
-		data, err := archiveTaskImage(context.Background(), &task)
+		data, err := fetchImageSource(imageURL)
 		if err != nil {
 			return nil, "", err
 		}
+		mime := http.DetectContentType(data)
+		inline := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+		if len(task.ImageURLs) > 0 && task.ImageURLs[0] == task.ImageURL {
+			task.ImageURLs[0] = inline
+		}
+		task.ImageURL, task.MimeType, task.Bytes = inline, mime, int64(len(data))
 		if err := repository.ArchiveCanvasImageTask(task, imageURL); err != nil {
 			log.Printf("image archive write failed: task=%q error=%T", task.ID, err)
 			return nil, "", errors.New("图片补存失败")
@@ -209,11 +244,18 @@ func readImageBytes(reader io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-func archiveTaskImage(parent context.Context, task *model.CanvasImageTask) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+func fetchImageSource(source string) ([]byte, error) {
+	if strings.HasPrefix(source, "data:image/") {
+		_, payload, ok := strings.Cut(source, ";base64,")
+		if !ok {
+			return nil, errors.New("图片数据无效")
+		}
+		return validatedImage(base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload)))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, task.ImageURL, nil)
-	if err != nil {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil || (request.URL.Scheme != "http" && request.URL.Scheme != "https") {
 		return nil, errors.New("图片地址无效")
 	}
 	response, err := SafeProxyHTTPClient().Do(request)
@@ -224,7 +266,11 @@ func archiveTaskImage(parent context.Context, task *model.CanvasImageTask) ([]by
 	if response.StatusCode != http.StatusOK {
 		return nil, errors.New("读取图片失败：" + http.StatusText(response.StatusCode))
 	}
-	data, err := readImageBytes(response.Body)
+	return validatedImage(response.Body)
+}
+
+func validatedImage(reader io.Reader) ([]byte, error) {
+	data, err := readImageBytes(reader)
 	if err != nil {
 		return nil, err
 	}
@@ -238,11 +284,6 @@ func archiveTaskImage(parent context.Context, task *model.CanvasImageTask) ([]by
 			return nil, errors.New("图片内容不完整")
 		}
 	}
-	inline := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
-	if len(task.ImageURLs) > 0 && task.ImageURLs[0] == task.ImageURL {
-		task.ImageURLs[0] = inline
-	}
-	task.ImageURL, task.MimeType, task.Bytes = inline, mime, int64(len(data))
 	return data, nil
 }
 
