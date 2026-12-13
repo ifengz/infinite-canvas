@@ -49,8 +49,8 @@ type VideoSettingsPanelProps = {
 };
 
 const amazonVideoPresets = [
-    { resolution: "720", ratio: "16:9", label: "品牌推广" },
-    { resolution: "1080", ratio: "16:9", label: "品牌推广 / Prime Video" },
+    { resolution: "720", ratio: "16:9", label: "主图视频 / 品牌推广" },
+    { resolution: "1080", ratio: "16:9", label: "主图视频 / 高级 A+ 视频", detail: "品牌推广 / Prime Video" },
     { resolution: "4k", ratio: "16:9", label: "品牌推广 4K" },
     { resolution: "1080", ratio: "9:16", label: "Twitch / APD 竖版" },
 ] as const;
@@ -63,17 +63,20 @@ function AmazonVideoPresets({ size, theme, allow1080 = true, allow4K = true, onS
     onSelect: (resolution: string, ratio: string) => void;
 }) {
     return (
-        <SettingGroup title="Amazon 广告尺寸" color={theme.node.muted}>
+        <SettingGroup title="Amazon 视频尺寸与用途" color={theme.node.muted}>
             <div className="grid grid-cols-2 gap-2">
-                {amazonVideoPresets.map(({ resolution, ratio, label }) => {
+                {amazonVideoPresets.map((preset) => {
+                    const { resolution, ratio, label } = preset;
+                    const detail = "detail" in preset ? preset.detail : "";
                     if ((resolution === "4k" && !allow4K) || (resolution === "1080" && !allow1080)) return null;
                     const pixels = seedancePixelLabel(resolution, ratio);
                     return (
-                        <button key={pixels} type="button" aria-pressed={size === pixels} title={`${label} · ${ratio}`} onClick={() => onSelect(resolution, ratio)}
+                        <button key={pixels} type="button" aria-pressed={size === pixels} title={[label, detail, ratio].filter(Boolean).join(" · ")} onClick={() => onSelect(resolution, ratio)}
                             className="flex min-h-14 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1 text-sm transition hover:opacity-80"
                             style={{ borderColor: size === pixels ? theme.node.text : theme.node.stroke }}>
                             <span className="tabular-nums">{pixels.replace("x", "×")}</span>
                             <span className="text-[11px] leading-4" style={{ color: theme.node.muted }}>{label}</span>
+                            {detail && <span className="text-[11px] leading-4" style={{ color: theme.node.muted }}>{detail}</span>}
                         </button>
                     );
                 })}
