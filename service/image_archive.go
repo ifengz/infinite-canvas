@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,14 +19,19 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/studio-b12/gowebdav"
 	"github.com/tigerowo/infinite-canvas/model"
 	"github.com/tigerowo/infinite-canvas/repository"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
 var imageLocks [1024]sync.Mutex
 var imageSeed = maphash.MakeSeed()
 var spoolLock sync.Mutex
+var archiveReads singleflight.Group
+
+const archiveRetention = 24 * time.Hour
 
 func lockImageContent(digest string) func() {
 	lock := &imageLocks[maphash.String(imageSeed, digest)%uint64(len(imageLocks))]
@@ -74,7 +80,21 @@ func stageArchive(name string, data []byte) error {
 		return err
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) >= 16 {
+	if err != nil {
+		return err
+	}
+	used := len(entries)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".part") {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > 15*time.Minute {
+			if os.Remove(filepath.Join(dir, entry.Name())) == nil {
+				used--
+			}
+		}
+	}
+	if used >= 16 {
 		return errors.New("临时空间不足")
 	}
 	temp := name + ".part"
@@ -86,6 +106,16 @@ func stageArchive(name string, data []byte) error {
 }
 
 func archiveSource(job model.ImageArchive) ([]byte, error) {
+	result, err, _ := archiveReads.Do(archivePath(job), func() (any, error) {
+		return loadArchiveSource(job)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result.([]byte), nil
+}
+
+func loadArchiveSource(job model.ImageArchive) ([]byte, error) {
 	if file, err := os.Open(archivePath(job)); err == nil {
 		defer file.Close()
 		return validatedImage(file)
@@ -103,13 +133,29 @@ func archiveSource(job model.ImageArchive) ([]byte, error) {
 		}
 		source = task.ImageURLs[job.Position]
 	}
-	return fetchImageSource(source)
+	data, err := fetchImageSource(source)
+	if err == nil {
+		return data, nil
+	}
+	saved, _, savedErr := savedImageResult(task, job.Position)
+	if savedErr != nil {
+		return nil, errors.New("生成源和已同步结果均不可读")
+	}
+	if len(saved) == 0 {
+		return nil, err
+	}
+	return validatedImage(bytes.NewReader(saved))
 }
 
 func processImageArchive(job model.ImageArchive) {
 	job.Attempts++
 	data, err := archiveSource(job)
+	var stageErr error
 	if err == nil {
+		stageErr = stageArchive(archivePath(job), data)
+		if stageErr != nil {
+			log.Printf("image archive staging unavailable: task=%q position=%d error=%T", job.TaskID, job.Position, stageErr)
+		}
 		digest := sha256Hex(data)
 		defer lockImageContent(digest)()
 		job.ObjectID, err = persistImage(job.TaskID, digest, data)
@@ -122,9 +168,15 @@ func processImageArchive(job model.ImageArchive) {
 		if job.Attempts <= len(delays) {
 			job.Status = "pending"
 			next = time.Now().Add(delays[job.Attempts-1]).UnixMilli()
-			if len(data) > 0 && stageArchive(archivePath(job), data) != nil {
-				job.Error += "；临时盘已满或不可写"
+		} else if info, statErr := os.Stat(archivePath(job)); statErr == nil {
+			expires := info.ModTime().Add(archiveRetention)
+			if time.Now().Before(expires) {
+				job.Status = "pending"
+				next = min(expires.UnixMilli(), time.Now().Add(time.Hour).UnixMilli())
 			}
+		}
+		if stageErr != nil {
+			job.Error += "；临时盘已满或不可写"
 		}
 		log.Printf("image archive %s task=%q position=%d attempt=%d reason=%s", job.Status, job.TaskID, job.Position, job.Attempts, job.Error)
 	}
@@ -164,28 +216,33 @@ func persistImage(taskID, digest string, data []byte) (string, error) {
 	if err != nil {
 		return "", errors.New("文件索引不可读")
 	}
-	if !found {
-		if provider.CapacityExceeded || provider.CapacityBytes+int64(len(data)) > storage.CapacityLimitBytes {
-			return "", errors.New("WebDAV 容量超限")
+	if found {
+		valid, err := verifyArchive(provider, object, digest, int64(len(data)))
+		if err != nil {
+			return "", err
 		}
+		if valid {
+			return object.ID, nil
+		}
+	} else {
 		mime := http.DetectContentType(data)
 		key := path.Join(provider.PathPrefix, user.ID, "image-archive", digest+extensionForContentType(mime))
 		object = model.StorageObject{ID: uuid.NewString(), ProviderID: provider.ID, ObjectKey: key, CreatedBy: user.ID, CreatedAt: now(), SHA256: digest, MimeType: mime, Bytes: int64(len(data))}
-		if err := putWebDAVObject(provider, key, data); err != nil {
-			if strings.Contains(err.Error(), "507") {
-				return "", errors.New("WebDAV 空间不足")
-			}
-			return "", errors.New("WebDAV 写入失败")
+	}
+	if provider.CapacityExceeded || provider.CapacityBytes+int64(len(data)) > storage.CapacityLimitBytes {
+		return "", errors.New("WebDAV 容量超限")
+	}
+	if err := putWebDAVObject(provider, object.ObjectKey, data); err != nil {
+		if strings.Contains(err.Error(), "507") {
+			return "", errors.New("WebDAV 空间不足")
 		}
+		return "", errors.New("WebDAV 写入失败")
 	}
-	stream, err := getWebDAVObjectStream(provider, object.ObjectKey, object.Bytes, "")
+	valid, err := verifyArchive(provider, object, digest, int64(len(data)))
 	if err != nil {
-		return "", errors.New("WebDAV 回读失败")
+		return "", err
 	}
-	defer stream.Body.Close()
-	hash := sha256.New()
-	size, err := io.Copy(hash, io.LimitReader(stream.Body, int64(len(data))+1))
-	if err != nil || size != int64(len(data)) || hex.EncodeToString(hash.Sum(nil)) != digest {
+	if !valid {
 		return "", errors.New("WebDAV 内容校验失败")
 	}
 	if !found {
@@ -194,4 +251,21 @@ func persistImage(taskID, digest string, data []byte) (string, error) {
 		}
 	}
 	return object.ID, nil
+}
+
+func verifyArchive(provider model.StorageProvider, object model.StorageObject, digest string, expected int64) (bool, error) {
+	stream, err := getWebDAVObjectStream(provider, object.ObjectKey, object.Bytes, "")
+	if err != nil {
+		if gowebdav.IsErrNotFound(err) {
+			return false, nil
+		}
+		return false, errors.New("WebDAV 回读失败")
+	}
+	defer stream.Body.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, io.LimitReader(stream.Body, expected+1))
+	if err != nil {
+		return false, errors.New("WebDAV 回读中断")
+	}
+	return size == expected && hex.EncodeToString(hash.Sum(nil)) == digest, nil
 }

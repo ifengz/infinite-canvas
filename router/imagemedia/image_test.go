@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -15,6 +16,8 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +32,106 @@ import (
 	"github.com/tigerowo/infinite-canvas/service"
 	"golang.org/x/net/webdav"
 )
+
+func TestArchiveProcessRestart(t *testing.T) {
+	phase := os.Getenv("IMAGE_ARCHIVE_TEST_PHASE")
+	if phase == "" {
+		dir := t.TempDir()
+		binary, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range []string{"interrupt", "resume"} {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			command := exec.CommandContext(ctx, binary, "-test.run=^TestArchiveProcessRestart$")
+			command.Dir = dir
+			command.Env = append(os.Environ(), "IMAGE_ARCHIVE_TEST_PHASE="+step)
+			output, err := command.CombinedOutput()
+			cancel()
+			if step == "interrupt" && command.ProcessState != nil && command.ProcessState.ExitCode() == 42 {
+				continue
+			}
+			if step == "interrupt" || err != nil {
+				for _, line := range strings.Split(string(output), "\n") {
+					if strings.Contains(line, "image_test.go:") {
+						t.Log(line)
+					}
+				}
+				t.Fatalf("archive child %s: %v", step, err)
+			}
+		}
+		t.Log("process exited during PUT, disk SQLite reopened, original server gone, verified original bytes")
+		return
+	}
+	config.Cfg = config.Config{StorageDriver: "sqlite", DatabaseDSN: "archive.db", AILogDir: t.TempDir(), JWTSecret: rand.Text()}
+	var original bytes.Buffer
+	if err := png.Encode(&original, image.NewRGBA(image.Rect(0, 0, 24, 16))); err != nil {
+		t.Fatal(err)
+	}
+	dav := &webdav.Handler{FileSystem: webdav.NewMemFS(), LockSystem: webdav.NewMemLS()}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/original.png" {
+			if phase == "interrupt" {
+				writer.Write(original.Bytes())
+			} else {
+				writer.WriteHeader(http.StatusGone)
+			}
+			return
+		}
+		if phase == "interrupt" && request.Method == "PUT" {
+			os.Exit(42)
+		}
+		dav.ServeHTTP(writer, request)
+	}))
+	defer server.Close()
+	service.SafeProxyHTTPClient().Transport = server.Client().Transport
+	settings := model.Settings{}
+	settings.Private.Storage = model.PrivateStorageSetting{AllowUserGlobalProvider: true, AutoSyncAllAssets: true, Providers: []model.StorageProvider{{ID: "disk", Type: "webdav", Enabled: true, Endpoint: server.URL, Username: "fixture", Password: rand.Text(), AllowPrivateNetwork: true}}}
+	if _, err := repository.SaveSettings(settings, time.Now().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	database, err := repository.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if phase == "interrupt" {
+		if err := database.Create(&model.User{ID: "owner", Username: "fixture", Role: model.UserRoleUser}).Error; err != nil {
+			t.Fatal(err)
+		}
+		task := model.CanvasImageTask{ID: "restart", UserID: "owner", Status: "running"}
+		if _, err := repository.SaveCanvasImageTask(task); err != nil {
+			t.Fatal(err)
+		}
+		task.Status, task.ImageURL = "completed", server.URL+"/original.png"
+		if err := service.CompleteCanvasImageTask(context.Background(), task); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		update := database.Model(&model.ImageArchive{}).Where("task_id = ? AND status = ? AND next_at > ?", "restart", "pending", time.Now().UnixMilli()).Update("next_at", 0)
+		if update.Error != nil || update.RowsAffected != 1 {
+			t.Fatal("missing lease on restart", update.Error)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	wait := service.StartImageArchives(ctx)
+	defer wait()
+	defer cancel()
+	for ctx.Err() == nil {
+		jobs, err := repository.ImageArchives([]string{"restart"})
+		if err != nil || len(jobs) != 1 || jobs[0].Error != "" {
+			t.Fatal("failed restart", jobs, err)
+		}
+		if jobs[0].Status == "ready" {
+			data, _, err := service.AdminCanvasImageFile("restart", 0)
+			if err != nil || !bytes.Equal(data, original.Bytes()) {
+				t.Fatal("incorrect restored image", err)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("worker timed out")
+}
 
 func TestImageArchive(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -48,17 +151,24 @@ func TestImageArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	var expired atomic.Bool
+	var simultaneous atomic.Int32
+	startedRead := make(chan struct{})
 	var second bytes.Buffer
 	if err := png.Encode(&second, photo.SubImage(image.Rect(0, 0, 320, 320))); err != nil {
 		t.Fatal(err)
 	}
 	var active, peak, writes atomic.Int32
 	var corrupt atomic.Bool
+	var unavailable atomic.Bool
 	corrupt.Store(true)
 	dav := &webdav.Handler{FileSystem: webdav.NewMemFS(), LockSystem: webdav.NewMemLS()}
 	storage := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method == "PUT" {
 			writes.Add(1)
+		}
+		if request.Method == "GET" && unavailable.Load() {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
 		if request.Method == "GET" && corrupt.Load() {
 			writer.Write(second.Bytes())
@@ -70,6 +180,12 @@ func TestImageArchive(t *testing.T) {
 	var downloads, generations atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
+		case "/simultaneous.png":
+			if simultaneous.Add(1) == 1 {
+				close(startedRead)
+			}
+			time.Sleep(250 * time.Millisecond)
+			writer.Write(original.Bytes())
 		case "/batch.png", "/second.png":
 			current := active.Add(1)
 			defer active.Add(-1)
@@ -461,6 +577,123 @@ func TestImageArchive(t *testing.T) {
 		t.Fatal("unexpected regeneration, upload or retry", err)
 	}
 	t.Log("workbench 2 positions, stale lease rejected, failure stopped after 5 attempts; 2 generation requests total")
+	newResult := func(source string) string {
+		t.Helper()
+		result := model.CanvasImageTask{ID: rand.Text(), UserID: user.User.ID, UserDisplayName: "operator", Status: "running", Source: "image-workbench"}
+		if _, err := repository.SaveCanvasImageTask(result); err != nil {
+			t.Fatal(err)
+		}
+		result.Status, result.ImageURL = "completed", source
+		if err := service.CompleteCanvasImageTask(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+		return result.ID
+	}
+	runAttempt := func(id, status string, attempt int) model.ImageArchive {
+		t.Helper()
+		if err := database.Model(&model.ImageArchive{}).Where("task_id = ?", id).Update("next_at", 0).Error; err != nil {
+			t.Fatal(err)
+		}
+		shutdown := start()
+		defer shutdown()
+		return await(id, status, 1, attempt)[0]
+	}
+	object, err := repository.GetStorageObject(shared.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"missing", "corrupt"} {
+		key := "/" + strings.TrimLeft(object.ObjectKey, "/")
+		if mode == "missing" {
+			if err := dav.FileSystem.RemoveAll(ctx, key); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			file, err := dav.FileSystem.OpenFile(ctx, key, os.O_WRONLY|os.O_TRUNC, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = file.Write(second.Bytes())
+			if closeErr := file.Close(); err != nil || closeErr != nil {
+				t.Fatal(err, closeErr)
+			}
+		}
+		beforeWrites := writes.Load()
+		id := newResult(upstream.URL + "/stored.png")
+		if job := runAttempt(id, "ready", 1); job.ObjectID != shared.ID || writes.Load() != beforeWrites+1 {
+			t.Fatal("failed repair", mode, job)
+		}
+		check(task.ID, "image", 640, 400)
+	}
+	t.Log("missing and corrupt WebDAV files repaired in place, one PUT each")
+	beforeWrites, beforeDownloads := writes.Load(), downloads.Load()
+	unavailable.Store(true)
+	expired.Store(false)
+	longFailure := newResult(upstream.URL + "/result.png")
+	for attempt := 1; attempt <= 5; attempt++ {
+		job := runAttempt(longFailure, "pending", attempt)
+		expired.Store(true)
+		if job.Error != "WebDAV 回读失败" || (attempt == 5 && job.NextAt < time.Now().Add(59*time.Minute).UnixMilli()) {
+			t.Fatal("incorrect outage state", job)
+		}
+	}
+	check(longFailure, "image", 640, 400)
+	unavailable.Store(false)
+	if job := runAttempt(longFailure, "ready", 6); job.ObjectID != shared.ID || downloads.Load() != beforeDownloads+1 || writes.Load() != beforeWrites {
+		t.Fatal("outage caused a duplicate download or unsafe write", job)
+	}
+	t.Log("503 through attempt 5, still readable, attempt 6 recovered without PUT or source refetch")
+	concurrent := newResult(upstream.URL + "/simultaneous.png")
+	stop = start()
+	defer stop()
+	select {
+	case <-startedRead:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker never fetched the source")
+	}
+	check(concurrent, "image", 640, 400)
+	await(concurrent, "ready", 1, 1)
+	stop()
+	if simultaneous.Load() != 1 {
+		t.Fatal("worker and preview downloaded the same source twice")
+	}
+	unavailable.Store(true)
+	limit := newResult(upstream.URL + "/stored.png")
+	runAttempt(limit, "pending", 1)
+	files, err := filepath.Glob(filepath.Join("data", "image-archive", "*"))
+	if err != nil || len(files) != 1 {
+		t.Fatal("unexpected staging files", files, err)
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(files[0], old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Model(&model.ImageArchive{}).Where("task_id = ?", limit).Update("attempts", 4).Error; err != nil {
+		t.Fatal(err)
+	}
+	runAttempt(limit, "failed", 5)
+	if _, err := os.Stat(files[0]); !os.IsNotExist(err) {
+		t.Fatal("expired staging file retained", err)
+	}
+	unavailable.Store(false)
+	t.Log("worker and preview shared one download; expired staged copy removed after final attempt")
+	recovered := newResult(upstream.URL + "/result.png")
+	payload := fmt.Sprintf(`{"images":[{"storageKey":"server:%s"}]}`, objectID)
+	if err := database.Create(&model.ImageGenerationLog{ID: rand.Text(), UserID: user.User.ID, TaskID: recovered, PayloadJSON: payload}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if job := runAttempt(recovered, "ready", 1); job.ObjectID != shared.ID {
+		t.Fatal("saved workbench result not recovered", job)
+	}
+	webp := "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
+	valid := newResult(webp)
+	runAttempt(valid, "ready", 1)
+	check(valid, "image?position=0", 1, 1)
+	truncated := newResult("data:image/webp;base64," + base64.StdEncoding.EncodeToString([]byte("RIFF\x00\x00\x00\x00WEBPVP")))
+	if job := runAttempt(truncated, "pending", 1); job.ObjectID != "" || job.Error == "" {
+		t.Fatal("truncated WebP accepted", job)
+	}
+	t.Log("expired source recovered from owned result; valid WebP decoded and truncated WebP rejected")
 	if os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {
 		frontend, err := url.Parse("http://127.0.0.1:2325")
 		if err != nil {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/tigerowo/infinite-canvas/model"
 	"github.com/tigerowo/infinite-canvas/repository"
+	_ "golang.org/x/image/webp"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -142,7 +143,7 @@ func readAdminImage(id string, position int) ([]byte, string, error) {
 	}
 	if strings.HasPrefix(imageURL, "http://") || strings.HasPrefix(imageURL, "https://") {
 		if task.Status == "completed" && task.UserID != "" && task.StorageKey == "" {
-			data, mime, err := savedImageResult(task)
+			data, mime, err := savedImageResult(task, 0)
 			if err != nil {
 				log.Printf("saved image result unavailable: task=%q error=%T", task.ID, err)
 			} else if len(data) > 0 {
@@ -168,8 +169,8 @@ func readAdminImage(id string, position int) ([]byte, string, error) {
 	return nil, "", errors.New("图片地址无效")
 }
 
-func savedImageResult(task model.CanvasImageTask) ([]byte, string, error) {
-	key, err := imageResultKey(task)
+func savedImageResult(task model.CanvasImageTask, position int) ([]byte, string, error) {
+	key, err := imageResultKey(task, position)
 	id, server := strings.CutPrefix(key, "server:")
 	if err != nil || !server || id == "" {
 		return nil, "", err
@@ -194,10 +195,10 @@ func savedImageResult(task model.CanvasImageTask) ([]byte, string, error) {
 	return data, mime, nil
 }
 
-func imageResultKey(task model.CanvasImageTask) (string, error) {
+func imageResultKey(task model.CanvasImageTask, position int) (string, error) {
 	switch task.Source {
 	case "canvas":
-		if task.SourceID == "" || task.NodeID == "" {
+		if position != 0 || task.SourceID == "" || task.NodeID == "" {
 			return "", nil
 		}
 		project, found, err := repository.GetUserCanvasProject(task.UserID, task.SourceID)
@@ -228,8 +229,8 @@ func imageResultKey(task model.CanvasImageTask) (string, error) {
 			if err := json.Unmarshal([]byte(payload), &result); err != nil {
 				return "", err
 			}
-			if len(result.Images) > 0 && strings.HasPrefix(result.Images[0].StorageKey, "server:") {
-				return result.Images[0].StorageKey, nil
+			if position < len(result.Images) && strings.HasPrefix(result.Images[position].StorageKey, "server:") {
+				return result.Images[position].StorageKey, nil
 			}
 		}
 	}
@@ -274,15 +275,12 @@ func validatedImage(reader io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	mime := http.DetectContentType(data)
-	if mime != "image/webp" {
-		config, _, err := image.DecodeConfig(bytes.NewReader(data))
-		if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > adminImageMaxPixels/config.Height {
-			return nil, errors.New("图片格式无效或超过解码上限")
-		}
-		if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
-			return nil, errors.New("图片内容不完整")
-		}
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > adminImageMaxPixels/config.Height {
+		return nil, errors.New("图片格式无效或超过解码上限")
+	}
+	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+		return nil, errors.New("图片内容不完整")
 	}
 	return data, nil
 }
