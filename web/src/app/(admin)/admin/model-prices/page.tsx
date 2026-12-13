@@ -52,7 +52,11 @@ export default function AdminModelPricesPage() {
     };
 
     useEffect(() => {
-        void load();
+        let canceled = false;
+        queueMicrotask(() => {
+            if (!canceled) void load();
+        });
+        return () => { canceled = true; };
     }, [token]);
 
     const updateRow = (rowKey: string, patch: Partial<Row>) => setRows((current) => current.map((item) => (item.rowKey === rowKey ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item)));

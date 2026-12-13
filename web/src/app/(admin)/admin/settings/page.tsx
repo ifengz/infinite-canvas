@@ -174,7 +174,11 @@ export default function AdminSettingsPage() {
     };
 
     useEffect(() => {
-        void loadSettings();
+        let canceled = false;
+        queueMicrotask(() => {
+            if (!canceled) void loadSettings();
+        });
+        return () => { canceled = true; };
     }, [token]);
 
     useEffect(() => {

@@ -20,11 +20,9 @@ const creditLogTypeLabels: Record<string, string> = {
 export default function AdminCreditLogsPage() {
     const { logs, keyword, date, page, pageSize, total, isLoading, searchLogs, changePage, changePageSize, resetFilters, refreshLogs, saveLog: saveAdminLog, deleteLog } = useAdminCreditLogs();
     const [form] = Form.useForm<CreditLogFormValues>();
-    const [keywordText, setKeywordText] = useState(keyword);
+    const [filters] = Form.useForm<{ keyword: string }>();
     const [editingLog, setEditingLog] = useState<Partial<AdminCreditLog> | null>(null);
     const [deletingLog, setDeletingLog] = useState<AdminCreditLog | null>(null);
-
-    useEffect(() => setKeywordText(keyword), [keyword]);
 
     useEffect(() => {
         if (editingLog) form.setFieldsValue({ type: "admin_adjust", amount: 0, balance: 0, ...editingLog });
@@ -98,16 +96,16 @@ export default function AdminCreditLogsPage() {
     return (
         <main className="p-3 md:px-6">
             <Space orientation="vertical" size={12} style={{ width: "100%" }}>
-                <Form layout="inline" className="gap-y-2" onFinish={() => searchLogs(keywordText)}>
-                    <Form.Item label="关键词" htmlFor="credit-search" className="w-[400px] max-w-full">
-                        <Input id="credit-search" value={keywordText} placeholder="搜索用户名、用户 ID、类型、备注或关联 ID" allowClear onChange={(event) => setKeywordText(event.target.value)} />
+                <Form form={filters} initialValues={{ keyword }} layout="inline" className="gap-y-2" onFinish={(values) => searchLogs(values.keyword)}>
+                    <Form.Item name="keyword" label="关键词" htmlFor="credit-search" className="w-[400px] max-w-full">
+                        <Input id="credit-search" placeholder="搜索用户名、用户 ID、类型、备注或关联 ID" allowClear />
                     </Form.Item>
                     <Form.Item label="日期" htmlFor="credit-date">
-                        <DatePicker id="credit-date" value={date ? dayjs(date) : null} inputReadOnly onChange={(value) => searchLogs(keywordText, value?.format("YYYY-MM-DD") || "")} />
+                        <DatePicker id="credit-date" value={date ? dayjs(date) : null} inputReadOnly onChange={(value) => searchLogs(filters.getFieldValue("keyword"), value?.format("YYYY-MM-DD") || "")} />
                     </Form.Item>
                     <Space>
                         <Button type="primary" htmlType="submit">查询</Button>
-                        <Button onClick={() => { setKeywordText(""); resetFilters(); }}>重置</Button>
+                        <Button onClick={() => { filters.setFieldValue("keyword", ""); resetFilters(); }}>重置</Button>
                     </Space>
                 </Form>
                 <ProTable<AdminCreditLog>

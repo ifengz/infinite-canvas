@@ -24,11 +24,9 @@ const statusOptions = [
 export default function AdminUsersPage() {
     const { users, keyword, page, pageSize, total, isLoading, searchUsers, changePage, changePageSize, resetFilters, refreshUsers, saveUser: saveAdminUser, adjustCredits, deleteUser } = useAdminUsers();
     const [form] = Form.useForm<UserFormValues>();
-    const [keywordText, setKeywordText] = useState(keyword);
+    const [filters] = Form.useForm<{ keyword: string }>();
     const [editingUser, setEditingUser] = useState<Partial<AdminUser> | null>(null);
     const [deletingUser, setDeletingUser] = useState<AdminUser | null>(null);
-
-    useEffect(() => setKeywordText(keyword), [keyword]);
 
     useEffect(() => {
         if (editingUser) form.setFieldsValue({ role: "user", status: "active", ...editingUser, password: "" });
@@ -116,13 +114,13 @@ export default function AdminUsersPage() {
     return (
         <main className="p-3 md:px-6">
             <Flex vertical gap={12}>
-                <Form layout="inline" className="gap-y-2" onFinish={() => searchUsers(keywordText)}>
-                    <Form.Item label="关键词" htmlFor="user-search" className="w-[400px] max-w-full">
-                        <Input id="user-search" value={keywordText} placeholder="搜索用户名、昵称、邮箱或 Linux.do ID" allowClear onClear={() => searchUsers("")} onChange={(event) => setKeywordText(event.target.value)} />
+                <Form form={filters} initialValues={{ keyword }} layout="inline" className="gap-y-2" onFinish={(values) => searchUsers(values.keyword)}>
+                    <Form.Item name="keyword" label="关键词" htmlFor="user-search" className="w-[400px] max-w-full">
+                        <Input id="user-search" placeholder="搜索用户名、昵称、邮箱或 Linux.do ID" allowClear onClear={() => searchUsers("")} />
                     </Form.Item>
                     <Space>
                         <Button type="primary" htmlType="submit" icon={<SearchOutlined />}>查询</Button>
-                        <Button onClick={() => { setKeywordText(""); resetFilters(); }}>重置</Button>
+                        <Button onClick={() => { filters.setFieldValue("keyword", ""); resetFilters(); }}>重置</Button>
                     </Space>
                 </Form>
                 <ProTable<AdminUser>

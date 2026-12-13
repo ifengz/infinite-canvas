@@ -43,7 +43,7 @@ export default function AdminPromptsPage() {
     const copyText = useCopyText();
     const [form] = Form.useForm<Partial<Prompt> & { tagText?: string }>();
     const [categoryForm] = Form.useForm<PromptCategoryForm>();
-    const [keywordText, setKeywordText] = useState(keyword);
+    const [filters] = Form.useForm<{ keyword: string }>();
     const [editingPrompt, setEditingPrompt] = useState<Partial<Prompt> | null>(null);
     const [detailPrompt, setDetailPrompt] = useState<Prompt | null>(null);
     const [deletingPrompt, setDeletingPrompt] = useState<Prompt | null>(null);
@@ -61,8 +61,6 @@ export default function AdminPromptsPage() {
     useEffect(() => {
         if (editingPrompt) form.setFieldsValue({ ...editingPrompt, tagText: editingPrompt.tags?.join(", ") || "" });
     }, [editingPrompt, form]);
-
-    useEffect(() => setKeywordText(keyword), [keyword]);
 
     useEffect(() => {
         if (editingCategory) {
@@ -173,9 +171,9 @@ export default function AdminPromptsPage() {
     return (
         <main className="p-3 md:px-6">
             <Flex vertical gap={12}>
-                <Form layout="inline" className="gap-y-2" onFinish={() => searchPrompts(keywordText)}>
-                    <Form.Item label="关键词" htmlFor="prompt-search" className="w-72 max-w-full">
-                        <Input id="prompt-search" value={keywordText} placeholder="搜索标题或提示词" allowClear onClear={() => searchPrompts("")} onChange={(event) => setKeywordText(event.target.value)} />
+                <Form form={filters} initialValues={{ keyword }} layout="inline" className="gap-y-2" onFinish={(values) => searchPrompts(values.keyword)}>
+                    <Form.Item name="keyword" label="关键词" htmlFor="prompt-search" className="w-72 max-w-full">
+                        <Input id="prompt-search" placeholder="搜索标题或提示词" allowClear onClear={() => searchPrompts("")} />
                     </Form.Item>
                     <Form.Item label="分组" htmlFor="prompt-category" className="w-44">
                         <Select id="prompt-category" value={category} onChange={changeCategory} options={categoryOptions} />
@@ -185,7 +183,7 @@ export default function AdminPromptsPage() {
                     </Form.Item>
                     <Space>
                         <Button type="primary" htmlType="submit" icon={<SearchOutlined />}>查询</Button>
-                        <Button onClick={() => { setKeywordText(""); resetFilters(); }}>重置</Button>
+                        <Button onClick={() => { filters.setFieldValue("keyword", ""); resetFilters(); }}>重置</Button>
                     </Space>
                 </Form>
                 <ProTable<Prompt>

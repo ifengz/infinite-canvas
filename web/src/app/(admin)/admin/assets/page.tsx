@@ -25,7 +25,7 @@ export default function AdminAssetsPage() {
     const { assets, tags, keyword, kind, tag, page, pageSize, total, isLoading, searchAssets, changeKind, changeTag, changePage, changePageSize, resetFilters, refreshAssets, saveAsset: saveAdminAsset, deleteAsset } = useAdminAssets();
     const copyText = useCopyText();
     const [form] = Form.useForm<AssetFormValues>();
-    const [keywordText, setKeywordText] = useState(keyword);
+    const [filters] = Form.useForm<{ keyword: string }>();
     const [editingAsset, setEditingAsset] = useState<Partial<AdminAsset> | null>(null);
     const [detailAsset, setDetailAsset] = useState<AdminAsset | null>(null);
     const [deletingAsset, setDeletingAsset] = useState<AdminAsset | null>(null);
@@ -46,8 +46,6 @@ export default function AdminAssetsPage() {
             tagText: editingAsset.tags?.join(", ") || "",
         });
     }, [editingAsset, form]);
-
-    useEffect(() => setKeywordText(keyword), [keyword]);
 
     const saveAsset = async () => {
         const value = await form.validateFields();
@@ -129,9 +127,9 @@ export default function AdminAssetsPage() {
     return (
         <main className="p-3 md:px-6">
             <Flex vertical gap={12}>
-                <Form layout="inline" className="gap-y-2" onFinish={() => searchAssets(keywordText)}>
-                    <Form.Item label="关键词" htmlFor="asset-search" className="w-72 max-w-full">
-                        <Input id="asset-search" value={keywordText} placeholder="搜索标题、内容或标签" allowClear onClear={() => searchAssets("")} onChange={(event) => setKeywordText(event.target.value)} />
+                <Form form={filters} initialValues={{ keyword }} layout="inline" className="gap-y-2" onFinish={(values) => searchAssets(values.keyword)}>
+                    <Form.Item name="keyword" label="关键词" htmlFor="asset-search" className="w-72 max-w-full">
+                        <Input id="asset-search" placeholder="搜索标题、内容或标签" allowClear onClear={() => searchAssets("")} />
                     </Form.Item>
                     <Form.Item label="类型" htmlFor="asset-kind" className="w-44">
                         <Select id="asset-kind" value={kind} onChange={changeKind} options={typeOptions} />
@@ -141,7 +139,7 @@ export default function AdminAssetsPage() {
                     </Form.Item>
                     <Space>
                         <Button type="primary" htmlType="submit" icon={<SearchOutlined />}>查询</Button>
-                        <Button onClick={() => { setKeywordText(""); resetFilters(); }}>重置</Button>
+                        <Button onClick={() => { filters.setFieldValue("keyword", ""); resetFilters(); }}>重置</Button>
                     </Space>
                 </Form>
                 <ProTable<AdminAsset>

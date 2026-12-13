@@ -399,8 +399,10 @@ export type UsageSummary = Pick<AdminImageTask, "userId" | "userDisplayName" | "
     estimatedCount: number;
 };
 
-export function fetchAdminUsage(token: string, from: string, to: string) {
-    return apiGet<UsageSummary[]>("/api/admin/ai-logs", { type: "usage", from, to }, token);
+export async function fetchAdminUsage(token: string, from: string, to: string) {
+    const rows = await apiGet<UsageSummary[]>("/api/admin/ai-logs", { type: "usage", from, to }, token);
+    if (!Array.isArray(rows)) throw new Error("使用统计响应格式异常，请检查后端版本后刷新");
+    return rows;
 }
 
 type TaskQuery = AdminUserQuery & { date?: string; from?: string; to?: string };

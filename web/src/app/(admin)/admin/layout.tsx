@@ -29,7 +29,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     const router = useRouter();
     const pathname = usePathname();
     const token = useUserStore((state) => state.token);
-    const user = useUserStore((state) => state.user);
+    const role = useUserStore((state) => state.user?.role);
     const isReady = useUserStore((state) => state.isReady);
     const logout = useUserStore((state) => state.clearSession);
     const activeMenu = adminMenus.find((item) => pathname.startsWith(item.key));
@@ -42,12 +42,12 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
             router.replace("/login?redirect=/admin");
             return;
         }
-        if (user?.role !== "admin") {
+        if (role !== "admin") {
             router.replace("/");
         }
-    }, [isReady, router, token, user?.role]);
+    }, [isReady, router, token, role]);
 
-    if (!isReady || !token || user?.role !== "admin") {
+    if (!isReady || !token || role !== "admin") {
         // 用主题 CSS 变量做背景，而不是 antd 的 colorBgLayout 内联值：
         // 服务端默认走深色主题，内联 #000 会在浅色用户刷新时先刷出一整屏纯黑。
         return (
