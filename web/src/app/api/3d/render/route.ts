@@ -42,7 +42,7 @@ export async function POST(request: Request) {
         if (Object.hasOwn(body, "plan")) {
             if (!director) return fail("场景渲染仅供开发环境管理员试用", 403);
             const { width, height } = body;
-            if (format === "mp4" || !presets.some(item => item.width === width && item.height === height)) return fail("不支持此输出规格", 400);
+            if (!presets.some(item => item.width === width && item.height === height)) return fail("不支持此输出规格", 400);
             objects = { ...parsePlan(body.plan), width, height };
             script = "render-director.py";
         } else {

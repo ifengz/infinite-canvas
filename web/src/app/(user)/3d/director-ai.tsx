@@ -1,11 +1,12 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { App, Button } from "antd";
 import { Sparkles, Square } from "lucide-react";
 
 import { ModelPicker, useModelOptions } from "@/components/model-picker";
 import { requestImageQuestion } from "@/services/api/image";
+import { formatDuration } from "@/lib/image-utils";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { planMessages, readPlan, supportsDirectorImages } from "./director-model";
 import type { Plan } from "./code-film";
@@ -22,6 +23,21 @@ type Props = {
     disabled: boolean;
 };
 
+export function TaskElapsed() {
+    const [elapsed, setElapsed] = useState(0);
+    useEffect(() => {
+        const start = Date.now();
+        const timer = window.setInterval(() => setElapsed(Date.now() - start), 1000);
+        const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+        window.addEventListener("beforeunload", warn);
+        return () => {
+            window.clearInterval(timer);
+            window.removeEventListener("beforeunload", warn);
+        };
+    }, []);
+    return <span className="tabular-nums text-muted-foreground">{formatDuration(elapsed)} · 离开将中断</span>;
+}
+
 export function DirectorAI({ prompt, onPrompt, images, purpose, plan, selected, onApply, onRunning, disabled }: Props) {
     const { message } = App.useApp();
     const config = useEffectiveConfig();
@@ -35,13 +51,18 @@ export function DirectorAI({ prompt, onPrompt, images, purpose, plan, selected, 
     const [consent, setConsent] = useState<{ channel: string; images: string[] }>();
     const attach = Boolean(canAttach && consent?.channel === option?.key && consent?.images === images);
     const pending = useRef<AbortController | null>(null);
-    const [running, setRunning] = useState(false);
+    const [stage, setStage] = useState("");
+    const [suggestion, setSuggestion] = useState("");
+    const running = !!stage;
 
     const [automatic, setAutomatic] = useState(false);
-    useLayoutEffect(() => () => pending.current?.abort(), [selected, plan, purpose, images, prompt, token, config.channelMode, option?.key, attach, disabled]);
+    useLayoutEffect(() => {
+        setSuggestion("");
+        return () => pending.current?.abort();
+    }, [selected, plan, purpose, images, prompt, token, config.channelMode, option?.key, attach, disabled]);
 
-    async function submit() {
-        if (disabled || pending.current || (!prompt.trim() && (!attach || plan))) return;
+    async function submit(suggest = false) {
+        if (disabled || pending.current || (!prompt.trim() && !(suggest ? plan || attach : !plan && attach))) return;
         if (!option?.channelId || !token) {
             message.warning(channelOptions.length ? "请先选择可用的模型和渠道" : "暂无可用文本模型，请先配置渠道");
             if (!channelOptions.length) openConfig();
@@ -56,12 +77,20 @@ export function DirectorAI({ prompt, onPrompt, images, purpose, plan, selected, 
         }
         const controller = new AbortController();
         pending.current = controller;
-        setRunning(true);
+        setSuggestion("");
+        setStage(suggest ? "正在构思商品场景" : "等待模型响应");
         onRunning(true);
         try {
-            const messages = planMessages({ prompt, purpose, images, attach, plan, selected });
-            const answer = await requestImageQuestion(requestConfig, messages, () => {}, controller.signal);
+            const messages = planMessages({ prompt, purpose, images, attach, plan, selected }, suggest);
+            const answer = await requestImageQuestion(requestConfig, messages, () => {
+                if (!controller.signal.aborted) setStage(suggest ? "正在撰写提示词" : selected === null ? "正在接收场景" : "正在接收部件");
+            }, controller.signal);
             if (controller.signal.aborted) return;
+            if (suggest) {
+                if (!answer.trim() || answer === "没有返回内容" || answer.length > 6000) throw new Error("未获得有效的推荐词");
+                setSuggestion(answer.trim());
+                return;
+            }
             onApply(readPlan(answer, plan, selected), automatic);
         } catch (error) {
             if (!controller.signal.aborted) {
@@ -69,13 +98,18 @@ export function DirectorAI({ prompt, onPrompt, images, purpose, plan, selected, 
             }
         } finally {
             pending.current = null;
-            setRunning(false);
+            setStage("");
             onRunning(false);
         }
     }
 
     return (
         <div className="@container">
+            {suggestion && <div className="mb-2 border-b pb-2 text-xs">
+                <p className="max-h-32 overflow-auto break-words whitespace-pre-wrap leading-5">{suggestion}</p>
+                <div className="mt-1 flex justify-end gap-4"><button onClick={() => setSuggestion("")}>放弃</button><button className="font-medium text-primary" onClick={() => { onPrompt(suggestion); setSuggestion(""); }}>采用推荐词</button></div>
+            </div>}
+            {running && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs" role="status"><span>{stage}</span><TaskElapsed /><progress className="h-1 min-w-12 flex-1 accent-primary" /></div>}
             <textarea aria-label="商品场景提示词" value={prompt} rows={2} maxLength={6000} disabled={disabled || running}
                 placeholder={selected !== null ? `仅修改「${plan?.objects[selected]?.name ?? "选中部件"}」，例如换成拉丝不锈钢…` : plan ? "想调整哪些结构、材质或机位？" : "描述商品尺寸、结构和摆放环境，或附上参考图…"}
                 className="block w-full resize-none bg-transparent px-1 text-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -99,8 +133,9 @@ export function DirectorAI({ prompt, onPrompt, images, purpose, plan, selected, 
                 ) : <span className="text-xs text-muted-foreground">仅文字</span>}
                 <div className="ml-auto flex basis-full flex-wrap items-center justify-end gap-2 @min-[620px]:basis-auto">
                     {running ? (
-                        <Button icon={<Square size={13} />} onClick={() => pending.current?.abort()}>建模中 · 停止</Button>
+                        <Button icon={<Square size={13} />} onClick={() => pending.current?.abort()}>停止</Button>
                     ) : <>
+                        <button className="flex items-center gap-1 text-xs text-primary disabled:opacity-40" title="使用所选渠道生成建议，可能产生费用" disabled={disabled || (!prompt.trim() && !attach && !plan)} onClick={() => void submit(true)}><Sparkles size={14} />AI 推荐</button>
                         <select aria-label="渲染方式" className="h-8 bg-background px-1 text-xs" disabled={disabled} value={automatic ? "auto" : "review"} onChange={event => setAutomatic(event.target.value === "auto")}>
                             <option value="review">先看模型</option><option value="auto">自动渲染</option>
                         </select>

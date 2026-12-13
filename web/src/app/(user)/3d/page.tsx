@@ -6,21 +6,19 @@ import Link from "next/link";
 import { App } from "antd";
 import { saveAs } from "file-saver";
 import localforage from "localforage";
-import { Box, Camera, Clapperboard, Download, FileDown, FolderOpen, ImagePlus, PanelRight, Plus, Redo2, Trash2, Undo2, X } from "lucide-react";
+import { Archive, Box, Camera, Clapperboard, Download, FileDown, FolderOpen, ImagePlus, PanelRight, Plus, Redo2, Trash2, Undo2, X } from "lucide-react";
 import { WorkbenchFrame, type WorkbenchPicker } from "@/components/layout/workbench-frame";
 import { getDataUrlByteSize, MAX_IMPORTED_IMAGE_BYTES } from "@/lib/image-utils";
 import { imageToDataUrl } from "@/services/image-storage";
 import { renderDirector, renderSpace } from "@/services/api/director";
 import { useUserStore } from "@/stores/use-user-store";
-import { DirectorAI } from "./director-ai";
+import { DirectorAI, TaskElapsed } from "./director-ai";
 import { FilmPreview } from "./film-preview";
 import { MAX_PLAN_BYTES, parsePlan, materials, type Plan } from "./code-film";
-import { lengthOf, motions, parseShots, presets, sliceShots, spliceShots, type Range, type Shot } from "./storyboard";
+import { backupDraft, lengthOf, MAX_BACKUP_BYTES, motions, parseShots, presets, readDraft, recoverDraft, restoreDraft, sliceShots, spliceShots, type Draft, type Range, type Shot } from "./storyboard";
 
 const ScenePreview = dynamic(() => import("./scene-preview"), { ssr: false });
 const finishes = ["涂层金属", "不锈钢", "陶瓷", "玻璃", "塑料", "石材", "木材", "墙面", "黄铜", "发光面"];
-type Film = { images: string[]; shots: Shot[]; plan?: Plan };
-type Draft = { versions: Film[]; index: number; prompt: string; preset: number; part: number | null };
 const empty: Draft = { versions: [{ images: [], shots: [] }], index: 0, prompt: "", preset: 0, part: null };
 const drafts = localforage.createInstance({ name: "infinite-canvas", storeName: "director_drafts" });
 const icon = "inline-grid size-8 shrink-0 place-items-center rounded-lg hover:bg-foreground/5 disabled:opacity-30";
@@ -53,7 +51,8 @@ export default function DirectorPage() {
 }
 
 function Director({ account }: { account: string }) {
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
+    const [damaged, setDamaged] = useState<{ raw: Draft } & ReturnType<typeof recoverDraft>>();
     const enabled = useUserStore(state => state.user?.role === "admin") && process.env.NODE_ENV === "development";
     const [draft, setDraft] = useState<Draft>(empty);
     const [saved, setSaved] = useState<Draft>();
@@ -77,9 +76,11 @@ function Director({ account }: { account: string }) {
     }, []);
     const [camera, move] = useState<Plan["camera"]>();
     const [picture, setPicture] = useState<string>();
-    const [rendering, setRendering] = useState<"png" | "blend">();
+    const [clip, setClip] = useState<string>();
+    const [rendering, setRendering] = useState<"png" | "blend" | "mp4">();
     const activePart = part !== null ? plan?.objects[part] : undefined;
     useEffect(() => () => { if (picture) URL.revokeObjectURL(picture); }, [picture]);
+    useEffect(() => () => { if (clip) URL.revokeObjectURL(clip); }, [clip]);
     const { width, height, label } = presets[preset];
     const total = lengthOf(shots);
     const busy = importing || frames !== null || planning || !!rendering;
@@ -98,19 +99,16 @@ function Director({ account }: { account: string }) {
             window.clearTimeout(waiting);
             const value = await drafts.getItem<Draft>(account);
             if (signal.aborted) return;
-            if (value) {
-                if (!value.versions[value.index] || !presets[value.preset] || typeof value.prompt !== "string") throw new Error("工程格式不正确");
-                value.part ??= null;
-                if (value.part !== null && (!Number.isInteger(value.part) || !value.versions[value.index].plan?.objects[value.part])) throw new Error("草稿选中的部件不存在");
-                for (const film of value.versions) {
-                    if (film.images.length > 6 || !film.images.every(src => src.startsWith("data:image/jpeg;base64,"))) throw new Error("素材格式不正确");
-                    if (film.shots.length) parseShots(film.shots, film.images.length);
-                    if (film.plan) parsePlan(film.plan);
-                }
+            try {
+                const initial = value === null ? empty : readDraft(value);
+                setError("");
+                setDraft(initial);
+                setSaved(initial);
+            } catch (reason) {
+                if (value === null) throw reason;
+                setError(reason instanceof Error ? reason.message : "草稿损坏");
+                setDamaged({ raw: value, ...recoverDraft(value) });
             }
-            setError("");
-            setDraft(value ?? empty);
-            setSaved(value ?? empty);
             await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
             await queue.current;
         }).catch(reason => {
@@ -154,6 +152,7 @@ function Director({ account }: { account: string }) {
 
     function resetView() {
         setPicture(undefined);
+        setClip(undefined);
         move(undefined);
         setFailed("");
         select(null);
@@ -190,11 +189,39 @@ function Director({ account }: { account: string }) {
             message.error(reason instanceof Error ? reason.message : "商品图读取失败");
         } finally { setImporting(false); }
     }
+    async function recover(next: Draft) {
+        if (!damaged || importing) return;
+        setImporting(true);
+        try {
+            await drafts.setItem(`${account}:damaged`, damaged.raw);
+            await drafts.setItem(account, next);
+            setDraft(next);
+            setSaved(next);
+            setError("");
+            setDamaged(undefined);
+        } catch (reason) { message.error(reason instanceof Error ? reason.message : "恢复失败"); }
+        finally { setImporting(false); }
+    }
     async function openProject(file: File) {
         setImporting(true);
         try {
-            if (file.size > MAX_PLAN_BYTES) throw new Error("工程不能超过 1 MiB");
-            record([], [], parsePlan(JSON.parse(await file.text())));
+            if (file.size > MAX_BACKUP_BYTES) throw new Error("备份不能超过 64 MiB");
+            const value = JSON.parse(await file.text());
+            if (value?.format === "director-v1") {
+                const next = restoreDraft(value);
+                for (const image of new Set(next.versions.flatMap(film => film.images))) {
+                    const bitmap = await createImageBitmap(await (await fetch(image)).blob());
+                    bitmap.close();
+                }
+                const confirmed = await modal.confirm({ title: `恢复备份中的 ${next.versions.length} 个版本？`, content: "将下载当前草稿备份，再替换本机历史、参考图和提示词。", okText: "备份并恢复", cancelText: "取消" });
+                if (!confirmed) return;
+                saveAs(backupDraft(draft), "恢复前的导演台备份.json");
+                setDraft(next);
+                resetView();
+            } else {
+                if (file.size > MAX_PLAN_BYTES) throw new Error("工程不能超过 1 MiB");
+                record([], [], parsePlan(value));
+            }
             setPanel(true);
         } catch (reason) {
             message.error(reason instanceof Error ? reason.message : "无法打开工程");
@@ -216,7 +243,7 @@ function Director({ account }: { account: string }) {
             if (!task.signal.aborted) setFailed(reason instanceof Error ? reason.message : "制作失败");
         } finally { controller.current = null; setFrames(null); }
     }
-    async function render(format: "png" | "blend", proposal = plan) {
+    async function render(format: "png" | "blend" | "mp4", proposal = plan) {
         if (!proposal || controller.current || !enabled) return;
         const task = new AbortController();
         controller.current = task;
@@ -226,6 +253,7 @@ function Director({ account }: { account: string }) {
             const file = await renderSpace(proposal, format, width, height, task.signal);
             if (task.signal.aborted) return;
             if (format === "png") setPicture(URL.createObjectURL(file));
+            else if (format === "mp4") setClip(URL.createObjectURL(file));
             else saveAs(file, "商品场景.blend");
         } catch (reason) {
             if (!task.signal.aborted) setFailed(reason instanceof Error ? reason.message : "渲染失败");
@@ -250,6 +278,13 @@ function Director({ account }: { account: string }) {
         try { record([], images, parsePlan({ ...plan, objects }), true); }
         catch (reason) { message.error(reason instanceof Error ? reason.message : "修改失败"); }
     }
+    if (damaged) return <div className="mx-auto my-auto max-w-md space-y-4 p-5 text-sm">
+        <p role="alert">草稿异常：{error}。{damaged.invalid.length > 0 && `无法读取版本 ${damaged.invalid.join("、")}。`}</p>
+        <button className={field} onClick={() => saveAs(new Blob([JSON.stringify(damaged.raw)], { type: "application/json" }), "导演台原始草稿.json")}>下载原始草稿</button>
+        <button disabled={importing} className="ml-2 text-primary" onClick={() => void recover(damaged.draft.versions.length ? damaged.draft : empty)}>
+            {damaged.draft.versions.length ? `保留原稿并恢复 ${damaged.draft.versions.length} 个版本` : "保留原稿并重新开始"}
+        </button>
+    </div>;
     if (!saved) return <p className="p-5 text-center text-sm" role="status">{error || "正在打开导演台…"}</p>;
     return <WorkbenchFrame picker={picker} onPickerChange={setPicker} onSelectPrompt={setPrompt}
         onInsertAsset={payload => {
@@ -260,7 +295,7 @@ function Director({ account }: { account: string }) {
         }}
         works={versions.flatMap((film, position) => film.plan || film.shots.length ? [{ id: String(position), title: `V${position + 1} · ${film.plan ? `${film.plan.objects.length} 个部件` : `${lengthOf(film.shots)} 秒`}`, detail: film.plan?.product || `${film.shots.length} 个镜头`, onOpen: () => jump(position) }] : []).reverse()}>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @4xl/main:flex-row">
-        <main className="mx-auto flex min-h-[510px] w-full min-w-0 max-w-6xl flex-1 flex-col gap-3 px-3 pb-4 sm:px-6 @4xl/main:min-h-0 @4xl/main:overflow-y-auto">
+        <main className="mx-auto flex min-h-[510px] w-full min-w-0 max-w-6xl flex-none flex-col gap-3 px-3 pb-4 sm:px-6 @4xl/main:min-h-0 @4xl/main:flex-1 @4xl/main:overflow-y-auto">
             <input hidden ref={project} aria-label="导入导演工程" type="file" accept=".json" disabled={busy} onChange={event => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
@@ -272,12 +307,16 @@ function Director({ account }: { account: string }) {
                 if (files.length) void add(files);
             }} />
             <div className="flex flex-wrap items-center gap-1 text-xs">
-                <select aria-label="Amazon 视频用途和尺寸" className={`${field} max-w-full`} value={preset} disabled={busy} onChange={event => { setPicture(undefined); setDraft({ ...draft, preset: Number(event.target.value) }); }}>
+                <select aria-label="Amazon 视频用途和尺寸" className={`${field} max-w-full`} value={preset} disabled={busy} onChange={event => { setPicture(undefined); setClip(undefined); setDraft({ ...draft, preset: Number(event.target.value) }); }}>
                     <optgroup label="Amazon · 常用视频尺寸">{presets.map((item, position) => <option value={position} key={item.label}>{item.label} · {item.width}×{item.height}</option>)}</optgroup>
                 </select>
                 <button title="撤销" aria-label="撤销" className={icon} disabled={!index || busy} onClick={() => jump(index - 1)}><Undo2 size={16} /></button>
                 <button title="重做" aria-label="重做" className={icon} disabled={index + 1 === versions.length || busy} onClick={() => jump(index + 1)}><Redo2 size={16} /></button>
-                <button title="打开导演工程" aria-label="打开导演工程" className={icon} disabled={busy} onClick={() => project.current?.click()}><FolderOpen size={16} /></button>
+                <button title="打开工程或恢复备份" aria-label="打开导演工程" className={icon} disabled={busy || !!camera} onClick={() => project.current?.click()}><FolderOpen size={16} /></button>
+                <button title="完整备份（含全部历史、参考图和提示词）" aria-label="完整备份" className={icon} disabled={busy || !!camera} onClick={() => {
+                    try { saveAs(backupDraft(draft), `导演台备份-V${index + 1}.json`); }
+                    catch (reason) { message.error(reason instanceof Error ? reason.message : "备份失败"); }
+                }}><Archive size={16} /></button>
                 {plan && <button title="保存导演工程（不含参考图）" aria-label="保存导演工程" className={icon} disabled={busy || !!camera} onClick={() => saveAs(new Blob([JSON.stringify(plan)], {type:"application/json"}), `导演工程-V${index + 1}.json`)}><FileDown size={16} /></button>}
                 <Link className={icon} title="打开原 3D 建模草稿" aria-label="打开原 3D 建模草稿" href="/3d/modeling"><Box size={16} /></Link>
                 <span className="ml-auto hidden text-muted-foreground sm:inline" role="status">{error ? "" : draft !== saved ? "保存中…" : images.length || plan ? "已保存至本机" : ""}</span>
@@ -290,20 +329,21 @@ function Director({ account }: { account: string }) {
             {failed && <p role="alert" className="text-sm text-destructive">{failed}</p>}
             {plan ? <>
                 <div className="flex min-h-44 flex-1 items-center justify-center overflow-hidden [container-type:size]" inert={busy}>
-                    {picture ? <img src={picture} alt="场景渲染结果" className="size-full object-contain" /> :
+                    {clip ? <video aria-label="三维运镜样片" className="size-full object-contain" src={clip} controls playsInline muted /> : picture ? <img src={picture} alt="场景渲染结果" className="size-full object-contain" /> :
                         <div className="relative" style={{ width: `min(100cqw, ${100*width/height}cqh)`, aspectRatio: width/height }}>
                             <ScenePreview plan={plan} selected={part} select={pick} move={move} />
                         </div>}
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-xs">
-                    <span className="text-muted-foreground">{picture ? "Cycles 渲染" : "三维预览"} · {width} × {height}</span>
+                    <span className="text-muted-foreground">{clip ? "运镜样片 · 6 秒 · 长边 640 px" : `${picture ? "Cycles 渲染" : "三维预览"} · ${width} × ${height}`}</span>
                     {activePart && <button className="flex max-w-48 items-center gap-1" disabled={busy} onClick={() => pick(null)}><span className="truncate">{activePart.name}</span><X size={12}/></button>}
-                    {picture ? <><button className="ml-auto" onClick={() => setPicture(undefined)}>返回模型</button><button className="flex items-center gap-1" onClick={() => saveAs(picture, "商品场景.png")}><Download size={14}/>保存 PNG</button></> : camera ?
+                    {clip || picture ? <><button className="ml-auto" onClick={() => { setPicture(undefined); setClip(undefined); }}>返回模型</button><button className="flex items-center gap-1" onClick={() => saveAs(clip || picture!, clip ? "三维运镜样片.mp4" : "商品场景.png")}><Download size={14}/>保存 {clip ? "MP4" : "PNG"}</button></> : camera ?
                         <button className="ml-auto flex items-center gap-1" onClick={() => {
                             try { record([], images, parsePlan({ ...plan, camera }), true); }
                             catch { message.error("机位超出范围，请移近场景"); }
                         }}><Camera size={15}/>采用当前机位</button> :
-                        <button className="ml-auto flex items-center gap-1" disabled={!enabled || busy} onClick={() => void render("png")}><Camera size={15}/>渲染图片</button>}
+                        <><button className="ml-auto flex items-center gap-1" disabled={!enabled || busy} onClick={() => void render("png")}><Camera size={15}/>渲染图片</button>
+                        <button className="flex items-center gap-1 text-primary" title="6 秒环绕推进，长边 640 px，无声" disabled={!enabled || busy} onClick={() => void render("mp4")}><Clapperboard size={15}/>运镜样片</button></>}
                 </div>
             </> : shots.length ? <>
                 <div className="text-xs text-muted-foreground">静图分镜 · 历史版本</div>
@@ -316,8 +356,9 @@ function Director({ account }: { account: string }) {
                         <span className="text-xs text-muted-foreground">JPG、PNG、WebP · 最多 6 张</span>
                     </button>
                 </div>}
-            {(rendering || frames !== null) && <div className="flex items-center gap-3 text-xs" role="status">
-                {rendering ? rendering === "png" ? "Cycles 渲染中…" : "正在保存 Blender 工程…" : frames === 0 ? "准备导出…" : frames === total * 25 ? "正在打包…" : `正在合成 ${frames} / ${total * 25} 帧`}
+            {(rendering || frames !== null) && <div className="flex flex-wrap items-center gap-3 text-xs" role="status">
+                <TaskElapsed />
+                {rendering ? { png: "Cycles 渲染中…", mp4: "正在渲染 6 秒运镜样片…", blend: "正在保存 Blender 工程…" }[rendering] : frames === 0 ? "准备导出…" : frames === total * 25 ? "正在打包…" : `正在合成 ${frames} / ${total * 25} 帧`}
                 <progress className="h-1.5 min-w-10 flex-1 overflow-hidden rounded-full accent-primary" value={frames ?? undefined} max={total * 25 || 1} />
                 <button onClick={() => controller.current?.abort()}>取消导出</button>
             </div>}
@@ -353,12 +394,11 @@ function Director({ account }: { account: string }) {
         {panel && <aside className="flex w-full shrink-0 flex-col gap-4 border-t bg-card/70 p-4 text-sm @4xl/main:w-[310px] @4xl/main:overflow-y-auto @4xl/main:border-t-0 @4xl/main:border-l @6xl/main:w-[350px]">
             <div className="flex items-center gap-2 font-medium"><Clapperboard size={17} />场景方案 {plan && <span className="text-xs text-muted-foreground">V{index + 1} · {plan.objects.length} 个部件</span>}
                 <button aria-label="收起方案" title="收起方案" className={`${icon} ml-auto`} onClick={() => setPanel(false)}><X size={16} /></button></div>
-            {planning && <div role="status" className="flex flex-col gap-2 text-xs">正在建立三维结构…<progress className="h-1 w-full accent-primary" /></div>}
             {plan ? <>
                 <p className="break-words font-medium">{plan.product}</p>
                 <p className="break-words leading-6 text-muted-foreground">{plan.setting}</p>
                 <label className="space-y-2 border-t pt-3 text-xs">编辑范围
-                    <select aria-label="编辑范围" disabled={busy} className={`${field} mt-2 w-full`} value={part ?? ""} onChange={event => { pick(event.target.value === "" ? null : Number(event.target.value)); setPicture(undefined); }}>
+                    <select aria-label="编辑范围" disabled={busy} className={`${field} mt-2 w-full`} value={part ?? ""} onChange={event => { pick(event.target.value === "" ? null : Number(event.target.value)); setPicture(undefined); setClip(undefined); }}>
                         <option value="">整个场景</option>
                         {plan.objects.map((item, position) => <option key={position} value={position}>{position + 1} · {item.name}</option>)}
                     </select>

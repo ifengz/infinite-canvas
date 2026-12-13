@@ -12,6 +12,16 @@ const plan: Plan = {
 };
 const input = { prompt: "调浅支架颜色", purpose: "商品展示", images: ["data:image/jpeg;base64,QUJD"], attach: false, selected: null };
 
+test("推荐词只发送必要的商品信息，局部建议不含其他部件，图片需明确勾选", () => {
+    const messages = planMessages({ ...input, plan }, true);
+    assert.deepEqual(JSON.parse(String(messages[1].content)), { prompt: input.prompt, purpose: input.purpose, product: plan.product, setting: plan.setting });
+    assert.ok(!JSON.stringify(messages).includes(input.images[0]));
+    const part = planMessages({ ...input, plan, selected: 1 }, true);
+    assert.deepEqual(JSON.parse(String(part[1].content)).part, bowl);
+    assert.ok(!String(part[1].content).includes('"objects"'));
+    assert.ok(JSON.stringify(planMessages({ ...input, attach: true }, true)).includes(input.images[0]));
+});
+
 test("已知视觉渠道勾选后才发送本地图片，全场调整带原始场景", () => {
     assert.ok(supportsDirectorImages("gpt-6.3-astra", "openai"));
     assert.ok(supportsDirectorImages("gemini-2.5-pro", "gemini"));

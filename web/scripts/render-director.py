@@ -151,7 +151,36 @@ for name, position, power, size, color in [
     lamp.data.color = color
     lamp.rotation_euler = (target - lamp.location).to_track_quat("-Z", "Y").to_euler()
 
-if output.suffix == ".blend":
+if output.suffix == ".mp4":
+    render = scene.render
+    scale = 640 / max(render.resolution_x, render.resolution_y)
+    render.resolution_x = round(render.resolution_x * scale / 2) * 2
+    render.resolution_y = round(render.resolution_y * scale / 2) * 2
+    render.use_persistent_data = True
+    render.fps = 24
+    scene.frame_end = 6 * render.fps
+    scene.cycles.samples = 2
+    scene.cycles.max_bounces = 3
+    offset = camera.location - target
+    for frame in range(1, scene.frame_end + 1):
+        progress = (frame - 1) / (scene.frame_end - 1)
+        ease = progress * progress * (3 - 2 * progress)
+        angle = math.radians(-22 * ease)
+        cosine, sine = math.cos(angle), math.sin(angle)
+        radial = Vector((offset.x * cosine - offset.y * sine, offset.x * sine + offset.y * cosine, offset.z))
+        camera.location = target + radial * (1 - 0.09 * ease)
+        camera.rotation_euler = (-radial).to_track_quat("-Z", "Y").to_euler()
+        camera.keyframe_insert(data_path="location", frame=frame)
+        camera.keyframe_insert(data_path="rotation_euler", frame=frame)
+    render.filepath = str(output)
+    render.use_file_extension = False
+    if hasattr(render.image_settings, "media_type"):
+        render.image_settings.media_type = "VIDEO"
+    render.image_settings.file_format = "FFMPEG"
+    render.ffmpeg.format = "MPEG4"
+    render.ffmpeg.codec = "H264"
+    bpy.ops.render.render(animation=True)
+elif output.suffix == ".blend":
     bpy.ops.wm.save_as_mainfile(filepath=str(output))
 else:
     scene.render.filepath = str(output)

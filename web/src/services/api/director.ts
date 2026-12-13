@@ -2,7 +2,7 @@ import type { Shot } from "@/app/(user)/3d/storyboard";
 import type { Plan } from "@/app/(user)/3d/code-film";
 import { useUserStore } from "@/stores/use-user-store";
 
-export async function renderSpace(plan: Plan, format: "png" | "blend", width: number, height: number, signal: AbortSignal) {
+export async function renderSpace(plan: Plan, format: "png" | "blend" | "mp4", width: number, height: number, signal: AbortSignal) {
     const token = useUserStore.getState().token;
     if (!token) throw new Error("请先登录");
     const response = await fetch("/api/3d/render", {
@@ -11,7 +11,8 @@ export async function renderSpace(plan: Plan, format: "png" | "blend", width: nu
     });
     if (!response.ok) throw new Error((await response.json()).msg || "渲染失败");
     const file = await response.blob();
-    if (!file.size || file.type !== (format === "png" ? "image/png" : "application/octet-stream")) throw new Error("场景输出无效");
+    const mime = { png: "image/png", blend: "application/octet-stream", mp4: "video/mp4" };
+    if (!file.size || file.type !== mime[format]) throw new Error("场景输出无效");
     return file;
 }
 

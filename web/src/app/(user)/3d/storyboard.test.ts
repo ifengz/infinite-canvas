@@ -1,7 +1,28 @@
 import { expect, test } from "bun:test";
-import { lengthOf, parseShots, sliceShots, spliceShots, type Shot } from "./storyboard";
+import { backupDraft, lengthOf, parseShots, readDraft, recoverDraft, restoreDraft, sliceShots, spliceShots, type Shot } from "./storyboard";
 
 const shot: Shot = { image: 0, seconds: 5, caption: "商品", motion: "in" };
+
+test("备份复用相同商品图，拒绝缺图和无效选区", async () => {
+    const film = { images: ["data:image/jpeg;base64,/9j/2Q=="], shots: [shot] };
+    const draft = { versions: [film, film], index: 1, part: null, prompt: "厨房", preset: 2 };
+    const data = JSON.parse(await backupDraft(draft).text());
+    expect(data.photos).toHaveLength(1);
+    expect(restoreDraft(data)).toEqual(draft);
+    expect(() => restoreDraft({ ...data, photos: [] })).toThrow();
+    expect(() => restoreDraft({ ...data, part: 0 })).toThrow();
+    expect(() => restoreDraft({ ...data, photos: ["https://example.org/image"] })).toThrow();
+});
+
+test("异常版本不阻塞其他版本，选区无效时不把局部指令套用到全场", () => {
+    const broken = { images: [], shots: [shot] };
+    const draft = { versions: [broken, { images: [], shots: [] }], index: 1, part: 4, prompt: "只改盖子", preset: 3 };
+    expect(() => readDraft(draft)).toThrow();
+    const result = recoverDraft(draft);
+    expect(result.invalid).toEqual([1]);
+    expect(result.draft).toEqual({ versions: [draft.versions[1]], index: 0, part: null, prompt: "", preset: 3 });
+    expect(draft.versions).toHaveLength(2);
+});
 
 test("跨镜选区修改和再次裁切不会重置选区外的运动时间", () => {
     const original = [shot, { ...shot, image: 1 }];
