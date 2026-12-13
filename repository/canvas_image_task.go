@@ -133,7 +133,7 @@ func GetAdminCanvasImageTaskImage(id string) (model.CanvasImageTask, bool, error
 		return model.CanvasImageTask{}, false, err
 	}
 	var task model.CanvasImageTask
-	err = db.Select("id", "image_url", "storage_key", "mime_type", "CASE WHEN image_url LIKE 'http%' THEN image_urls END AS image_urls").First(&task, "id = ?", strings.TrimSpace(id)).Error
+	err = db.Select("id", "user_id", "source", "source_id", "node_id", "status", "image_url", "storage_key", "mime_type", "CASE WHEN image_url LIKE 'http%' THEN image_urls END AS image_urls").First(&task, "id = ?", strings.TrimSpace(id)).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return model.CanvasImageTask{}, false, nil
@@ -141,6 +141,17 @@ func GetAdminCanvasImageTaskImage(id string) (model.CanvasImageTask, bool, error
 		return model.CanvasImageTask{}, false, err
 	}
 	return task, true, nil
+}
+
+func ImageResultPayloads(userID, taskID string) ([]string, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var payloads []string
+	err = db.Model(&model.ImageGenerationLog{}).Where("user_id = ? AND task_id = ? AND deleted_at = ''", userID, taskID).
+		Order("updated_at DESC, id DESC").Pluck("payload_json", &payloads).Error
+	return payloads, err
 }
 
 func ArchiveCanvasImageTask(task model.CanvasImageTask, original string) error {

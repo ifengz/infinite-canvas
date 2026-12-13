@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
@@ -111,6 +112,14 @@ func readAdminImage(id string) ([]byte, string, error) {
 		return data, firstNonEmpty(strings.TrimPrefix(strings.Split(header, ";")[0], "data:"), task.MimeType), nil
 	}
 	if strings.HasPrefix(imageURL, "http://") || strings.HasPrefix(imageURL, "https://") {
+		if task.Status == "completed" && task.UserID != "" && task.StorageKey == "" {
+			data, mime, err := savedImageResult(task)
+			if err != nil {
+				log.Printf("saved image result unavailable: task=%q error=%T", task.ID, err)
+			} else if len(data) > 0 {
+				return data, mime, nil
+			}
+		}
 		data, err := archiveTaskImage(context.Background(), &task)
 		if err != nil {
 			return nil, "", err
@@ -122,6 +131,74 @@ func readAdminImage(id string) ([]byte, string, error) {
 		return data, task.MimeType, nil
 	}
 	return nil, "", errors.New("图片地址无效")
+}
+
+func savedImageResult(task model.CanvasImageTask) ([]byte, string, error) {
+	key, err := imageResultKey(task)
+	id, server := strings.CutPrefix(key, "server:")
+	if err != nil || !server || id == "" {
+		return nil, "", err
+	}
+	object, err := repository.GetStorageObject(id)
+	if err != nil || object.CreatedBy != task.UserID || object.DeletedAt != "" {
+		return nil, "", err
+	}
+	download, err := DownloadStorageObject(id, "")
+	if err != nil {
+		return nil, "", err
+	}
+	defer download.Stream.Close()
+	data, err := readImageBytes(download.Stream)
+	if err != nil {
+		return nil, "", err
+	}
+	mime := http.DetectContentType(data)
+	if !strings.HasPrefix(mime, "image/") || (object.Bytes > 0 && int64(len(data)) != object.Bytes) {
+		return nil, "", errors.New("生成结果文件无效")
+	}
+	return data, mime, nil
+}
+
+func imageResultKey(task model.CanvasImageTask) (string, error) {
+	switch task.Source {
+	case "canvas":
+		if task.SourceID == "" || task.NodeID == "" {
+			return "", nil
+		}
+		project, found, err := repository.GetUserCanvasProject(task.UserID, task.SourceID)
+		if err != nil || !found {
+			return "", err
+		}
+		var canvas struct {
+			Nodes []struct {
+				ID       string
+				Metadata struct{ ImageTaskResultID, StorageKey string }
+			}
+		}
+		if err := json.Unmarshal([]byte(project.ProjectData), &canvas); err != nil {
+			return "", err
+		}
+		for _, node := range canvas.Nodes {
+			if node.ID == task.NodeID && node.Metadata.ImageTaskResultID == task.ID {
+				return node.Metadata.StorageKey, nil
+			}
+		}
+	case "image-workbench":
+		payloads, err := repository.ImageResultPayloads(task.UserID, task.ID)
+		if err != nil {
+			return "", err
+		}
+		for _, payload := range payloads {
+			var result struct{ Images []struct{ StorageKey string } }
+			if err := json.Unmarshal([]byte(payload), &result); err != nil {
+				return "", err
+			}
+			if len(result.Images) > 0 && strings.HasPrefix(result.Images[0].StorageKey, "server:") {
+				return result.Images[0].StorageKey, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 func readImageBytes(reader io.Reader) ([]byte, error) {

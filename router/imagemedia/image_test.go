@@ -63,6 +63,9 @@ func TestImageArchive(t *testing.T) {
 		case "/invalid.png":
 			writer.Header().Set("Content-Type", "image/png")
 			io.WriteString(writer, "<html>login required</html>")
+		case "/stored.png":
+			writer.Header().Set("Content-Type", "image/png")
+			writer.Write(original.Bytes())
 		default:
 			http.NotFound(writer, request)
 		}
@@ -218,6 +221,59 @@ func TestImageArchive(t *testing.T) {
 		t.Fatal("invalid HTML replaced original URL", err)
 	}
 	t.Log("historical multi-image record: 1 download, 3 previews; invalid content rejected twice")
+	project := rand.Text()
+	objectID := rand.Text()
+	foreignID := rand.Text()
+	for id, owner := range map[string]string{objectID: user.User.ID, foreignID: admin.User.ID} {
+		if _, err := repository.SaveStorageObject(model.StorageObject{ID: id, CreatedBy: owner, MimeType: "image/png", Bytes: int64(original.Len()), PublicURL: upstream.URL + "/stored.png"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed := func(source, node string) string {
+		id := "client_image_task_" + rand.Text()
+		_, err := repository.SaveCanvasImageTask(model.CanvasImageTask{ID: id, UserID: user.User.ID, UserDisplayName: "operator", Status: "completed", Source: source, SourceID: project, NodeID: node, ImageURL: upstream.URL + "/result.png", Prompt: "Recovery-" + node, CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	canvas := seed("canvas", "canvas")
+	workbench := seed("image-workbench", "workbench")
+	foreign := seed("canvas", "foreign")
+	stale := seed("canvas", "stale")
+	reference := seed("image-workbench", "reference")
+	data := fmt.Sprintf(`{"nodes":[{"id":"canvas","metadata":{"imageTaskResultId":%q,"storageKey":"server:%s"}},{"id":"foreign","metadata":{"imageTaskResultId":%q,"storageKey":"server:%s"}},{"id":"stale","metadata":{"imageTaskResultId":"replaced","storageKey":"server:%s"}}]}`, canvas, objectID, foreign, foreignID, objectID)
+	if err := database.Create(&model.CanvasProject{UserID: user.User.ID, ID: project, ProjectData: data}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for id, field := range map[string]string{workbench: "images", reference: "references"} {
+		payload := fmt.Sprintf(`{%q:[{"storageKey":"server:%s"}]}`, field, objectID)
+		if err := database.Create(&model.ImageGenerationLog{ID: rand.Text(), UserID: user.User.ID, TaskID: id, PayloadJSON: payload}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := downloads.Load()
+	for _, id := range []string{canvas, workbench} {
+		for range 3 {
+			check(id, "thumb", 160, 100)
+			check(id, "image", 640, 400)
+		}
+		saved, found, err := repository.GetAdminCanvasImageTask(id)
+		if err != nil || !found || saved.StorageKey != "" || saved.ImageURL != upstream.URL+"/result.png" || downloads.Load() != before {
+			t.Fatal("recovery rewrote the task or fetched the expired URL", err)
+		}
+	}
+	for _, id := range []string{foreign, stale, reference} {
+		response, err := server.Client().Get(server.URL + "/api/image-tasks/" + id + "/image")
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusBadGateway {
+			t.Fatal("returned unrelated object", id)
+		}
+	}
+	t.Log("canvas and workbench: 3 reads each, no upstream requests or task changes; foreign, stale and reference-only excluded")
 	if os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {
 		frontend, err := url.Parse("http://127.0.0.1:2325")
 		if err != nil {
