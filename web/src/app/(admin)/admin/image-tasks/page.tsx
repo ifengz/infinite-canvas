@@ -9,14 +9,17 @@ import { adminImageMediaUrl, adminImageThumbUrl, fetchAdminImageTask, fetchAdmin
 import { useUserStore } from "@/stores/use-user-store";
 
 function TaskImage({ item }: { item: AdminImageTask }) {
-    const [failed, setFailed] = useState(false);
-    const direct = failed && item.imageUrl;
+    const [source, setSource] = useState<"server" | "direct" | "failed">("server");
+    if (source === "failed") {
+        return <button type="button" className="cursor-pointer text-xs" title="图片暂不可用，点击重新加载" onClick={() => setSource("server")}>重试</button>;
+    }
+    const direct = source === "direct" && item.imageUrl;
     return (
         <Image
             src={direct || adminImageThumbUrl(item.id)}
             preview={{ src: direct || adminImageMediaUrl(item.id) }}
             referrerPolicy="no-referrer"
-            onError={() => setFailed(true)}
+            onError={() => setSource(source === "server" && item.imageUrl ? "direct" : "failed")}
             alt="生成图"
             width={56}
             height={42}

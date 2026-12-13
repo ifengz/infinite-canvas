@@ -11,12 +11,15 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/tigerowo/infinite-canvas/model"
 	"github.com/tigerowo/infinite-canvas/repository"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -34,6 +37,8 @@ var adminImageThumbCache = struct {
 
 // 原图可能有几千万像素，同时解码多张很吃内存，缩略图生成限制并发。
 var adminImageThumbSlots = make(chan struct{}, 2)
+
+var adminImageReads singleflight.Group
 
 // AdminCanvasImageThumb 返回后台列表用的缩略图，缩放失败（如 webp）时回原图。
 func AdminCanvasImageThumb(id string) ([]byte, string, error) {
@@ -60,7 +65,24 @@ func AdminCanvasImageThumb(id string) ([]byte, string, error) {
 
 // AdminCanvasImageFile 读取生成记录的原图字节，兼容 data url、本地存储和上游链接。
 func AdminCanvasImageFile(id string) ([]byte, string, error) {
-	task, found, err := repository.GetAdminCanvasImageTaskImage(strings.TrimSpace(id))
+	type media struct {
+		data []byte
+		mime string
+	}
+	id = strings.TrimSpace(id)
+	result, err, _ := adminImageReads.Do(id, func() (any, error) {
+		data, mime, err := readAdminImage(id)
+		return media{data, mime}, err
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	file := result.(media)
+	return file.data, file.mime, nil
+}
+
+func readAdminImage(id string) ([]byte, string, error) {
+	task, found, err := repository.GetAdminCanvasImageTaskImage(id)
 	if err != nil {
 		return nil, "", err
 	}
@@ -74,7 +96,7 @@ func AdminCanvasImageFile(id string) ([]byte, string, error) {
 			return nil, "", err
 		}
 		defer download.Stream.Close()
-		data, err := io.ReadAll(io.LimitReader(download.Stream, adminImageMaxBytes))
+		data, err := readImageBytes(download.Stream)
 		return data, firstNonEmpty(download.Object.MimeType, task.MimeType, http.DetectContentType(data)), err
 	}
 	if strings.HasPrefix(imageURL, "data:") {
@@ -89,24 +111,62 @@ func AdminCanvasImageFile(id string) ([]byte, string, error) {
 		return data, firstNonEmpty(strings.TrimPrefix(strings.Split(header, ";")[0], "data:"), task.MimeType), nil
 	}
 	if strings.HasPrefix(imageURL, "http://") || strings.HasPrefix(imageURL, "https://") {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+		data, err := archiveTaskImage(context.Background(), &task)
 		if err != nil {
 			return nil, "", err
 		}
-		response, err := SafeProxyHTTPClient().Do(request)
-		if err != nil {
-			return nil, "", err
+		if err := repository.ArchiveCanvasImageTask(task, imageURL); err != nil {
+			log.Printf("image archive write failed: task=%q error=%T", task.ID, err)
+			return nil, "", errors.New("图片补存失败")
 		}
-		defer response.Body.Close()
-		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			return nil, "", errors.New("读取图片失败：" + response.Status)
-		}
-		data, err := io.ReadAll(io.LimitReader(response.Body, adminImageMaxBytes))
-		return data, firstNonEmpty(strings.Split(response.Header.Get("Content-Type"), ";")[0], task.MimeType), err
+		return data, task.MimeType, nil
 	}
 	return nil, "", errors.New("图片地址无效")
+}
+
+func readImageBytes(reader io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, adminImageMaxBytes+1))
+	if err != nil || len(data) == 0 || len(data) > adminImageMaxBytes {
+		return nil, errors.New("图片读取不完整或超过 32 MiB")
+	}
+	return data, nil
+}
+
+func archiveTaskImage(parent context.Context, task *model.CanvasImageTask) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, task.ImageURL, nil)
+	if err != nil {
+		return nil, errors.New("图片地址无效")
+	}
+	response, err := SafeProxyHTTPClient().Do(request)
+	if err != nil {
+		return nil, errors.New("无法连接图片源")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, errors.New("读取图片失败：" + http.StatusText(response.StatusCode))
+	}
+	data, err := readImageBytes(response.Body)
+	if err != nil {
+		return nil, err
+	}
+	mime := http.DetectContentType(data)
+	if mime != "image/webp" {
+		config, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > adminImageMaxPixels/config.Height {
+			return nil, errors.New("图片格式无效或超过解码上限")
+		}
+		if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+			return nil, errors.New("图片内容不完整")
+		}
+	}
+	inline := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+	if len(task.ImageURLs) > 0 && task.ImageURLs[0] == task.ImageURL {
+		task.ImageURLs[0] = inline
+	}
+	task.ImageURL, task.MimeType, task.Bytes = inline, mime, int64(len(data))
+	return data, nil
 }
 
 // scaleAdminImage 按最长边等比缩放成 JPEG；格式不支持或没有变小时返回 nil。

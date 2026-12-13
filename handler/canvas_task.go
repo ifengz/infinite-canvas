@@ -316,7 +316,9 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 	task.Height = 0
 	task.Error = ""
 	task.ErrorDetail = ""
-	_, _ = service.SaveCanvasImageTask(task)
+	if err := service.CompleteCanvasImageTask(ctx, task); err != nil {
+		log.Printf("save completed image task failed: task=%q error=%T", task.ID, err)
+	}
 }
 
 func runCanvasAudioTask(task model.CanvasAudioTask, user model.AuthUser, body []byte, contentType string, channelID string, userChannelID string, billing *model.ModelChannelBilling) {
@@ -913,7 +915,8 @@ func AdminCanvasImageMedia(w http.ResponseWriter, r *http.Request, id string) {
 
 func writeAdminImage(w http.ResponseWriter, contentType string, data []byte, err error) {
 	if err != nil {
-		FailError(w, err)
+		w.Header().Set("Cache-Control", "no-store")
+		FailWithStatus(w, http.StatusBadGateway, "生成图暂不可用")
 		return
 	}
 	w.Header().Set("Content-Type", firstNonEmpty(contentType, http.DetectContentType(data)))

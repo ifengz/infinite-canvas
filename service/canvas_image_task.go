@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"log"
 	"strings"
 
 	"github.com/google/uuid"
@@ -170,6 +172,28 @@ func DeleteUserCanvasImageTask(userID string, id string) error {
 func SaveCanvasImageTask(task model.CanvasImageTask) (model.CanvasImageTask, error) {
 	task.UpdatedAt = now()
 	return repository.UpdateCanvasImageTask(task)
+}
+
+func CompleteCanvasImageTask(ctx context.Context, task model.CanvasImageTask) error {
+	original := task.ImageURL
+	if strings.HasPrefix(original, "http://") || strings.HasPrefix(original, "https://") {
+		if _, err := archiveTaskImage(ctx, &task); err != nil {
+			log.Printf("image archive pending: task=%q reason=%s", task.ID, err)
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	_, err := SaveCanvasImageTask(task)
+	if err != nil && task.ImageURL != original {
+		log.Printf("image archive write failed: task=%q error=%T", task.ID, err)
+		task.ImageURL, task.MimeType, task.Bytes = original, "", 0
+		if len(task.ImageURLs) > 0 {
+			task.ImageURLs[0] = original
+		}
+		_, err = SaveCanvasImageTask(task)
+	}
+	return err
 }
 
 func CanvasImageTaskResponse(task model.CanvasImageTask) map[string]any {

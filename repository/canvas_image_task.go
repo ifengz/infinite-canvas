@@ -133,7 +133,7 @@ func GetAdminCanvasImageTaskImage(id string) (model.CanvasImageTask, bool, error
 		return model.CanvasImageTask{}, false, err
 	}
 	var task model.CanvasImageTask
-	err = db.Select("id", "image_url", "storage_key", "mime_type").First(&task, "id = ?", strings.TrimSpace(id)).Error
+	err = db.Select("id", "image_url", "storage_key", "mime_type", "CASE WHEN image_url LIKE 'http%' THEN image_urls END AS image_urls").First(&task, "id = ?", strings.TrimSpace(id)).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return model.CanvasImageTask{}, false, nil
@@ -141,6 +141,16 @@ func GetAdminCanvasImageTaskImage(id string) (model.CanvasImageTask, bool, error
 		return model.CanvasImageTask{}, false, err
 	}
 	return task, true, nil
+}
+
+func ArchiveCanvasImageTask(task model.CanvasImageTask, original string) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return db.Model(&model.CanvasImageTask{}).
+		Where("id = ? AND status = 'completed' AND image_url = ? AND COALESCE(storage_key, '') = ''", task.ID, original).
+		Select("ImageURL", "ImageURLs", "MimeType", "Bytes").UpdateColumns(task).Error
 }
 
 // GetAdminCanvasImageTask 按需读取单条完整记录（含请求/返回体），供后台详情弹窗使用。
