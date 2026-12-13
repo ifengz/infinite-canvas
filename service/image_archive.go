@@ -216,34 +216,13 @@ func persistImage(taskID, digest string, data []byte) (string, error) {
 	if err != nil {
 		return "", errors.New("文件索引不可读")
 	}
-	if found {
-		valid, err := verifyArchive(provider, object, digest, int64(len(data)))
-		if err != nil {
-			return "", err
-		}
-		if valid {
-			return object.ID, nil
-		}
-	} else {
+	if !found {
 		mime := http.DetectContentType(data)
 		key := path.Join(provider.PathPrefix, user.ID, "image-archive", digest+extensionForContentType(mime))
 		object = model.StorageObject{ID: uuid.NewString(), ProviderID: provider.ID, ObjectKey: key, CreatedBy: user.ID, CreatedAt: now(), SHA256: digest, MimeType: mime, Bytes: int64(len(data))}
 	}
-	if provider.CapacityExceeded || provider.CapacityBytes+int64(len(data)) > storage.CapacityLimitBytes {
-		return "", errors.New("WebDAV 容量超限")
-	}
-	if err := putWebDAVObject(provider, object.ObjectKey, data); err != nil {
-		if strings.Contains(err.Error(), "507") {
-			return "", errors.New("WebDAV 空间不足")
-		}
-		return "", errors.New("WebDAV 写入失败")
-	}
-	valid, err := verifyArchive(provider, object, digest, int64(len(data)))
-	if err != nil {
+	if err := ensureArchive(provider, object, data, storage.CapacityLimitBytes, found); err != nil {
 		return "", err
-	}
-	if !valid {
-		return "", errors.New("WebDAV 内容校验失败")
 	}
 	if !found {
 		if _, err := repository.SaveStorageObject(object); err != nil {
@@ -251,6 +230,32 @@ func persistImage(taskID, digest string, data []byte) (string, error) {
 		}
 	}
 	return object.ID, nil
+}
+
+func ensureArchive(provider model.StorageProvider, object model.StorageObject, data []byte, limit int64, existing bool) error {
+	if existing {
+		valid, err := verifyArchive(provider, object, object.SHA256, int64(len(data)))
+		if err != nil || valid {
+			return err
+		}
+	}
+	if provider.CapacityExceeded || provider.CapacityBytes+int64(len(data)) > limit {
+		return errors.New("WebDAV 容量超限")
+	}
+	if err := putWebDAVObject(provider, object.ObjectKey, data); err != nil {
+		if strings.Contains(err.Error(), "507") {
+			return errors.New("WebDAV 空间不足")
+		}
+		return errors.New("WebDAV 写入失败")
+	}
+	valid, err := verifyArchive(provider, object, object.SHA256, int64(len(data)))
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("WebDAV 内容校验失败")
+	}
+	return nil
 }
 
 func verifyArchive(provider model.StorageProvider, object model.StorageObject, digest string, expected int64) (bool, error) {

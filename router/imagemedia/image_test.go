@@ -602,9 +602,9 @@ func TestImageArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"missing", "corrupt"} {
+	for _, mode := range []string{"missing", "corrupt", "upload-missing", "upload-corrupt"} {
 		key := "/" + strings.TrimLeft(object.ObjectKey, "/")
-		if mode == "missing" {
+		if strings.HasSuffix(mode, "missing") {
 			if err := dav.FileSystem.RemoveAll(ctx, key); err != nil {
 				t.Fatal(err)
 			}
@@ -619,6 +619,14 @@ func TestImageArchive(t *testing.T) {
 			}
 		}
 		beforeWrites := writes.Load()
+		if strings.HasPrefix(mode, "upload-") {
+			repaired, err := service.UploadStorageObjectWithProvider(ctx, "same.png", "image/png", original.Bytes(), nil)
+			if err != nil || repaired.ID != shared.ID || writes.Load() != beforeWrites+1 {
+				t.Fatal("failed upload repair", mode, err)
+			}
+			check(task.ID, "image", 640, 400)
+			continue
+		}
 		id := newResult(upstream.URL + "/stored.png")
 		if job := runAttempt(id, "ready", 1); job.ObjectID != shared.ID || writes.Load() != beforeWrites+1 {
 			t.Fatal("failed repair", mode, job)
@@ -628,6 +636,9 @@ func TestImageArchive(t *testing.T) {
 	t.Log("missing and corrupt WebDAV files repaired in place, one PUT each")
 	beforeWrites, beforeDownloads := writes.Load(), downloads.Load()
 	unavailable.Store(true)
+	if _, err := service.UploadStorageObjectWithProvider(ctx, "same.png", "image/png", original.Bytes(), nil); err == nil || writes.Load() != beforeWrites {
+		t.Fatal("unavailable archive must not be reused or overwritten")
+	}
 	expired.Store(false)
 	longFailure := newResult(upstream.URL + "/result.png")
 	for attempt := 1; attempt <= 5; attempt++ {

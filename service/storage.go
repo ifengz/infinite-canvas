@@ -278,6 +278,9 @@ func UploadStorageObjectWithProvider(ctx context.Context, filename string, conte
 				return UploadedStorageObject{}, err
 			}
 			if protected {
+				if err := ensureArchive(provider, stored, data, storage.CapacityLimitBytes, true); err != nil {
+					return UploadedStorageObject{}, err
+				}
 				return UploadedStorageObject{ID: stored.ID, URL: "/api/files/" + stored.ID + "/content", StorageKey: "server:" + stored.ID, Bytes: stored.Bytes, MimeType: stored.MimeType}, nil
 			}
 		}
