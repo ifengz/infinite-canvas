@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { parseScene } from "@/app/(user)/3d/scene";
-import { parsePlan } from "@/app/(user)/3d/code-film";
+import { MAX_PLAN_BYTES, parsePlan } from "@/app/(user)/3d/code-film";
 import { presets } from "@/app/(user)/3d/storyboard";
 
 export const maxDuration = 300;
 const formats = { png: "image/png", mp4: "video/mp4", blend: "application/octet-stream" };
+const maxDirectorRequest = MAX_PLAN_BYTES + 128;
 let busy = false;
 
 function fail(msg: string, status: number) {
@@ -31,7 +32,7 @@ export async function POST(request: Request) {
         return fail("暂时无法验证登录状态", 503);
     }
     const size = Number(request.headers.get("content-length"));
-    if (!Number.isSafeInteger(size) || size <= 0 || size > (director ? 1048576 : 65536)) return fail("场景请求大小无效", 413);
+    if (!Number.isSafeInteger(size) || size <= 0 || size > (director ? maxDirectorRequest : 65536)) return fail("场景请求大小无效", 413);
     let objects, format: keyof typeof formats;
     let script = "render-scene.py";
     try {

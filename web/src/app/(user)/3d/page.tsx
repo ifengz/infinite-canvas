@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { App } from "antd";
@@ -14,14 +14,14 @@ import { renderDirector, renderSpace } from "@/services/api/director";
 import { useUserStore } from "@/stores/use-user-store";
 import { DirectorAI } from "./director-ai";
 import { FilmPreview } from "./film-preview";
-import { parsePlan, materials, type Plan } from "./code-film";
+import { MAX_PLAN_BYTES, parsePlan, materials, type Plan } from "./code-film";
 import { lengthOf, motions, parseShots, presets, sliceShots, spliceShots, type Range, type Shot } from "./storyboard";
 
 const ScenePreview = dynamic(() => import("./scene-preview"), { ssr: false });
 const finishes = ["涂层金属", "不锈钢", "陶瓷", "玻璃", "塑料", "石材", "木材", "墙面", "黄铜", "发光面"];
 type Film = { images: string[]; shots: Shot[]; plan?: Plan };
-type Draft = { versions: Film[]; index: number; prompt: string; preset: number };
-const empty: Draft = { versions: [{ images: [], shots: [] }], index: 0, prompt: "", preset: 0 };
+type Draft = { versions: Film[]; index: number; prompt: string; preset: number; part: number | null };
+const empty: Draft = { versions: [{ images: [], shots: [] }], index: 0, prompt: "", preset: 0, part: null };
 const drafts = localforage.createInstance({ name: "infinite-canvas", storeName: "director_drafts" });
 const icon = "inline-grid size-8 shrink-0 place-items-center rounded-lg hover:bg-foreground/5 disabled:opacity-30";
 const field = "h-8 min-w-0 rounded-md border bg-background px-2 text-xs";
@@ -69,9 +69,12 @@ function Director({ account }: { account: string }) {
     const upload = useRef<HTMLInputElement>(null);
     const project = useRef<HTMLInputElement>(null);
     const queue = useRef(Promise.resolve());
-    const { versions, index, prompt, preset } = draft;
+    const flush = useRef<(() => void) | null>(null);
+    const { versions, index, prompt, preset, part } = draft;
     const { images, shots, plan } = versions[index];
-    const [part, pick] = useState<number | null>(null);
+    const pick = useCallback((part: number | null) => {
+        setDraft(previous => previous.part === part ? previous : { ...previous, part });
+    }, []);
     const [camera, move] = useState<Plan["camera"]>();
     const [picture, setPicture] = useState<string>();
     const [rendering, setRendering] = useState<"png" | "blend">();
@@ -84,36 +87,74 @@ function Director({ account }: { account: string }) {
     const selectionKey = `${index}:${range?.start}:${range?.end}`;
 
     useEffect(() => {
-        let active = true;
-        drafts.getItem<Draft>(account).then(value => {
-            if (!active) return;
+        if (!navigator.locks) {
+            setError("无法保护本机草稿，请使用 HTTPS 或 localhost 打开导演台");
+            return;
+        }
+        const session = new AbortController();
+        const { signal } = session;
+        const waiting = window.setTimeout(() => setError("此草稿正在其他标签页编辑，关闭该页后将自动打开最新版本"), 500);
+        navigator.locks.request(`director_drafts:${account}`, { signal }, async () => {
+            window.clearTimeout(waiting);
+            const value = await drafts.getItem<Draft>(account);
+            if (signal.aborted) return;
             if (value) {
                 if (!value.versions[value.index] || !presets[value.preset] || typeof value.prompt !== "string") throw new Error("工程格式不正确");
+                value.part ??= null;
+                if (value.part !== null && (!Number.isInteger(value.part) || !value.versions[value.index].plan?.objects[value.part])) throw new Error("草稿选中的部件不存在");
                 for (const film of value.versions) {
                     if (film.images.length > 6 || !film.images.every(src => src.startsWith("data:image/jpeg;base64,"))) throw new Error("素材格式不正确");
                     if (film.shots.length) parseShots(film.shots, film.images.length);
                     if (film.plan) parsePlan(film.plan);
                 }
             }
+            setError("");
             setDraft(value ?? empty);
             setSaved(value ?? empty);
-        }).catch(reason => { if (active) setError(`无法打开草稿：${reason.message}`); });
-        return () => { active = false; controller.current?.abort(); };
+            await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+            await queue.current;
+        }).catch(reason => {
+            window.clearTimeout(waiting);
+            if (!signal.aborted) setError(`无法打开草稿：${reason.message}`);
+        });
+        const savePending = () => flush.current?.();
+        const leave = () => {
+            window.clearTimeout(waiting);
+            savePending();
+            session.abort();
+            controller.current?.abort();
+        };
+        const resume = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
+        window.addEventListener("pagehide", leave);
+        window.addEventListener("pageshow", resume);
+        document.addEventListener("visibilitychange", savePending);
+        return () => {
+            window.removeEventListener("pagehide", leave);
+            window.removeEventListener("pageshow", resume);
+            document.removeEventListener("visibilitychange", savePending);
+            leave();
+        };
     }, [account]);
 
     useEffect(() => {
         if (!saved || draft === saved) return;
         let current = true;
-        queue.current = queue.current.then(() => drafts.setItem(account, draft)).then(() => {
-            if (current) { setSaved(draft); setError(""); }
-        }).catch(reason => { if (current) setError(`本机保存失败：${reason.message}`); });
-        return () => { current = false; };
+        const save = () => {
+            if (flush.current !== save) return;
+            flush.current = null;
+            queue.current = queue.current.then(() => drafts.setItem(account, draft)).then(() => {
+                if (current) { setSaved(draft); setError(""); }
+            }).catch(reason => { if (current) setError(`本机保存失败：${reason.message}`); });
+        };
+        flush.current = save;
+        const timer = draft.versions === saved.versions && draft.prompt !== saved.prompt ? window.setTimeout(save, 350) : undefined;
+        if (timer === undefined) save();
+        return () => { current = false; window.clearTimeout(timer); };
     }, [draft, saved, account]);
 
     function resetView() {
         setPicture(undefined);
         move(undefined);
-        pick(null);
         setFailed("");
         select(null);
     }
@@ -121,14 +162,13 @@ function Director({ account }: { account: string }) {
         const film = { images: photos, shots: next.length ? parseShots(next, photos.length) : [], plan: proposal };
         setDraft(previous => {
             const history = [...previous.versions.slice(0, previous.index + 1), film].slice(-16);
-            return { ...previous, versions: history, index: history.length - 1, prompt: proposal && !keepSelection ? "" : previous.prompt };
+            return { ...previous, versions: history, index: history.length - 1, part: keepSelection ? previous.part : null, prompt: proposal && !keepSelection ? "" : previous.prompt };
         });
         resetView();
-        if (keepSelection) pick(part);
     }
     function jump(position: number) {
         if (busy) return;
-        setDraft({ ...draft, index: position });
+        setDraft({ ...draft, index: position, part: null, prompt: part === null ? prompt : "" });
         resetView();
     }
     function apply(next: Shot[]) {
@@ -153,7 +193,7 @@ function Director({ account }: { account: string }) {
     async function openProject(file: File) {
         setImporting(true);
         try {
-            if (file.size > 1024 * 1024) throw new Error("工程不能超过 1 MB");
+            if (file.size > MAX_PLAN_BYTES) throw new Error("工程不能超过 1 MiB");
             record([], [], parsePlan(JSON.parse(await file.text())));
             setPanel(true);
         } catch (reason) {

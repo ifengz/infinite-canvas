@@ -15,17 +15,15 @@ function geometry(part: Part) {
     return part.shape === "sphere" ? new THREE.SphereGeometry(.5, 32, 24).scale(width, depth, height) : new THREE.BoxGeometry(width, depth, height);
 }
 
-function setup(canvas: HTMLCanvasElement, plan: Plan, select: (index: number | null) => void, move: (value: Plan["camera"]) => void) {
+function setup(canvas: HTMLCanvasElement, plan: Plan, select: (index: number | null) => void, move: (value?: Plan["camera"]) => void) {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(40, 1, .5, 10000);
     camera.up.set(0, 0, 1);
-    camera.position.fromArray(plan.camera.eye);
     const controls = new OrbitControls(camera, canvas);
+    camera.position.fromArray(plan.camera.eye);
     controls.target.fromArray(plan.camera.target);
-    controls.minDistance = 1;
-    controls.maxDistance = 1800;
     controls.update();
     const windowLight = new THREE.DirectionalLight(0xfff3e5, 2.1);
     windowLight.position.set(-2, -3, 4);
@@ -59,7 +57,7 @@ function setup(canvas: HTMLCanvasElement, plan: Plan, select: (index: number | n
     controls.addEventListener("end", () => {
         if (camera.position.distanceTo(new THREE.Vector3().fromArray(plan.camera.eye)) > .001 || controls.target.distanceTo(new THREE.Vector3().fromArray(plan.camera.target)) > .001) {
             move({ lens: plan.camera.lens, eye: camera.position.toArray(), target: controls.target.toArray() });
-        }
+        } else move();
     });
     const start = new THREE.Vector2();
     canvas.onpointerdown = event => { start.set(event.clientX, event.clientY); };
@@ -89,7 +87,7 @@ function setup(canvas: HTMLCanvasElement, plan: Plan, select: (index: number | n
 }
 
 export default function ScenePreview({ plan, selected, select, move }: {
-    plan: Plan; selected: number | null; select: (index: number | null) => void; move: (camera: Plan["camera"]) => void;
+    plan: Plan; selected: number | null; select: (index: number | null) => void; move: (camera?: Plan["camera"]) => void;
 }) {
     const canvas = useRef<HTMLCanvasElement>(null);
     const view = useRef<ReturnType<typeof setup> | null>(null);

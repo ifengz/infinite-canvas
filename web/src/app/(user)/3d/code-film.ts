@@ -6,6 +6,7 @@ export type Part = { name: string; material: string; color: string; position: nu
 );
 export type Plan = { product: string; setting: string; objects: Part[]; camera: { eye: number[]; target: number[]; lens: number } };
 
+export const MAX_PLAN_BYTES = 1024 * 1024;
 export const materials = ["metal", "steel", "ceramic", "glass", "plastic", "stone", "wood", "wall", "brass", "light"] as const;
 const fields = { box: ["size", "bevel"], sphere: ["size"], tube: ["points", "radius"], lathe: ["profile"] };
 
@@ -71,5 +72,7 @@ export function parsePlan(value: unknown): Plan {
         if (count > 14000) throw new Error("管件与旋转体轮廓总点数不能超过 14000");
         return part;
     });
-    return { product: text(plan.product, 500), setting: text(plan.setting, 500), objects, camera: { eye, target, lens: numberIn(camera.lens, 18, 120) } };
+    const result = { product: text(plan.product, 500), setting: text(plan.setting, 500), objects, camera: { eye, target, lens: numberIn(camera.lens, 18, 120) } };
+    if (new TextEncoder().encode(JSON.stringify(result)).byteLength > MAX_PLAN_BYTES) throw new Error("工程不能超过 1 MiB");
+    return result;
 }

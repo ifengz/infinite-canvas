@@ -1,5 +1,95 @@
 import assert from "node:assert/strict";
 
+export async function checkDirectorRender(page, outputPath) {
+    assert.match(await page.url(), /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/3d$/);
+    await page.evaluate(() => {
+        const original = window.fetch;
+        window.fetch = async (url, options) => {
+            if (url !== "/api/3d/render") return original(url, options);
+            window.fetch = original;
+            const request = JSON.parse(options.body);
+            const start = performance.now();
+            const results = await Promise.all([original(url, options), original(url, options)]);
+            const busy = results.find(response => response.status === 429);
+            window.parallelRender = { statuses: results.map(item => item.status), message: await busy?.text(), ms: Math.round(performance.now() - start) };
+            const points = Array.from({ length: 18 }, (_, index) => [1.1234567890123456 + index, 2.1234567890123456, 3.1234567890123456]);
+            const tube = { name: "架".repeat(77) + "xyz", shape: "tube", points, radius: 0.12, position: [0, 0, 0], material: "metal", color: "#112233" };
+            const plan = { product: "test", setting: "room", objects: Array(750).fill(tube), camera: { eye: [0, -2000, 0], target: [0, 0, 0], lens: 50 } };
+            const bytes = value => new Blob([JSON.stringify(value)]).size;
+            plan.objects[0] = { ...tube, name: "首件" };
+            plan.product += "a".repeat(1048576 - bytes(plan));
+            const send = () => original(url, { ...options, body: JSON.stringify({ ...request, plan }) });
+            const exact = await send();
+            const file = await exact.blob();
+            window.boundaryFile = URL.createObjectURL(file);
+            window.sizeCheck = { bytes: bytes(plan), status: exact.status, type: file.type, fileSize: file.size };
+            plan.product += "a";
+            window.sizeCheck.over = (await send()).status;
+            return results.find(response => response.ok) ?? results[0];
+        };
+    });
+    const download = page.waitForEvent("download", { timeout: 60000 });
+    await page.click('button[aria-label="导出 Blender"]');
+    await (await download).path();
+    const { parallel, size } = await page.evaluate(() => ({ parallel: window.parallelRender, size: window.sizeCheck }));
+    console.log({ parallel, size });
+    assert.deepEqual(parallel.statuses.sort(), [200, 429]);
+    assert.equal(size.bytes, 1048576);
+    assert.equal(size.status, 200);
+    assert.equal(size.type, "application/octet-stream");
+    assert.ok(size.fileSize > 0);
+    assert.equal(size.over, 400);
+    const url = await page.evaluate(() => window.boundaryFile);
+    try {
+        const response = await page.fetch(url, { saveAs: outputPath });
+        assert.equal(response.status, 200);
+    } finally {
+        await page.evaluate(() => URL.revokeObjectURL(window.boundaryFile));
+    }
+}
+
+export async function checkDirectorDraft(page, second) {
+    const url = await page.url();
+    assert.match(url, /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/3d$/);
+    const scope = 'select[aria-label="编辑范围"]';
+    const input = 'textarea[aria-label="商品场景提示词"]';
+    const saved = current => current.waitForFunction(() => document.body.textContent.includes("已保存至本机"));
+    const state = current => current.evaluate(({ scope, input }) => [document.querySelector(scope).value, document.querySelector(input).value], { scope, input });
+    assert.deepEqual(await state(page), ["", ""], "需要无选区且提示词为空的开发草稿");
+    await page.selectOption(scope, "0");
+    await saved(page);
+    await page.evaluate(() => {
+        window.draftWrites = 0;
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args) {
+            if (this.name === "director_drafts") window.draftWrites++;
+            return put.apply(this, args);
+        };
+    });
+    const prompt = "steel finish";
+    await page.focus(input);
+    await page.keyboard.type(prompt);
+    await saved(page);
+    const writes = await page.evaluate(() => window.draftWrites);
+    assert.equal(writes, 1);
+    await page.reload();
+    await page.waitForSelector(scope);
+    assert.deepEqual(await state(page), ["0", prompt]);
+    await second.goto(url);
+    await second.waitForFunction(() => document.body.innerText.includes("其他标签页编辑"));
+    assert.equal(await second.evaluate(selector => !!document.querySelector(selector), input), false);
+    await page.fill(input, "steel finish v2");
+    await saved(page);
+    await page.goto(new URL("/", url).href);
+    await second.waitForSelector(scope);
+    assert.deepEqual(await state(second), ["0", "steel finish v2"]);
+    await second.fill(input, "");
+    await second.selectOption(scope, { index: 0 });
+    await saved(second);
+    assert.deepEqual(await state(second), ["", ""]);
+    console.log({ writes, characters: prompt.length, reloadPart: 0, handoff: "v2" });
+}
+
 export async function checkViewportDraws(page) {
     assert.match(await page.url(), /^http:\/\/(localhost|127\.0\.0\.1):(2325|2327)\/3d\/modeling$/);
     const probe = () => {
