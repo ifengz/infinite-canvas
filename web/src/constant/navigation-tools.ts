@@ -1,6 +1,6 @@
 import { Clapperboard, FileText, GalleryVerticalEnd, ImagePlus, Images, Maximize2, Video } from "lucide-react";
 
-export const navigationTools = [
+const tools = [
     {
         slug: "canvas",
         label: "我的画布",
@@ -38,6 +38,7 @@ export const navigationTools = [
     },
 ] as const;
 
+export const navigationTools = tools.filter(tool => tool.slug !== "3d" || process.env.NODE_ENV === "development");
 export type NavigationToolSlug = (typeof navigationTools)[number]["slug"];
 
 export function navigationHref(slug: NavigationToolSlug) {

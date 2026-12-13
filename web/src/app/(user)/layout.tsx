@@ -19,6 +19,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const router = useRouter();
     const userId = useUserStore((state) => state.user?.id);
     const signedIn = useUserStore((state) => Boolean(state.user));
+    const admin = useUserStore(state => state.user?.role === "admin");
     const token = useUserStore((state) => state.token);
     const isReady = useUserStore((state) => state.isReady);
     const configOpen = useConfigStore((state) => state.isConfigOpen);
@@ -57,6 +58,9 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         return () => { canceled = true; };
     }, [isReady, token, userId]);
 
+    if (isReady && signedIn && (pathname === "/3d" || pathname.startsWith("/3d/")) && (!admin || process.env.NODE_ENV !== "development")) {
+        return <div className="p-6 text-center">导演台仅供开发环境管理员试用。<a href="/">返回首页</a></div>;
+    }
     return (
         <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
             {pathname !== "/" && !isCanvasEditor && !isWorkbench && <UserPageHeader pathname={pathname} />}

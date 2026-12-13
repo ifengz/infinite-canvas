@@ -81,6 +81,7 @@ export async function POST(request: Request) {
         });
         const user = await response.json();
         if (!response.ok || user.code !== 0 || !user.data?.id || !["admin", "user"].includes(user.data.role)) return fail("请重新登录", 401);
+        if (user.data.role !== "admin" || process.env.NODE_ENV !== "development") return fail("分镜渲染仅供开发环境管理员试用", 403);
     } catch {
         return fail("暂时无法验证登录状态", 503);
     }

@@ -39,6 +39,8 @@ test("same model on different channels retains the selected channel identity", (
     config.localChannels.unshift({ ...config.localChannels[0], id: "other", name: "APIMart" });
     assert.equal(isAPIMartKlingV3Config(config, model), false);
     config.videoChannelId = "other";
+    assert.equal(isAPIMartKlingV3Config(config, model), false);
+    config.activeChannelId = config.videoChannelId;
     assert.equal(isAPIMartKlingV3Config(config, model), true);
 });
 

@@ -20,19 +20,18 @@ export async function POST(request: Request) {
     const authorization = request.headers.get("authorization");
     if (!authorization?.startsWith("Bearer ")) return fail("请先登录", 401);
     const base = process.env.API_BASE_URL || "http://127.0.0.1:8080";
-    let director = false;
     try {
         const response = await fetch(`${base.replace(/\/$/, "")}/api/auth/me`, {
             headers: { authorization }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
         });
         const user = await response.json();
         if (!response.ok || user.code !== 0 || !user.data?.id || !["admin", "user"].includes(user.data.role)) return fail("请重新登录", 401);
-        director = user.data.role === "admin" && process.env.NODE_ENV === "development";
+        if (user.data.role !== "admin" || process.env.NODE_ENV !== "development") return fail("场景渲染仅供开发环境管理员试用", 403);
     } catch {
         return fail("暂时无法验证登录状态", 503);
     }
     const size = Number(request.headers.get("content-length"));
-    if (!Number.isSafeInteger(size) || size <= 0 || size > (director ? maxDirectorRequest : 65536)) return fail("场景请求大小无效", 413);
+    if (!Number.isSafeInteger(size) || size <= 0 || size > maxDirectorRequest) return fail("场景请求大小无效", 413);
     let objects, format: keyof typeof formats;
     let script = "render-scene.py";
     try {
@@ -40,7 +39,6 @@ export async function POST(request: Request) {
         if (typeof body.format !== "string" || !Object.hasOwn(formats, body.format)) return fail("不支持此格式", 400);
         format = body.format;
         if (Object.hasOwn(body, "plan")) {
-            if (!director) return fail("场景渲染仅供开发环境管理员试用", 403);
             const { width, height } = body;
             if (!presets.some(item => item.width === width && item.height === height)) return fail("不支持此输出规格", 400);
             objects = { ...parsePlan(body.plan), width, height };

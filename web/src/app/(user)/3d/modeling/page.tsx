@@ -37,15 +37,35 @@ function Studio({ account }: { account: string }) {
     const queue = useRef(Promise.resolve());
 
     useEffect(() => {
-        let active = true;
-        drafts.getItem<Draft>(account).then(readDraft).then((data) => {
-            if (!active) return;
+        if (!navigator.locks) {
+            setError("无法保护本机草稿，请使用 HTTPS 或 localhost 打开场景");
+            return;
+        }
+        const session = new AbortController();
+        const { signal } = session;
+        const waiting = window.setTimeout(() => setError("此场景正在其他标签页编辑，关闭该页后将自动打开最新版本"), 500);
+        navigator.locks.request(`studio_3d_drafts:${account}`, { signal }, async () => {
+            window.clearTimeout(waiting);
+            const data = readDraft(await drafts.getItem<Draft>(account));
+            if (signal.aborted) return;
+            setError("");
             setSaved(data);
             setDraft(data);
+            await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+            await queue.current;
         }).catch((reason) => {
-            if (active) setError(`无法读取本机草稿：${reason.message}`);
+            window.clearTimeout(waiting);
+            if (!signal.aborted) setError(`无法读取本机草稿：${reason.message}`);
         });
-        return () => { active = false; };
+        const leave = () => { window.clearTimeout(waiting); session.abort(); };
+        const resume = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
+        window.addEventListener("pagehide", leave);
+        window.addEventListener("pageshow", resume);
+        return () => {
+            window.removeEventListener("pagehide", leave);
+            window.removeEventListener("pageshow", resume);
+            leave();
+        };
     }, [account]);
 
     useEffect(() => {
