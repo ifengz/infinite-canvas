@@ -806,6 +806,9 @@ func collectImageCandidates(value any, depth int, includeChatImages bool) []stri
 		if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") || strings.HasPrefix(text, "data:image/") || looksLikeBase64(text) {
 			return []string{text}
 		}
+		if embedded := markdownImageURLs(text); len(embedded) > 0 {
+			return embedded
+		}
 	case []any:
 		var result []string
 		for _, item := range typed {
@@ -827,6 +830,35 @@ func collectImageCandidates(value any, depth int, includeChatImages bool) []stri
 		return result
 	}
 	return nil
+}
+
+// markdownImageURLs 从 ![alt](url) 文本里提取图片地址，兼容聚合渠道把图片包在 Markdown 正文里返回。
+func markdownImageURLs(text string) []string {
+	var urls []string
+	for offset := 0; ; {
+		start := strings.Index(text[offset:], "![")
+		if start < 0 {
+			break
+		}
+		start += offset
+		mid := strings.Index(text[start+2:], "](")
+		if mid < 0 {
+			offset = start + 2
+			continue
+		}
+		mid += start + 2
+		end := strings.IndexByte(text[mid+2:], ')')
+		if end < 0 {
+			offset = mid + 2
+			continue
+		}
+		url := strings.TrimSpace(text[mid+2 : mid+2+end])
+		if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "data:image/") || looksLikeBase64(url) {
+			urls = append(urls, url)
+		}
+		offset = mid + 2 + end + 1
+	}
+	return urls
 }
 
 func imageCandidateBytes(value string) ([]byte, string, error) {

@@ -3455,7 +3455,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             }
             const model = nanoBananaModel || KIE_SEEDREAM_LAYER_DECOMPOSITION_MODEL;
             const prompt = buildLayerDecompositionPrompt();
-            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), model, activeChannelId: channelId, imageChannelId: channelId, count: "1", quality: "auto", size: "auto" };
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), model, ...(nanoBananaModel ? { apiMode: "chat" } : {}), activeChannelId: channelId, imageChannelId: channelId, count: "1", quality: "auto", size: "auto" };
             const childId = nanoid();
             const clientTaskId = `client_image_task_${nanoid()}`;
             const reference = { id: node.id, name: `image-${node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey };
@@ -3568,11 +3568,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [message, nodeById],
     );
 
+    const angleSubmissions = useRef<Promise<void>[]>([]);
     const generateAngleNode = useCallback(
         async ({ source, views, instructions, quality, size, signal }: ProductShot) => {
             const node = nodesRef.current.find((item) => item.id === source.sourceNodeId);
             if (!node || node.metadata?.content !== source.imageUrl) throw new Error("产品原图已更改，请重新选择");
-            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), quality, size, count: "1" };
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, undefined, "image"), quality, size, count: "1" };
             if (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
                 return;
@@ -3626,7 +3627,22 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setDialogNodeId(children.length === 1 ? children[0].id : null);
             await Promise.all(children.map(async ({ id: childId, metadata: { clientTaskId, prompt } }) => {
                 try {
-                    const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId }));
+                    const task = await submitNodeTask(childId, clientTaskId, async (signal, onServerTask) => {
+                        const submissions = angleSubmissions.current;
+                        if (submissions.length >= 2) {
+                            while (submissions.length >= 2) await Promise.race(submissions);
+                            signal.throwIfAborted();
+                            if (!containerRef.current || !isNodeTaskActive(childId, clientTaskId) || !nodesRef.current.some(item => item.id === childId && item.metadata?.clientTaskId === clientTaskId)) throw new Error("机位任务已取消");
+                        }
+                        const request = createCanvasImageTask({ ...generationConfig }, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId });
+                        const slot = request.then(() => undefined, () => undefined);
+                        submissions.push(slot);
+                        try {
+                            return await request;
+                        } finally {
+                            submissions.splice(submissions.indexOf(slot), 1);
+                        }
+                    });
                     if (!isNodeTaskActive(childId, clientTaskId)) return;
                     if (!canvasTaskFailed(task.status)) markGuideStep("used:director");
                     setNodes(prev => applyCanvasImageTaskUpdate(prev, childId, task, startedAt, imageConfig, clientTaskId));
@@ -7398,7 +7414,7 @@ function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefine
     return {
         ...canvasModelConfig(config, mode, node?.metadata),
         quality: node?.metadata?.quality || config.quality || defaultConfig.quality,
-        size: isPanoramaNodeType(node?.type) ? PANORAMA_IMAGE_SIZE : node?.metadata?.size || (mode === "video" ? config.videoSize || defaultConfig.videoSize : config.size || defaultConfig.size),
+        size: isPanoramaNodeType(node?.type) ? PANORAMA_IMAGE_SIZE : node?.metadata?.size || (mode === "video" ? config.videoSize || defaultConfig.videoSize : useCanvasUiStore.getState().generationDefaults.image?.size || config.size || defaultConfig.size),
         videoSeconds: node?.metadata?.seconds || config.videoSeconds || defaultConfig.videoSeconds,
         vquality: node?.metadata?.vquality || config.vquality || defaultConfig.vquality,
         videoMode: node?.metadata?.mode || config.videoMode || defaultConfig.videoMode,

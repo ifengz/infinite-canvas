@@ -155,9 +155,11 @@ export default function ProductStudio({ products, theme, onGenerate }: {
     const pending = useRef<AbortController | null>(null);
     useEffect(() => () => pending.current?.abort(), [source?.imageUrl]);
     const label = (index: number) => presets[index][relative ? 1 : 0];
+    const yawOf = (shot: CanvasImageAngleParams) => shot.horizontalAngle === -180 ? 180 : shot.horizontalAngle;
+    const duplicate = saved.some(item => yawOf(item) === yawOf(params) && item.pitchAngle === params.pitchAngle && item.cameraDistance === params.cameraDistance && item.wideAngle === params.wideAngle);
     const describe = (shot: CanvasImageAngleParams) => {
-        const index = presets.findIndex(([, , yaw, pitch]) => shot.horizontalAngle === yaw && shot.pitchAngle === pitch);
-        const angle = index < 0 ? `水平${shot.horizontalAngle}°，俯仰${shot.pitchAngle}°` : label(index);
+        const index = presets.findIndex(([, , yaw, pitch]) => yawOf(shot) === yaw && shot.pitchAngle === pitch);
+        const angle = index < 0 ? `水平${yawOf(shot)}°，俯仰${shot.pitchAngle}°` : label(index);
         return `${angle} · 距离 ${shot.cameraDistance} · ${shot.wideAngle ? "广角" : "标准"}`;
     };
     const views = free ? (saved.length ? saved : [params]).map(describe) : selected.map(label);
@@ -187,14 +189,14 @@ export default function ProductStudio({ products, theme, onGenerate }: {
             {free ? <>
                 <FreeCamera params={params} change={setParams}/>
                 <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
-                    <div className="flex flex-wrap justify-center gap-1">{presets.map(([, , horizontalAngle, pitchAngle], index) => <Button size="small" key={index} type={params.horizontalAngle === horizontalAngle && params.pitchAngle === pitchAngle ? "primary" : "default"} onClick={() => setParams({ ...params, horizontalAngle, pitchAngle })}>{label(index)}</Button>)}</div>
+                    <div className="flex flex-wrap justify-center gap-1">{presets.map(([, , horizontalAngle, pitchAngle], index) => <Button size="small" key={index} type={yawOf(params) === horizontalAngle && params.pitchAngle === pitchAngle ? "primary" : "default"} onClick={() => setParams({ ...params, horizontalAngle, pitchAngle })}>{label(index)}</Button>)}</div>
                     {controls.map(([name, key, min, max, step]) => <div key={key} className="grid grid-cols-[auto_1fr_44px] items-center gap-3 text-xs">
                         {name}<Slider style={{ marginBlock: 0 }} ariaLabelForHandle={name} min={min} max={max} step={step} value={params[key]} onChange={value => setParams({ ...params, [key]: value })}/><output className="text-right tabular-nums">{params[key]}{step === 1 && "°"}</output>
                     </div>)}
                     <div className="flex flex-wrap items-center justify-between gap-1">
                         <Segmented size="small" options={["标准镜头", "广角镜头"]} value={params.wideAngle ? "广角镜头" : "标准镜头"} onChange={value => setParams({ ...params, wideAngle: value === "广角镜头" })}/>
                         <Button size="small" type="text" title="重置机位" aria-label="重置机位" icon={<RotateCcw size={15}/>} onClick={() => setParams(initial)}/>
-                        <Button size="small" icon={<Plus size={15}/>} disabled={saved.length >= 8 || saved.some(item => describe(item) === describe(params))} onClick={() => setSaved([...saved, params])}>添加机位</Button>
+                        <Button size="small" icon={<Plus size={15}/>} disabled={saved.length >= 8 || duplicate} onClick={() => setSaved([...saved, params])}>添加机位</Button>
                     </div>
                 </div>
             </> : <>
