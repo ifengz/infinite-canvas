@@ -863,7 +863,7 @@ func markdownImageURLs(text string) []string {
 
 func imageCandidateBytes(value string) ([]byte, string, error) {
 	if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
-		response, err := http.Get(value)
+		response, err := service.SafeProxyHTTPClient().Get(value)
 		if err != nil {
 			return nil, "", err
 		}

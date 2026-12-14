@@ -109,3 +109,22 @@ func TestBuildModelChannelURLZhipuV4(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizePublicSettingKeepsDefaultLayerModel(t *testing.T) {
+	channel := model.ModelChannel{ID: "relaycore", Enabled: true, Protocol: "openai", Models: []string{"gemini-nano-banana-3"}}
+	setting := model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{DefaultLayerModel: "gemini-nano-banana-3"}}
+	// 可用模型为空（未发布模型）时保存不应清空后台选的拆层模型
+	if got := normalizePublicSettingWithChannels(setting, []model.ModelChannel{channel}).ModelChannel.DefaultLayerModel; got != "gemini-nano-banana-3" {
+		t.Fatalf("defaultLayerModel = %q, want kept", got)
+	}
+	// 渠道里没有该模型时清空
+	other := model.ModelChannel{ID: "other", Enabled: true, Protocol: "openai", Models: []string{"gpt-image-1"}}
+	if got := normalizePublicSettingWithChannels(setting, []model.ModelChannel{other}).ModelChannel.DefaultLayerModel; got != "" {
+		t.Fatalf("defaultLayerModel = %q, want empty", got)
+	}
+	// 不是拆层模型时清空
+	bad := model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{DefaultLayerModel: "gpt-image-1"}}
+	if got := normalizePublicSettingWithChannels(bad, []model.ModelChannel{other}).ModelChannel.DefaultLayerModel; got != "" {
+		t.Fatalf("defaultLayerModel = %q, want empty", got)
+	}
+}
