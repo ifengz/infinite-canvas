@@ -4,6 +4,31 @@ import type { ReactNode } from "react";
 import { Brush, Camera, Copy, FileText, Grid2x2, Layers, Lock, LockOpen, Maximize2, Scissors, Sparkles, Upload, ZoomIn } from "lucide-react";
 
 import type { CanvasNodeData } from "../types";
+import { isAIImageTool } from "../utils/canvas-overlay";
+import { useThemeStore } from "@/stores/use-theme-store";
+import { canvasThemes } from "@/lib/canvas-theme";
+
+export function ImageToolRows<T extends { id: string }>({ tools, render, more, viewportWidth }: {
+    tools: T[];
+    render: (tool: T) => ReactNode;
+    more: ReactNode;
+    viewportWidth: number;
+}) {
+    const { toolbar } = canvasThemes[useThemeStore(state => state.theme)];
+    const ai = tools.filter(tool => isAIImageTool(tool.id));
+    const edit = tools.filter(tool => !isAIImageTool(tool.id));
+    return <div className="grid w-max">
+        <div role="group" aria-label="图片编辑" className="flex items-center justify-between">
+            {viewportWidth >= 260 && <span className="w-[52px] shrink-0 border-r text-center font-medium" style={{ borderColor: toolbar.border }}>编辑</span>}
+            {edit.map(render)}
+            {more}
+        </div>
+        {ai.length > 0 && <div role="group" aria-label="AI 工具" className="flex items-center justify-between border-t [&_svg]:text-teal-700 dark:[&_svg]:text-teal-400" style={{ borderColor: toolbar.border }}>
+            {viewportWidth >= 260 && <span className="flex w-[52px] shrink-0 items-center justify-center gap-1 border-r font-semibold text-teal-700 dark:text-teal-400" style={{ borderColor: toolbar.border }}><Sparkles size={14} />AI</span>}
+            {ai.map(render)}
+        </div>}
+    </div>;
+}
 
 export type ImageNodeActionToolId = "copyPrompt" | "reversePrompt" | "replace" | "resize" | "maskEdit" | "crop" | "split" | "upscale" | "superResolve" | "layers" | "angle" | "view";
 export type ImageQuickToolId = "info" | "delete" | "saveAsset" | "download" | "edit" | ImageNodeActionToolId;
@@ -75,7 +100,7 @@ export const imageToolDefinitions: ImageToolDefinition[] = [
     },
     {
         id: "resize",
-        defaultVisible: false,
+        defaultVisible: true,
         panelLabel: "锁比例",
         label: (node) => (node.metadata?.freeResize ? "自由比例" : "锁比例"),
         title: (node) => (node.metadata?.freeResize ? "切换为等比缩放" : "切换为自由比例"),
@@ -142,13 +167,13 @@ export const imageToolDefinitions: ImageToolDefinition[] = [
         defaultVisible: true,
         panelLabel: "换视角",
         label: "换视角",
-        title: "在导演台中选择产品视角",
+        title: "打开 3D 导演台 · 产品模式，点击「AI 生成」后调用模型",
         icon: () => <Camera className="size-4" />,
         run: (node, handlers) => handlers.onAngle(node),
     },
     {
         id: "view",
-        defaultVisible: false,
+        defaultVisible: true,
         panelLabel: "查看大图",
         label: "查看大图",
         title: "查看图片详情",

@@ -5,7 +5,7 @@ import { Button, Card, Checkbox, Form, Modal, Space, Switch, Tag, Tooltip, Typog
 import { Ellipsis, Image as ImageIcon, Settings2 } from "lucide-react";
 import dynamic from "next/dynamic";
 
-import type { ImageQuickToolId } from "./canvas-image-toolbar-tools";
+import { ImageToolRows, type ImageQuickToolId } from "./canvas-image-toolbar-tools";
 import type { CanvasLesson } from "./canvas-guide";
 
 const CanvasGuide = dynamic(() => import("./canvas-guide"), { ssr: false });
@@ -36,6 +36,7 @@ export function ImageToolSettingsModal({
     open,
     tools,
     visibleTools,
+    viewportWidth,
     selectedIds,
     showLabels,
     onToggle,
@@ -46,6 +47,7 @@ export function ImageToolSettingsModal({
     open: boolean;
     tools: ImageToolbarSettingsTool[];
     visibleTools: PreviewTool[];
+    viewportWidth: number;
     selectedIds: ImageQuickToolId[];
     showLabels: boolean;
     onToggle: (id: ImageQuickToolId, visible: boolean) => void;
@@ -65,10 +67,6 @@ export function ImageToolSettingsModal({
     const scrollbarTrackRef = useRef<HTMLInputElement>(null);
     const [previewScroll, setPreviewScroll] = useState<PreviewScroll>({ left: 0, max: 0, viewport: 1, content: 1 });
     const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
-    const previewTools: PreviewTool[] = [
-        ...visibleTools,
-        { id: "more", title: "更多图片工具", label: "", icon: <Ellipsis className="size-4" />, active: true },
-    ];
 
     const syncPreviewScroll = useCallback(() => {
         const toolbar = previewToolbarRef.current;
@@ -123,7 +121,7 @@ export function ImageToolSettingsModal({
             resizeObserver?.disconnect();
             window.removeEventListener("resize", syncPreviewScroll);
         };
-    }, [open, selectedIds, showLabels, previewTools.length, syncPreviewScroll]);
+    }, [open, selectedIds, showLabels, visibleTools.length, syncPreviewScroll]);
 
     const scrollbarWidth = scrollbarTrackRef.current?.clientWidth || previewScroll.viewport;
     const scrollbarThumbWidth = previewScroll.max > 0 ? Math.min(scrollbarWidth, Math.max(64, (previewScroll.viewport / previewScroll.content) * scrollbarWidth)) : scrollbarWidth;
@@ -165,16 +163,16 @@ export function ImageToolSettingsModal({
                 }
                 className="mb-4"
             >
-                <div className="relative flex min-h-[300px] w-full justify-center pt-20 pb-9">
+                <div className="relative flex min-h-[300px] w-full justify-center pt-24 pb-9">
                     <div
                         ref={previewToolbarRef}
                         className="hide-scrollbar absolute left-2 right-2 top-3 z-10 mx-auto flex w-max max-w-[calc(100%-16px)] items-center overflow-x-auto rounded-lg border p-1 text-xs shadow-sm"
                         style={{ background: token.colorBgElevated, borderColor: token.colorBorderSecondary, color: token.colorTextSecondary }}
                         onScroll={syncPreviewScroll}
                     >
-                        {previewTools.map((tool) => (
-                            <PreviewToolbarItem key={tool.id} tool={tool} showLabels={showLabels} />
-                        ))}
+                        <ImageToolRows tools={visibleTools} viewportWidth={viewportWidth}
+                            render={tool => <PreviewToolbarItem key={tool.id} tool={tool} showLabels={showLabels} />}
+                            more={<Ellipsis className="mx-2 size-4" />} />
                     </div>
                     <div
                         className="flex h-48 w-full max-w-[360px] flex-col items-center justify-center rounded-xl border"

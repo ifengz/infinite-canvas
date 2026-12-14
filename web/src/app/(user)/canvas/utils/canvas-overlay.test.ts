@@ -108,6 +108,14 @@ test("image toolbar and settings use the same priority, width and overflow", () 
     assert.deepEqual(tools.map((tool) => tool.id), ids);
 });
 
+test("image editing and AI actions have independent width budgets", () => {
+    const ids = ["crop", "split", "maskEdit", "angle"];
+    const tools = ids.map(id => ({ id, label: "工具" }));
+    const layout = layoutImageTools(tools, ids, true, 260);
+    assert.deepEqual(layout.toolbarTools, tools);
+    assert.deepEqual(layout.moreTools, []);
+});
+
 test("center clamp keeps a layer inside the visible area", () => {
     assert.equal(clampOverlayCenter(-50, 200, 800), 108);
     assert.equal(clampOverlayCenter(900, 200, 800), 692);

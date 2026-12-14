@@ -1,6 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-const imageToolPriority = ["retry", "maskEdit", "crop", "angle", "split", "superResolve", "layers", "download", "saveAsset", "uploadImageToCloud"];
+const aiTools = ["maskEdit", "superResolve", "layers", "angle", "reversePrompt"];
+const imageToolPriority = ["retry", "replace", "crop", "split", "upscale", "resize", "view", "download", "saveAsset", "uploadImageToCloud", ...aiTools];
+
+export function isAIImageTool(id: string) {
+    return aiTools.includes(id);
+}
 
 export function canvasDockSpace(width: number) {
     return width < 1100 ? 152 : 88;
@@ -21,12 +26,15 @@ export function layoutImageTools<T extends { id: string; label: string }>(tools:
     const rank = (tool: T) => imageToolPriority.includes(tool.id) ? imageToolPriority.indexOf(tool.id) : imageToolPriority.length;
     const toolbarTools: T[] = [];
     const moreTools: T[] = [];
-    let space = Math.min(520, viewportWidth - 16) - 46;
+    const widthLimit = Math.min(520, viewportWidth - 16);
+    const labelWidth = viewportWidth >= 260 ? 52 : 0;
+    const remaining = { edit: widthLimit - 46 - labelWidth, ai: widthLimit - 14 - labelWidth };
     for (const tool of [...tools].sort((first, second) => rank(first) - rank(second))) {
         const width = showLabels ? 36 + tool.label.length * 12 : 32;
-        if (width <= space && (tool.id === "retry" || tool.id === "uploadImageToCloud" || selected.includes(tool.id))) {
+        const row = isAIImageTool(tool.id) ? "ai" : "edit";
+        if (width <= remaining[row] && (tool.id === "retry" || tool.id === "uploadImageToCloud" || selected.includes(tool.id))) {
             toolbarTools.push(tool);
-            space -= width;
+            remaining[row] -= width;
         } else moreTools.push(tool);
     }
     return { toolbarTools, moreTools };

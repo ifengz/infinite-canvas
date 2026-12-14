@@ -13,7 +13,7 @@ import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
 import { canvasDockSpace, clampOverlayCenter, layoutImageTools, useOverlaySize } from "../utils/canvas-overlay";
 import { ImageToolSettingsModal, type ImageToolbarSettingsTool } from "./canvas-image-toolbar-settings-modal";
-import { IMAGE_QUICK_TOOLS_STORAGE_KEY, PANORAMA_QUICK_TOOLS_STORAGE_KEY, buildImageToolbarTools, defaultImageQuickToolIds, defaultPanoramaQuickToolIds, readImageQuickToolsConfig, type ImageQuickToolId } from "./canvas-image-toolbar-tools";
+import { ImageToolRows, IMAGE_QUICK_TOOLS_STORAGE_KEY, PANORAMA_QUICK_TOOLS_STORAGE_KEY, buildImageToolbarTools, defaultImageQuickToolIds, defaultPanoramaQuickToolIds, readImageQuickToolsConfig, type ImageQuickToolId } from "./canvas-image-toolbar-tools";
 
 type CanvasNodeHoverToolbarProps = {
     node: CanvasNodeData | null;
@@ -228,10 +228,10 @@ export function CanvasNodeHoverToolbar({
     return (
         <>
             <ToolbarPosition node={node} viewportSize={viewportSize} onKeep={onKeep} onLeave={onLeave} imageToolSettingsOpen={imageToolSettingsOpen}>
-                {toolbarTools.map((tool) => (
-                    <ToolbarAction key={tool.id} {...tool} showLabel={showImageToolLabels} />
-                ))}
-                {hasImage && (
+                {!hasImage ? toolbarTools.map(tool => <ToolbarAction key={tool.id} {...tool} showLabel={showImageToolLabels} />) : (
+                    <ImageToolRows tools={toolbarTools} viewportWidth={viewportSize.width}
+                        render={tool => <ToolbarAction key={tool.id} {...tool} showLabel={showImageToolLabels} />}
+                        more={
                     <Dropdown
                         key={node.id}
                         trigger={["click"]}
@@ -249,10 +249,13 @@ export function CanvasNodeHoverToolbar({
                             <Ellipsis className="size-4" />
                         </button>
                     </Dropdown>
+                        }
+                    />
                 )}
             </ToolbarPosition>
             {hasImage ? (
                 <ImageToolSettingsModal
+                    viewportWidth={viewportSize.width}
                     open={imageToolSettingsOpen}
                     tools={selectableImageToolbarTools}
                     visibleTools={imageToolSettingsOpen ? layoutImageTools(tools, draftImageToolIds, draftShowImageToolLabels, viewportSize.width).toolbarTools : []}
