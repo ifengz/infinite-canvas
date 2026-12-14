@@ -795,12 +795,21 @@ function PanoramaNodeContent(props: NodeContentRendererProps) {
 }
 
 function EmptyImageContent({ node, theme, isBatchRoot, batchCount, batchExpanded, batchOpening, batchRecovering, onToggleBatch }: NodeContentRendererProps) {
+    const isPanorama = node.type === CanvasNodeType.Panorama;
     const content = (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder }}>
-            <div className="flex size-14 items-center justify-center rounded-2xl" style={{ background: theme.toolbar.activeBg }}>
+        <div className={`flex h-full w-full flex-col items-center justify-center ${isPanorama ? "gap-1.5 px-2" : "gap-3"}`} style={{ color: theme.node.placeholder }}>
+            {!isPanorama && <div className="flex size-14 items-center justify-center rounded-2xl" style={{ background: theme.toolbar.activeBg }}>
                 <ImageIcon className="size-6 opacity-30" />
-            </div>
-            <span className="text-[10px] tracking-[0.18em] opacity-50">{node.type === CanvasNodeType.Panorama ? "空全景图节点" : "空图片节点"}</span>
+            </div>}
+            {isPanorama ? (
+                <div className="flex flex-col gap-0.5 text-center text-[10px] leading-tight">
+                    <span className="opacity-70">想象你站在场景正中央，上传的东西围绕在你四周</span>
+                    <span className="opacity-70">写下：什么场景 + 东西摆在哪</span>
+                    <span className="opacity-50">例：厨房，咖啡机在桌上，沥水架在水槽旁</span>
+                </div>
+            ) : (
+                <span className="text-[10px] tracking-[0.18em] opacity-50">空图片节点</span>
+            )}
         </div>
     );
     if (isBatchRoot)

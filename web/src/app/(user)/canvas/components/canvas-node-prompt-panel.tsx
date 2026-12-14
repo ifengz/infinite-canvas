@@ -156,7 +156,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                 submitShortcut="ctrl-enter"
                 className="thin-scrollbar w-full rounded-xl px-2 py-2 text-sm leading-5 outline-none"
                 style={{ background: "transparent", color: theme.node.text, height: `var(--prompt-height, ${size.height}px)`, maxHeight: maxPromptHeight }}
-                placeholder={isPanorama ? "描述想生成的全景，或上传/连接图片作为参考" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
+                placeholder={isPanorama ? "想象你站在场景正中央，上传的东西围绕在你四周。写下：什么场景 + 东西摆在哪。例：厨房，咖啡机在桌上，沥水架在水槽旁。" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
             />
 
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2" style={{ borderColor: theme.toolbar.border }}>
@@ -242,7 +242,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                         submitShortcut="ctrl-enter"
                         className="thin-scrollbar h-[52dvh] min-h-80 w-full cursor-text overflow-y-auto rounded-2xl border p-4 text-[15px] leading-6 outline-none"
                         style={{ background: "transparent", borderColor: theme.toolbar.border, color: theme.node.text }}
-                        placeholder={isPanorama ? "描述想生成的全景，或上传/连接图片作为参考" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
+                        placeholder={isPanorama ? "想象你站在场景正中央，上传的图片就是摆在你四周的东西。告诉 AI 两件事：这是什么场景（厨房、客厅、草地、球场都行），这些东西分别摆在哪个方向。比如：厨房里，咖啡机在餐桌上，沥水架在水槽旁，餐桌在水槽正前方。" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
                     />
                 </div>
             </Modal>
