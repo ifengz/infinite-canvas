@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Button, Segmented, Switch, Tooltip, theme as antdTheme } from "antd";
-import { Aperture, ArrowUpRight, Box, CircleDot, Ellipsis, Eraser, Globe2, Grid2x2, Hand, Image as ImageIcon, Library, Moon, MousePointer2, Music2, Palette, Redo2, Settings2, SlidersHorizontal, Square, Sun, Trash2, Type, Undo2, Upload, Video, X, type LucideIcon } from "lucide-react";
+import { Aperture, ArrowUpRight, Orbit, CircleDot, Ellipsis, Eraser, Globe2, Grid2x2, Hand, Image as ImageIcon, Library, Moon, MousePointer2, Music2, Palette, Redo2, Settings2, SlidersHorizontal, Square, Sun, Trash2, Type, Undo2, Upload, Video, X, type LucideIcon } from "lucide-react";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
@@ -77,7 +77,7 @@ export function CanvasToolbar(props: {
         { id: "style", label: "画布外观", icon: Palette, run: () => setPanel("style") },
         { id: "camera", feature: "camera", label: "镜头风格", icon: Aperture, run: () => setPanel("lens") },
         { id: "panorama", feature: "panorama", label: "360° 全景", icon: Globe2, run: props.onAddPanorama },
-        { id: "director", feature: "director", label: "3D 导演台", icon: Box, run: props.onAddDirector },
+        { id: "director", feature: "director", label: "换视角", icon: Orbit, run: props.onAddDirector },
     ];
     const run = (action: () => void) => { setPanel(null); action(); };
     const open = (tool: Tool) => {

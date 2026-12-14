@@ -162,7 +162,7 @@ export function CanvasDirector({
         <Modal
             open
             centered
-            title={<span className="sr-only">3D 导演台</span>}
+            title={<span className="sr-only">{productMode ? "换视角" : "3D 导演台"}</span>}
             footer={null}
             closable={false}
             keyboard={false}
@@ -180,7 +180,7 @@ export function CanvasDirector({
             <div className={`@container flex flex-col ${maximized ? "h-dvh" : "h-[94dvh]"}`}>
                 <div className={`flex items-center justify-end gap-1 px-2 ${productMode ? "h-12 shrink-0" : actions ? "@min-[921px]:hidden" : ""}`}>
                     {productMode ? <>
-                        <h2 className="mr-auto flex items-center gap-2 pl-2 font-semibold"><Box size={17} />产品模式</h2>
+                        <h2 className="mr-auto flex items-center gap-2 pl-2 font-semibold"><Box size={17} />换视角</h2>
                         {!product && <button type="button" className="flex cursor-pointer items-center gap-2 px-2" onClick={() => setProductMode(false)}><Video size={16} />场景模式</button>}
                     </> : productButton}
                     <button type="button" className={buttonClass} aria-label={sizeLabel} title={sizeLabel} onClick={toggleSize}>

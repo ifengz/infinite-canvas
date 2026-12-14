@@ -167,7 +167,7 @@ export const imageToolDefinitions: ImageToolDefinition[] = [
         defaultVisible: true,
         panelLabel: "换视角",
         label: "换视角",
-        title: "打开 3D 导演台 · 产品模式，点击「AI 生成」后调用模型",
+        title: "换视角 · 多视图生成或自由机位",
         icon: () => <Camera className="size-4" />,
         run: (node, handlers) => handlers.onAngle(node),
     },

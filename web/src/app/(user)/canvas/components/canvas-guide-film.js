@@ -58,7 +58,7 @@ export function createFilm(host, kind, targets) {
     group('panel', layerPanel());
 
   const angle = () => group('start', photo('front', 195, 85, 250) + toolbar('换视角', orbit)) +
-    group('dialog', raised(box(33, 35, 574, 290)) + text(64, 78, '导演台 · 产品模式', 23, ink, 650) +
+    group('dialog', raised(box(33, 35, 574, 290)) + text(64, 78, '换视角 · 自由机位', 23, ink, 650) +
       icon(555, 58, 'M5 5l14 14M5 19L19 5', muted) +
       group('preview', photo('front', 81, 99, 178)) +
       `<ellipse cx="170" cy="278" rx="65" ry="10" fill="none" stroke="${muted}" opacity=".55"/>` +

@@ -509,6 +509,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [splitNodeId, setSplitNodeId] = useState<string | null>(null);
     const [upscaleNodeId, setUpscaleNodeId] = useState<string | null>(null);
     const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
+    const [pickAngleSource, setPickAngleSource] = useState(false);
     const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
     const [agentPanel, setAgentPanel] = useState(DEFAULT_CANVAS_AGENT_PANEL);
     const [assistantMounted, setAssistantMounted] = useState(false);
@@ -2366,8 +2367,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 setPendingPanoramaImport({ image, title: file.name, position });
                 return;
             }
-            appendImportedImageNode(image, file.name, position, CanvasNodeType.Image);
+            const id = appendImportedImageNode(image, file.name, position, CanvasNodeType.Image);
             if (successMessage) message.success(successMessage);
+            return id;
         } catch (error) {
             console.error("Upload image node failed:", error);
             message.error("图片上传失败");
@@ -3567,10 +3569,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     );
 
     const generateAngleNode = useCallback(
-        async ({ source, params, guide, signal }: ProductShot) => {
+        async ({ source, views, instructions, quality, size, signal }: ProductShot) => {
             const node = nodesRef.current.find((item) => item.id === source.sourceNodeId);
             if (!node || node.metadata?.content !== source.imageUrl) throw new Error("产品原图已更改，请重新选择");
-            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1" };
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), quality, size, count: "1" };
             if (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
                 return;
@@ -3578,7 +3580,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const [original] = sourceNodeReferenceImages(node);
             if (!original) throw new Error("找不到产品原图");
             const temporaryKeys: string[] = [];
-            let composition: UploadedImage;
             let anchor: CanvasNodeData | undefined;
             try {
                 if (!original.storageKey && /^(data|blob):/.test(original.dataUrl)) {
@@ -3586,8 +3587,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     temporaryKeys.push(original.storageKey);
                     signal.throwIfAborted();
                 }
-                composition = await uploadImage(guide, { localOnly: true });
-                temporaryKeys.push(composition.storageKey);
                 signal.throwIfAborted();
                 anchor = nodesRef.current.find((item) => item.id === (openDirectorNodeId || node.id));
                 if (!anchor || !nodesRef.current.some((item) => item.id === node.id && item.metadata?.content === source.imageUrl)) throw new Error("产品原图已更改，请重新选择");
@@ -3595,54 +3594,49 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 if (temporaryKeys.length) await deleteStoredImages(temporaryKeys).catch(() => message.error("临时参考图清理失败"));
                 throw error;
             }
-            const childId = nanoid();
-            const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
-            const title = buildAngleLabel(params);
-            const prompt = `图片1是唯一的产品外观依据。图片2仅表示机位、构图和取景范围，不要复制示意模型、贴图边框或灰色占位面。相机围绕固定产品移动，${title}。生成一张真实产品照片，保持原图比例、颜色、材质、商标、文字和可见结构，不添加无依据的接口或标识。不要拼图或只做透视变形。`;
-            const referenceImages = [original, { id: nanoid(), name: "composition.png", type: "image/png", dataUrl: guide, storageKey: composition.storageKey }];
-            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages);
-            const clientTaskId = `client_image_task_${nanoid()}`;
+            const imageConfig = nodeSizeFromRatio(size, 360, 360) || fitNodeSize(node.width, node.height);
+            const referenceImages = [original];
             const startedAt = Date.now();
             setAngleNodeId(null);
             setOpenDirectorNodeId(null);
             const outputX = anchor.position.x + anchor.width + 96;
             let outputY = getNextDirectorOutputY(anchor, nodesRef.current, connectionsRef.current);
             const column = nodesRef.current.filter((item) => item.position.x < outputX + imageConfig.width && item.position.x + item.width > outputX);
-            for (const item of column.sort((first, second) => first.position.y - second.position.y)) {
-                if (item.position.y >= outputY + imageConfig.height) break;
-                outputY = Math.max(outputY, item.position.y + item.height + 36);
-            }
-            const runningRequest = Symbol();
-            runningRequestRef.current = runningRequest;
-            setRunningNodeId(childId);
-            setNodes((prev) => [
-                ...prev,
-                {
-                    id: childId,
-                    type: CanvasNodeType.Image,
-                    title,
-                    position: { x: outputX, y: outputY },
-                    width: imageConfig.width,
-                    height: imageConfig.height,
-                    metadata: { prompt, status: NODE_STATUS_LOADING, clientTaskId, imageTaskId: clientTaskId, startedAt, progress: 0, ...generationMetadata },
-                },
-            ]);
-            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: anchor.id, toNodeId: childId }]);
-            setSelectedNodeIds(new Set([childId]));
-            setDialogNodeId(childId);
-            try {
-                const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId }));
-                if (!isNodeTaskActive(childId, clientTaskId)) return;
-                if (!canvasTaskFailed(task.status)) markGuideStep("used:director");
-                setNodes((prev) => applyCanvasImageTaskUpdate(prev, childId, task, startedAt, { width: imageConfig.width, height: imageConfig.height }, clientTaskId));
-                setConnections((prev) => isNodeTaskActive(childId, clientTaskId) ? applyCanvasImageTaskConnections(prev, childId, task) : prev);
-            } catch (error) {
-                if (!isNodeTaskActive(childId, clientTaskId)) return;
-                const errorDetails = error instanceof Error ? error.message : "生成失败";
-                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
-            } finally {
-                if (runningRequestRef.current === runningRequest) setRunningNodeId(null);
-            }
+            column.sort((first, second) => first.position.y - second.position.y);
+            const children = views.map(title => {
+                for (const item of column) {
+                    if (item.position.y >= outputY + imageConfig.height + 36) break;
+                    outputY = Math.max(outputY, item.position.y + item.height + 36);
+                }
+                const position = { x: outputX, y: outputY };
+                outputY += imageConfig.height + 36;
+                const prompt = `以原图为唯一外观依据，相机围绕固定产品移动。${instructions}。目标机位：${title}。仅输出一张真实产品照片，保持产品比例、颜色、材质、商标、文字和结构，不添加无依据的接口或标识。不要拼图或只做透视变形。`;
+                const clientTaskId = `client_image_task_${nanoid()}`;
+                return {
+                    id: nanoid(), type: CanvasNodeType.Image, title,
+                    position,
+                    ...imageConfig,
+                    metadata: { prompt, status: NODE_STATUS_LOADING, clientTaskId, imageTaskId: clientTaskId, startedAt, progress: 0, ...buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages) },
+                } satisfies CanvasNodeData;
+            });
+            const parentId = anchor.id;
+            setNodes(prev => [...prev, ...children]);
+            setConnections(prev => [...prev, ...children.map(child => ({ id: nanoid(), fromNodeId: parentId, toNodeId: child.id }))]);
+            setSelectedNodeIds(new Set(children.map(child => child.id)));
+            setDialogNodeId(children.length === 1 ? children[0].id : null);
+            await Promise.all(children.map(async ({ id: childId, metadata: { clientTaskId, prompt } }) => {
+                try {
+                    const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId }));
+                    if (!isNodeTaskActive(childId, clientTaskId)) return;
+                    if (!canvasTaskFailed(task.status)) markGuideStep("used:director");
+                    setNodes(prev => applyCanvasImageTaskUpdate(prev, childId, task, startedAt, imageConfig, clientTaskId));
+                    setConnections(prev => isNodeTaskActive(childId, clientTaskId) ? applyCanvasImageTaskConnections(prev, childId, task) : prev);
+                } catch (error) {
+                    if (!isNodeTaskActive(childId, clientTaskId)) return;
+                    const errorDetails = error instanceof Error ? error.message : "生成失败";
+                    setNodes(prev => prev.map(item => item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item));
+                }
+            }));
         },
         [effectiveConfig, isAiConfigReady, message, openConfigDialog, openDirectorNodeId, projectId, isNodeTaskActive, submitNodeTask],
     );
@@ -5844,6 +5838,23 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {referencePickerNodeId ? <button type="button" className="absolute left-1/2 top-4 z-[90] -translate-x-1/2 rounded-full border px-4 py-2 text-sm font-medium shadow-lg backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} onClick={exitNodeReferenceSelection}>从画布选择参考 · ESC 返回输入框</button> : null}
 
+                {pickAngleSource && <Modal open centered title="换视角 · 选择原图" footer={null} onCancel={() => setPickAngleSource(false)}>
+                    <div className="mb-4 grid max-h-[50dvh] grid-cols-3 gap-2 overflow-auto">
+                        {nodes.filter(item => item.type === CanvasNodeType.Image && item.metadata?.content && !item.metadata.layers?.length).map(item => <button className="min-w-0 cursor-pointer rounded-md p-1 hover:bg-current/10" key={item.id} onClick={() => { setPickAngleSource(false); setAngleNodeId(item.id); }}>
+                            <img className="h-24 w-full object-contain" loading="lazy" src={getProxyUrl(item.metadata!.content!)} alt=""/>
+                            <div className="truncate">{item.title || "画布图片"}</div>
+                        </button>)}
+                    </div>
+                    <label className="block cursor-pointer rounded-md border border-dashed p-4 text-center">上传图片到画布
+                        <input type="file" accept="image/*" className="sr-only" onChange={async event => {
+                            const file = event.target.files?.[0];
+                            if (!file) return;
+                            event.target.value = "";
+                            const id = await createImageFileNode(file, getCanvasCenter());
+                            if (id) { setPickAngleSource(false); setAngleNodeId(id); }
+                        }}/>
+                    </label>
+                </Modal>}
                 {studioNode ? (
                     <CanvasDirector
                         key={studioNode.id}
@@ -5915,7 +5926,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onAddDirector={() => {
                         const selected = activeNodeId ? nodeById.get(activeNodeId) : undefined;
                         if (selected?.type === CanvasNodeType.Image && selected.metadata?.content && !selected.metadata.layers?.length) setAngleNodeId(selected.id);
-                        else openDirector(selected?.type === CanvasNodeType.Director ? selected.id : createNode(CanvasNodeType.Director));
+                        else setPickAngleSource(true);
                     }}
                     onAddConfig={() => createNode(CanvasNodeType.Config)}
                     onUndo={undoCanvas}
