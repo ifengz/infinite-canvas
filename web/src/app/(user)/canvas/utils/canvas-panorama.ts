@@ -12,6 +12,7 @@ const COMMON_PROMPT = [
     "不要分屏拼贴，不要多宫格，不要画中画，不要插入小图，只保留一个连续环境",
     "不要水印，不要文字，不要界面元素，不要边框，不要明显拼接线或接缝",
     "除非用户另有说明，保持真实摄影质感、电影级光影和自然空间纵深",
+    "画面几何自然，避免物体被不合理拉伸、扭曲或变形，透视符合真实空间",
 ].join(", ");
 
 export function isPanoramaNodeType(type: CanvasNodeType | null | undefined) {
