@@ -134,6 +134,7 @@ type PublicModelChannelSetting struct {
 	DefaultImageModel      string                   `json:"defaultImageModel"`
 	DefaultVideoModel      string                   `json:"defaultVideoModel"`
 	DefaultTextModel       string                   `json:"defaultTextModel"`
+	DefaultLayerModel      string                   `json:"defaultLayerModel"`
 	SystemPrompt           string                   `json:"systemPrompt"`
 	SystemPrompts          SystemPromptSetting      `json:"systemPrompts"`
 	AllowCustomChannel     *bool                    `json:"allowCustomChannel"`

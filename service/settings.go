@@ -296,6 +296,10 @@ func normalizePublicSettingWithChannels(setting model.PublicSetting, channels []
 	setting.ModelChannel.DefaultTextModel = repairDefaultModel(setting.ModelChannel.DefaultTextModel, setting.ModelChannel.AvailableModels, isTextModelName)
 	setting.ModelChannel.DefaultImageModel = repairDefaultModel(setting.ModelChannel.DefaultImageModel, setting.ModelChannel.AvailableModels, isImageModelName)
 	setting.ModelChannel.DefaultVideoModel = repairDefaultModel(setting.ModelChannel.DefaultVideoModel, setting.ModelChannel.AvailableModels, isVideoModelName)
+	// 拆层模型没配或已失效时留空，由用户侧按渠道自动识别；不要像其它默认模型那样兜底挑一个不相关模型。
+	if setting.ModelChannel.DefaultLayerModel != "" && (len(filterEnabledModels([]string{setting.ModelChannel.DefaultLayerModel}, setting.ModelChannel.AvailableModels)) == 0 || !isLayerDecompositionModelName(setting.ModelChannel.DefaultLayerModel)) {
+		setting.ModelChannel.DefaultLayerModel = ""
+	}
 	setting.ModelChannel.DefaultModel = repairDefaultModel(setting.ModelChannel.DefaultModel, setting.ModelChannel.AvailableModels, isTextModelName)
 	return setting
 }
@@ -787,6 +791,11 @@ func isImageModelName(modelName string) bool {
 
 func isTextModelName(modelName string) bool {
 	return AutoDLModelKind(modelName) != "audio" && !isImageModelName(modelName) && !isVideoModelName(modelName)
+}
+
+func isLayerDecompositionModelName(modelName string) bool {
+	name := strings.ToLower(strings.TrimSpace(modelName))
+	return strings.Contains(name, "nano-banana-3") || strings.Contains(name, "layer-decomposition") || strings.Contains(name, "layerize") || strings.Contains(name, "qwen-image-layered")
 }
 
 func normalizeModelChannel(channel model.ModelChannel) model.ModelChannel {

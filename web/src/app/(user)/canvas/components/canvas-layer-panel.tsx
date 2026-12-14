@@ -15,6 +15,7 @@ type CanvasLayerPanelProps = {
     onVisibilityChange: (nodeId: string, layerId: string, visible: boolean) => void;
     onMoveLayer: (nodeId: string, layerId: string, direction: -1 | 1) => void;
     onExtractLayer: (nodeId: string, layerId: string) => void;
+    onExtractAll: (nodeId: string) => void;
     onExport: (nodeId: string) => void;
     onClose: () => void;
 };
@@ -22,7 +23,7 @@ type CanvasLayerPanelProps = {
 const iconButton = "grid size-7 shrink-0 place-items-center rounded-lg transition hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-25";
 
 /** 图层组被选中时挂在节点下方的面板，图层自上而下排列。回调都带 id，页面可以传稳定引用。 */
-export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onExtractLayer, onExport, onClose }: CanvasLayerPanelProps) {
+export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onExtractLayer, onExtractAll, onExport, onClose }: CanvasLayerPanelProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const projectId = useParams<{ id: string }>().id;
     const layers = node.metadata?.layers || [];
@@ -82,7 +83,11 @@ export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onExtr
                     </div>
                 ))}
             </div>
-            <div className="mt-2 flex justify-end">
+            <div className="mt-2 flex justify-end gap-2">
+                <button type="button" className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.text }} onClick={() => onExtractAll(node.id)}>
+                    <ImagePlus className="size-3.5" />
+                    全部展开
+                </button>
                 <button type="button" className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.text }} onClick={() => onExport(node.id)}>
                     <Layers className="size-3.5" />
                     合成导出 PNG

@@ -11,6 +11,7 @@ import { ChannelModelSelectorModal } from "@/components/channel-model-selector-m
 import { videoResolutionOptions } from "@/components/video-settings-panel";
 import type { WorkflowChannelSettings } from "@/components/workflow/workflow-channel-pane";
 import { useAutoDLWorkflowNames } from "@/hooks/use-autodl-workflow";
+import { isLayerDecompositionModel } from "@/lib/kie-models";
 import { isWorkflowProtocol, modelChannelApiKeyUrls, modelChannelDefaultBaseUrls, modelChannelProtocolOptions } from "@/lib/model-channel";
 import { startTokenDanceOAuth } from "@/lib/tokendance-oauth";
 import { fetchAdminSettings, fetchChannelModels, measureAdminStorageProvider, saveAdminSettings, saveModelCapabilities, testChannelModel, type AdminModelChannel, type AdminModelCost, type AdminSettings, type AdminStorageProvider } from "@/services/api/admin";
@@ -46,6 +47,7 @@ const emptySettings: AdminSettings = {
             defaultImageModel: "",
             defaultVideoModel: "",
             defaultTextModel: "",
+            defaultLayerModel: "",
             systemPrompt: "",
             systemPrompts: { image: "", video: "", text: "", workflow: "", workflowAgent: "" },
             allowCustomChannel: true,
@@ -137,6 +139,8 @@ export default function AdminSettingsPage() {
     const channelModels = useMemo(() => collectChannelModels(channels), [channels]);
     // 默认模型下拉同时列进渠道里已有的模型：还没发布任何可用模型时也能先把默认值设好。
     const defaultModelOptions = useMemo(() => uniqueModels([...publicModels, ...channelModels]), [channelModels, publicModels]);
+    // 拆图层下拉只列识别为拆层的模型，避免选到普通生图模型
+    const layerModelOptions = useMemo(() => defaultModelOptions.filter(isLayerDecompositionModel), [defaultModelOptions]);
     // 默认模型下拉带上来源渠道名，避免同名模型分不清是哪家渠道提供的。
     const modelSourceLabel = (model: string) => {
         const source = channels.find((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol) && (channel.models || []).includes(model));
@@ -550,6 +554,11 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                     ))}
+                                    <Col xs={24} md={12} xl={6}>
+                                        <Form.Item name={["public", "modelChannel", "defaultLayerModel"]} label="拆图层" tooltip="拆图层工具使用的模型；留空则由用户按渠道自动识别">
+                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={layerModelOptions.length ? "自动识别" : "暂无拆层模型"} options={layerModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
+                                        </Form.Item>
+                                    </Col>
                                     <Col span={24} className="border-t border-[var(--ant-color-border-secondary)] pt-5 pb-3">
                                         <Typography.Title level={5}>用户权限</Typography.Title>
                                         {[

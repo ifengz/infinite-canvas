@@ -50,7 +50,7 @@ import { isGlmTtsModel } from "@/lib/audio-generation";
 import { isGrok2APITtsConfig } from "@/lib/grok-tts";
 import { isGeminiConfig, isGeminiTtsModel } from "@/lib/gemini";
 import { isMiniMaxTtsConfig } from "@/lib/minimax-tts";
-import { KIE_RECRAFT_UPSCALE_MODEL, KIE_SEEDREAM_LAYER_DECOMPOSITION_MODEL, isKIESeedreamLayerDecompositionModel, isNanoBanana3Model } from "@/lib/kie-models";
+import { KIE_RECRAFT_UPSCALE_MODEL, isKIESeedreamLayerDecompositionModel, isLayerDecompositionModel, isNanoBanana3Model } from "@/lib/kie-models";
 import { IMAGE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
 import { NODE_DEFAULT_SIZE, getNodeSpec } from "../constants";
 import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-connections";
@@ -3443,19 +3443,18 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const decomposeImageNodeLayers = useCallback(
         async (node: CanvasNodeData) => {
             if (!node.metadata?.content) return;
-            // 优先用 Nano Banana 3，没有可用渠道时退回 KIE 拆层模型
+            // 后台「拆图层」下拉选中的模型优先；没配则按渠道自动识别拆层模型（兼容 NB3 / Seedream 拆层版 / Qwen）
             const channels = [...effectiveConfig.publicChannels, ...effectiveConfig.localChannels];
-            const nanoBananaModel = channels.map((channel) => channel.models?.find(isNanoBanana3Model)).find(Boolean);
-            const channelId = nanoBananaModel
-                ? channels.find((channel) => channel.models?.includes(nanoBananaModel))?.id
-                : channels.find((channel) => channel.models?.includes(KIE_SEEDREAM_LAYER_DECOMPOSITION_MODEL))?.id;
+            const configured = effectiveConfig.layerModel;
+            const autoModel = channels.map((channel) => channel.models?.find(isLayerDecompositionModel)).find(Boolean);
+            const model = (configured && channels.some((channel) => channel.models?.includes(configured)) ? configured : autoModel) || "";
+            const channelId = model ? channels.find((channel) => channel.models?.includes(model))?.id : undefined;
             if (!channelId) {
-                message.error(`没有可用的拆层模型，请先在后台为渠道添加 gemini-nano-banana-3 或 ${KIE_SEEDREAM_LAYER_DECOMPOSITION_MODEL}`);
+                message.error("没有可用的拆层模型，请先在后台为渠道添加拆层模型（如 gemini-nano-banana-3），或在设置里指定拆图层模型");
                 return;
             }
-            const model = nanoBananaModel || KIE_SEEDREAM_LAYER_DECOMPOSITION_MODEL;
             const prompt = buildLayerDecompositionPrompt();
-            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), model, ...(nanoBananaModel ? { apiMode: "chat" } : {}), activeChannelId: channelId, imageChannelId: channelId, count: "1", quality: "auto", size: "auto" };
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), model, ...(isNanoBanana3Model(model) ? { apiMode: "chat" } : {}), activeChannelId: channelId, imageChannelId: channelId, count: "1", quality: "auto", size: "auto" };
             const childId = nanoid();
             const clientTaskId = `client_image_task_${nanoid()}`;
             const reference = { id: node.id, name: `image-${node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey };
@@ -3514,6 +3513,24 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setNodes((prev) => [...prev, { id, type: CanvasNodeType.Image, title: layer.title, position: { x: node.position.x, y: node.position.y + node.height + 96 }, ...fitNodeSize(layer.naturalWidth || node.width, layer.naturalHeight || node.height, node.width, node.height), metadata: { status: NODE_STATUS_SUCCESS, progress: 100, content: layer.content, storageKey: layer.storageKey, mimeType: "image/png", bytes: 0, naturalWidth: layer.naturalWidth, naturalHeight: layer.naturalHeight } }]);
             setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: nodeId, toNodeId: id }]);
             setSelectedNodeIds(new Set([id]));
+        },
+        [nodeById],
+    );
+    const extractAllLayers = useCallback(
+        (nodeId: string) => {
+            const node = nodeById.get(nodeId);
+            const layers = node?.metadata?.layers || [];
+            if (!node || !layers.length) return;
+            const nodesToAdd: CanvasNodeData[] = [];
+            const connectionsToAdd: Array<{ id: string; fromNodeId: string; toNodeId: string }> = [];
+            layers.forEach((layer, index) => {
+                const id = nanoid();
+                nodesToAdd.push({ id, type: CanvasNodeType.Image, title: layer.title, position: { x: node.position.x + index * (node.width + 96), y: node.position.y + node.height + 96 }, ...fitNodeSize(layer.naturalWidth || node.width, layer.naturalHeight || node.height, node.width, node.height), metadata: { status: NODE_STATUS_SUCCESS, progress: 100, content: layer.content, storageKey: layer.storageKey, mimeType: "image/png", bytes: 0, naturalWidth: layer.naturalWidth, naturalHeight: layer.naturalHeight } });
+                connectionsToAdd.push({ id: nanoid(), fromNodeId: nodeId, toNodeId: id });
+            });
+            setNodes((prev) => [...prev, ...nodesToAdd]);
+            setConnections((prev) => [...prev, ...connectionsToAdd]);
+            setSelectedNodeIds(new Set(nodesToAdd.map((item) => item.id)));
         },
         [nodeById],
     );
@@ -5618,6 +5635,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 onVisibilityChange={setLayerVisibility}
                 onMoveLayer={moveLayer}
                 onExtractLayer={extractLayer}
+                onExtractAll={extractAllLayers}
                 onExport={(nodeId) => void exportLayerNode(nodeId)}
                 onClose={() => setDialogNodeId(null)}
             />

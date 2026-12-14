@@ -237,6 +237,7 @@ export type AdminPublicModelChannelSettings = {
     defaultImageModel: string;
     defaultVideoModel: string;
     defaultTextModel: string;
+    defaultLayerModel: string;
     systemPrompt: string;
     systemPrompts: {
         image: string;

@@ -376,7 +376,8 @@ func normalizeKIEInputFields(input map[string]any, modelName string) {
 }
 
 func isKIESeedreamLayerDecompositionModel(modelName string) bool {
-	return strings.EqualFold(strings.TrimSpace(modelName), "seedream/5-pro-layer-decomposition")
+	name := strings.ToLower(strings.TrimSpace(modelName))
+	return name == "seedream/5-pro-layer-decomposition" || name == "seedream/5-flash-layer-decomposition"
 }
 
 func normalizeKIESeedreamLayerDecompositionInput(input map[string]any, size any, quality any) {

@@ -54,6 +54,7 @@ description: settings 表中 public 和 private 配置结构说明
 | `defaultImageModel` | string | 默认图片模型，从 `availableModels` 中选择；为空或失效时优先选择 `seedream`、`image`、`gpt-image` 模型 |
 | `defaultVideoModel` | string | 默认视频模型，从 `availableModels` 中选择；为空或失效时优先选择 `seedance`、`video` 模型 |
 | `defaultTextModel` | string | 默认文本模型，从 `availableModels` 中选择；为空或失效时优先选择非图片/视频模型 |
+| `defaultLayerModel` | string | 默认拆图层模型，从 `availableModels` 中的拆层模型（Nano Banana 3、Seedream 5 Pro/Flash 拆层版、Qwen-Image-Layered）选择；为空或失效时留空，由用户侧按渠道自动识别 |
 | `systemPrompt` | string | 系统提示词 |
 | `allowCustomChannel` | boolean | 是否允许用户在配置弹窗中切换为本地直连渠道，默认允许 |
 

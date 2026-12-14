@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+import { isLayerDecompositionModel } from "@/lib/kie-models";
 import { directAIProviderForProtocol, isWorkflowProtocol, miniMaxImageModels, type DirectAIProvider, type ModelChannelProtocol } from "@/lib/model-channel";
 import type { WorkflowRef, WorkflowSummary } from "@/lib/workflow-channel";
 import { apiGet } from "@/services/api/request";
@@ -38,6 +39,7 @@ export type AiConfig = {
     videoModel: string;
     textModel: string;
     audioModel: string;
+    layerModel: string;
     imageWorkflowRef?: WorkflowRef;
     videoWorkflowRef?: WorkflowRef;
     audioWorkflowRef?: WorkflowRef;
@@ -126,6 +128,7 @@ export const defaultConfig: AiConfig = {
     videoModel: "",
     textModel: "",
     audioModel: "",
+    layerModel: "",
     recentModels: [],
     audioVoice: "alloy",
     audioFormat: "mp3",
@@ -220,6 +223,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
             channelMode,
             localChannels,
             models: normalizeModelList(modelChannels.flatMap((channel) => channel.models)),
+            layerModel: isLayerDecompositionModel(config.layerModel) ? config.layerModel : "",
             publicChannels: modelChannel?.channels || [],
         };
     }
@@ -246,6 +250,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
         videoModel: videoModels.includes(config.videoModel) ? config.videoModel : fallbackVideoModel,
         textModel: textModels.includes(config.textModel) ? config.textModel : fallbackTextModel || fallbackModel,
         audioModel: audioModels.includes(config.audioModel) ? config.audioModel : fallbackAudioModel,
+        layerModel: validDefault(modelChannel.defaultLayerModel, models) || "",
         systemPrompt: "",
         systemPrompts: { ...defaultConfig.systemPrompts, ...(modelChannel.systemPrompts || {}) },
         publicChannels: modelChannel.channels || [],
