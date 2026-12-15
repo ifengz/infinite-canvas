@@ -149,11 +149,13 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
 
     const addImageLayer = useCallback(async (source: string, title: string) => {
         const meta = await readImageMeta(source);
-        const scale = Math.min(1, size.width / meta.width, size.height / meta.height) * 0.8;
+        // 以原始像素尺寸放入，不强制缩小到 80%：用户可用四角手柄自由拉到任意大小。
+        const width = meta.width;
+        const height = meta.height;
         const layer: PixelEditLayer = {
             id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, title, dataUrl: source, visible: true,
-            x: (size.width - meta.width * scale) / 2, y: (size.height - meta.height * scale) / 2,
-            width: meta.width * scale, height: meta.height * scale, rotation: 0, opacity: 1,
+            x: Math.round((size.width - width) / 2), y: Math.round((size.height - height) / 2),
+            width, height, rotation: 0, opacity: 1,
         };
         pushHistory();
         setLayers((prev) => [...prev, layer]);
@@ -161,12 +163,29 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         setTool("move");
     }, [size, pushHistory]);
 
+    // 上传图片：作为新底图并让画布贴合其尺寸（不留透明边），清空旧图层。
+    const replaceCanvas = useCallback(async (source: string, title: string) => {
+        const meta = await readImageMeta(source);
+        const base: PixelEditLayer = {
+            id: "layer-base", title: title || "原图", dataUrl: source, visible: true,
+            x: 0, y: 0, width: meta.width, height: meta.height, rotation: 0, opacity: 1,
+        };
+        setHistory([]);
+        setAdjust(defaultColorAdjust);
+        setTransform(defaultCanvasTransform);
+        setSize({ width: meta.width, height: meta.height });
+        setLayers([base]);
+        setSelectedId(base.id);
+        setTool("move");
+        setError("");
+    }, []);
+
     const handleFile = useCallback((file?: File) => {
         if (!file || !file.type.startsWith("image/")) return;
         const reader = new FileReader();
-        reader.onload = () => { void addImageLayer(String(reader.result), file.name.replace(/\.[^.]+$/, "")); };
+        reader.onload = () => { void replaceCanvas(String(reader.result), file.name.replace(/\.[^.]+$/, "")); };
         reader.readAsDataURL(file);
-    }, [addImageLayer]);
+    }, [replaceCanvas]);
 
     const deleteLayer = useCallback(() => {
         if (!selectedId || selectedId === "layer-base") return;
@@ -389,7 +408,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                     <div className="space-y-2">
                         <div className="text-sm font-medium opacity-75">贴图与文字</div>
                         <label className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-black/10 text-sm transition hover:opacity-70 dark:border-white/10">
-                            <ImagePlus className="size-4" />上传图片作为图层
+                            <ImagePlus className="size-4" />上传图片（替换画布）
                             <input type="file" accept="image/*" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} />
                         </label>
                         <div className="flex items-center gap-2">
