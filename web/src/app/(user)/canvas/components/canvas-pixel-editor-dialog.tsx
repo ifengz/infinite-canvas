@@ -195,9 +195,10 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         if (sel && sel.points.length >= 2 && !pending && (tool === "marquee" || tool === "lasso" || tool === "fill")) {
             const pts = sel.points.map((p) => sourceToPreview(p, size.width, size.height, transform, drawScale, out.width, out.height));
             context.save();
-            context.strokeStyle = "#fff";
-            context.lineWidth = 1;
-            context.setLineDash([4, 4]);
+            // 蚂蚁线：先画白色衬底再画蓝色虚线，保证在任意底色/图片上都看得清。
+            context.strokeStyle = "rgba(255,255,255,0.9)";
+            context.lineWidth = 3;
+            context.setLineDash([]);
             context.beginPath();
             if (sel.kind === "ellipse") {
                 const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
@@ -213,7 +214,11 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                     context.rect(x0, y0, x1 - x0, y1 - y0);
                 }
             }
-            context.stroke();
+            context.stroke(); // 白色衬底
+            context.strokeStyle = "#2563eb";
+            context.lineWidth = 1.5;
+            context.setLineDash([6, 4]);
+            context.stroke(); // 蓝色虚线
             context.restore();
         }
     }, [layers, size, adjust, transform, previewScale, viewScale, selectedId, tool, cropMode, selection, cropRect]);
