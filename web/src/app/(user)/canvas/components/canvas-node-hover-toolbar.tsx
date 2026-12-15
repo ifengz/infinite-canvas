@@ -210,25 +210,47 @@ export function CanvasNodeHoverToolbar({
         : { toolbarTools: tools, moreTools: [] };
     const localWorkflowLabel = (entry: (typeof localWorkflows)[number]) => entry.shortName || entry.title || entry.workflowId;
     const runLocalWorkflow = (entry: (typeof localWorkflows)[number]) => onRunLocalWorkflow?.(node, { scope: "system", channelId: comfyChannel?.id || "comfyui", kind: entry.kind || "workflow", workflowId: entry.workflowId });
+    // 第三行：工作流按钮按宽度依次平铺，放不下的收进末尾「…」下拉。
+    const localLabelWidth = viewportSize.width >= 260 ? 100 : 0;
+    let localRemaining = Math.min(520, viewportSize.width - 16) - localLabelWidth;
+    const visibleLocalWorkflows: typeof localWorkflows = [];
+    const overflowLocalWorkflows: typeof localWorkflows = [];
+    for (const entry of localWorkflows) {
+        const width = 36 + localWorkflowLabel(entry).length * 12;
+        if (width <= localRemaining) {
+            visibleLocalWorkflows.push(entry);
+            localRemaining -= width;
+        } else {
+            overflowLocalWorkflows.push(entry);
+        }
+    }
+    const localWorkflowButton = (entry: (typeof localWorkflows)[number]) => (
+        <button key={`${entry.kind}:${entry.workflowId}`} type="button" title={entry.title || entry.workflowId} aria-label={entry.title || entry.workflowId} className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 transition-colors hover:bg-current/5" style={{ color: toolbarTheme.localAccent }} onClick={() => runLocalWorkflow(entry)}>
+            <Sparkles className="size-4" />{localWorkflowLabel(entry)}
+        </button>
+    );
     const localWorkflowRow = hasImage && localWorkflowToken && onRunLocalWorkflow && localWorkflows.length > 0 ? (
-        <Dropdown
-            trigger={["click"]}
-            placement="bottomRight"
-            menu={{
-                style: { maxHeight: "min(440px, 60dvh)", overflowY: "auto" },
-                items: localWorkflows.map((entry) => ({
-                    key: `${entry.kind}:${entry.workflowId}`,
-                    label: localWorkflowLabel(entry),
-                    title: entry.title || entry.workflowId,
-                    icon: <Sparkles className="size-4" style={{ color: toolbarTheme.localAccent }} />,
-                    onClick: () => runLocalWorkflow(entry),
-                })),
-            }}
-        >
-            <button type="button" aria-label="本地模型" title={`本地模型（${localWorkflows.length}）`} className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 transition-colors hover:bg-current/5" style={{ color: toolbarTheme.localAccent }}>
-                <Sparkles className="size-4" />本地模型
-            </button>
-        </Dropdown>
+        <>
+            {visibleLocalWorkflows.map(localWorkflowButton)}
+            {overflowLocalWorkflows.length > 0 ? (
+                <Dropdown
+                    trigger={["click"]}
+                    placement="bottomRight"
+                    menu={{
+                        style: { maxHeight: "min(440px, 60dvh)", overflowY: "auto" },
+                        items: overflowLocalWorkflows.map((entry) => ({
+                            key: `${entry.kind}:${entry.workflowId}`,
+                            label: localWorkflowLabel(entry),
+                            title: entry.title || entry.workflowId,
+                            icon: <Sparkles className="size-4" style={{ color: toolbarTheme.localAccent }} />,
+                            onClick: () => runLocalWorkflow(entry),
+                        })),
+                    }}
+                >
+                    <button type="button" aria-label="更多本地模型" title="更多本地模型" className="flex h-8 shrink-0 items-center rounded-md px-2 transition-colors hover:bg-current/5" style={{ color: toolbarTheme.localAccent }}><Ellipsis className="size-4" /></button>
+                </Dropdown>
+            ) : null}
+        </>
     ) : null;
 
     const closeImageToolSettings = () => {
