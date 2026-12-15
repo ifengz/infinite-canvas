@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
-import { ArrowDown, ArrowUp, Circle, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Square, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowUp, Circle, Copy, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Square, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
 import type { CanvasNodeLayer } from "../types";
@@ -77,6 +77,10 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     selectionRef.current = selection;
     const [marqueeShape, setMarqueeShape] = useState<"rect" | "ellipse">("rect");
     const [pickedColor, setPickedColor] = useState("#ffffff"); // 填充颜色
+    const hexToRgb = (hex: string) => {
+        const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex);
+        return m ? `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}` : "255, 255, 255";
+    };
     const selectStartRef = useRef<{ x: number; y: number } | null>(null);
     const [cropMode, setCropMode] = useState(false); // 裁剪模式
     const [cropRect, setCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null); // 裁剪框（原图坐标）
@@ -212,7 +216,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             context.stroke();
             context.restore();
         }
-    }, [layers, size, adjust, transform, previewScale, viewScale, selectedId, tool, cropMode]);
+    }, [layers, size, adjust, transform, previewScale, viewScale, selectedId, tool, cropMode, selection, cropRect]);
 
     renderRef.current = render;
 
@@ -315,6 +319,29 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     const updateLayer = useCallback((id: string, patch: Partial<PixelEditLayer>) => {
         setLayers((prev) => prev.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)));
     }, []);
+
+    // 复制图层：克隆图层并复制离屏 canvas（避免共享引用），稍微错开位置便于区分。
+    const duplicateLayer = useCallback((id: string) => {
+        const source = layers.find((layer) => layer.id === id);
+        if (!source) return;
+        let canvasCopy: HTMLCanvasElement | undefined;
+        if (source.canvas) {
+            canvasCopy = document.createElement("canvas");
+            canvasCopy.width = source.canvas.width;
+            canvasCopy.height = source.canvas.height;
+            canvasCopy.getContext("2d")?.drawImage(source.canvas, 0, 0);
+        }
+        const clone: PixelEditLayer = {
+            ...source,
+            id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            title: `${source.title} 副本`,
+            canvas: canvasCopy,
+            x: source.x + 24, y: source.y + 24,
+        };
+        pushHistory();
+        setLayers((prev) => [...prev, clone]);
+        setSelectedId(clone.id);
+    }, [layers, pushHistory]);
 
     const addImageLayer = useCallback(async (source: string, title: string) => {
         const meta = await readImageMeta(source);
@@ -479,13 +506,21 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     };
 
     const beginErase = useCallback(async (layer: PixelEditLayer, point: { x: number; y: number }) => {
-        const image = await loadImage(layer.dataUrl);
+        // 累计擦除：优先基于已有 canvas（上次擦除结果）继续，否则从原始图开始。
+        let iw: number, ih: number;
+        if (layer.canvas) {
+            iw = layer.canvas.width; ih = layer.canvas.height;
+        } else {
+            const image = await loadImage(layer.dataUrl);
+            iw = image.width; ih = image.height;
+        }
         const canvas = document.createElement("canvas");
-        canvas.width = image.width;
-        canvas.height = image.height;
+        canvas.width = iw;
+        canvas.height = ih;
         const context = canvas.getContext("2d");
         if (!context) return;
-        context.drawImage(image, 0, 0);
+        if (layer.canvas) context.drawImage(layer.canvas, 0, 0);
+        else context.drawImage(await loadImage(layer.dataUrl), 0, 0);
         const toImage = (value: { x: number; y: number }) => {
             let dx = value.x - (layer.x + layer.width / 2);
             let dy = value.y - (layer.y + layer.height / 2);
@@ -494,9 +529,9 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             const ry = dx * Math.sin(angle) + dy * Math.cos(angle);
             dx = layer.flipH ? -rx : rx;
             dy = layer.flipV ? -ry : ry;
-            return { x: ((dx + layer.width / 2) / layer.width) * image.width, y: ((dy + layer.height / 2) / layer.height) * image.height };
+            return { x: ((dx + layer.width / 2) / layer.width) * iw, y: ((dy + layer.height / 2) / layer.height) * ih };
         };
-        eraserRef.current = { layerId: layer.id, canvas, toImage, lineWidth: Math.max(1, (brushSize / layer.width) * image.width) };
+        eraserRef.current = { layerId: layer.id, canvas, toImage, lineWidth: Math.max(1, (brushSize / layer.width) * iw) };
         strokeErase(point, point);
     }, [brushSize, loadImage]);
 
@@ -638,6 +673,113 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         scheduleRender();
     };
 
+    // 复制选区：把选区内的像素提取成一个新图层，可独立移动/编辑。
+    const copySelection = async () => {
+        const sel = selectionRef.current;
+        if (!sel || sel.points.length < 2 || !selected) { setError("请先框选区域"); return; }
+        const layer = selected;
+        let source: HTMLCanvasElement;
+        if (layer.canvas) source = layer.canvas;
+        else {
+            const image = await loadImage(layer.dataUrl);
+            source = document.createElement("canvas");
+            source.width = image.width; source.height = image.height;
+            source.getContext("2d")?.drawImage(image, 0, 0);
+        }
+        const toImage = (value: { x: number; y: number }) => {
+            let dx = value.x - (layer.x + layer.width / 2);
+            let dy = value.y - (layer.y + layer.height / 2);
+            const angle = (-layer.rotation * Math.PI) / 180;
+            const rx = dx * Math.cos(angle) - dy * Math.sin(angle);
+            const ry = dx * Math.sin(angle) + dy * Math.cos(angle);
+            dx = layer.flipH ? -rx : rx;
+            dy = layer.flipV ? -ry : ry;
+            return { x: ((dx + layer.width / 2) / layer.width) * source.width, y: ((dy + layer.height / 2) / layer.height) * source.height };
+        };
+        const imgPts = sel.points.map(toImage);
+        const xs = imgPts.map((p) => p.x), ys = imgPts.map((p) => p.y);
+        const bx = Math.max(0, Math.floor(Math.min(...xs))), by = Math.max(0, Math.floor(Math.min(...ys)));
+        const bw = Math.min(source.width - bx, Math.ceil(Math.max(...xs) - bx));
+        const bh = Math.min(source.height - by, Math.ceil(Math.max(...ys) - by));
+        if (bw < 1 || bh < 1) { setError("选区无效"); return; }
+        const cut = document.createElement("canvas");
+        cut.width = bw; cut.height = bh;
+        const cctx = cut.getContext("2d");
+        if (!cctx) return;
+        cctx.save();
+        cctx.beginPath();
+        if (sel.kind === "ellipse") {
+            cctx.ellipse((Math.min(...xs) + Math.max(...xs)) / 2 - bx, (Math.min(...ys) + Math.max(...ys)) / 2 - by, bw / 2, bh / 2, 0, 0, Math.PI * 2);
+        } else {
+            cctx.moveTo(imgPts[0].x - bx, imgPts[0].y - by);
+            for (let i = 1; i < imgPts.length; i++) cctx.lineTo(imgPts[i].x - bx, imgPts[i].y - by);
+            cctx.closePath();
+        }
+        cctx.clip();
+        cctx.drawImage(source, -bx, -by);
+        cctx.restore();
+        // 新图层放到画布中央偏下，便于看到并拖动
+        const box = fitToStage(bw, bh, size);
+        const newLayer: PixelEditLayer = {
+            id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            title: "复制选区", dataUrl: cut.toDataURL("image/png"), canvas: cut, visible: true,
+            x: box.x, y: box.y, width: box.width, height: box.height, rotation: 0, opacity: 1,
+        };
+        pushHistory();
+        setLayers((prev) => [...prev, newLayer]);
+        setSelectedId(newLayer.id);
+        setSelection(null);
+        setTool("move");
+        scheduleRender();
+    };
+
+    // 添加蒙版：保留选区内内容，选区外擦成透明（等效于建立选区蒙版）。
+    const addMask = async () => {
+        const sel = selectionRef.current;
+        if (!sel || sel.points.length < 2 || !selected) { setError("请先框选要保留的区域"); return; }
+        const layer = selected;
+        let source: HTMLCanvasElement;
+        if (layer.canvas) source = layer.canvas;
+        else {
+            const image = await loadImage(layer.dataUrl);
+            source = document.createElement("canvas");
+            source.width = image.width; source.height = image.height;
+            source.getContext("2d")?.drawImage(image, 0, 0);
+        }
+        const toImage = (value: { x: number; y: number }) => {
+            let dx = value.x - (layer.x + layer.width / 2);
+            let dy = value.y - (layer.y + layer.height / 2);
+            const angle = (-layer.rotation * Math.PI) / 180;
+            const rx = dx * Math.cos(angle) - dy * Math.sin(angle);
+            const ry = dx * Math.sin(angle) + dy * Math.cos(angle);
+            dx = layer.flipH ? -rx : rx;
+            dy = layer.flipV ? -ry : ry;
+            return { x: ((dx + layer.width / 2) / layer.width) * source.width, y: ((dy + layer.height / 2) / layer.height) * source.height };
+        };
+        const pts = sel.points.map(toImage);
+        const masked = document.createElement("canvas");
+        masked.width = source.width; masked.height = source.height;
+        const mctx = masked.getContext("2d");
+        if (!mctx) return;
+        mctx.drawImage(source, 0, 0);
+        mctx.globalCompositeOperation = "destination-in";
+        mctx.beginPath();
+        if (sel.kind === "ellipse") {
+            const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+            mctx.ellipse((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, (Math.max(...xs) - Math.min(...xs)) / 2, (Math.max(...ys) - Math.min(...ys)) / 2, 0, 0, Math.PI * 2);
+        } else {
+            mctx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i++) mctx.lineTo(pts[i].x, pts[i].y);
+            mctx.closePath();
+        }
+        mctx.fill();
+        mctx.globalCompositeOperation = "source-over";
+        pushHistory();
+        setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas: masked } : item)));
+        setSelection(null);
+        scheduleRender();
+    };
+
     const addText = useCallback(() => {
         const text = textValue.trim();
         if (!text || !size.width) return;
@@ -691,14 +833,14 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                 verticalLines: Array.from({ length: cols - 1 }, (_, i) => (i + 1) / cols),
                 horizontalLines: Array.from({ length: rows - 1 }, (_, i) => (i + 1) / rows),
             });
-            const gap = 12;
+            // 切片紧密排列在原图范围内（不加间隙），避免散出画布/覆盖其它区域。
             const pw = selected.width / cols, ph = selected.height / rows;
             const newLayers: PixelEditLayer[] = pieces.map((piece, index) => ({
                 id: `layer-${Date.now()}-${index}`,
                 title: `切片 ${index + 1}`,
                 dataUrl: piece.dataUrl, visible: true,
-                x: Math.round(selected.x + (index % cols) * (pw + gap)),
-                y: Math.round(selected.y + Math.floor(index / cols) * (ph + gap)),
+                x: Math.round(selected.x + (index % cols) * pw),
+                y: Math.round(selected.y + Math.floor(index / cols) * ph),
                 width: pw, height: ph, rotation: 0, opacity: 1,
             }));
             pushHistory();
@@ -781,7 +923,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     ] as const).map(([cols, rows]) => ({ key: `${cols}x${rows}`, label: `${cols} × ${rows} 网格`, onClick: () => void splitLayer(cols, rows) })) };
 
     return (
-        <Modal title={null} open={open} onCancel={requestClose} footer={null} width={1600} styles={{ body: { paddingTop: 40 }, close: { top: 12, right: 12, zIndex: 2 } }} centered destroyOnHidden>
+        <Modal title={null} open={open} onCancel={requestClose} footer={null} width={1600} closeIcon={null} styles={{ body: { paddingTop: 12 } }} centered destroyOnHidden>
             <div className="flex max-h-[86vh] flex-col gap-3">
                 {/* 区域1：工具栏（PS 风格纯图标 + tooltip） */}
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-black/10 px-1.5 py-1 dark:border-white/10">
@@ -818,6 +960,8 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                     <Tooltip title={lockRatio ? "裁剪：锁定比例（点击取消）" : "裁剪：自由比例（点击锁定）"}><button type="button" className={`${iconToolbar} ${lockRatio ? iconToolbarActive : ""}`} onClick={() => setLockRatio((v) => !v)}><Scan className="size-4" /></button></Tooltip>
                     <ToolDivider />
                     <Tooltip title="还原 (Ctrl+Z)"><button type="button" className={iconToolbar} disabled={!history.length} onClick={undo}><Undo2 className="size-4" /></button></Tooltip>
+                    <ToolDivider />
+                    <Tooltip title="关闭"><button type="button" className={iconToolbar} onClick={requestClose}><X className="size-4" /></button></Tooltip>
                 </div>
 
                 <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -859,13 +1003,15 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                             </div>
                         ) : null}
                         {tool === "marquee" || tool === "lasso" || tool === "fill" || tool === "picker" ? (
-                            <div className="flex items-center gap-2 rounded-lg border border-black/10 p-2 text-xs dark:border-white/10">
+                            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-black/10 p-2 text-xs dark:border-white/10">
                                 <input type="color" value={pickedColor} onChange={(e) => setPickedColor(e.target.value)} className="size-7 cursor-pointer rounded border border-black/10 bg-transparent p-0.5 dark:border-white/10" title="填充颜色" />
-                                <span className="opacity-60">取色 / 填充色</span>
+                                <span className="font-mono tabular-nums">rgb({hexToRgb(pickedColor)})</span>
                                 <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
+                                <Button size="small" icon={<Copy className="size-3.5" />} onClick={() => void copySelection()} disabled={!selection}>复制选区</Button>
+                                <Button size="small" icon={<Eye className="size-3.5" />} onClick={() => void addMask()} disabled={!selection}>添加蒙版</Button>
                                 <Button size="small" icon={<Trash2 className="size-3.5" />} onClick={() => void applySelection("delete")} disabled={!selection}>删除选区</Button>
                                 <Button size="small" icon={<PaintBucket className="size-3.5" />} onClick={() => void applySelection("fill")} disabled={!selection}>填充选区</Button>
-                                <span className="opacity-45">{tool === "picker" ? "点击图片取色" : tool === "fill" ? "框选后填充" : "拖拽框选 / 套索绘制"}</span>
+                                <span className="opacity-45">{tool === "picker" ? "点击图片取色，显示 RGB" : tool === "fill" ? "框选后填充" : "拖拽框选 / 套索绘制"}</span>
                             </div>
                         ) : null}
                         {error ? <div className="text-xs text-red-500">{error}</div> : null}
@@ -920,6 +1066,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                                     <div key={layer.id} className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${layer.id === selectedId ? "border-blue-500" : "border-black/10 dark:border-white/10"}`} onClick={() => setSelectedId(layer.id)}>
                                         <LayerThumb layer={layer} />
                                         <span className="min-w-0 flex-1 truncate">{layer.title}</span>
+                                        <button className={iconButton} title="复制图层" onClick={(event) => { event.stopPropagation(); duplicateLayer(layer.id); }}><Copy className="size-3" /></button>
                                         <button className={iconButton} title="上移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, 1); }}><ArrowUp className="size-3" /></button>
                                         <button className={iconButton} title="下移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, -1); }}><ArrowDown className="size-3" /></button>
                                         <button className={iconButton} title={layer.visible ? "隐藏" : "显示"} onClick={(event) => { event.stopPropagation(); updateLayer(layer.id, { visible: !layer.visible }); }}>{layer.visible ? <Eye className="size-3" /> : <EyeOff className="size-3" />}</button>
