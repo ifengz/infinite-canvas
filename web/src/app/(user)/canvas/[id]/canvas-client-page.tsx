@@ -526,7 +526,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [openDirectorNodeId, setOpenDirectorNodeId] = useState<string | null>(null);
     const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
     const [cropNodeId, setCropNodeId] = useState<string | null>(null);
-    const [pixelEditorNodeId, setPixelEditorNodeId] = useState<string | null>(null);
+    const [pixelEditorNodeIds, setPixelEditorNodeIds] = useState<string[]>([]);
     const [audioTrimNodeId, setAudioTrimNodeId] = useState<string | null>(null);
     const [audioTrimStart, setAudioTrimStart] = useState(0);
     const [audioTrimEnd, setAudioTrimEnd] = useState(0);
@@ -1327,7 +1327,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const currentMaskEditModel = maskEditModel || maskEditConfig?.model || "";
     const currentMaskEditChannelId = maskEditChannelId || maskEditConfig?.imageChannelId || "";
     const splitNode = splitNodeId ? nodeById.get(splitNodeId) || null : null;
-    const pixelEditorNode = pixelEditorNodeId ? nodeById.get(pixelEditorNodeId) || null : null;
+    const pixelEditorNodes = pixelEditorNodeIds.map((id) => nodeById.get(id)).filter((node): node is CanvasNodeData => Boolean(node));
     const upscaleNode = upscaleNodeId ? nodeById.get(upscaleNodeId) || null : null;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
     const contextMenuNode = contextMenu?.type === "node" ? nodeById.get(contextMenu.nodeId) || null : null;
@@ -3279,7 +3279,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
 
     const confirmPixelEdit = useCallback(async (node: CanvasNodeData, payload: PixelEditorConfirmPayload) => {
-        setPixelEditorNodeId(null);
         const hideLoading = message.loading("正在合成图片...", 0);
         try {
             const image = await uploadImage(payload.composite.dataUrl);
@@ -6047,7 +6046,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onToggleDialog={(node) => setDialogNodeId((current) => (current === node.id ? null : node.id))}
                     onGenerateImage={generateImageFromTextNode}
                     onUpload={(node) => handleUploadRequest(node.id)}
-                    onPixelEdit={(node) => setPixelEditorNodeId(node.id)}
+                    onPixelEdit={(node) => setPixelEditorNodeIds([node.id])}
                     onExtractAudio={(node) => void extractAudio(node)}
                     onTrimAudio={(node) => setAudioTrimNodeId(node.id)}
                     onDownload={downloadNodeImage}
@@ -6085,9 +6084,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     backgroundMode={backgroundMode}
                     showImageInfo={showImageInfo}
                     onPixelEdit={() => {
-                        const selected = activeNodeId ? nodeById.get(activeNodeId) : undefined;
-                        if (selected?.type === CanvasNodeType.Image && selected.metadata?.content) setPixelEditorNodeId(selected.id);
-                        else message.info("请先选中一张图片节点");
+                        const selectedImages = Array.from(selectedNodeIds)
+                            .map((id) => nodeById.get(id))
+                            .filter((node): node is CanvasNodeData => Boolean(node) && node!.type === CanvasNodeType.Image && Boolean(node!.metadata?.content));
+                        if (selectedImages.length) setPixelEditorNodeIds(selectedImages.map((node) => node.id));
+                        else message.info("请先选中至少一张图片节点");
                     }}
                     onAddImage={() => createNode(CanvasNodeType.Image)}
                     onAddVideo={() => createNode(CanvasNodeType.Video)}
@@ -6278,12 +6279,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {cropNode?.metadata?.content ? <CanvasNodeCropDialog dataUrl={cropNode.metadata.content} open={Boolean(cropNode)} onClose={() => setCropNodeId(null)} onConfirm={(crop) => cropImageNode(cropNode!, crop)} /> : null}
 
-                {pixelEditorNode?.metadata?.content ? (
+                {pixelEditorNodes.length > 0 ? (
                     <CanvasPixelEditorDialog
-                        dataUrl={pixelEditorNode.metadata.content}
-                        open={Boolean(pixelEditorNode)}
-                        onClose={() => setPixelEditorNodeId(null)}
-                        onConfirm={(payload) => void confirmPixelEdit(pixelEditorNode!, payload)}
+                        images={pixelEditorNodes.map((node) => ({ id: node.id, title: node.title || node.metadata?.prompt?.slice(0, 12) || "图片", dataUrl: node.metadata!.content! }))}
+                        open={pixelEditorNodes.length > 0}
+                        onClose={() => setPixelEditorNodeIds([])}
+                        onConfirm={(imageId, payload) => {
+                            const node = nodeById.get(imageId);
+                            if (node) void confirmPixelEdit(node, payload);
+                        }}
                     />
                 ) : null}
 

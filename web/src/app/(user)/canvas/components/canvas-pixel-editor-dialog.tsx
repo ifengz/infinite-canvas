@@ -14,17 +14,26 @@ export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
     layers: CanvasNodeLayer[];
 };
+export type PixelEditorImage = { id: string; title: string; dataUrl: string };
 
 type Tool = "move" | "eraser" | "text";
 type HistoryEntry = { layers: PixelEditLayer[]; adjust: PixelColorAdjust; transform: PixelCanvasTransform };
+type EditorSnapshot = {
+    size: { width: number; height: number };
+    layers: PixelEditLayer[];
+    selectedId: string | null;
+    adjust: PixelColorAdjust;
+    transform: PixelCanvasTransform;
+    history: HistoryEntry[];
+};
 
 const iconButton = "grid size-7 shrink-0 place-items-center rounded-lg transition hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-25";
 
-export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
-    dataUrl: string;
+export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
+    images: PixelEditorImage[];
     open: boolean;
     onClose: () => void;
-    onConfirm: (payload: PixelEditorConfirmPayload) => void;
+    onConfirm: (imageId: string, payload: PixelEditorConfirmPayload) => void;
 }) {
     const previewRef = useRef<HTMLCanvasElement>(null);
     const stageRef = useRef<HTMLDivElement>(null);
@@ -38,6 +47,13 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     // 高频绘制（擦除/拖动）直接走 rAF + 最新 render，不触发 React state，避免整弹窗每帧重渲染。
     const renderRef = useRef<() => void>(() => {});
     const scheduleRenderRef = useRef<() => void>(() => {});
+
+    const [activeIndex, setActiveIndex] = useState(0);
+    const statesRef = useRef(new Map<string, EditorSnapshot>());
+    const dirtyRef = useRef(new Set<string>());
+    const savedRef = useRef(new Set<string>());
+    const [savedVersion, setSavedVersion] = useState(0); // 触发保存状态 UI 刷新
+    const activeImage = images[activeIndex] || images[0] || null;
 
     const [size, setSize] = useState({ width: 0, height: 0 }); // 工作画布 = 编辑区容器尺寸
     const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
@@ -163,40 +179,61 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
 
     renderRef.current = render;
 
-    const pendingImageRef = useRef<{ dataUrl: string; width: number; height: number } | null>(null);
-    useEffect(() => {
-        if (!open) return;
-        let cancelled = false;
-        setHistory([]);
-        setAdjust(defaultColorAdjust);
-        setTransform(defaultCanvasTransform);
-        setTool("move");
-        setSelectedId(null);
-        setError("");
-        setLayers([]);
-        void readImageMeta(dataUrl).then((meta) => {
-            if (cancelled) return;
-            pendingImageRef.current = { dataUrl, width: meta.width, height: meta.height };
-        }).catch(() => setError("读取图片失败"));
-        return () => { cancelled = true; };
-    }, [dataUrl, open]);
-
-    // 容器尺寸就绪后，把图片以原始尺寸居中放入工作画布（画布=容器，图片可拖到任意位置、可放大溢出）。
-    useEffect(() => {
-        const pending = pendingImageRef.current;
-        if (!pending || !stageSize.width || !stageSize.height || !open) return;
-        const base: PixelEditLayer = {
-            id: "layer-base", title: "原图", dataUrl: pending.dataUrl, visible: true,
-            x: Math.round((stageSize.width - pending.width) / 2),
-            y: Math.round((stageSize.height - pending.height) / 2),
-            width: pending.width, height: pending.height, rotation: 0, opacity: 1,
-        };
-        setSize(stageSize);
-        setLayers([base]);
-        setSelectedId(base.id);
+    const applySnapshot = (snap: EditorSnapshot) => {
+        setSize(snap.size);
+        setLayers(snap.layers);
+        setSelectedId(snap.selectedId);
+        setAdjust(snap.adjust);
+        setTransform(snap.transform);
+        setHistory(snap.history);
         setViewScale(1);
-        pendingImageRef.current = null;
-    }, [stageSize, open]);
+        setCropMode(false);
+        setCropRect(null);
+    };
+    const captureSnapshot = (): EditorSnapshot => ({ size, layers, selectedId, adjust, transform, history });
+    const initialStatesRef = useRef(new Map<string, string>());
+    const fingerprint = (snap: EditorSnapshot) => JSON.stringify({
+        size: snap.size,
+        layers: snap.layers.map((layer) => ({ ...layer, canvas: layer.canvas ? "canvas" : null })),
+        adjust: snap.adjust,
+        transform: snap.transform,
+    });
+
+    const initializedRef = useRef(false);
+    useEffect(() => {
+        if (!open) { initializedRef.current = false; return; }
+        if (initializedRef.current || !images.length || !stageSize.width || !stageSize.height) return;
+        initializedRef.current = true;
+        setActiveIndex(0);
+        setTool("move");
+        setError("");
+        statesRef.current.clear();
+        dirtyRef.current.clear();
+        savedRef.current.clear();
+        setSavedVersion((v) => v + 1);
+        void Promise.all(images.map(async (img) => {
+            const meta = await readImageMeta(img.dataUrl);
+            const base: PixelEditLayer = {
+                id: "layer-base", title: "原图", dataUrl: img.dataUrl, visible: true,
+                x: Math.round((stageSize.width - meta.width) / 2),
+                y: Math.round((stageSize.height - meta.height) / 2),
+                width: meta.width, height: meta.height, rotation: 0, opacity: 1,
+            };
+            const snapshot: EditorSnapshot = {
+                size: stageSize, layers: [base], selectedId: base.id,
+                adjust: defaultColorAdjust, transform: defaultCanvasTransform, history: [],
+            };
+            return [img.id, snapshot] as [string, EditorSnapshot];
+        })).then((entries) => {
+            for (const [id, snapshot] of entries) {
+                statesRef.current.set(id, snapshot);
+                initialStatesRef.current.set(id, fingerprint(snapshot));
+            }
+            const first = images[0];
+            const snap = statesRef.current.get(first.id);
+            if (snap) applySnapshot(snap);
+        }).catch(() => setError("读取图片失败"));
+    }, [open, images, stageSize]);
 
     useEffect(() => {
         cancelAnimationFrame(rafRef.current);
@@ -535,19 +572,56 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         } catch { setError("下载失败"); }
     };
 
-    const submit = async () => {
+    // 保存当前图：合成后生成新节点，并标记为已保存。
+    const saveCurrent = async () => {
+        if (!activeImage) return;
         setError("");
         setSubmitting(true);
         try {
             const result = await compositePixelLayers(layers, size.width, size.height, adjust, transform);
             const snapshots = await buildPixelLayerSnapshots(layers, size.width, size.height, adjust, transform);
             const built = buildCanvasNodeLayers(snapshots.map((item) => ({ content: item.content, width: item.width, height: item.height })), snapshots.map((item) => item.title));
-            onConfirm({ composite: result, layers: built });
+            onConfirm(activeImage.id, { composite: result, layers: built });
+            savedRef.current.add(activeImage.id);
+            statesRef.current.set(activeImage.id, captureSnapshot());
+            initialStatesRef.current.set(activeImage.id, fingerprint(captureSnapshot()));
+            setSavedVersion((v) => v + 1);
         } catch {
             setError("合成失败，请重试");
         } finally {
             setSubmitting(false);
         }
+    };
+
+    // 切换图片：先保存当前编辑状态到缓存，再加载目标图状态。
+    const switchImage = (index: number) => {
+        if (index === activeIndex || !activeImage || !images[index]) return;
+        statesRef.current.set(activeImage.id, captureSnapshot());
+        const target = images[index];
+        const snap = statesRef.current.get(target.id);
+        if (snap) applySnapshot(snap);
+        setActiveIndex(index);
+        setError("");
+    };
+
+    // 关闭：检查有改动但未保存的图，提示确认。
+    const requestClose = () => {
+        statesRef.current.set(activeImage?.id || "", captureSnapshot());
+        const unsaved = images.filter((img) => {
+            const snap = statesRef.current.get(img.id);
+            const init = initialStatesRef.current.get(img.id);
+            return snap && init && fingerprint(snap) !== init && !savedRef.current.has(img.id);
+        });
+        if (unsaved.length) {
+            Modal.confirm({
+                title: "有未保存的修改",
+                content: `${unsaved.map((img) => img.title).join("、")} 尚未保存。关闭后这些修改将丢失，确定关闭吗？`,
+                okText: "仍然关闭", okType: "danger", cancelText: "返回继续编辑",
+                onOk: () => onClose(),
+            });
+            return;
+        }
+        onClose();
     };
 
     const iconToolbar = "grid size-8 shrink-0 place-items-center rounded-md transition hover:bg-current/10 disabled:cursor-not-allowed disabled:opacity-30";
@@ -557,7 +631,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     ] as const).map(([cols, rows]) => ({ key: `${cols}x${rows}`, label: `${cols} × ${rows} 网格`, onClick: () => void splitLayer(cols, rows) })) };
 
     return (
-        <Modal title={null} open={open} onCancel={onClose} footer={null} width={1600} styles={{ body: { paddingTop: 12 }, close: { top: -34, right: -34, zIndex: 2 } }} centered destroyOnHidden>
+        <Modal title={null} open={open} onCancel={requestClose} footer={null} width={1600} styles={{ body: { paddingTop: 12 }, close: { top: -34, right: -34, zIndex: 2 } }} centered destroyOnHidden>
             <div className="flex max-h-[86vh] flex-col gap-3">
                 {/* 区域1：工具栏（PS 风格纯图标 + tooltip） */}
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-black/10 px-1.5 py-1 dark:border-white/10">
@@ -605,10 +679,23 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                                 <Button size="small" onClick={cancelCrop}>取消</Button>
                             </div>
                         ) : null}
-                        {tool === "eraser" ? (
-                            <div className="flex items-center gap-3 rounded-lg border border-black/10 p-2 text-xs dark:border-white/10">
-                                <span className="shrink-0 font-medium opacity-75">笔刷大小 {brushSize}px</span>
-                                <Slider className="flex-1" min={8} max={400} value={brushSize} onChange={setBrushSize} />
+                        {images.length > 1 ? (
+                            <div className="thin-scrollbar flex items-center gap-2 overflow-x-auto rounded-lg border border-black/10 p-2 dark:border-white/10">
+                                <span className="shrink-0 text-xs opacity-60">图片</span>
+                                {images.map((img, index) => {
+                                    const snap = statesRef.current.get(img.id);
+                                    const isSaved = savedRef.current.has(img.id);
+                                    const dirty = snap && initialStatesRef.current.get(img.id) && fingerprint(snap) !== initialStatesRef.current.get(img.id);
+                                    return (
+                                        <button key={img.id} type="button" onClick={() => switchImage(index)}
+                                            className={`relative flex shrink-0 items-center gap-1.5 rounded-md border px-1.5 py-1 text-xs transition ${index === activeIndex ? "border-blue-500 bg-blue-500/10" : "border-black/10 hover:bg-current/5 dark:border-white/10"}`}>
+                                            <img src={img.dataUrl} alt="" className="size-7 rounded object-cover" />
+                                            <span className="max-w-24 truncate">{img.title}</span>
+                                            {dirty && !isSaved ? <span className="size-1.5 rounded-full bg-amber-500" title="未保存" /> : null}
+                                            {isSaved ? <span className="text-[10px] text-green-500">✓</span> : null}
+                                        </button>
+                                    );
+                                })}
                             </div>
                         ) : null}
                         {error ? <div className="text-xs text-red-500">{error}</div> : null}
@@ -623,6 +710,13 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                             <span className="opacity-60">处理 <b className="ml-1 font-medium opacity-100">本地</b></span>
                             <span className="opacity-60">缩放 <b className="ml-1 font-medium tabular-nums opacity-100">{Math.round(viewScale * 100)}%</b></span>
                         </div>
+
+                        {tool === "eraser" ? (
+                            <div className="rounded-lg border border-black/10 px-3 py-2 dark:border-white/10">
+                                <div className="mb-1 flex items-center justify-between text-xs"><span className="opacity-70">笔刷大小</span><span className="font-medium tabular-nums">{brushSize}px</span></div>
+                                <Slider min={8} max={400} value={brushSize} onChange={setBrushSize} />
+                            </div>
+                        ) : null}
 
                         {/* 区域4：调色 + 选中图层控制（紧凑） */}
                         <div className="rounded-lg border border-black/10 p-2.5 dark:border-white/10">
@@ -675,8 +769,8 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                             <div className="mt-auto flex items-center justify-between gap-2 pt-3">
                                 <Button size="small" icon={<RotateCcw className="size-4" />} onClick={undo} disabled={!history.length}>还原</Button>
                                 <div className="flex items-center gap-2">
-                                    <Button size="small" icon={<X className="size-4" />} onClick={onClose} disabled={submitting}>取消</Button>
-                                    <Button size="small" type="primary" icon={<ImagePlus className="size-4" />} onClick={() => void submit()} loading={submitting}>完成并合成</Button>
+                                    <Button size="small" icon={<X className="size-4" />} onClick={requestClose} disabled={submitting}>关闭</Button>
+                                    <Button size="small" type="primary" icon={<ImagePlus className="size-4" />} onClick={() => void saveCurrent()} loading={submitting}>保存此图</Button>
                                 </div>
                             </div>
                         </div>
@@ -686,7 +780,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
 
             {/* 查看大图 */}
             <Modal open={viewLarge} onCancel={() => setViewLarge(false)} footer={null} width="90vw" centered title="查看大图">
-                <img src={dataUrl} alt="预览" className="mx-auto max-h-[80vh] max-w-full object-contain" />
+                <img src={activeImage?.dataUrl} alt="预览" className="mx-auto max-h-[80vh] max-w-full object-contain" />
             </Modal>
         </Modal>
     );
