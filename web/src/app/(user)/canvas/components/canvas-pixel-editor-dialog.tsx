@@ -641,9 +641,23 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         setTextValue("");
     }, [textValue, size, textColor, addImageLayer]);
 
-    const rotateCanvas = (steps: number) => {
+    // 旋转：有选中图层则只转该图层（PS 行为），否则转整张画布。
+    const rotateSelection = (steps: number) => {
         pushHistory();
-        setTransform((prev) => ({ ...prev, rotation: (((prev.rotation + steps * 90) % 360) + 360) % 360 as PixelCanvasTransform["rotation"] }));
+        if (selected) {
+            updateLayer(selected.id, { rotation: selected.rotation + steps * 90 });
+        } else {
+            setTransform((prev) => ({ ...prev, rotation: (((prev.rotation + steps * 90) % 360) + 360) % 360 as PixelCanvasTransform["rotation"] }));
+        }
+    };
+    // 翻转：有选中图层则只翻该图层，否则翻整张画布。
+    const flipSelection = (axis: "h" | "v") => {
+        pushHistory();
+        if (selected) {
+            updateLayer(selected.id, axis === "h" ? { flipH: !selected.flipH } : { flipV: !selected.flipV });
+        } else {
+            setTransform((prev) => (axis === "h" ? { ...prev, flipH: !prev.flipH } : { ...prev, flipV: !prev.flipV }));
+        }
     };
 
     // 应用裁剪：画布缩到裁剪框，所有图层相对裁剪起点平移
@@ -785,10 +799,10 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                     </Dropdown>
                     <Tooltip title="下载图片"><button type="button" className={iconToolbar} onClick={() => void downloadImage()}><Download className="size-4" /></button></Tooltip>
                     <ToolDivider />
-                    <Tooltip title="逆时针旋转 90°"><button type="button" className={iconToolbar} onClick={() => rotateCanvas(-1)}><RotateCcw className="size-4" /></button></Tooltip>
-                    <Tooltip title="顺时针旋转 90°"><button type="button" className={iconToolbar} onClick={() => rotateCanvas(1)}><RotateCw className="size-4" /></button></Tooltip>
-                    <Tooltip title="水平翻转"><button type="button" className={iconToolbar} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipH: !prev.flipH })); }}><FlipHorizontal className="size-4" /></button></Tooltip>
-                    <Tooltip title="垂直翻转"><button type="button" className={iconToolbar} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipV: !prev.flipV })); }}><FlipVertical className="size-4" /></button></Tooltip>
+                    <Tooltip title={selected ? "逆时针旋转 90°（选中图层）" : "逆时针旋转 90°（整图）"}><button type="button" className={iconToolbar} onClick={() => rotateSelection(-1)}><RotateCcw className="size-4" /></button></Tooltip>
+                    <Tooltip title={selected ? "顺时针旋转 90°（选中图层）" : "顺时针旋转 90°（整图）"}><button type="button" className={iconToolbar} onClick={() => rotateSelection(1)}><RotateCw className="size-4" /></button></Tooltip>
+                    <Tooltip title={selected ? "水平翻转（选中图层）" : "水平翻转（整图）"}><button type="button" className={iconToolbar} onClick={() => flipSelection("h")}><FlipHorizontal className="size-4" /></button></Tooltip>
+                    <Tooltip title={selected ? "垂直翻转（选中图层）" : "垂直翻转（整图）"}><button type="button" className={iconToolbar} onClick={() => flipSelection("v")}><FlipVertical className="size-4" /></button></Tooltip>
                     <ToolDivider />
                     <Tooltip title="缩小"><button type="button" className={iconToolbar} onClick={() => setViewScale((v) => Math.max(0.25, +(v - 0.25).toFixed(2)))}><ZoomOut className="size-4" /></button></Tooltip>
                     <span className="w-12 text-center text-xs tabular-nums opacity-70">{Math.round(viewScale * 100)}%</span>
