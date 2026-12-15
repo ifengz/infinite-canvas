@@ -27,7 +27,7 @@ var adminModelHTTPClient = &http.Client{Timeout: 30 * time.Second}
 func PublicSettings() (model.PublicSetting, error) {
 	settings, err := repository.GetSettings()
 	settings = normalizeSettings(settings)
-	settings.Public.ModelChannel.Channels = publicChannelInfos(settings.Private.Channels, settings.Public.ModelChannel.AvailableModels, settings.Public.ModelChannel.AvailableWorkflows)
+	settings.Public.ModelChannel.Channels = publicChannelInfos(comfySystemChannels(settings.Private), settings.Public.ModelChannel.AvailableModels, settings.Public.ModelChannel.AvailableWorkflows)
 	if len(settings.Public.ModelChannel.AvailableModels) == 0 {
 		settings.Public.ModelChannel.AvailableModels = enabledChannelModels(settings.Private.Channels)
 	}
@@ -175,7 +175,7 @@ func AdminTestChannelModel(index *int, channel model.ModelChannel, modelName str
 
 func normalizeSettings(settings model.Settings) model.Settings {
 	settings.Private = normalizePrivateSetting(settings.Private)
-	settings.Public = normalizePublicSettingWithChannels(settings.Public, settings.Private.Channels)
+	settings.Public = normalizePublicSettingWithChannels(settings.Public, comfySystemChannels(settings.Private))
 	return settings
 }
 
@@ -505,6 +505,7 @@ func normalizePrivateSetting(setting model.PrivateSetting) model.PrivateSetting 
 		}
 		setting.Channels[i].Billing = normalizeChannelBilling(setting.Channels[i].Billing)
 	}
+	setting.ComfyUI = normalizeComfyUISetting(setting.ComfyUI)
 	return setting
 }
 
@@ -1442,6 +1443,250 @@ func modelChannelsForModel(channels []model.ModelChannel, modelName string) []mo
 	return result
 }
 
+func workflowInputSummary(entry model.WorkflowEntry) model.WorkflowInputs {
+	var summary model.WorkflowInputs
+	promptDefault := false
+	for _, field := range entry.Fields {
+		if field.Enabled != nil && !*field.Enabled {
+			continue
+		}
+		source := strings.TrimSpace(field.Source)
+		if source == "" && field.BindPrompt {
+			source = "prompt"
+		}
+		switch source {
+		case "prompt":
+			summary.Prompt = true
+			if field.Required {
+				summary.PromptRequired = true
+			}
+			if !workflowValueEmpty(firstWorkflowValue(field.FieldValue, field.Value, field.DefaultValue, field.Default)) {
+				promptDefault = true
+			}
+		case "mask":
+			summary.Mask = true
+			if field.Required {
+				summary.MaskRequired = true
+			}
+		case "aspectRatio":
+			summary.AspectRatio = true
+		case "referenceImage":
+			slots := field.ImageOrder
+			if slots <= 0 {
+				slots = field.SourceIndex + 1
+			}
+			if slots > summary.ImageSlots {
+				summary.ImageSlots = slots
+			}
+		}
+	}
+	if summary.Prompt && !promptDefault {
+		summary.PromptRequired = true
+	}
+	summary.Scale = workflowScaleInput(entry)
+	summary.Toggle = workflowToggleInput(entry)
+	return summary
+}
+
+// workflowToggleInput 找被 Switch 节点控制的布尔字段，暴露成用户可切换的开关。
+// 典型结构：PrimitiveBoolean.value -> ComfySwitchNode.switch，switch 的两个分支走不同预处理路径。
+func workflowToggleInput(entry model.WorkflowEntry) *model.WorkflowToggleInput {
+	for _, rawNode := range entry.WorkflowJSON {
+		node, ok := rawNode.(map[string]any)
+		if !ok {
+			continue
+		}
+		classType, _ := node["class_type"].(string)
+		if !strings.Contains(strings.ToLower(classType), "switch") {
+			continue
+		}
+		inputs, _ := node["inputs"].(map[string]any)
+		link, _ := inputs["switch"].([]any)
+		if len(link) < 1 {
+			continue
+		}
+		nodeID, _ := link[0].(string)
+		if nodeID == "" {
+			continue
+		}
+		for _, field := range entry.Fields {
+			if field.NodeID != nodeID || (field.Enabled != nil && !*field.Enabled) || strings.TrimSpace(field.Source) != "" || strings.ToUpper(strings.TrimSpace(field.FieldType)) != "BOOLEAN" {
+				continue
+			}
+			defaultValue := workflowToggleDefault(field)
+			return &model.WorkflowToggleInput{NodeID: nodeID, FieldName: field.FieldName, Default: defaultValue, Label: workflowToggleLabel(inputs, entry, field)}
+		}
+	}
+	return nil
+}
+
+// workflowToggleDefault 从布尔字段取默认值。
+func workflowToggleDefault(field model.WorkflowFieldMapping) bool {
+	switch raw := firstWorkflowValue(field.FieldValue, field.Value, field.DefaultValue, field.Default).(type) {
+	case bool:
+		return raw
+	case string:
+		return strings.EqualFold(strings.TrimSpace(raw), "true")
+	}
+	return false
+}
+
+// workflowToggleLabel 用 on_true 分支指向的节点推导开关标签。
+// 开关值直接绑定布尔字段原值，所以标签要描述 True 对应的那条分支，避免语义颠倒。
+func workflowToggleLabel(switchInputs map[string]any, entry model.WorkflowEntry, field model.WorkflowFieldMapping) string {
+	link, _ := switchInputs["on_true"].([]any)
+	if len(link) >= 1 {
+		nodeID, _ := link[0].(string)
+		branchNode, _ := entry.WorkflowJSON[nodeID].(map[string]any)
+		classType, _ := branchNode["class_type"].(string)
+		key := strings.ToLower(classType)
+		if strings.Contains(key, "loadimage") || strings.Contains(key, "image") {
+			return "使用原图"
+		}
+		if strings.Contains(key, "resize") || strings.Contains(key, "scale") {
+			return "预处理缩放"
+		}
+	}
+	if strings.TrimSpace(field.Label) != "" {
+		return field.Label
+	}
+	return field.FieldName
+}
+
+func workflowScaleInput(entry model.WorkflowEntry) *model.WorkflowScaleInput {
+	// 第一种：upscale 节点把倍数作为链接指向某个整数节点（upscale -> 整数节点）。
+	for _, rawNode := range entry.WorkflowJSON {
+		node, ok := rawNode.(map[string]any)
+		if !ok {
+			continue
+		}
+		classType, _ := node["class_type"].(string)
+		if !strings.Contains(strings.ToLower(classType), "upscale") {
+			continue
+		}
+		inputs, _ := node["inputs"].(map[string]any)
+		link, _ := inputs["upscale"].([]any)
+		if len(link) < 1 {
+			continue
+		}
+		nodeID, _ := link[0].(string)
+		if nodeID == "" {
+			continue
+		}
+		for _, field := range entry.Fields {
+			if field.NodeID != nodeID || (field.Enabled != nil && !*field.Enabled) || strings.TrimSpace(field.Source) != "" || field.FieldName != "value" {
+				continue
+			}
+			return &model.WorkflowScaleInput{NodeID: field.NodeID, FieldName: field.FieldName, Default: workflowScaleDefault(field), Options: workflowScaleOptions(field)}
+		}
+	}
+	// 第二种：倍数直接写在 upscale 节点自己的输入里（如 upscale_factor = "x4" 这类 TEXT 字段）。
+	// 这种字段是节点内固定值，不走链接，需要单独识别才能弹出倍数选择。
+	for nodeID, rawNode := range entry.WorkflowJSON {
+		node, ok := rawNode.(map[string]any)
+		if !ok {
+			continue
+		}
+		classType, _ := node["class_type"].(string)
+		if !strings.Contains(strings.ToLower(classType), "upscale") {
+			continue
+		}
+		inputs, _ := node["inputs"].(map[string]any)
+		for fieldName, rawValue := range inputs {
+			key := strings.ToLower(strings.TrimSpace(fieldName))
+			if !workflowScaleFieldNames[key] {
+				continue
+			}
+			for _, field := range entry.Fields {
+				if field.NodeID != nodeID || field.FieldName != fieldName || (field.Enabled != nil && !*field.Enabled) || strings.TrimSpace(field.Source) != "" {
+					continue
+				}
+				defaultValue, options := workflowScaleValues(rawValue, field)
+				return &model.WorkflowScaleInput{NodeID: nodeID, FieldName: fieldName, Default: defaultValue, Options: options}
+			}
+		}
+	}
+	return nil
+}
+
+// workflowScaleFieldNames 放大节点里表示倍率的字段名。
+var workflowScaleFieldNames = map[string]bool{
+	"upscale_factor": true, "upscale_by": true, "scale_factor": true, "scale_by": true, "factor": true,
+}
+
+// workflowScaleDefault 从整数字段取倍数默认值，无效时回退 2。
+func workflowScaleDefault(field model.WorkflowFieldMapping) int {
+	value := 2
+	switch raw := firstWorkflowValue(field.FieldValue, field.Value, field.DefaultValue, field.Default).(type) {
+	case float64:
+		value = int(raw)
+	case int:
+		value = raw
+	case string:
+		if parsed, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(raw), "x")); err == nil {
+			value = parsed
+		}
+	}
+	if value <= 0 {
+		value = 2
+	}
+	return value
+}
+
+// workflowScaleOptions 从字段选项里提取倍率下拉值，如 "x1"/"x2"/"x4" 或数字。
+func workflowScaleOptions(field model.WorkflowFieldMapping) []string {
+	var options []string
+	for _, raw := range field.Options {
+		switch value := raw.(type) {
+		case string:
+			options = append(options, value)
+		case map[string]any:
+			if label, ok := value["label"]; ok {
+				options = append(options, fmt.Sprint(label))
+			} else if item, ok := value["value"]; ok {
+				options = append(options, fmt.Sprint(item))
+			}
+		default:
+			options = append(options, fmt.Sprint(raw))
+		}
+	}
+	return options
+}
+
+// workflowScaleValues 从节点内固定值推导倍数默认值与下拉选项；"x4" 保留 x 前缀回写格式。
+func workflowScaleValues(rawValue any, field model.WorkflowFieldMapping) (int, []string) {
+	if options := workflowScaleOptions(field); len(options) > 0 {
+		text := strings.TrimSpace(fmt.Sprint(rawValue))
+		defaultValue := 2
+		if parsed, err := strconv.Atoi(strings.TrimPrefix(text, "x")); err == nil && parsed > 0 {
+			defaultValue = parsed
+		}
+		return defaultValue, options
+	}
+	text := strings.TrimSpace(fmt.Sprint(rawValue))
+	prefix := ""
+	parsedText := text
+	if strings.HasPrefix(strings.ToLower(text), "x") {
+		prefix = "x"
+		parsedText = text[1:]
+	}
+	value, err := strconv.Atoi(parsedText)
+	if err != nil || value <= 0 {
+		value = 2
+	}
+	// 字段没有真实选项时的兜底：x 前缀倍数用常见超分档位 x1/x2/x4，
+	// 不臆造多余档位，否则所选值不在节点实际选项里会被 ComfyUI 校验拒绝。
+	base := []int{1, 2, 4}
+	if value != 1 && value != 2 && value != 4 {
+		base = append(base, value)
+	}
+	options := make([]string, 0, len(base))
+	for _, item := range base {
+		options = append(options, fmt.Sprintf("%s%d", prefix, item))
+	}
+	return value, options
+}
+
 func publicChannelInfos(channels []model.ModelChannel, availableModels, availableWorkflows []string) []model.PublicModelChannelInfo {
 	result := []model.PublicModelChannelInfo{}
 	allowed := map[string]bool{}
@@ -1457,7 +1702,8 @@ func publicChannelInfos(channels []model.ModelChannel, availableModels, availabl
 				}
 				workflows = append(workflows, model.WorkflowSummary{
 					Provider: entry.Provider, Kind: entry.Kind, WorkflowID: entry.WorkflowID,
-					Title: entry.Title, Capability: entry.Capability, Enabled: true,
+					Title: entry.Title, ShortName: entry.ShortName, SortOrder: entry.SortOrder, Capability: entry.Capability, Enabled: true,
+					Inputs: workflowInputSummary(entry),
 				})
 			}
 			if len(workflows) > 0 {

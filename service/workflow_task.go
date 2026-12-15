@@ -14,11 +14,12 @@ import (
 )
 
 type WorkflowTaskResult struct {
-	ID       string   `json:"id"`
-	Status   string   `json:"status"`
-	Progress int      `json:"progress"`
-	URLs     []string `json:"urls,omitempty"`
-	Error    string   `json:"error,omitempty"`
+	ID            string   `json:"id"`
+	Status        string   `json:"status"`
+	Progress      int      `json:"progress"`
+	QueuePosition int      `json:"queuePosition,omitempty"`
+	URLs          []string `json:"urls,omitempty"`
+	Error         string   `json:"error,omitempty"`
 }
 
 const workflowTaskTimeout = time.Hour
@@ -90,12 +91,15 @@ func CreateWorkflowTask(ctx context.Context, user model.AuthUser, input Workflow
 		payload := comfyWorkflowPayload(resolved.Entry, input, overrides)
 		encoded, _ := json.Marshal(payload)
 		logInput.RequestBody = string(workflowLogJSON(string(encoded), ""))
-		request, queueErr := QueueComfyBridge(resolved.OwnerScope, resolved.OwnerID, resolved.Channel.BridgeID, taskID, resolved.Entry.Capability, payload)
-		if queueErr != nil {
-			return WorkflowTaskResult{}, errors.Join(queueErr, finishWorkflowTask(taskID, "failed", nil, queueErr.Error(), nil))
+		promptID, submitErr := SubmitComfyDirectTask(ctx, resolved.Channel, resolved.Entry, input, overrides)
+		if submitErr != nil {
+			return WorkflowTaskResult{}, errors.Join(submitErr, finishWorkflowTask(taskID, "failed", nil, submitErr.Error(), nil))
 		}
-		logInput.RequestBody = string(workflowLogJSON(request.PayloadJSON, ""))
-		return WorkflowTaskResult{ID: taskID, Status: "queued", Progress: 0}, nil
+		if err := markRunningHubTask(user.ID, taskID, promptID); err != nil {
+			return WorkflowTaskResult{}, errors.Join(err, finishWorkflowTask(taskID, "failed", nil, err.Error(), nil))
+		}
+		WakeVideoTaskPoller()
+		return WorkflowTaskResult{ID: taskID, Status: "running", Progress: 10}, nil
 	}
 	upstreamID, err := SubmitRunningHubTask(ctx, resolved.Channel, resolved.Entry, input, overrides, &logInput)
 	if err != nil {
@@ -185,7 +189,30 @@ func GetWorkflowTask(ctx context.Context, user model.AuthUser, taskID string) (W
 			latest.result.URLs = urls
 		}
 	}
+	if err == nil && latest.result.Status == "running" && latest.upstreamID != "" {
+		if queued, position, ok := comfyWorkflowQueueState(ctx, user, latest); ok && queued {
+			latest.result.Status = "queued"
+			latest.result.Progress = 0
+			latest.result.QueuePosition = position
+		}
+	}
 	return latest.result, err
+}
+
+func comfyWorkflowQueueState(ctx context.Context, user model.AuthUser, snapshot workflowSnapshot) (bool, int, bool) {
+	var ref WorkflowRef
+	if err := json.Unmarshal([]byte(snapshot.ref), &ref); err != nil {
+		return false, 0, false
+	}
+	resolved, err := resolveWorkflowForUser(model.AuthUser{ID: user.ID, Role: user.Role}, ref, false)
+	if err != nil || resolved.Channel.Protocol != "comfyui" {
+		return false, 0, false
+	}
+	queued, position, err := ComfyDirectQueueState(ctx, resolved.Channel, snapshot.upstreamID)
+	if err != nil {
+		return false, 0, false
+	}
+	return queued, position, true
 }
 
 type workflowSnapshot struct {
@@ -341,6 +368,16 @@ func pollRunningHubWorkflowTask(ctx context.Context, task repository.RunningHubW
 	resolved, err := resolveWorkflowForUser(model.AuthUser{ID: task.UserID}, ref, false)
 	if err != nil {
 		return finishWorkflowTask(task.ID, "failed", nil, err.Error())
+	}
+	if resolved.Channel.Protocol == "comfyui" {
+		urls, done, pollErr := PollComfyDirectTask(ctx, resolved.Channel, upstreamID)
+		if pollErr != nil {
+			return finishWorkflowTask(task.ID, "failed", nil, pollErr.Error())
+		}
+		if done {
+			return finishWorkflowTask(task.ID, "completed", urls, "")
+		}
+		return nil
 	}
 	var capture AICallLogInput
 	urls, done, pollErr := PollRunningHubTask(ctx, resolved.Channel, upstreamID, &capture)

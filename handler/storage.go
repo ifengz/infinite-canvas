@@ -195,10 +195,16 @@ const maxProxyImageBytes = 32 << 20
 
 // ProxyImage 代理图片请求（解决跨域和机器人检测问题）。
 func ProxyImage(w http.ResponseWriter, r *http.Request) {
-	proxyImage(w, r, service.SafeProxyHTTPClient())
+	client := service.SafeProxyHTTPClient()
+	noStore := false
+	if service.IsComfyDirectTarget(r.URL.Query().Get("url")) {
+		client = service.ComfyDirectProxyClient()
+		noStore = true
+	}
+	proxyImage(w, r, client, noStore)
 }
 
-func proxyImage(w http.ResponseWriter, r *http.Request, client *http.Client) {
+func proxyImage(w http.ResponseWriter, r *http.Request, client *http.Client, noStore bool) {
 	targetURL := r.URL.Query().Get("url")
 	if targetURL == "" {
 		Fail(w, "url 参数不能为空")
@@ -252,7 +258,12 @@ func proxyImage(w http.ResponseWriter, r *http.Request, client *http.Client) {
 	} else {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if noStore {
+		// ComfyUI 输出文件名可能复用，不能按 URL 长缓存，否则会读到上一次的旧图。
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	w.WriteHeader(resp.StatusCode)
 	if isImage {
 		_, _ = w.Write(data)

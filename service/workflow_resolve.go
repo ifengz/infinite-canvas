@@ -45,6 +45,11 @@ func resolveWorkflowForUser(user model.AuthUser, ref WorkflowRef, requireEntry b
 			return ResolvedWorkflow{}, errors.New("这条工作流未公开")
 		}
 		channels = settings.Private.Channels
+		if channel, ok := comfyUIChannel(settings.Private.ComfyUI); ok {
+			channels = append(append([]model.ModelChannel{}, channels...), channel)
+		} else if ref.ChannelID == ComfyUIChannelID {
+			return ResolvedWorkflow{}, errors.New("ComfyUI 未启用或未配置地址和工作流")
+		}
 		ownerID = "system"
 	case "personal":
 		stored, exists, err := repository.GetUserConfig(user.ID)
@@ -104,9 +109,8 @@ func resolveWorkflowForUser(user model.AuthUser, ref WorkflowRef, requireEntry b
 				if entry.Kind != "workflow" {
 					return ResolvedWorkflow{}, errors.New("ComfyUI 只支持 Workflow 类型")
 				}
-				bridge, err := repository.GetComfyBridge(channel.BridgeID)
-				if err != nil || !bridge.Enabled || bridge.OwnerScope != ownerScope || bridge.OwnerID != ownerID {
-					return ResolvedWorkflow{}, errors.New("ComfyUI Bridge 不存在或无权使用")
+				if _, err := comfyDirectBase(channel); err != nil {
+					return ResolvedWorkflow{}, errors.New("ComfyUI 未配置直连地址")
 				}
 			}
 			return ResolvedWorkflow{Channel: channel, Entry: entry, OwnerScope: ownerScope, OwnerID: ownerID}, nil

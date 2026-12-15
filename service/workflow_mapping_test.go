@@ -173,6 +173,44 @@ func TestComfyWorkflowPayloadMediaAndFieldValues(t *testing.T) {
 	}
 }
 
+func TestScaleOverrideKeepsXPrefix(t *testing.T) {
+	enabled := true
+	entry := model.WorkflowEntry{
+		Capability: "image",
+		Fields: []model.WorkflowFieldMapping{
+			{NodeID: "90", FieldName: "image", Source: "referenceImage", Enabled: &enabled},
+			{NodeID: "151", FieldName: "upscale_factor", FieldType: "TEXT", FieldValue: "x4", Options: []any{"x1", "x2", "x4"}, Enabled: &enabled},
+			{NodeID: "185", FieldName: "value", FieldType: "BOOLEAN", FieldValue: true, Enabled: &enabled},
+		},
+	}
+	input := WorkflowRunInput{
+		ReferenceImages: []string{"data:image/png;base64,AQ=="},
+		FieldValues: map[string]any{
+			"field:151:upscale_factor": "x2",
+			"field:185:value":          true,
+		},
+	}
+	overrides, err := ResolveWorkflowFields(entry, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotScale, gotToggle := "", false
+	for _, override := range overrides {
+		if override.NodeID == "151" && override.FieldName == "upscale_factor" {
+			gotScale, _ = override.Value.(string)
+		}
+		if override.NodeID == "185" && override.FieldName == "value" {
+			gotToggle, _ = override.Value.(bool)
+		}
+	}
+	if gotScale != "x2" {
+		t.Fatalf("放大倍数覆盖值 = %q, want x2（必须保留 x 前缀，否则 ComfyUI 校验拒绝）", gotScale)
+	}
+	if !gotToggle {
+		t.Fatalf("开关覆盖值 = %v, want true", gotToggle)
+	}
+}
+
 func TestResolveWorkflowFieldsValidatesRangeOption(t *testing.T) {
 	enabled := true
 	entry := model.WorkflowEntry{Fields: []model.WorkflowFieldMapping{{NodeID: "1", FieldName: "steps", FieldType: "NUMBER", FieldValue: 9, Options: []any{map[string]any{"range": map[string]any{"min": 2, "max": 8, "step": 2}}}, Enabled: &enabled}}}

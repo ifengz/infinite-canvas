@@ -30,6 +30,7 @@ type ModelChannel struct {
 	Remark       string          `json:"remark"`
 	UploadAPIKey string          `json:"uploadApiKey,omitempty"`
 	BridgeID     string          `json:"bridgeId,omitempty"`
+	ComfyMode    string          `json:"comfyMode,omitempty"`
 	ComfyURL     string          `json:"comfyUrl,omitempty"`
 	WorkflowDir  string          `json:"workflowDir,omitempty"`
 	Workflows    []WorkflowEntry `json:"workflows,omitempty"`
@@ -85,6 +86,8 @@ type WorkflowEntry struct {
 	Kind          string                 `json:"kind"`
 	WorkflowID    string                 `json:"workflowId"`
 	Title         string                 `json:"title"`
+	ShortName     string                 `json:"shortName,omitempty"`
+	SortOrder     int                    `json:"sortOrder,omitempty"`
 	Capability    string                 `json:"capability"`
 	Enabled       bool                   `json:"enabled"`
 	Fields        []WorkflowFieldMapping `json:"fields"`
@@ -93,12 +96,43 @@ type WorkflowEntry struct {
 }
 
 type WorkflowSummary struct {
-	Provider   string  `json:"provider"`
-	Kind       string  `json:"kind"`
-	WorkflowID string  `json:"workflowId"`
-	Title      string  `json:"title"`
-	Capability string  `json:"capability"`
-	Enabled    bool    `json:"enabled"`
+	Provider   string          `json:"provider"`
+	Kind       string          `json:"kind"`
+	WorkflowID string          `json:"workflowId"`
+	Title      string          `json:"title"`
+	ShortName  string          `json:"shortName,omitempty"`
+	SortOrder  int             `json:"sortOrder,omitempty"`
+	Capability string          `json:"capability"`
+	Enabled    bool            `json:"enabled"`
+	Inputs     WorkflowInputs  `json:"inputs"`
+}
+
+// WorkflowInputs 工作流运行前需要用户提供的输入摘要，供前端在提交前弹出填写/涂抹面板。
+type WorkflowInputs struct {
+	Prompt         bool                 `json:"prompt,omitempty"`
+	PromptRequired bool                 `json:"promptRequired,omitempty"`
+	Mask           bool                 `json:"mask,omitempty"`
+	MaskRequired   bool                 `json:"maskRequired,omitempty"`
+	AspectRatio    bool                 `json:"aspectRatio,omitempty"`
+	ImageSlots     int                  `json:"imageSlots,omitempty"`
+	Scale          *WorkflowScaleInput  `json:"scale,omitempty"`
+	Toggle         *WorkflowToggleInput `json:"toggle,omitempty"`
+}
+
+// WorkflowScaleInput 放大类工作流暴露给用户的倍率字段。
+type WorkflowScaleInput struct {
+	NodeID    string   `json:"nodeId"`
+	FieldName string   `json:"fieldName"`
+	Default   int      `json:"default"`
+	Options   []string `json:"options,omitempty"`
+}
+
+// WorkflowToggleInput 工作流暴露给用户的布尔开关字段（如控制是否走预处理分支）。
+type WorkflowToggleInput struct {
+	NodeID    string `json:"nodeId"`
+	FieldName string `json:"fieldName"`
+	Default   bool   `json:"default"`
+	Label     string `json:"label,omitempty"`
 }
 
 // ModelCost 模型算力点配置。
@@ -197,11 +231,21 @@ type PublicLinuxDoAuthSetting struct {
 // PrivateSetting 私有配置。
 type PrivateSetting struct {
 	Channels       []ModelChannel          `json:"channels"`
+	ComfyUI        ComfyUISetting          `json:"comfyui"`
 	PromptSync     PromptSyncSetting     `json:"promptSync"`
 	ModelPriceSync ModelPriceSyncSetting `json:"modelPriceSync"`
 	AILog          AILogSetting          `json:"aiLog"`
 	Auth           PrivateAuthSetting    `json:"auth"`
 	Storage        PrivateStorageSetting `json:"storage"`
+}
+
+// ComfyUISetting 后台「ComfyUI配置」页签：后端直连 ComfyUI 的地址、参数与工作流。
+type ComfyUISetting struct {
+	Name      string          `json:"name"`
+	Enabled   bool            `json:"enabled"`
+	URL       string          `json:"url"`
+	Timeout   int             `json:"timeout"`
+	Workflows []WorkflowEntry `json:"workflows"`
 }
 
 type AILogSetting struct {

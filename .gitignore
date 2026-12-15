@@ -47,3 +47,13 @@ web/public/InfiniteCanvas-ComfyBridge*
 .claude/
 
 /web/public/prompt-thumbs/
+
+# ComfyUI 本地工作流与地址配置（内网地址、工作流 JSON、导入导出数据一律不外泄）
+**/*comfy*workflow*.json
+**/*workflow*entries*.json
+**/*comfy*config*.json
+**/*comfy*.local.*
+**/comfy-workflows/
+**/comfyui-workflows/
+**/comfy-url.txt
+**/comfy-address.txt
