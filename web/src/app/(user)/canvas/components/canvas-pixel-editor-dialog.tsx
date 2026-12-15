@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Button, Dropdown, Input, Modal, Segmented, Slider, Tooltip } from "antd";
+import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
 import { ArrowDown, ArrowUp, Circle, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Square, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
@@ -96,9 +96,12 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     }, [open]);
 
     // 工作画布跟随编辑区容器尺寸：图片可在整个容器自由移动，缩放直接作用于绘制。
-    useEffect(() => {
-        if (!open) return;
-        const el = stageRef.current;
+    // 用 callback ref 在容器挂载时立即测量（destroyOnHidden 下 effect 执行时 stageRef 可能仍为 null）。
+    const stageObserverRef = useRef<ResizeObserver | null>(null);
+    const setStageRef = useCallback((el: HTMLDivElement | null) => {
+        stageRef.current = el;
+        stageObserverRef.current?.disconnect();
+        stageObserverRef.current = null;
         if (!el) return;
         const measure = () => {
             const width = Math.max(1, Math.round(el.clientWidth));
@@ -108,8 +111,9 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         measure();
         const observer = new ResizeObserver(measure);
         observer.observe(el);
-        return () => observer.disconnect();
-    }, [open]);
+        stageObserverRef.current = observer;
+    }, []);
+    useEffect(() => () => stageObserverRef.current?.disconnect(), []);
 
     const selected = useMemo(() => layers.find((layer) => layer.id === selectedId) || null, [layers, selectedId]);
 
@@ -799,7 +803,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                 <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
                     {/* 区域2：编辑区 */}
                     <div className="flex min-h-[420px] min-w-0 flex-col gap-2">
-                        <div ref={stageRef}
+                        <div ref={setStageRef}
                             className={`relative flex min-h-[420px] min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl border bg-[#d9d9d9] dark:bg-[#2b2b2b] p-2 transition-colors ${dragOver ? "border-blue-500 ring-2 ring-inset ring-blue-500/50" : "border-black/10 dark:border-white/10"}`}
                             onDragEnter={(event) => { event.preventDefault(); setDragOver(true); }}
                             onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
@@ -872,7 +876,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                                     <div key={key} className="flex items-center gap-2">
                                         <span className="w-12 shrink-0 text-xs opacity-70">{{ brightness: "亮度", contrast: "对比度", saturate: "饱和度", temperature: "色温" }[key]}</span>
                                         <Slider className="min-w-0 flex-1" min={key === "temperature" ? -100 : 0} max={key === "temperature" ? 100 : 200} value={adjust[key]} onChange={(value) => setAdjust((prev) => ({ ...prev, [key]: value }))} onChangeComplete={pushHistory} />
-                                        <span className="w-9 shrink-0 text-right text-xs font-medium tabular-nums">{adjust[key]}</span>
+                                        <InputNumber size="small" className="w-12 shrink-0" min={key === "temperature" ? -100 : 0} max={key === "temperature" ? 100 : 200} value={adjust[key]} onChange={(value) => setAdjust((prev) => ({ ...prev, [key]: value ?? 0 }))} />
                                     </div>
                                 ))}
                             </div>
