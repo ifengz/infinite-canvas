@@ -219,3 +219,83 @@ export async function createTextLayerDataUrl(text: string, options: { fontSize: 
     context.fillText(text, options.x, options.y);
     return canvas.toDataURL("image/png");
 }
+
+// ===== 选中框与角点拖拽：预览坐标 <-> 原图坐标的换算 =====
+
+const CORNERS = [
+    { key: "nw", sx: -1, sy: -1 }, { key: "ne", sx: 1, sy: -1 },
+    { key: "se", sx: 1, sy: 1 }, { key: "sw", sx: -1, sy: 1 },
+] as const;
+export type PixelCorner = (typeof CORNERS)[number]["key"];
+
+function rotateXY(x: number, y: number, angle: number) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return { x: x * c - y * s, y: x * s + y * c };
+}
+
+// 图层局部角点 -> 原图坐标（含该图层自身的旋转/翻转）
+function layerCornerSource(layer: PixelEditLayer, corner: (typeof CORNERS)[number]) {
+    const cx = layer.x + layer.width / 2;
+    const cy = layer.y + layer.height / 2;
+    let lx = corner.sx * layer.width / 2;
+    let ly = corner.sy * layer.height / 2;
+    if (layer.flipH) lx = -lx;
+    if (layer.flipV) ly = -ly;
+    const r = rotateXY(lx, ly, (layer.rotation * Math.PI) / 180);
+    return { x: cx + r.x, y: cy + r.y };
+}
+
+// 原图坐标 -> 预览 canvas 像素坐标（与 paintCompositeSync 的变换链一致）
+export function sourceToPreview(point: { x: number; y: number }, width: number, height: number, transform: PixelCanvasTransform, previewScale: number, outW: number, outH: number) {
+    let p = rotateXY(point.x - width / 2, point.y - height / 2, (transform.rotation * Math.PI) / 180);
+    if (transform.flipH) p = { x: -p.x, y: p.y };
+    if (transform.flipV) p = { x: p.x, y: -p.y };
+    return { x: (p.x + outW / 2) * previewScale, y: (p.y + outH / 2) * previewScale };
+}
+
+// 预览 canvas 像素坐标 -> 原图坐标（sourceToPreview 的逆）
+export function previewToSource(point: { x: number; y: number }, width: number, height: number, transform: PixelCanvasTransform, previewScale: number, outW: number, outH: number) {
+    let p = { x: point.x / previewScale - outW / 2, y: point.y / previewScale - outH / 2 };
+    if (transform.flipV) p = { x: p.x, y: -p.y };
+    if (transform.flipH) p = { x: -p.x, y: p.y };
+    p = rotateXY(p.x, p.y, (-transform.rotation * Math.PI) / 180);
+    return { x: p.x + width / 2, y: p.y + height / 2 };
+}
+
+// 选中图层四角在预览 canvas 上的像素坐标，供绘制与命中检测
+export function layerHandlePoints(layer: PixelEditLayer, transform: PixelCanvasTransform, previewScale: number, width: number, height: number) {
+    const out = transformedSize(width, height, transform);
+    return CORNERS.map((corner) => {
+        const src = layerCornerSource(layer, corner);
+        return { key: corner.key, ...sourceToPreview(src, width, height, transform, previewScale, out.width, out.height) };
+    });
+}
+
+// 拖动某角到原图坐标 point，保持对角固定，返回新的位置与尺寸（图层自身旋转时按局部坐标反算）
+export function resizeLayerFromCorner(layer: PixelEditLayer, cornerKey: PixelCorner, point: { x: number; y: number }) {
+    const cx = layer.x + layer.width / 2;
+    const cy = layer.y + layer.height / 2;
+    const angle = (layer.rotation * Math.PI) / 180;
+    // 鼠标点转到图层局部（先逆整体旋转，再逆图层自身旋转）
+    const dx = point.x - cx, dy = point.y - cy;
+    const local = rotateXY(dx, dy, -angle);
+    const lx = layer.flipH ? -local.x : local.x;
+    const ly = layer.flipV ? -local.y : local.y;
+    const corner = CORNERS.find((item) => item.key === cornerKey)!;
+    // 对角锚点（局部坐标）
+    const ax = -corner.sx * layer.width / 2;
+    const ay = -corner.sy * layer.height / 2;
+    const newW = Math.max(16, Math.abs(lx - ax));
+    const newH = Math.max(16, Math.abs(ly - ay));
+    const midLocalX = (lx + ax) / 2;
+    const midLocalY = (ly + ay) / 2;
+    let mx = layer.flipH ? -midLocalX : midLocalX;
+    let my = layer.flipV ? -midLocalY : midLocalY;
+    const rotated = rotateXY(mx, my, angle);
+    return {
+        x: cx + rotated.x - newW / 2,
+        y: cy + rotated.y - newH / 2,
+        width: newW,
+        height: newH,
+    };
+}

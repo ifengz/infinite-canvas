@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, Brush, Eraser, Eye, EyeOff, FlipHorizontal, FlipVer
 import { readImageMeta } from "@/lib/image-utils";
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
-import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, paintCompositeSync, toSourcePoint, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelEditLayer } from "../utils/canvas-pixel-edit";
+import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, paintCompositeSync, previewToSource, resizeLayerFromCorner, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
 
 export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
@@ -30,6 +30,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     const previewRef = useRef<HTMLCanvasElement>(null);
     const imageCache = useRef(new Map<string, HTMLImageElement>());
     const dragRef = useRef<{ id: string; startX: number; startY: number; originX: number; originY: number } | null>(null);
+    const resizeRef = useRef<{ id: string; corner: PixelCorner } | null>(null);
     const drawRef = useRef(false);
     const lastDrawRef = useRef<{ x: number; y: number } | null>(null);
     const eraserRef = useRef<{ layerId: string; canvas: HTMLCanvasElement; toImage: (point: { x: number; y: number }) => { x: number; y: number }; lineWidth: number } | null>(null);
@@ -82,8 +83,28 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
             canvas.height = pixelHeight;
         }
         const override = eraserRef.current && drawRef.current ? { layerId: eraserRef.current.layerId, source: eraserRef.current.canvas } : undefined;
-        paintCompositeSync(context, layers, size.width, size.height, adjust, transform, previewScale, override, () => scheduleRenderRef.current());
-    }, [layers, size, adjust, transform, previewScale]);
+        const pending = paintCompositeSync(context, layers, size.width, size.height, adjust, transform, previewScale, override, () => scheduleRenderRef.current());
+        // 选中图层画边框和四角拖拽手柄（move 工具下）
+        const active = tool === "move" ? layers.find((layer) => layer.id === selectedId && layer.visible) : null;
+        if (active && !pending && !override) {
+            const points = layerHandlePoints(active, transform, previewScale, size.width, size.height);
+            context.save();
+            context.lineWidth = 1.5;
+            context.strokeStyle = "#3b82f6";
+            context.setLineDash([]);
+            context.beginPath();
+            context.moveTo(points[0].x, points[0].y);
+            for (let i = 1; i < points.length; i++) context.lineTo(points[i].x, points[i].y);
+            context.closePath();
+            context.stroke();
+            for (const point of points) {
+                context.fillStyle = "#ffffff";
+                context.fillRect(point.x - 4, point.y - 4, 8, 8);
+                context.strokeRect(point.x - 4, point.y - 4, 8, 8);
+            }
+            context.restore();
+        }
+    }, [layers, size, adjust, transform, previewScale, selectedId, tool]);
 
     renderRef.current = render;
 
@@ -176,15 +197,19 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         });
     }, []);
 
-    const pointerToCanvas = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const pointerToPainted = (event: ReactPointerEvent<HTMLCanvasElement>) => {
         const canvas = previewRef.current;
         if (!canvas) return { x: 0, y: 0 };
         const rect = canvas.getBoundingClientRect();
-        const painted = {
+        return {
             x: ((event.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width,
             y: ((event.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height,
         };
-        return toSourcePoint({ x: painted.x / previewScale, y: painted.y / previewScale }, size.width, size.height, transform);
+    };
+    const pointerToCanvas = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+        const painted = pointerToPainted(event);
+        const out = transformedSize(size.width, size.height, transform);
+        return previewToSource(painted, size.width, size.height, transform, previewScale, out.width, out.height);
     };
 
     const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -192,6 +217,18 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         event.currentTarget.setPointerCapture(event.pointerId);
         const point = pointerToCanvas(event);
         if (tool === "move") {
+            const active = layers.find((layer) => layer.id === selectedId && layer.visible);
+            if (active) {
+                // 先检测四角手柄（预览像素坐标，命中半径 10px）
+                const painted = pointerToPainted(event);
+                const handle = layerHandlePoints(active, transform, previewScale, size.width, size.height)
+                    .find((item) => Math.abs(item.x - painted.x) <= 10 && Math.abs(item.y - painted.y) <= 10);
+                if (handle) {
+                    pushHistory();
+                    resizeRef.current = { id: active.id, corner: handle.key };
+                    return;
+                }
+            }
             const hit = [...layers].reverse().find((layer) => layer.visible && point.x >= layer.x && point.x <= layer.x + layer.width && point.y >= layer.y && point.y <= layer.y + layer.height);
             if (hit) {
                 setSelectedId(hit.id);
@@ -252,6 +289,15 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     };
 
     const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+        if (resizeRef.current) {
+            const resize = resizeRef.current;
+            const layer = layers.find((item) => item.id === resize.id);
+            if (layer) {
+                const point = pointerToCanvas(event);
+                updateLayer(resize.id, resizeLayerFromCorner(layer, resize.corner, point));
+            }
+            return;
+        }
         if (!dragRef.current && !drawRef.current) return;
         const point = pointerToCanvas(event);
         if (dragRef.current) {
@@ -267,6 +313,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
 
     const onPointerUp = () => {
         const buffer = eraserRef.current;
+        resizeRef.current = null;
         dragRef.current = null;
         drawRef.current = false;
         lastDrawRef.current = null;
