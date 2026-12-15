@@ -72,6 +72,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     const [submitting, setSubmitting] = useState(false);
     const [viewScale, setViewScale] = useState(1); // 视图缩放（仅显示）
     const [viewLarge, setViewLarge] = useState(false); // 查看大图
+    const [largeSrc, setLargeSrc] = useState<string>(""); // 大图内容：选中图层或合成图
     const [dragOver, setDragOver] = useState(false); // 拖拽悬停高亮
     const [selection, setSelection] = useState<Selection | null>(null); // 选区（原图坐标）
     const selectionRef = useRef<Selection | null>(null);
@@ -856,6 +857,22 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         finally { setSubmitting(false); }
     };
 
+    // 查看大图：优先显示当前选中图层的原始内容，否则显示整张合成图。
+    const openViewLarge = async () => {
+        if (selected) {
+            if (selected.canvas) { setLargeSrc(selected.canvas.toDataURL("image/png")); setViewLarge(true); return; }
+            if (selected.dataUrl) {
+                const src = selected.dataUrl.startsWith("data:") || selected.dataUrl.startsWith("blob:") ? selected.dataUrl : getProxyUrl(selected.dataUrl);
+                setLargeSrc(src); setViewLarge(true); return;
+            }
+        }
+        try {
+            const result = await compositePixelLayers(layers, size.width, size.height, adjust, transform);
+            setLargeSrc(result.dataUrl);
+            setViewLarge(true);
+        } catch { setError("生成预览失败"); }
+    };
+
     const getCompositeDataUrl = async () => {
         const result = await compositePixelLayers(layers, size.width, size.height, adjust, transform);
         return result.dataUrl;
@@ -962,7 +979,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                     <span className="w-12 text-center text-xs tabular-nums opacity-70">{Math.round(viewScale * 100)}%</span>
                     <Tooltip title="放大"><button type="button" className={iconToolbar} onClick={() => setViewScale((v) => Math.min(3, +(v + 0.25).toFixed(2)))}><ZoomIn className="size-4" /></button></Tooltip>
                     <Tooltip title="适应窗口 (100%)"><button type="button" className={iconToolbar} onClick={() => setViewScale(1)}><Maximize2 className="size-4" /></button></Tooltip>
-                    <Tooltip title="查看大图 / 图片信息"><button type="button" className={iconToolbar} onClick={() => setViewLarge(true)}><Eye className="size-4" /></button></Tooltip>
+                    <Tooltip title={selected ? `查看大图（${selected.title}）` : "查看大图（合成图）"}><button type="button" className={iconToolbar} onClick={() => void openViewLarge()}><Eye className="size-4" /></button></Tooltip>
                     <Tooltip title={lockRatio ? "裁剪：锁定比例（点击取消）" : "裁剪：自由比例（点击锁定）"}><button type="button" className={`${iconToolbar} ${lockRatio ? iconToolbarActive : ""}`} onClick={() => setLockRatio((v) => !v)}><Scan className="size-4" /></button></Tooltip>
                     <ToolDivider />
                     <Tooltip title="还原 (Ctrl+Z)"><button type="button" className={iconToolbar} disabled={!history.length} onClick={undo}><Undo2 className="size-4" /></button></Tooltip>
@@ -1089,8 +1106,8 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             </div>
 
             {/* 查看大图 */}
-            <Modal open={viewLarge} onCancel={() => setViewLarge(false)} footer={null} width="90vw" centered title="查看大图">
-                <img src={activeImage?.dataUrl} alt="预览" className="mx-auto max-h-[80vh] max-w-full object-contain" />
+            <Modal open={viewLarge} onCancel={() => setViewLarge(false)} footer={null} width="90vw" centered title={selected ? `查看大图 · ${selected.title}` : "查看大图 · 合成图"}>
+                {largeSrc ? <img src={largeSrc} alt="预览" className="mx-auto max-h-[80vh] max-w-full object-contain" /> : null}
             </Modal>
         </Modal>
     );
