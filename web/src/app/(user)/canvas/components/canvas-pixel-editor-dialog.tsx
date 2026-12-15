@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
+import { Button, Dropdown, Input, Modal, Segmented, Slider, Tooltip } from "antd";
 import { ArrowDown, ArrowUp, Circle, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Square, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
@@ -376,13 +376,6 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         window.addEventListener("paste", onPaste);
         return () => window.removeEventListener("paste", onPaste);
     }, [open, handleFile]);
-
-    const deleteLayer = useCallback(() => {
-        if (!selectedId || selectedId === "layer-base") return;
-        pushHistory();
-        setLayers((prev) => prev.filter((layer) => layer.id !== selectedId));
-        setSelectedId("layer-base");
-    }, [selectedId, pushHistory]);
 
     const moveLayer = useCallback((id: string, direction: -1 | 1) => {
         setLayers((prev) => {
@@ -883,17 +876,6 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                                     </div>
                                 ))}
                             </div>
-                            {selected ? (
-                                <div className="mt-2 space-y-2 border-t border-black/10 pt-2 dark:border-white/10">
-                                    <div className="text-xs font-medium opacity-75">选中图层 · {selected.title}</div>
-                                    <label className="flex items-center gap-2 text-xs"><span className="w-8 opacity-70">旋转</span><InputNumber size="small" min={-180} max={180} value={Math.round(selected.rotation)} onChange={(value) => updateLayer(selected.id, { rotation: value || 0 })} /></label>
-                                    <div className="flex items-center gap-2">
-                                        <Tooltip title="水平翻转"><Button size="small" icon={<FlipHorizontal className="size-4" />} onClick={() => updateLayer(selected.id, { flipH: !selected.flipH })} /></Tooltip>
-                                        <Tooltip title="垂直翻转"><Button size="small" icon={<FlipVertical className="size-4" />} onClick={() => updateLayer(selected.id, { flipV: !selected.flipV })} /></Tooltip>
-                                        {selected.id !== "layer-base" ? <Button size="small" danger icon={<Trash2 className="size-4" />} onClick={deleteLayer} /> : null}
-                                    </div>
-                                </div>
-                            ) : null}
                             {tool === "text" ? (
                                 <div className="mt-2 space-y-2 border-t border-black/10 pt-2 dark:border-white/10">
                                     <div className="text-xs font-medium opacity-75">添加文字水印</div>
@@ -917,6 +899,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                                         <button className={iconButton} title="上移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, 1); }}><ArrowUp className="size-3" /></button>
                                         <button className={iconButton} title="下移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, -1); }}><ArrowDown className="size-3" /></button>
                                         <button className={iconButton} title={layer.visible ? "隐藏" : "显示"} onClick={(event) => { event.stopPropagation(); updateLayer(layer.id, { visible: !layer.visible }); }}>{layer.visible ? <Eye className="size-3" /> : <EyeOff className="size-3" />}</button>
+                                        {layer.id !== "layer-base" ? <button className={`${iconButton} text-red-500`} title="删除图层" onClick={(event) => { event.stopPropagation(); pushHistory(); setLayers((prev) => prev.filter((item) => item.id !== layer.id)); if (selectedId === layer.id) setSelectedId("layer-base"); }}><Trash2 className="size-3" /></button> : null}
                                     </div>
                                 ))}
                             </div>
