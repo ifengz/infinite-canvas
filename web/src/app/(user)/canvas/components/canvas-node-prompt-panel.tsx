@@ -155,6 +155,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
         >
             {connectedNodes.length > 0 && <CanvasNodeReferenceBar nodeId={node.id} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} movableIds={movableReferenceIds} onMove={onMoveReference} onStartSelection={onStartReferenceSelection} />}
             <CanvasPromptChipInput
+                key={node.id}
                 quickInsert={mode === "text" ? "text" : true}
                 value={prompt}
                 references={mentionReferences}
@@ -241,6 +242,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                 <div data-canvas-no-zoom className="pt-2" onWheelCapture={(event) => event.stopPropagation()}>
                     <CanvasNodeReferenceBar nodeId={node.id} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} movableIds={movableReferenceIds} onMove={onMoveReference} onStartSelection={(nodeId) => { setExpanded(false); onStartReferenceSelection?.(nodeId); }} />
                     <CanvasPromptChipInput
+                        key={node.id}
                         quickInsert={mode === "text" ? "text" : true}
                         value={prompt}
                         references={mentionReferences}
