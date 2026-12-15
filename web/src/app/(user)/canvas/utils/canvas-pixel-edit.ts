@@ -272,7 +272,8 @@ export function layerHandlePoints(layer: PixelEditLayer, transform: PixelCanvasT
 }
 
 // 拖动某角到原图坐标 point，保持对角固定，返回新的位置与尺寸（图层自身旋转时按局部坐标反算）
-export function resizeLayerFromCorner(layer: PixelEditLayer, cornerKey: PixelCorner, point: { x: number; y: number }) {
+// keepRatio=true（按住 Shift）时按图层当前宽高比等比缩放。
+export function resizeLayerFromCorner(layer: PixelEditLayer, cornerKey: PixelCorner, point: { x: number; y: number }, keepRatio = false) {
     const cx = layer.x + layer.width / 2;
     const cy = layer.y + layer.height / 2;
     const angle = (layer.rotation * Math.PI) / 180;
@@ -285,8 +286,12 @@ export function resizeLayerFromCorner(layer: PixelEditLayer, cornerKey: PixelCor
     // 对角锚点（局部坐标）
     const ax = -corner.sx * layer.width / 2;
     const ay = -corner.sy * layer.height / 2;
-    const newW = Math.max(16, Math.abs(lx - ax));
-    const newH = Math.max(16, Math.abs(ly - ay));
+    let newW = Math.max(16, Math.abs(lx - ax));
+    let newH = Math.max(16, Math.abs(ly - ay));
+    if (keepRatio && layer.width > 0 && layer.height > 0) {
+        const ratio = layer.width / layer.height;
+        if (newW / newH > ratio) newH = newW / ratio; else newW = newH * ratio;
+    }
     const midLocalX = (lx + ax) / 2;
     const midLocalY = (ly + ay) / 2;
     let mx = layer.flipH ? -midLocalX : midLocalX;

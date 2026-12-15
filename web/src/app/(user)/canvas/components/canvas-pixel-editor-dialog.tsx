@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
 import { ArrowDown, ArrowUp, Brush, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Info, Layers, Maximize2, MoreHorizontal, Move, RotateCcw, RotateCw, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 
@@ -66,6 +66,16 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     const cropStartRef = useRef<{ x: number; y: number } | null>(null);
     const cropRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
     cropRectRef.current = cropRect;
+    const shiftRef = useRef(false);
+
+    useEffect(() => {
+        if (!open) return;
+        const down = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; };
+        const up = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; };
+        window.addEventListener("keydown", down);
+        window.addEventListener("keyup", up);
+        return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+    }, [open]);
 
     const selected = useMemo(() => layers.find((layer) => layer.id === selectedId) || null, [layers, selectedId]);
 
@@ -223,6 +233,23 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         reader.readAsDataURL(file);
     }, [replaceCanvas]);
 
+    // 拖图片进编辑区 / 直接粘贴剪贴板图片：都作为新画布载入
+    const handleDrop = useCallback((event: ReactDragEvent<HTMLCanvasElement>) => {
+        event.preventDefault();
+        const file = Array.from(event.dataTransfer?.files || []).find((item) => item.type.startsWith("image/"));
+        handleFile(file);
+    }, [handleFile]);
+
+    useEffect(() => {
+        if (!open) return;
+        const onPaste = (event: ClipboardEvent) => {
+            const file = Array.from(event.clipboardData?.files || []).find((item) => item.type.startsWith("image/"));
+            if (file) { event.preventDefault(); handleFile(file); }
+        };
+        window.addEventListener("paste", onPaste);
+        return () => window.removeEventListener("paste", onPaste);
+    }, [open, handleFile]);
+
     const deleteLayer = useCallback(() => {
         if (!selectedId || selectedId === "layer-base") return;
         pushHistory();
@@ -256,9 +283,13 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         const canvas = previewRef.current;
         if (!canvas) return { x: 0, y: 0 };
         const rect = canvas.getBoundingClientRect();
+        // canvas 用 object-contain 显示：内容按比例居中，需扣掉 letterbox 留白再换算到内部像素。
+        const fit = Math.min(rect.width / Math.max(1, canvas.width), rect.height / Math.max(1, canvas.height));
+        const shownW = canvas.width * fit, shownH = canvas.height * fit;
+        const offsetX = (rect.width - shownW) / 2, offsetY = (rect.height - shownH) / 2;
         return {
-            x: ((event.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width,
-            y: ((event.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height,
+            x: ((event.clientX - rect.left - offsetX) / Math.max(1, shownW)) * canvas.width,
+            y: ((event.clientY - rect.top - offsetY) / Math.max(1, shownH)) * canvas.height,
         };
     };
     const pointerToCanvas = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -354,7 +385,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
             const start = cropStartRef.current;
             let w = point.x - start.x;
             let h = point.y - start.y;
-            if (lockRatio && size.width && size.height) {
+            if ((lockRatio || shiftRef.current) && size.width && size.height) {
                 const ratio = size.width / size.height;
                 if (Math.abs(w) / Math.abs(h || 1) > ratio) h = w / ratio; else w = h * ratio;
             }
@@ -368,7 +399,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
             const layer = layers.find((item) => item.id === resize.id);
             if (layer) {
                 const point = pointerToCanvas(event);
-                updateLayer(resize.id, resizeLayerFromCorner(layer, resize.corner, point));
+                updateLayer(resize.id, resizeLayerFromCorner(layer, resize.corner, point, shiftRef.current));
             }
             return;
         }
@@ -503,8 +534,8 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                 <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
                     {/* 区域2：编辑区 */}
                     <div className="flex min-h-[420px] min-w-0 flex-col gap-2">
-                        <div className="relative grid min-h-0 flex-1 place-items-center overflow-auto rounded-xl border border-black/10 p-3 dark:border-white/10" style={{ backgroundImage: "linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%), linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%)", backgroundSize: "16px 16px", backgroundPosition: "0 0, 8px 8px" }}>
-                            <canvas ref={previewRef} className={`max-w-full cursor-crosshair touch-none rounded-lg shadow ${cropMode ? "cursor-crosshair" : ""}`} style={{ maxHeight: "64vh" }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} />
+                        <div className="relative flex min-h-[420px] min-w-0 flex-1 overflow-hidden rounded-xl border border-black/10 p-2 dark:border-white/10" style={{ backgroundImage: "linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%), linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%)", backgroundSize: "16px 16px", backgroundPosition: "0 0, 8px 8px" }}>
+                            <canvas ref={previewRef} className="m-auto h-full w-full cursor-crosshair touch-none object-contain" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDragOver={(event) => event.preventDefault()} onDrop={handleDrop} />
                         </div>
                         {cropMode ? (
                             <div className="flex items-center justify-center gap-2 rounded-lg border border-blue-500/40 bg-blue-500/5 p-2 text-xs">
@@ -559,14 +590,16 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                                     </div>
                                 </div>
                             ) : null}
-                            <div className="mt-2 space-y-2 border-t border-black/10 pt-2 dark:border-white/10">
-                                <div className="text-xs font-medium opacity-75">添加文字水印</div>
-                                <div className="flex items-center gap-2">
-                                    <input type="color" value={textColor} onChange={(event) => setTextColor(event.target.value)} className="size-9 shrink-0 cursor-pointer rounded-lg border border-black/10 bg-transparent p-1 dark:border-white/10" title="文字颜色" />
-                                    <Input.TextArea rows={2} value={textValue} placeholder="输入文字作为水印" onChange={(event) => setTextValue(event.target.value)} onPressEnter={(event) => { event.preventDefault(); addText(); }} />
+                            {tool === "text" ? (
+                                <div className="mt-2 space-y-2 border-t border-black/10 pt-2 dark:border-white/10">
+                                    <div className="text-xs font-medium opacity-75">添加文字水印</div>
+                                    <div className="flex items-center gap-2">
+                                        <input type="color" value={textColor} onChange={(event) => setTextColor(event.target.value)} className="size-9 shrink-0 cursor-pointer rounded-lg border border-black/10 bg-transparent p-1 dark:border-white/10" title="文字颜色" />
+                                        <Input.TextArea rows={2} value={textValue} placeholder="输入文字作为水印" onChange={(event) => setTextValue(event.target.value)} onPressEnter={(event) => { event.preventDefault(); addText(); }} />
+                                    </div>
+                                    <Button block size="small" icon={<Type className="size-4" />} onClick={addText} disabled={!textValue.trim()}>添加文字图层</Button>
                                 </div>
-                                <Button block size="small" icon={<Type className="size-4" />} onClick={addText} disabled={!textValue.trim()}>添加文字图层</Button>
-                            </div>
+                            ) : null}
                         </div>
 
                         {/* 区域5：图层区（占满剩余高度） */}
