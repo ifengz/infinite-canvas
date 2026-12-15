@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
-import { ArrowDown, ArrowUp, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Maximize2, Move, RotateCcw, RotateCw, Scan, Scissors, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowUp, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Maximize2, Move, RotateCcw, RotateCw, Scan, Scissors, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
 import type { CanvasNodeLayer } from "../types";
@@ -14,7 +14,7 @@ export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
     layers: CanvasNodeLayer[];
 };
-export type PixelEditorImage = { id: string; title: string; dataUrl: string };
+export type PixelEditorImage = { id: string; title: string; dataUrl: string; width?: number; height?: number };
 
 type Tool = "move" | "eraser" | "text";
 type HistoryEntry = { layers: PixelEditLayer[]; adjust: PixelColorAdjust; transform: PixelCanvasTransform };
@@ -211,28 +211,49 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         dirtyRef.current.clear();
         savedRef.current.clear();
         setSavedVersion((v) => v + 1);
-        void Promise.all(images.map(async (img) => {
-            const meta = await readImageMeta(img.dataUrl);
+        // 同步建立图层：优先用传入的节点尺寸，立刻可见；再异步用真实图片尺寸校正。
+        const snapshots = images.map((img) => {
+            const w = img.width || 1024, h = img.height || 1024;
             const base: PixelEditLayer = {
                 id: "layer-base", title: "原图", dataUrl: img.dataUrl, visible: true,
-                x: Math.round((stageSize.width - meta.width) / 2),
-                y: Math.round((stageSize.height - meta.height) / 2),
-                width: meta.width, height: meta.height, rotation: 0, opacity: 1,
+                x: Math.round((stageSize.width - w) / 2),
+                y: Math.round((stageSize.height - h) / 2),
+                width: w, height: h, rotation: 0, opacity: 1,
             };
-            const snapshot: EditorSnapshot = {
+            return { img, snapshot: {
                 size: stageSize, layers: [base], selectedId: base.id,
                 adjust: defaultColorAdjust, transform: defaultCanvasTransform, history: [],
-            };
-            return [img.id, snapshot] as [string, EditorSnapshot];
+            } as EditorSnapshot };
+        });
+        for (const { img, snapshot } of snapshots) {
+            statesRef.current.set(img.id, snapshot);
+            initialStatesRef.current.set(img.id, fingerprint(snapshot));
+        }
+        applySnapshot(snapshots[0].snapshot);
+        // 异步校正真实尺寸（不阻塞显示）
+        void Promise.all(images.map(async (img) => {
+            const meta = await readImageMeta(img.dataUrl);
+            return [img.id, meta] as const;
         })).then((entries) => {
-            for (const [id, snapshot] of entries) {
-                statesRef.current.set(id, snapshot);
-                initialStatesRef.current.set(id, fingerprint(snapshot));
+            let needRefresh = false;
+            for (const [id, meta] of entries) {
+                const snap = statesRef.current.get(id);
+                if (!snap || !snap.layers.length) continue;
+                const layer = snap.layers[0];
+                if (Math.abs(layer.width - meta.width) > 1 || Math.abs(layer.height - meta.height) > 1) {
+                    const base = { ...layer, width: meta.width, height: meta.height,
+                        x: Math.round((snap.size.width - meta.width) / 2),
+                        y: Math.round((snap.size.height - meta.height) / 2) };
+                    snap.layers = [base];
+                    initialStatesRef.current.set(id, fingerprint(snap));
+                    needRefresh = true;
+                }
             }
-            const first = images[0];
-            const snap = statesRef.current.get(first.id);
-            if (snap) applySnapshot(snap);
-        }).catch(() => setError("读取图片失败"));
+            if (needRefresh && activeImage?.id) {
+                const snap = statesRef.current.get(activeImage.id);
+                if (snap) applySnapshot(snap);
+            }
+        }).catch(() => {});
     }, [open, images, stageSize]);
 
     useEffect(() => {
@@ -646,7 +667,6 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                     </Dropdown>
                     <Tooltip title="下载图片"><button type="button" className={iconToolbar} onClick={() => void downloadImage()}><Download className="size-4" /></button></Tooltip>
                     <ToolDivider />
-                    <Tooltip title="撤销 (Ctrl+Z)"><button type="button" className={iconToolbar} disabled={!history.length} onClick={undo}><Undo2 className="size-4" /></button></Tooltip>
                     <Tooltip title="逆时针旋转 90°"><button type="button" className={iconToolbar} onClick={() => rotateCanvas(-1)}><RotateCcw className="size-4" /></button></Tooltip>
                     <Tooltip title="顺时针旋转 90°"><button type="button" className={iconToolbar} onClick={() => rotateCanvas(1)}><RotateCw className="size-4" /></button></Tooltip>
                     <Tooltip title="水平翻转"><button type="button" className={iconToolbar} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipH: !prev.flipH })); }}><FlipHorizontal className="size-4" /></button></Tooltip>
@@ -658,13 +678,15 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                     <Tooltip title="适应窗口 (100%)"><button type="button" className={iconToolbar} onClick={() => setViewScale(1)}><Maximize2 className="size-4" /></button></Tooltip>
                     <Tooltip title="查看大图 / 图片信息"><button type="button" className={iconToolbar} onClick={() => setViewLarge(true)}><Eye className="size-4" /></button></Tooltip>
                     <Tooltip title={lockRatio ? "裁剪：锁定比例（点击取消）" : "裁剪：自由比例（点击锁定）"}><button type="button" className={`${iconToolbar} ${lockRatio ? iconToolbarActive : ""}`} onClick={() => setLockRatio((v) => !v)}><Scan className="size-4" /></button></Tooltip>
+                    <ToolDivider />
+                    <Tooltip title="还原 (Ctrl+Z)"><button type="button" className={iconToolbar} disabled={!history.length} onClick={undo}><Undo2 className="size-4" /></button></Tooltip>
                 </div>
 
                 <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
                     {/* 区域2：编辑区 */}
                     <div className="flex min-h-[420px] min-w-0 flex-col gap-2">
                         <div ref={stageRef}
-                            className={`relative flex min-h-[420px] min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl border bg-[#1e1e1e] p-2 transition-colors ${dragOver ? "border-blue-500 ring-2 ring-inset ring-blue-500/50" : "border-black/10 dark:border-white/10"}`}
+                            className={`relative flex min-h-[420px] min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl border bg-[#d9d9d9] dark:bg-[#2b2b2b] p-2 transition-colors ${dragOver ? "border-blue-500 ring-2 ring-inset ring-blue-500/50" : "border-black/10 dark:border-white/10"}`}
                             onDragEnter={(event) => { event.preventDefault(); setDragOver(true); }}
                             onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
                             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOver(false); }}
@@ -723,9 +745,10 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                             <div className="mb-1.5 text-xs font-semibold">调色（整图）</div>
                             <div className="space-y-1">
                                 {(["brightness", "contrast", "saturate", "temperature"] as const).map((key) => (
-                                    <div key={key}>
-                                        <div className="flex items-center justify-between text-xs"><span className="opacity-70">{{ brightness: "亮度", contrast: "对比度", saturate: "饱和度", temperature: "色温" }[key]}</span><span className="font-medium tabular-nums">{adjust[key]}</span></div>
-                                        <Slider min={key === "temperature" ? -100 : 0} max={key === "temperature" ? 100 : 200} value={adjust[key]} onChange={(value) => setAdjust((prev) => ({ ...prev, [key]: value }))} onChangeComplete={pushHistory} />
+                                    <div key={key} className="flex items-center gap-2">
+                                        <span className="w-12 shrink-0 text-xs opacity-70">{{ brightness: "亮度", contrast: "对比度", saturate: "饱和度", temperature: "色温" }[key]}</span>
+                                        <Slider className="min-w-0 flex-1" min={key === "temperature" ? -100 : 0} max={key === "temperature" ? 100 : 200} value={adjust[key]} onChange={(value) => setAdjust((prev) => ({ ...prev, [key]: value }))} onChangeComplete={pushHistory} />
+                                        <span className="w-9 shrink-0 text-right text-xs font-medium tabular-nums">{adjust[key]}</span>
                                     </div>
                                 ))}
                             </div>
@@ -766,12 +789,8 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                                     </div>
                                 ))}
                             </div>
-                            <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-                                <Button size="small" icon={<RotateCcw className="size-4" />} onClick={undo} disabled={!history.length}>还原</Button>
-                                <div className="flex items-center gap-2">
-                                    <Button size="small" icon={<X className="size-4" />} onClick={requestClose} disabled={submitting}>关闭</Button>
-                                    <Button size="small" type="primary" icon={<ImagePlus className="size-4" />} onClick={() => void saveCurrent()} loading={submitting}>保存此图</Button>
-                                </div>
+                            <div className="mt-auto flex justify-end gap-2 pt-3">
+                                <Button size="small" type="primary" icon={<ImagePlus className="size-4" />} onClick={() => void saveCurrent()} loading={submitting}>保存并添加至画布</Button>
                             </div>
                         </div>
                     </div>

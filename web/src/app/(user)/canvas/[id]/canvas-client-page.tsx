@@ -6281,7 +6281,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {pixelEditorNodes.length > 0 ? (
                     <CanvasPixelEditorDialog
-                        images={pixelEditorNodes.map((node) => ({ id: node.id, title: node.title || node.metadata?.prompt?.slice(0, 12) || "图片", dataUrl: node.metadata!.content! }))}
+                        images={pixelEditorNodes.map((node) => ({ id: node.id, title: node.title || node.metadata?.prompt?.slice(0, 12) || "图片", dataUrl: node.metadata!.content!, width: node.width, height: node.height }))}
                         open={pixelEditorNodes.length > 0}
                         onClose={() => setPixelEditorNodeIds([])}
                         onConfirm={(imageId, payload) => {
