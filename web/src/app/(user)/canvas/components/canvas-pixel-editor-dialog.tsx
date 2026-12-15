@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
-import { ArrowDown, ArrowUp, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Maximize2, Move, RotateCcw, RotateCw, Scan, Scissors, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowUp, Circle, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Square, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
 import type { CanvasNodeLayer } from "../types";
@@ -16,7 +16,8 @@ export type PixelEditorConfirmPayload = {
 };
 export type PixelEditorImage = { id: string; title: string; dataUrl: string; width?: number; height?: number };
 
-type Tool = "move" | "eraser" | "text";
+type Tool = "move" | "eraser" | "text" | "marquee" | "lasso" | "picker" | "fill";
+type Selection = { kind: "rect" | "ellipse" | "lasso"; points: { x: number; y: number }[] };
 type HistoryEntry = { layers: PixelEditLayer[]; adjust: PixelColorAdjust; transform: PixelCanvasTransform };
 type EditorSnapshot = {
     size: { width: number; height: number };
@@ -71,6 +72,12 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     const [viewScale, setViewScale] = useState(1); // 视图缩放（仅显示）
     const [viewLarge, setViewLarge] = useState(false); // 查看大图
     const [dragOver, setDragOver] = useState(false); // 拖拽悬停高亮
+    const [selection, setSelection] = useState<Selection | null>(null); // 选区（原图坐标）
+    const selectionRef = useRef<Selection | null>(null);
+    selectionRef.current = selection;
+    const [marqueeShape, setMarqueeShape] = useState<"rect" | "ellipse">("rect");
+    const [pickedColor, setPickedColor] = useState("#ffffff"); // 填充颜色
+    const selectStartRef = useRef<{ x: number; y: number } | null>(null);
     const [cropMode, setCropMode] = useState(false); // 裁剪模式
     const [cropRect, setCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null); // 裁剪框（原图坐标）
     const [lockRatio, setLockRatio] = useState(true); // 裁剪锁定原图比例
@@ -173,6 +180,32 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                 context.fillRect(point.x - 4, point.y - 4, 8, 8);
                 context.strokeRect(point.x - 4, point.y - 4, 8, 8);
             }
+            context.restore();
+        }
+        // 选区（蚂蚁线）：原图坐标 -> 预览像素坐标
+        const sel = selectionRef.current;
+        if (sel && sel.points.length >= 2 && !pending && (tool === "marquee" || tool === "lasso" || tool === "fill")) {
+            const pts = sel.points.map((p) => sourceToPreview(p, size.width, size.height, transform, drawScale, out.width, out.height));
+            context.save();
+            context.strokeStyle = "#fff";
+            context.lineWidth = 1;
+            context.setLineDash([4, 4]);
+            context.beginPath();
+            if (sel.kind === "ellipse") {
+                const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+                const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
+                context.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.max(1, (x1 - x0) / 2), Math.max(1, (y1 - y0) / 2), 0, 0, Math.PI * 2);
+            } else {
+                context.moveTo(pts[0].x, pts[0].y);
+                for (let i = 1; i < pts.length; i++) context.lineTo(pts[i].x, pts[i].y);
+                if (sel.kind === "lasso") context.closePath();
+                if (sel.kind === "rect") {
+                    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+                    const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
+                    context.rect(x0, y0, x1 - x0, y1 - y0);
+                }
+            }
+            context.stroke();
             context.restore();
         }
     }, [layers, size, adjust, transform, previewScale, viewScale, selectedId, tool, cropMode]);
@@ -398,6 +431,22 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             setCropRect({ x: point.x, y: point.y, w: 0, h: 0 });
             return;
         }
+        if (tool === "picker") {
+            const painted = pointerToPainted(event);
+            const context = previewRef.current?.getContext("2d");
+            if (context) {
+                const px = Math.max(0, Math.min(context.canvas.width - 1, Math.round(painted.x)));
+                const py = Math.max(0, Math.min(context.canvas.height - 1, Math.round(painted.y)));
+                const data = context.getImageData(px, py, 1, 1).data;
+                if (data[3] > 0) setPickedColor(`#${[data[0], data[1], data[2]].map((v) => v.toString(16).padStart(2, "0")).join("")}`);
+            }
+            return;
+        }
+        if (tool === "marquee" || tool === "lasso") {
+            selectStartRef.current = point;
+            setSelection({ kind: tool === "lasso" ? "lasso" : marqueeShape, points: [point, point] });
+            return;
+        }
         if (tool === "move") {
             const active = layers.find((layer) => layer.id === selectedId && layer.visible);
             if (active) {
@@ -471,6 +520,16 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     };
 
     const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+        if ((tool === "marquee" || tool === "lasso") && selectStartRef.current) {
+            const point = pointerToCanvas(event);
+            const start = selectStartRef.current;
+            if (tool === "lasso") {
+                setSelection((prev) => prev ? { ...prev, points: [...prev.points, point] } : prev);
+            } else {
+                setSelection({ kind: marqueeShape, points: [start, point] });
+            }
+            return;
+        }
         if (cropMode && cropStartRef.current) {
             const point = pointerToCanvas(event);
             const start = cropStartRef.current;
@@ -509,6 +568,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
 
     const onPointerUp = () => {
         const buffer = eraserRef.current;
+        selectStartRef.current = null;
         resizeRef.current = null;
         dragRef.current = null;
         drawRef.current = false;
@@ -520,6 +580,58 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         // 擦除结果只挂 canvas 作为绘制源，绝不在交互路径里做 PNG 编码（4K PNG 编码 ~600ms）。
         // dataUrl 延后到「完成并合成」时一次性生成，保证每一笔擦除都跟手。
         setLayers((prev) => prev.map((layer) => (layer.id === id ? { ...layer, canvas: finished } : layer)));
+        scheduleRender();
+    };
+
+    // 对选区执行删除(擦成透明)/填充。作用在选中图层的离屏 canvas 上。
+    const applySelection = async (op: "delete" | "fill") => {
+        const sel = selectionRef.current;
+        if (!sel || sel.points.length < 2 || !selected) { setError("请先在图片上框选区域"); return; }
+        const layer = selected;
+        let canvas = layer.canvas;
+        if (!canvas) {
+            const image = await loadImage(layer.dataUrl);
+            canvas = document.createElement("canvas");
+            canvas.width = image.width;
+            canvas.height = image.height;
+            canvas.getContext("2d")?.drawImage(image, 0, 0);
+        }
+        const context = canvas.getContext("2d");
+        if (!context) return;
+        pushHistory();
+        // 原图坐标 -> 图层图片像素坐标
+        const toImage = (value: { x: number; y: number }) => {
+            let dx = value.x - (layer.x + layer.width / 2);
+            let dy = value.y - (layer.y + layer.height / 2);
+            const angle = (-layer.rotation * Math.PI) / 180;
+            const rx = dx * Math.cos(angle) - dy * Math.sin(angle);
+            const ry = dx * Math.sin(angle) + dy * Math.cos(angle);
+            dx = layer.flipH ? -rx : rx;
+            dy = layer.flipV ? -ry : ry;
+            return { x: ((dx + layer.width / 2) / layer.width) * canvas.width, y: ((dy + layer.height / 2) / layer.height) * canvas.height };
+        };
+        const pts = sel.points.map(toImage);
+        context.save();
+        context.beginPath();
+        if (sel.kind === "ellipse") {
+            const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+            const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
+            context.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.max(1, (x1 - x0) / 2), Math.max(1, (y1 - y0) / 2), 0, 0, Math.PI * 2);
+        } else {
+            context.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i++) context.lineTo(pts[i].x, pts[i].y);
+            context.closePath();
+        }
+        context.clip();
+        if (op === "delete") {
+            context.clearRect(0, 0, canvas.width, canvas.height);
+        } else {
+            context.fillStyle = pickedColor;
+            context.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        context.restore();
+        setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas } : item)));
+        setSelection(null);
         scheduleRender();
     };
 
@@ -652,13 +764,22 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     ] as const).map(([cols, rows]) => ({ key: `${cols}x${rows}`, label: `${cols} × ${rows} 网格`, onClick: () => void splitLayer(cols, rows) })) };
 
     return (
-        <Modal title={null} open={open} onCancel={requestClose} footer={null} width={1600} styles={{ body: { paddingTop: 12 }, close: { top: -34, right: -34, zIndex: 2 } }} centered destroyOnHidden>
+        <Modal title={null} open={open} onCancel={requestClose} footer={null} width={1600} styles={{ body: { paddingTop: 40 }, close: { top: 12, right: 12, zIndex: 2 } }} centered destroyOnHidden>
             <div className="flex max-h-[86vh] flex-col gap-3">
                 {/* 区域1：工具栏（PS 风格纯图标 + tooltip） */}
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-black/10 px-1.5 py-1 dark:border-white/10">
                     <Tooltip title="移动 (V)"><button type="button" className={`${iconToolbar} ${tool === "move" ? iconToolbarActive : ""}`} onClick={() => { setTool("move"); setCropMode(false); }}><Move className="size-4" /></button></Tooltip>
                     <Tooltip title="擦除 (E)"><button type="button" className={`${iconToolbar} ${tool === "eraser" ? iconToolbarActive : ""}`} onClick={() => { setTool("eraser"); setCropMode(false); }}><Eraser className="size-4" /></button></Tooltip>
                     <Tooltip title="文字 (T)"><button type="button" className={`${iconToolbar} ${tool === "text" ? iconToolbarActive : ""}`} onClick={() => { setTool("text"); setCropMode(false); }}><Type className="size-4" /></button></Tooltip>
+                    <Dropdown trigger={["click"]} menu={{ items: [
+                        { key: "rect", label: "矩形选框", icon: <Square className="size-4" />, onClick: () => { setMarqueeShape("rect"); setTool("marquee"); setCropMode(false); } },
+                        { key: "ellipse", label: "椭圆选框", icon: <Circle className="size-4" />, onClick: () => { setMarqueeShape("ellipse"); setTool("marquee"); setCropMode(false); } },
+                    ] }}>
+                        <Tooltip title="选框 (M)"><button type="button" className={`${iconToolbar} ${tool === "marquee" ? iconToolbarActive : ""}`}><Square className="size-4" /></button></Tooltip>
+                    </Dropdown>
+                    <Tooltip title="套索 (L)"><button type="button" className={`${iconToolbar} ${tool === "lasso" ? iconToolbarActive : ""}`} onClick={() => { setTool("lasso"); setCropMode(false); }}><Lasso className="size-4" /></button></Tooltip>
+                    <Tooltip title="取色器 (I)"><button type="button" className={`${iconToolbar} ${tool === "picker" ? iconToolbarActive : ""}`} onClick={() => { setTool("picker"); setCropMode(false); }}><Pipette className="size-4" /></button></Tooltip>
+                    <Tooltip title="填充 (G)"><button type="button" className={`${iconToolbar} ${tool === "fill" ? iconToolbarActive : ""}`} onClick={() => { setTool("fill"); setCropMode(false); }}><PaintBucket className="size-4" /></button></Tooltip>
                     <ToolDivider />
                     <Tooltip title="添加图片 / PSD"><label className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs transition hover:bg-current/10"><ImagePlus className="size-4" />添加图片<input type="file" accept="image/*,.psd,image/vnd.adobe.photoshop" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} /></label></Tooltip>
                     <Tooltip title="裁剪 (C)"><button type="button" className={`${iconToolbar} ${cropMode ? iconToolbarActive : ""}`} onClick={() => cropMode ? cancelCrop() : (setTool("move"), setCropMode(true))}><Crop className="size-4" /></button></Tooltip>
@@ -718,6 +839,16 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                                         </button>
                                     );
                                 })}
+                            </div>
+                        ) : null}
+                        {tool === "marquee" || tool === "lasso" || tool === "fill" || tool === "picker" ? (
+                            <div className="flex items-center gap-2 rounded-lg border border-black/10 p-2 text-xs dark:border-white/10">
+                                <input type="color" value={pickedColor} onChange={(e) => setPickedColor(e.target.value)} className="size-7 cursor-pointer rounded border border-black/10 bg-transparent p-0.5 dark:border-white/10" title="填充颜色" />
+                                <span className="opacity-60">取色 / 填充色</span>
+                                <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
+                                <Button size="small" icon={<Trash2 className="size-3.5" />} onClick={() => void applySelection("delete")} disabled={!selection}>删除选区</Button>
+                                <Button size="small" icon={<PaintBucket className="size-3.5" />} onClick={() => void applySelection("fill")} disabled={!selection}>填充选区</Button>
+                                <span className="opacity-45">{tool === "picker" ? "点击图片取色" : tool === "fill" ? "框选后填充" : "拖拽框选 / 套索绘制"}</span>
                             </div>
                         ) : null}
                         {error ? <div className="text-xs text-red-500">{error}</div> : null}
