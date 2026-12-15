@@ -60,6 +60,7 @@ export type CanvasNodeMetadata = {
     retryWithCurrentImageInputs?: boolean;
     model?: string;
     workflowRef?: import("@/lib/workflow-channel").WorkflowRef;
+    queuePosition?: number;
     channelId?: string;
     size?: string;
     quality?: string;
@@ -136,6 +137,8 @@ export type CanvasNodeMetadata = {
     layers?: CanvasNodeLayer[];
     // 该节点的图片任务是拆层任务：多图结果落为图层组，而不是平铺的批量子节点
     layerDecomposition?: boolean;
+    // 像素编辑合成的节点：有图层，但下方仍保留 prompt 面板用于继续交给 AI 迭代
+    pixelEditComposite?: boolean;
     directorProject?: unknown;
 };
 

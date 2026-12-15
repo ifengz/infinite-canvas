@@ -5,7 +5,7 @@ import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, Mous
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
-import { ChevronLeft, ChevronRight, Download, Globe2, History, Home, ImageIcon, Images, Layers3, List, Maximize, Menu, Bot, Music2, Pause, Play, Plus, Redo2, Settings2, Trash2, Undo2, Upload, Video, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Globe2, History, Home, ImageIcon, Images, Layers3, List, Maximize, Menu, Bot, Music2, Pause, Play, Plus, Redo2, Settings2, Sparkles, Trash2, Undo2, Upload, Video, Volume2, VolumeX, X } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { stopCanvasTask } from "@/services/api/canvas-tasks";
@@ -14,7 +14,7 @@ import { createCanvasAudioTask, pollCanvasAudioTaskStatus, type CanvasAudioTask 
 import { createVideoGenerationTask, pollVideoGenerationTaskStatus, VIDEO_POLL_INTERVAL_MS, type VideoResponse } from "@/services/api/video";
 import { isUCloudAudioConfig } from "@/services/api/ucloud";
 import { comfyOutputStorageKey, getWorkflowTask, submitWorkflowTask, workflowMediaSource, type WorkflowGenerationTask } from "@/services/api/workflow-generation";
-import type { WorkflowRef } from "@/lib/workflow-channel";
+import type { WorkflowRef, WorkflowSummary } from "@/lib/workflow-channel";
 import { channelProtocolForConfig, defaultConfig, type AiConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { canvasModelConfig, toolbarModelTarget } from "../utils/canvas-model-selection";
 import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, getProxyUrl, preloadImagePreviews, preloadLocalImages, resolveImageUrl, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
@@ -64,6 +64,8 @@ import { CanvasNodeContextMenu, type ImageMenuAction } from "../components/canva
 import type { CanvasImageAngleParams, ProductShot } from "../components/canvas-node-angle-dialog";
 import { CanvasNodeCropDialog, type CanvasImageCropRect } from "../components/canvas-node-crop-dialog";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "../components/canvas-node-mask-edit-dialog";
+import { CanvasPixelEditorDialog, type PixelEditorConfirmPayload } from "../components/canvas-pixel-editor-dialog";
+import { CanvasLocalWorkflowDialog } from "../components/canvas-local-workflow-dialog";
 import { CanvasNodeSplitDialog, type CanvasImageSplitParams } from "../components/canvas-node-split-dialog";
 import { CanvasNodeUpscaleDialog, type CanvasImageUpscaleParams } from "../components/canvas-node-upscale-dialog";
 import { buildNodeChatMessages, buildNodeGenerationContext, hydrateNodeGenerationContext, resourceNodesToGenerationInputs, type NodeGenerationContext, type NodeGenerationInput } from "../components/canvas-node-generation";
@@ -283,8 +285,12 @@ function CanvasRefreshShell() {
     );
 }
 
-function ConnectionCreateMenu({ pending, onCreate, onClose }: { pending: PendingConnectionCreate; onCreate: (type: CanvasNodeType) => void; onClose: () => void }) {
+function ConnectionCreateMenu({ pending, sourceNode, onCreate, onRunLocalWorkflow, onClose }: { pending: PendingConnectionCreate; sourceNode: CanvasNodeData | null; onCreate: (type: CanvasNodeType) => void; onRunLocalWorkflow: (workflow: WorkflowRef) => void; onClose: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const comfyChannel = useConfigStore((state) => state.publicSettings?.modelChannel.channels.find((channel) => channel.protocol === "comfyui"));
+    const localWorkflows = sourceNode ? (comfyChannel?.workflows || [])
+        .filter((entry) => entry.enabled && entry.provider === "comfyui" && entry.capability === "image")
+        .sort((first, second) => (first.sortOrder || 0) - (second.sortOrder || 0) || (first.shortName || first.title || first.workflowId).localeCompare(second.shortName || second.title || second.workflowId, "zh")) : [];
     return (
         <div
             className="absolute z-[120] w-[300px] rounded-[18px] border p-3 shadow-2xl backdrop-blur"
@@ -309,6 +315,30 @@ function ConnectionCreateMenu({ pending, onCreate, onClose }: { pending: Pending
                 <ConnectionCreateOption theme={theme} icon={<Globe2 className="size-5" />} title="全景图" description="文生全景、图生全景" onClick={() => onCreate(CanvasNodeType.Panorama)} />
                 <ConnectionCreateOption theme={theme} icon={<Layers3 className="size-5" />} title="3D 导演台" description="3D场景、角色、机位" onClick={() => onCreate(CanvasNodeType.Director)} />
                 <ConnectionCreateOption theme={theme} icon={<Settings2 className="size-5" />} title="配置节点" description="模型、尺寸、数量和输入顺序" onClick={() => onCreate(CanvasNodeType.Config)} />
+                {localWorkflows.length > 0 ? (
+                    <>
+                        <div className="mb-1 mt-3 flex items-center gap-1 px-1 text-sm font-medium" style={{ color: theme.node.muted }}>
+                            <Sparkles className="size-3.5" />AI本地模型（快）
+                        </div>
+                        <div className="thin-scrollbar grid max-h-[200px] gap-0.5 overflow-y-auto">
+                            {localWorkflows.map((entry) => (
+                                <button
+                                    key={`${entry.kind}:${entry.workflowId}`}
+                                    type="button"
+                                    title={entry.title || entry.workflowId}
+                                    className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-sm transition"
+                                    style={{ color: theme.node.text }}
+                                    onMouseEnter={(event) => (event.currentTarget.style.background = theme.node.fill)}
+                                    onMouseLeave={(event) => (event.currentTarget.style.background = "transparent")}
+                                    onClick={() => onRunLocalWorkflow({ scope: "system", channelId: comfyChannel?.id || "comfyui", kind: entry.kind || "workflow", workflowId: entry.workflowId })}
+                                >
+                                    <Sparkles className="size-3.5 shrink-0" style={{ color: theme.toolbar.localAccent }} />
+                                    <span className="truncate">{entry.shortName || entry.title || entry.workflowId}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </>
+                ) : null}
             </div>
         </div>
     );
@@ -496,6 +526,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [openDirectorNodeId, setOpenDirectorNodeId] = useState<string | null>(null);
     const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
     const [cropNodeId, setCropNodeId] = useState<string | null>(null);
+    const [pixelEditorNodeId, setPixelEditorNodeId] = useState<string | null>(null);
     const [audioTrimNodeId, setAudioTrimNodeId] = useState<string | null>(null);
     const [audioTrimStart, setAudioTrimStart] = useState(0);
     const [audioTrimEnd, setAudioTrimEnd] = useState(0);
@@ -506,6 +537,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [maskEditNodeId, setMaskEditNodeId] = useState<string | null>(null);
     const [maskEditModel, setMaskEditModel] = useState("");
     const [maskEditChannelId, setMaskEditChannelId] = useState("");
+    const [localWorkflowRun, setLocalWorkflowRun] = useState<{ nodeId: string; workflow: WorkflowRef; summary: WorkflowSummary } | null>(null);
     const [splitNodeId, setSplitNodeId] = useState<string | null>(null);
     const [upscaleNodeId, setUpscaleNodeId] = useState<string | null>(null);
     const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
@@ -1295,6 +1327,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const currentMaskEditModel = maskEditModel || maskEditConfig?.model || "";
     const currentMaskEditChannelId = maskEditChannelId || maskEditConfig?.imageChannelId || "";
     const splitNode = splitNodeId ? nodeById.get(splitNodeId) || null : null;
+    const pixelEditorNode = pixelEditorNodeId ? nodeById.get(pixelEditorNodeId) || null : null;
     const upscaleNode = upscaleNodeId ? nodeById.get(upscaleNodeId) || null : null;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
     const contextMenuNode = contextMenu?.type === "node" ? nodeById.get(contextMenu.nodeId) || null : null;
@@ -2008,6 +2041,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const hidden = hiddenBatchChildIds(current);
         return createCanvasAlignmentContext(current.filter(node => !hidden.has(node.id)), movingIds);
     }, [snapEnabled]);
+
+    // 多选缩放：返回当前选中节点的快照，供手柄按被拖节点的比例同步缩放其它选中节点。
+    const getResizeTargets = useCallback(() => {
+        const selected = selectedNodeIdsRef.current;
+        return nodesRef.current.filter((node) => selected.has(node.id));
+    }, []);
 
     const handleNodeMouseDown = useCallback((event: ReactMouseEvent, nodeId: string) => {
         if (event.button !== 0) return;
@@ -3239,6 +3278,33 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         setCropNodeId(null);
     }, []);
 
+    const confirmPixelEdit = useCallback(async (node: CanvasNodeData, payload: PixelEditorConfirmPayload) => {
+        setPixelEditorNodeId(null);
+        const hideLoading = message.loading("正在合成图片...", 0);
+        try {
+            const image = await uploadImage(payload.composite.dataUrl);
+            const size = fitNodeSize(payload.composite.width, payload.composite.height);
+            const childId = nanoid();
+            const child: CanvasNodeData = {
+                id: childId,
+                type: CanvasNodeType.Image,
+                title: "像素编辑",
+                position: { x: node.position.x + node.width + 96, y: node.position.y },
+                width: size.width,
+                height: size.height,
+                metadata: { ...imageMetadata(image), prompt: node.metadata?.prompt, layers: payload.layers, pixelEditComposite: true },
+            };
+            setNodes((prev) => [...prev, child]);
+            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+            setSelectedNodeIds(new Set([childId]));
+            setDialogNodeId(null);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "合成失败");
+        } finally {
+            hideLoading();
+        }
+    }, [message]);
+
     const splitImageNode = useCallback(
         async (node: CanvasNodeData, params: CanvasImageSplitParams) => {
             if (!node.metadata?.content) return;
@@ -3918,9 +3984,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
 
     const handleGenerateNode = useCallback(
-        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false) => {
+        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false, workflowOverride?: WorkflowRef, workflowInputs?: { mask?: string; size?: string; fieldValues?: Record<string, unknown> }) => {
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
+            if (workflowInputs?.size) generationConfig.size = workflowInputs.size;
             if (sourceNode && (sourceNode.type === CanvasNodeType.Image || sourceNode.type === CanvasNodeType.Video) && !draftTaskId) {
                 const references = mediaPromptReferences(sourceNode, nodesRef.current, connectionsRef.current);
                 const issue = promptIssue(prompt, references, mode === "video" ? generationConfig.videoSeconds : undefined);
@@ -3930,7 +3997,14 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 }
             }
             if (draftTaskId) Object.assign(generationConfig, { videoMode: "normal", vquality: "1080p" });
-            const workflowRef = mode === "text" ? undefined : sourceNode?.metadata?.workflowRef;
+            const workflowRef = mode === "text" ? undefined : workflowOverride ?? sourceNode?.metadata?.workflowRef;
+            const isComfyLocalWorkflow = workflowRef?.scope === "system" && workflowRef.channelId === "comfyui";
+            const workflowSummary = isComfyLocalWorkflow ? (() => {
+                const channels = useConfigStore.getState().publicSettings?.modelChannel.channels || [];
+                const channel = channels.find((item) => item.id === workflowRef.channelId);
+                return channel?.workflows?.find((item) => item.workflowId === workflowRef.workflowId && (item.kind || "workflow") === workflowRef.kind);
+            })() : undefined;
+            const workflowImageSlots = Math.max(1, workflowSummary?.inputs?.imageSlots || 1);
             if (workflowRef && !useUserStore.getState().token) {
                 message.error("工作流生成需要先登录");
                 return;
@@ -4003,7 +4077,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const sourceReference: ReferenceImage[] = sourceNode?.metadata?.content
                         ? [{ id: sourceNode.id, name: `image-${sourceNode.id}.png`, type: sourceNode.metadata.mimeType || "image/png", dataUrl: sourceNode.metadata.content, storageKey: sourceNode.metadata.storageKey }]
                         : [];
-                    const referenceImages = [...generationContext.referenceImages, ...sourceReference];
+                    const referenceImages = isComfyLocalWorkflow
+                        ? [...sourceReference, ...generationContext.referenceImages.filter((image) => image.id !== sourceNode?.id)].slice(0, workflowImageSlots)
+                        : [...generationContext.referenceImages, ...sourceReference];
                     const panoramaPrompt = buildPanoramaPrompt(effectivePrompt, referenceImages.length > 0);
                     const panoramaGenerationConfig = { ...generationConfig, size: PANORAMA_IMAGE_SIZE };
                     const count = getGenerationCount(panoramaGenerationConfig.count);
@@ -4085,7 +4161,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         targetIds.map(async (targetId) => {
                             try {
                                 const task = await submitNodeTask(targetId, targetTaskIds[targetId], async (signal, onServerTask) => workflowRef
-                                    ? await workflowImageTask(await submitCanvasWorkflowTask(workflowRef, panoramaGenerationConfig, "image", panoramaPrompt, referenceImages, [], [], targetId, projectId, targetTaskIds[targetId], () => onServerTask("workflow"), signal))
+                                    ? await workflowImageTask(await submitCanvasWorkflowTask(workflowRef, panoramaGenerationConfig, "image", panoramaPrompt, referenceImages, [], [], targetId, projectId, targetTaskIds[targetId], () => onServerTask("workflow"), signal, workflowInputs?.mask, workflowInputs?.fieldValues))
                                     : await createCanvasImageTask({ ...panoramaGenerationConfig, count: "1", quality: panoramaGenerationConfig.quality === "auto" ? "medium" : panoramaGenerationConfig.quality }, panoramaPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId] }));
                                 if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return true;
                                 if (task.image_url || task.url) {
@@ -4150,7 +4226,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         isImageNode && sourceNode?.metadata?.content && !overwriteExisting
                             ? [{ id: sourceNode.id, name: `image-${sourceNode.id}.png`, type: sourceNode.metadata.mimeType || "image/png", dataUrl: sourceNode.metadata.content, storageKey: sourceNode.metadata.storageKey }]
                             : [];
-                    const referenceImages = [...generationContext.referenceImages, ...sourceReference];
+                    const workflowPrimaryReference: ReferenceImage[] = isComfyLocalWorkflow && isImageNode && sourceNode?.metadata?.content
+                        ? [{ id: sourceNode.id, name: `image-${sourceNode.id}.png`, type: sourceNode.metadata.mimeType || "image/png", dataUrl: sourceNode.metadata.content, storageKey: sourceNode.metadata.storageKey }]
+                        : [];
+                    const referenceImages = isComfyLocalWorkflow
+                        ? [...workflowPrimaryReference, ...generationContext.referenceImages.filter((image) => image.id !== sourceNode?.id)].slice(0, workflowImageSlots)
+                        : [...generationContext.referenceImages, ...sourceReference];
                     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
                     const generationMetadata = {
                         ...buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages),
@@ -4260,7 +4341,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         targetIds.map(async (targetId) => {
                             try {
                                 const task = await submitNodeTask(targetId, targetTaskIds[targetId], async (signal, onServerTask) => workflowRef
-                                    ? await workflowImageTask(await submitCanvasWorkflowTask(workflowRef, generationConfig, "image", requestPrompt, referenceImages, [], [], targetId, projectId, targetTaskIds[targetId], () => onServerTask("workflow"), signal))
+                                    ? await workflowImageTask(await submitCanvasWorkflowTask(workflowRef, generationConfig, "image", requestPrompt, referenceImages, [], [], targetId, projectId, targetTaskIds[targetId], () => onServerTask("workflow"), signal, workflowInputs?.mask, workflowInputs?.fieldValues))
                                     : await createCanvasImageTask({ ...generationConfig, count: "1" }, requestPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId] }), overwriteExisting && targetId === nodeId ? runningRequest : undefined);
                                 if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return true;
                                 if (sourceNode?.metadata?.cameraControl?.enabled && !canvasTaskFailed(task.status)) markGuideStep("used:camera");
@@ -5314,6 +5395,22 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [effectiveConfig, message, openConfigDialog, projectId, isNodeTaskActive, submitNodeTask, handleGenerateNode],
     );
 
+    const runLocalWorkflow = useCallback((node: CanvasNodeData, workflow: WorkflowRef) => {
+        const channels = useConfigStore.getState().publicSettings?.modelChannel.channels || [];
+        const channel = channels.find((item) => item.id === workflow.channelId);
+        const summary = channel?.workflows?.find((item) => item.workflowId === workflow.workflowId && (item.kind || "workflow") === workflow.kind);
+        if (!summary) {
+            message.warning("本地工作流不可用或已停用");
+            return;
+        }
+        const inputs = summary.inputs;
+        if (inputs && (inputs.prompt || inputs.mask || inputs.aspectRatio || inputs.scale || inputs.toggle)) {
+            setLocalWorkflowRun({ nodeId: node.id, workflow, summary });
+            return;
+        }
+        void handleGenerateNode(node.id, "image", node.metadata?.prompt || "", undefined, false, workflow);
+    }, [handleGenerateNode, message]);
+
     const generateImageFromTextNode = useCallback(
         (node: CanvasNodeData) => {
             const prompt = (node.metadata?.content || node.metadata?.prompt || "").trim();
@@ -5612,7 +5709,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [handleGenerateNode]);
 
     // 页面每次渲染都要给每个节点一个元素：props 没变的节点直接复用上次的元素，上千个节点不必每次全建一遍。
-    const nodeCallbacks = [handleNodeMouseDown, hoverNode, unhoverNode, handleConnectStart, getAlignmentContext, handleNodeResize, handleNodeContentChange, handleNodeTitleChange, toggleBatchExpanded, setBatchPrimary, retryNode, convertVideoDraft, viewNodeImage, selectNodeReference, openNodeContextMenu, openDirector, handleConfigNodeChange, toggleNodeComposer, generateConfigNode];
+    const nodeCallbacks = [handleNodeMouseDown, hoverNode, unhoverNode, handleConnectStart, getAlignmentContext, getResizeTargets, handleNodeResize, handleNodeContentChange, handleNodeTitleChange, toggleBatchExpanded, setBatchPrimary, retryNode, convertVideoDraft, viewNodeImage, selectNodeReference, openNodeContextMenu, openDirector, handleConfigNodeChange, toggleNodeComposer, generateConfigNode];
     if (nodeCallbacks.some((callback, index) => callback !== nodeCallbacksRef.current.list[index])) nodeCallbacksRef.current = { list: nodeCallbacks, version: nodeCallbacksRef.current.version + 1 };
     const cachedNodeElement = (node: CanvasNodeData, build: () => ReactElement) => {
         // 被裁出可视范围的节点不留缓存的元素，不留着旧节点数据。
@@ -5628,17 +5725,55 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     };
 
     // 只给面板打开的那一个节点算好元素传进去。不能做成稳定回调：参考输入等派生数据变化时节点的 data 不一定变，面板会显示旧内容。
+    const renderPromptPanel = (panelNode: CanvasNodeData) => (
+        <CanvasNodePromptPanel
+            node={panelNode}
+            viewportSize={size}
+            isRunning={runningNodeId === panelNode.id}
+            mentionReferences={mediaReferencePanel?.mentions ?? mentionReferencesByNodeId.get(panelNode.id) ?? []}
+            canvasPicker={panelNode.type === CanvasNodeType.Image || panelNode.type === CanvasNodeType.Video ? canvasPicker : undefined}
+            connectedNodes={mediaReferencePanel?.connected ?? connectedNodesByNodeId.get(panelNode.id) ?? []}
+            movableReferenceIds={mediaReferencePanel?.movableIds}
+            onMoveReference={moveNodeReference}
+            videoFrameOptions={videoFrameOptionsByNodeId.get(panelNode.id) || []}
+            videoResourceOptions={videoResourceOptionsByNodeId.get(panelNode.id) || []}
+            onPromptChange={handleNodePromptChange}
+            onConfigChange={handleConfigNodeChange}
+            onGenerate={(nodeId, mode, prompt) => {
+                if (panelNode.metadata?.status === "stopped" && !prompt.trim()) void retryNode(panelNode);
+                else void handleGenerateNode(nodeId, mode, prompt);
+            }}
+            onStop={handleStopNode}
+            onDisconnectReference={disconnectNodeReference}
+            onStartReferenceSelection={startNodeReferenceSelection}
+        />
+    );
     const renderPanel = (panelNode: CanvasNodeData) =>
         panelNode.metadata?.layers?.length ? (
-            <CanvasLayerPanel
-                node={panelNode}
-                onVisibilityChange={setLayerVisibility}
-                onMoveLayer={moveLayer}
-                onExtractLayer={extractLayer}
-                onExtractAll={extractAllLayers}
-                onExport={(nodeId) => void exportLayerNode(nodeId)}
-                onClose={() => setDialogNodeId(null)}
-            />
+            panelNode.metadata?.pixelEditComposite ? (
+                <div className="space-y-2">
+                    <CanvasLayerPanel
+                        node={panelNode}
+                        onVisibilityChange={setLayerVisibility}
+                        onMoveLayer={moveLayer}
+                        onExtractLayer={extractLayer}
+                        onExtractAll={extractAllLayers}
+                        onExport={(nodeId) => void exportLayerNode(nodeId)}
+                        onClose={() => setDialogNodeId(null)}
+                    />
+                    {renderPromptPanel(panelNode)}
+                </div>
+            ) : (
+                <CanvasLayerPanel
+                    node={panelNode}
+                    onVisibilityChange={setLayerVisibility}
+                    onMoveLayer={moveLayer}
+                    onExtractLayer={extractLayer}
+                    onExtractAll={extractAllLayers}
+                    onExport={(nodeId) => void exportLayerNode(nodeId)}
+                    onClose={() => setDialogNodeId(null)}
+                />
+            )
         ) : panelNode.type === CanvasNodeType.Config ? (
             <CanvasConfigComposer
                 value={panelNode.metadata?.composerContent ?? panelNode.metadata?.prompt ?? ""}
@@ -5655,29 +5790,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onMove={moveNodeReference}
                 />
             </CanvasConfigComposer>
-        ) : panelNode.type === CanvasNodeType.Director ? null : (
-            <CanvasNodePromptPanel
-                node={panelNode}
-                viewportSize={size}
-                isRunning={runningNodeId === panelNode.id}
-                mentionReferences={mediaReferencePanel?.mentions ?? mentionReferencesByNodeId.get(panelNode.id) ?? []}
-                canvasPicker={panelNode.type === CanvasNodeType.Image || panelNode.type === CanvasNodeType.Video ? canvasPicker : undefined}
-                connectedNodes={mediaReferencePanel?.connected ?? connectedNodesByNodeId.get(panelNode.id) ?? []}
-                movableReferenceIds={mediaReferencePanel?.movableIds}
-                onMoveReference={moveNodeReference}
-                videoFrameOptions={videoFrameOptionsByNodeId.get(panelNode.id) || []}
-                videoResourceOptions={videoResourceOptionsByNodeId.get(panelNode.id) || []}
-                onPromptChange={handleNodePromptChange}
-                onConfigChange={handleConfigNodeChange}
-                onGenerate={(nodeId, mode, prompt) => {
-                    if (panelNode.metadata?.status === "stopped" && !prompt.trim()) void retryNode(panelNode);
-                    else void handleGenerateNode(nodeId, mode, prompt);
-                }}
-                onStop={handleStopNode}
-                onDisconnectReference={disconnectNodeReference}
-                onStartReferenceSelection={startNodeReferenceSelection}
-            />
-        );
+        ) : panelNode.type === CanvasNodeType.Director ? null : renderPromptPanel(panelNode);
 
     if (!projectLoaded) return <CanvasRefreshShell />;
     const renderStageContent = (ids: string[]) => {
@@ -5756,6 +5869,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onHoverEnd={unhoverNode}
                     onConnectStart={handleConnectStart}
                     getAlignmentContext={getAlignmentContext}
+                    getResizeTargets={getResizeTargets}
                     onResize={handleNodeResize}
                     onContentChange={handleNodeContentChange}
                     onTitleChange={handleNodeTitleChange}
@@ -5847,7 +5961,23 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     <CanvasStageContent select={selectVisibleNodeIds} render={renderStageContent} />
 
                     <CanvasSelectionBox />
-                    {pendingConnectionCreate ? <ConnectionCreateMenu pending={pendingConnectionCreate} onCreate={(type) => createConnectedNode(type, pendingConnectionCreate)} onClose={cancelPendingConnectionCreate} /> : null}
+                    {pendingConnectionCreate ? (() => {
+                        const sourceNode = nodeById.get(pendingConnectionCreate.connection.nodeId);
+                        const localSource = sourceNode && isCanvasImageNodeType(sourceNode.type) && sourceNode.metadata?.content ? sourceNode : null;
+                        return (
+                            <ConnectionCreateMenu
+                                pending={pendingConnectionCreate}
+                                sourceNode={localSource}
+                                onCreate={(type) => createConnectedNode(type, pendingConnectionCreate)}
+                                onRunLocalWorkflow={(workflow) => {
+                                    if (!localSource) return;
+                                    cancelPendingConnectionCreate();
+                                    runLocalWorkflow(localSource, workflow);
+                                }}
+                                onClose={cancelPendingConnectionCreate}
+                            />
+                        );
+                    })() : null}
                     {nodeCreatePosition ? (
                         <NodeCreateMenu
                             position={nodeCreatePosition}
@@ -5917,6 +6047,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onToggleDialog={(node) => setDialogNodeId((current) => (current === node.id ? null : node.id))}
                     onGenerateImage={generateImageFromTextNode}
                     onUpload={(node) => handleUploadRequest(node.id)}
+                    onPixelEdit={(node) => setPixelEditorNodeId(node.id)}
                     onExtractAudio={(node) => void extractAudio(node)}
                     onTrimAudio={(node) => setAudioTrimNodeId(node.id)}
                     onDownload={downloadNodeImage}
@@ -5940,6 +6071,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onRetry={retryNode}
                     onToggleFreeResize={(node) => toggleNodeFreeResize(node.id)}
                     onDelete={(node) => deleteNodes(new Set([node.id]))}
+                    onRunLocalWorkflow={runLocalWorkflow}
                 />
 
                 <CanvasToolbar
@@ -6141,6 +6273,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {cropNode?.metadata?.content ? <CanvasNodeCropDialog dataUrl={cropNode.metadata.content} open={Boolean(cropNode)} onClose={() => setCropNodeId(null)} onConfirm={(crop) => cropImageNode(cropNode!, crop)} /> : null}
 
+                {pixelEditorNode?.metadata?.content ? (
+                    <CanvasPixelEditorDialog
+                        dataUrl={pixelEditorNode.metadata.content}
+                        open={Boolean(pixelEditorNode)}
+                        onClose={() => setPixelEditorNodeId(null)}
+                        onConfirm={(payload) => void confirmPixelEdit(pixelEditorNode!, payload)}
+                    />
+                ) : null}
+
                 {maskEditNode?.metadata?.content && maskEditConfig ? (
                     <CanvasNodeMaskEditDialog
                         dataUrl={maskEditNode.metadata.content}
@@ -6161,6 +6302,26 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         onConfirm={(payload) => void maskEditImageNode(maskEditNode!, payload)}
                     />
                 ) : null}
+
+                {localWorkflowRun ? (() => {
+                    const dialogNode = nodeById.get(localWorkflowRun.nodeId);
+                    if (!dialogNode?.metadata?.content) return null;
+                    return (
+                        <CanvasLocalWorkflowDialog
+                            open
+                            workflow={localWorkflowRun.summary}
+                            dataUrl={dialogNode.metadata.content}
+                            initialPrompt={dialogNode.metadata.prompt || ""}
+                            initialSize={dialogNode.metadata.size || effectiveConfig.size}
+                            onClose={() => setLocalWorkflowRun(null)}
+                            onRun={(payload) => {
+                                const run = localWorkflowRun;
+                                setLocalWorkflowRun(null);
+                                void handleGenerateNode(run.nodeId, "image", payload.prompt, undefined, false, run.workflow, { mask: payload.maskDataUrl, size: payload.size, fieldValues: payload.fieldValues });
+                            }}
+                        />
+                    );
+                })() : null}
 
                 {splitNode?.metadata?.content ? <CanvasNodeSplitDialog dataUrl={splitNode.metadata.content} open={Boolean(splitNode)} onClose={() => setSplitNodeId(null)} onConfirm={(params) => splitImageNode(splitNode!, params)} /> : null}
 
@@ -7041,6 +7202,7 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
             startedAt: taskStartedAt,
             durationMs: Date.now() - taskStartedAt,
             progress,
+            queuePosition: completed || failed ? undefined : task.queuePosition,
             imageTaskId: task.id || node.metadata?.imageTaskId,
         };
         if (!completed || !url) return { ...node, metadata };
@@ -7486,7 +7648,7 @@ function canvasTaskFailed(status?: string) {
     return ["failed", "fail", "error", "cancelled", "canceled"].includes((status || "").toLowerCase());
 }
 
-async function submitCanvasWorkflowTask(ref: WorkflowRef, config: AiConfig, mode: "image" | "video" | "audio", prompt: string, images: ReferenceImage[], videos: ReferenceVideo[], audios: ReferenceAudio[], nodeId: string, projectId: string, clientTaskId: string, onServerTask?: () => void, signal?: AbortSignal) {
+async function submitCanvasWorkflowTask(ref: WorkflowRef, config: AiConfig, mode: "image" | "video" | "audio", prompt: string, images: ReferenceImage[], videos: ReferenceVideo[], audios: ReferenceAudio[], nodeId: string, projectId: string, clientTaskId: string, onServerTask?: () => void, signal?: AbortSignal, mask?: string, fieldValues?: Record<string, unknown>) {
     const token = useUserStore.getState().token;
     if (!token) throw new Error("工作流生成需要先登录");
     const [referenceImages, referenceVideos, referenceAudios] = await Promise.all([
@@ -7505,6 +7667,8 @@ async function submitCanvasWorkflowTask(ref: WorkflowRef, config: AiConfig, mode
         referenceImages,
         referenceVideos,
         referenceAudios,
+        mask,
+        fieldValues,
         size: config.size,
         quality: config.quality,
         count: mode === "image" ? 1 : undefined,
@@ -7529,7 +7693,7 @@ async function workflowImageTask(task: WorkflowGenerationTask, token = useUserSt
         return storageKey ? { url, storageKey, width: 0, height: 0, bytes: 0, mimeType: "" } : uploadImage(url, { token });
     })) : [];
     if (useUserStore.getState().token !== token) throw new Error("登录状态已变化");
-    return { id: task.id, source: "workflow", status: task.status === "succeeded" ? "completed" : task.status, progress: task.progress, image_url: images[0]?.url, image_urls: images.map((image) => image.url), imageStorage: images, storageKey: images[0]?.storageKey, width: images[0]?.width, height: images[0]?.height, mimeType: images[0]?.mimeType, bytes: images[0]?.bytes, error: task.error ? { message: task.error } : undefined };
+    return { id: task.id, source: "workflow", status: task.status === "succeeded" ? "completed" : task.status, progress: task.progress, queuePosition: task.status === "queued" ? task.queuePosition : undefined, image_url: images[0]?.url, image_urls: images.map((image) => image.url), imageStorage: images, storageKey: images[0]?.storageKey, width: images[0]?.width, height: images[0]?.height, mimeType: images[0]?.mimeType, bytes: images[0]?.bytes, error: task.error ? { message: task.error } : undefined };
 }
 
 async function workflowVideoTask(task: WorkflowGenerationTask, token = useUserStore.getState().token): Promise<VideoResponse> {

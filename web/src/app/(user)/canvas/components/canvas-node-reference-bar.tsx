@@ -17,9 +17,9 @@ export function CanvasNodeReferenceBar({ nodeId, connectedNodes, onDisconnect, o
     const [drag, setDrag] = useState<{ sourceId: string; targetId?: string } | null>(null);
     const dragType = `application/x-canvas-reference-${nodeId.toLowerCase()}`;
     return (
-        <div className="mb-2">
-            <div className="mb-1.5 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容</div>
-            <div className="thin-scrollbar flex min-h-12 gap-2 overflow-x-auto pb-1">
+        <div className="mb-1.5">
+            <div className="mb-1 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容</div>
+            <div className="thin-scrollbar flex min-h-6 items-center gap-1.5 overflow-x-auto pb-0.5">
                 {references.map((reference) => {
                     const dragProps: HTMLAttributes<HTMLDivElement> | undefined = onMove && movableIds?.has(reference.nodeId) ? {
                         draggable: true,
@@ -55,8 +55,8 @@ export function CanvasNodeReferenceBar({ nodeId, connectedNodes, onDisconnect, o
                     } : undefined;
                     return <ReferenceItem key={reference.id} reference={reference} onRemove={() => onDisconnect?.(reference.nodeId, nodeId)} dragProps={dragProps} />;
                 })}
-                <button type="button" className="grid size-12 shrink-0 place-items-center rounded-xl border bg-transparent transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }} title="从画布选择参考节点" onClick={() => onStartSelection?.(nodeId)}>
-                    <Plus className="size-4" />
+                <button type="button" className="grid size-6 shrink-0 place-items-center rounded-md border bg-transparent transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }} title="从画布选择参考节点" onClick={() => onStartSelection?.(nodeId)}>
+                    <Plus className="size-3" />
                 </button>
             </div>
         </div>
@@ -71,11 +71,11 @@ function ReferenceItem({ reference, onRemove, dragProps }: { reference: CanvasRe
     const previewUrl = useImagePreview(`canvas-node:${projectId}:${reference.nodeId}`, reference.kind === "image" ? reference.previewSource : undefined) || reference.previewUrl;
     return (
         <Popover placement="topLeft" mouseEnterDelay={0.15} content={<ReferencePreview reference={reference} previewUrl={previewUrl} />} arrow={!isMedia} destroyOnHidden={reference.kind === "video"} styles={isMedia ? { container: { padding: 0, background: "transparent", boxShadow: "none" } } : undefined}>
-            <div {...dragProps} className={`group relative grid size-12 shrink-0 place-items-center rounded-xl border [&[draggable=true]]:cursor-grab [&[draggable=true]:active]:opacity-50 ${dragProps?.className ?? ""}`} style={{ background: theme.toolbar.activeBg, borderColor: theme.toolbar.border, outlineColor: theme.node.text }}>
+            <div {...dragProps} className={`group relative grid size-6 shrink-0 place-items-center rounded-md border [&[draggable=true]]:cursor-grab [&[draggable=true]:active]:opacity-50 ${dragProps?.className ?? ""}`} style={{ background: theme.toolbar.activeBg, borderColor: theme.toolbar.border, outlineColor: theme.node.text }}>
                 <span className="grid size-full place-items-center overflow-hidden rounded-[inherit]">
                     {reference.kind === "image" && previewUrl ? <img src={previewUrl} alt="" draggable={dragProps ? false : undefined} className="size-full object-cover" /> : reference.kind === "video" && previewUrl ? <video src={previewUrl} className="size-full object-cover" muted /> : <Icon className="size-4 opacity-65" />}
                 </span>
-                <button type="button" className="absolute right-0 top-0 grid size-5 place-items-center rounded-full border opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label="断开参考连接" title="断开参考连接" onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X className="size-3" /></button>
+                <button type="button" className="absolute -right-1 -top-1 grid size-3.5 place-items-center rounded-full border opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label="断开参考连接" title="断开参考连接" onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X className="size-2.5" /></button>
             </div>
         </Popover>
     );

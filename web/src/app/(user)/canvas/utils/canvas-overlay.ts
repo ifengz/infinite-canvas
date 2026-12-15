@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 const aiTools = ["maskEdit", "superResolve", "layers", "angle", "reversePrompt"];
-const imageToolPriority = ["retry", "replace", "crop", "split", "upscale", "resize", "view", "download", "saveAsset", "uploadImageToCloud", ...aiTools];
+const imageToolPriority = ["retry", "pixelEdit", "replace", "crop", "split", "upscale", "resize", "view", "download", "saveAsset", "uploadImageToCloud", ...aiTools];
 
 export function isAIImageTool(id: string) {
     return aiTools.includes(id);
@@ -27,7 +27,7 @@ export function layoutImageTools<T extends { id: string; label: string }>(tools:
     const toolbarTools: T[] = [];
     const moreTools: T[] = [];
     const widthLimit = Math.min(520, viewportWidth - 16);
-    const labelWidth = viewportWidth >= 260 ? 52 : 0;
+    const labelWidth = viewportWidth >= 260 ? 100 : 0;
     const remaining = { edit: widthLimit - 46 - labelWidth, ai: widthLimit - 14 - labelWidth };
     for (const tool of [...tools].sort((first, second) => rank(first) - rank(second))) {
         const width = showLabels ? 36 + tool.label.length * 12 : 32;

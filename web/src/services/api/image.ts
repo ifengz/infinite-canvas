@@ -58,6 +58,7 @@ export type CanvasImageTask = {
     prompt?: string;
     status: "queued" | "processing" | "completed" | "failed" | string;
     progress?: number;
+    queuePosition?: number;
     url?: string;
     image_url?: string;
     image_urls?: string[];

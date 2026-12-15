@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
@@ -13,10 +13,11 @@ import { imagePreviewLongEdge } from "@/lib/image-thumbnail";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { markGuideStep, useCanvasGuide, useGuideProgress } from "../stores/use-canvas-guide";
-import { subscribeNodeDrag, useCanvasStageStore, useCompactViewport, useNodeDragPosition, useNodeStage } from "../stores/use-canvas-stage-store";
+import { getResizeSizeFor, subscribeNodeDrag, useCanvasStageStore, useCompactViewport, useNodeDragPosition, useNodeStage, type NodeResizeSize } from "../stores/use-canvas-stage-store";
 import { useImagePreview } from "../utils/use-image-preview";
 import { LayerStackContent } from "./canvas-layer-node-content";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
+import { NODE_DEFAULT_SIZE } from "../constants";
 import { CanvasNodeType, type CanvasNodeData, type Position, type ViewportTransform } from "../types";
 import { clampOverlayCenter, editorOffset, useOverlaySize } from "../utils/canvas-overlay";
 import { alignResize, type CanvasAlignmentContext } from "../utils/canvas-alignment";
@@ -54,6 +55,8 @@ type CanvasNodeProps = {
     batchMotion?: { x: number; y: number; index: number };
     onMouseDown: (event: React.MouseEvent, nodeId: string) => void;
     getAlignmentContext: (movingIds: Set<string>) => CanvasAlignmentContext | null;
+    /** 多选缩放时返回所有选中节点快照（至少两个时才算批量）。稳定引用，读 ref。 */
+    getResizeTargets: () => CanvasNodeData[];
     onHoverStart: (nodeId: string) => void;
     onHoverEnd: (nodeId: string) => void;
     onConnectStart: (event: React.MouseEvent, nodeId: string, handleType: "source" | "target") => void;
@@ -127,6 +130,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     onHoverEnd,
     onConnectStart,
     getAlignmentContext,
+    getResizeTargets,
     onResize,
     onContentChange,
     onTitleChange,
@@ -158,10 +162,11 @@ export const CanvasNode = React.memo(function CanvasNode({
             element.style.translate = "";
         };
     }, [data.id, data.position, showPanel]);
-    const resizePreview = useNodeStage((state) => (state.resizePreview?.nodeId === data.id ? state.resizePreview : null));
-    const position = resizePreview?.position ?? dragPosition ?? data.position;
-    const nodeWidth = resizePreview?.width ?? data.width;
-    const nodeHeight = resizePreview?.height ?? data.height;
+    const resizeSize = useNodeStage((state) => getResizeSizeFor(state, data.id));
+    const position = resizeSize?.position ?? dragPosition ?? data.position;
+    const nodeWidth = resizeSize?.width ?? data.width;
+    const nodeHeight = resizeSize?.height ?? data.height;
+    const contentNode = useMemo(() => nodeWidth === data.width && nodeHeight === data.height ? data : { ...data, width: nodeWidth, height: nodeHeight }, [data, nodeHeight, nodeWidth]);
     // 面板贴边收拢的位置依赖视口。平移期间沿用平移开始前的视口：跟着每帧改 left 会让浏览器每帧重算整页的合成层，开销和节点数成正比；平移结束后再收拢。
     const settledPanelViewport = useRef<ViewportTransform | null>(null);
     const panelViewport = React.useSyncExternalStore(showPanel ? useCanvasStageStore.subscribe : skipPanelSubscription, () => {
@@ -170,7 +175,7 @@ export const CanvasNode = React.memo(function CanvasNode({
         if (!state.panning) settledPanelViewport.current = state.viewport;
         return settledPanelViewport.current;
     }, () => null);
-    const promptPanel = !data.metadata?.layers?.length && data.type !== CanvasNodeType.Config;
+    const promptPanel = (!data.metadata?.layers?.length || Boolean(data.metadata?.pixelEditComposite)) && data.type !== CanvasNodeType.Config;
     const panelBottom = panelViewport ? panelViewport.y + (position.y + nodeHeight) * panelViewport.k : 0;
     const panelOffset = promptPanel && panelViewport ? editorOffset(panelBottom, viewportSize) : "0px";
     const [hovered, setHovered] = useState(false);
@@ -196,6 +201,8 @@ export const CanvasNode = React.memo(function CanvasNode({
     const inlineText = compact && label && !data.metadata?.status && !data.metadata?.layers?.length && label.length * fontSize + 40 <= nodeWidth && 2 * fontSize + 40 <= nodeHeight && !/[\r\n\t]/.test(label);
     const activeBorder = isSelected || isConnectionTarget ? selectionBlue : `${selectionBlue}80`;
     const imageBorderColor = isActive ? activeBorder : isRelated && !isBatchChild ? theme.node.muted : "transparent";
+    // 蓝边只出现在少数高亮节点：仅这些节点订阅缩放，用 1/k 补偿边宽；其余节点 selector 恒为 1，缩放时不重渲染。
+    const edgeScale = useCanvasStageStore((state) => isActive || isRelated || isGroupDropTarget ? 1 / state.viewport.k : 1);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const titleInputRef = useRef<HTMLInputElement>(null);
     const resizeRef = useRef({
@@ -277,7 +284,7 @@ export const CanvasNode = React.memo(function CanvasNode({
 
     const resizeFrameRef = useRef<number | null>(null);
     const resizePointerRef = useRef({ x: 0, y: 0, altKey: false });
-    const resizeResultRef = useRef<{ width: number; height: number; position: Position } | null>(null);
+    const resizeResultRef = useRef<{ width: number; height: number; position: Position; sizes?: Readonly<Record<string, NodeResizeSize>> } | null>(null);
     // 调整大小过程中只更新舞台 store 里的预览（本节点和相连的连线重渲染），松手才写回 nodes。
     const applyResize = useCallback(() => {
         resizeFrameRef.current = null;
@@ -298,10 +305,25 @@ export const CanvasNode = React.memo(function CanvasNode({
         const scaledWidth = ratio ? Math.max(minWidth, minHeight * ratio, Math.abs(dx) >= Math.abs(dy) ? rawWidth : rawHeight * ratio) : rawWidth;
         const { width, height, guides } = alignResize(resizePointerRef.current.altKey ? null : resizeRef.current.alignment,
             scaledWidth, ratio ? scaledWidth / ratio : rawHeight, fromLeft, fromTop, ratio, 7 / scale);
+        const position = { x: fromLeft ? startRight - width : resizeRef.current.startLeft, y: fromTop ? startBottom - height : resizeRef.current.startTop };
 
-        resizeResultRef.current = { width, height, position: { x: fromLeft ? startRight - width : resizeRef.current.startLeft, y: fromTop ? startBottom - height : resizeRef.current.startTop } };
-        useCanvasStageStore.getState().setResizePreview({ nodeId: data.id, ...resizeResultRef.current }, guides);
-    }, [data.id]);
+        // 多选缩放：被拖节点按自身尺寸变化的比例，同步算出所有选中节点的目标尺寸，位置保持各自不动。
+        const targets = getResizeTargets();
+        let sizes: Record<string, NodeResizeSize> | undefined;
+        if (targets.length > 1 && targets.some((node) => node.id === data.id)) {
+            const scaleX = width / resizeRef.current.startWidth;
+            const scaleY = height / resizeRef.current.startHeight;
+            sizes = {};
+            for (const node of targets) {
+                sizes[node.id] = node.id === data.id
+                    ? { width, height, position }
+                    : { width: Math.round(node.width * scaleX), height: Math.round(node.height * scaleY), position: node.position };
+            }
+        }
+
+        resizeResultRef.current = { width, height, position, sizes };
+        useCanvasStageStore.getState().setResizePreview({ nodeId: data.id, width, height, position, sizes }, guides);
+    }, [data.id, getResizeTargets]);
 
     // 高回报率鼠标的 mousemove 远多于帧数，按帧合并后再写尺寸。
     const handleResizeMove = useCallback(
@@ -329,7 +351,11 @@ export const CanvasNode = React.memo(function CanvasNode({
         if (!result) return;
         // 写回 nodes 和清掉预览放在同一次提交里，节点不会闪回旧尺寸。
         flushSync(() => {
-            onResize(data.id, result.width, result.height, result.position);
+            if (result.sizes) {
+                for (const [nodeId, size] of Object.entries(result.sizes)) onResize(nodeId, size.width, size.height, size.position);
+            } else {
+                onResize(data.id, result.width, result.height, result.position);
+            }
             useCanvasStageStore.getState().setResizePreview(null);
         });
     }, [applyResize, data.id, handleResizeMove, onResize]);
@@ -378,7 +404,6 @@ export const CanvasNode = React.memo(function CanvasNode({
                 onMouseLeave={() => { setHovered(false); onHoverEnd(data.id); }}
                 onMouseDown={(event) => onMouseDown(event, data.id)}
                 onDoubleClick={(event) => { event.stopPropagation(); setIsEditingContent(true); }}
-                onWheelCapture={(event) => event.stopPropagation()}
                 onContextMenu={(event) => onContextMenu(event, data.id)}
             >
                 {label}
@@ -465,7 +490,8 @@ export const CanvasNode = React.memo(function CanvasNode({
                 style={{
                     background: isGroup ? theme.node.panel : hasImageContent || hasVideoContent ? "transparent" : theme.node.fill,
                     borderColor: isGroup ? isGroupDropTarget || isActive ? selectionBlue : theme.node.stroke : hasImageContent ? imageBorderColor : isActive ? activeBorder : isRelated ? theme.node.muted : theme.node.stroke,
-                    boxShadow: isGroupDropTarget ? `0 0 0 2px ${selectionBlue}66` : isSelected && !isGroup ? `0 0 0 4px ${selectionBlue}26` : isActive ? `0 0 0 1px ${selectionBlue}55` : isRelated && !isBatchChild ? `0 0 0 1px ${theme.node.muted}55, 0 18px 48px rgba(0,0,0,.14)` : undefined,
+                    borderWidth: `${(isGroup ? 1 : 2) * edgeScale}px`,
+                    boxShadow: isGroupDropTarget ? `0 0 0 ${2 * edgeScale}px ${selectionBlue}66` : isSelected && !isGroup ? `0 0 0 ${4 * edgeScale}px ${selectionBlue}26` : isActive ? `0 0 0 ${edgeScale}px ${selectionBlue}55` : isRelated && !isBatchChild ? `0 0 0 ${edgeScale}px ${theme.node.muted}55, 0 18px 48px rgba(0,0,0,.14)` : undefined,
                 }}
                 onMouseDown={(event) => onMouseDown(event, data.id)}
                 onDoubleClick={(event) => {
@@ -506,7 +532,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 >
                     {!isGroup ? (
                         <NodeContent
-                            node={data}
+                            node={contentNode}
                             theme={theme}
                             isSelected={isSelected}
                             compact={compact}
@@ -560,7 +586,7 @@ export const CanvasNode = React.memo(function CanvasNode({
             {!referenceSelectionState && showPanel && !isGroup && panel ? (
                 <div
                     ref={panelRef}
-                    className={"absolute top-full z-[70] -translate-x-1/2 pt-4 " + (promptPanel ? "w-max" : data.metadata?.layers?.length ? "w-[420px]" : "w-[500px]")}
+                    className={"absolute top-full z-[70] -translate-x-1/2 pt-4 " + (data.metadata?.layers?.length ? "w-[420px]" : promptPanel ? "w-max" : "w-[500px]")}
                     style={{ maxWidth: Math.max(0, viewportSize.width - 24), left: panelViewport && panelSize.width ? (clampOverlayCenter(panelViewport.x + (position.x + nodeWidth / 2) * panelViewport.k, panelSize.width, viewportSize.width) - panelViewport.x) / panelViewport.k - position.x : "50%", transform: panelViewport ? `scale(${1 / panelViewport.k}) translateY(${panelOffset})` : undefined, transformOrigin: "top center" }}
                 >
                     {panel}
@@ -575,7 +601,7 @@ function NodeContent(props: NodeContentRendererProps) {
     if ((props.node.type === CanvasNodeType.Config || props.node.type === CanvasNodeType.Director) && props.nodeContent) return props.compact ? <CompactPanelContent node={props.node} theme={props.theme} /> : props.nodeContent;
     if (props.isBatchRoot) return props.node.type === CanvasNodeType.Panorama ? <PanoramaNodeContent {...props} /> : <ImageNodeContent {...props} />;
     if (props.node.metadata?.status === "stopped") return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: props.theme.node.muted }}>
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: props.theme.node.muted, transform: contentScaleTransform(props.node) }}>
             <span className="text-sm">已停止</span>
             <button type="button" className="rounded-full border px-3 py-1.5 text-xs" style={{ color: props.theme.node.text, background: props.theme.toolbar.panel, borderColor: props.theme.toolbar.border }} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); props.onRetry?.(props.node); }}>重新生成</button>
         </div>
@@ -599,6 +625,18 @@ const nodeContentRenderers = {
     [CanvasNodeType.Director]: EmptyImageContent,
 } satisfies Partial<Record<CanvasNodeType, (props: NodeContentRendererProps) => ReactNode>>;
 
+// 节点被拉大时，居中的状态/提示/按钮跟着按比例放大，避免大节点里内容缩成一小团。
+function contentScale(node: CanvasNodeData) {
+    const base = NODE_DEFAULT_SIZE[node.type] || NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+    const raw = Math.min(node.width / base.width, node.height / base.height);
+    return Math.max(1, Math.min(4, Number.isFinite(raw) ? Math.round(raw * 100) / 100 : 1));
+}
+
+function contentScaleTransform(node: CanvasNodeData): string | undefined {
+    const scale = contentScale(node);
+    return scale > 1 ? `scale(${scale})` : undefined;
+}
+
 // 计时只在加载中的节点内部走，不再由页面每秒统一刷新（那会让整个画布每秒重渲染一次）。
 function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" | "theme">) {
     const startTimeRef = useRef(Date.now());
@@ -621,26 +659,30 @@ function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" |
         : realProgress;
     const progress = Math.max(realProgress, Math.min(100, smoothProgress));
     const stopLabel = node.metadata?.status === "stopping" ? node.metadata.errorDetails ? "停止失败，请重试停止" : "正在停止" : "";
+    const queuePosition = node.metadata?.queuePosition || 0;
+    const queueLabel = queuePosition > 0 ? `排队中 · 前面还有 ${queuePosition} 个` : "";
+
+    const scaleTransform = contentScaleTransform(node);
 
     if (node.type === CanvasNodeType.Video) {
         return (
-            <div className="flex h-full w-full flex-col justify-between overflow-hidden p-4" style={{ color: theme.node.text }}>
-                <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3">
+            <div className="flex h-full w-full items-center justify-center overflow-hidden p-4" style={{ color: theme.node.text }}>
+                <div className="flex w-full flex-col items-center gap-3" style={{ transform: scaleTransform, transformOrigin: "center" }}>
                     <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: selectionBlue }} />
                     <div className="text-sm font-semibold" style={{ color: selectionBlue }}>
-                        {stopLabel || `正在创作 ${progress}%`}
+                        {stopLabel || queueLabel || `正在创作 ${progress}%`}
                     </div>
                     <span className="rounded-full px-2 py-1 text-xs" style={{ background: theme.toolbar.panel, color: theme.node.text }}>
                         {formatDuration(elapsedMs)}
                     </span>
-                </div>
-                <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px]" style={{ color: theme.node.muted }}>
-                        <span>当前创作进度</span>
-                        <span>{progress}%</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full" style={{ background: theme.node.stroke }}>
-                        <div className="h-full rounded-full transition-all" style={{ width: `${progress}%`, background: selectionBlue }} />
+                    <div className="w-full max-w-[240px] space-y-1">
+                        <div className="flex items-center justify-between text-[11px]" style={{ color: theme.node.muted }}>
+                            <span>当前创作进度</span>
+                            <span>{progress}%</span>
+                        </div>
+                        <div className="h-1.5 overflow-hidden rounded-full" style={{ background: theme.node.stroke }}>
+                            <div className="h-full rounded-full transition-all" style={{ width: `${progress}%`, background: selectionBlue }} />
+                        </div>
                     </div>
                 </div>
             </div>
@@ -648,9 +690,9 @@ function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" |
     }
 
     return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke, transform: scaleTransform }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
-            <span className="text-[10px] tracking-[0.2em]">{stopLabel || (progress > 0 ? `生成中 ${progress}%` : "生成中")}</span>
+            <span className="text-[10px] tracking-[0.2em]">{stopLabel || queueLabel || (progress > 0 ? `生成中 ${progress}%` : "生成中")}</span>
             <span className="rounded-full border px-2 py-1 text-xs tracking-normal" style={{ borderColor: theme.node.stroke, color: theme.node.text }}>
                 {formatDuration(elapsedMs)}
             </span>
@@ -665,7 +707,7 @@ function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" |
 
 function ErrorContent({ node, theme, onRetry }: Pick<NodeContentRendererProps, "node" | "theme" | "onRetry">) {
     return (
-        <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center">
+        <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center" style={{ transform: contentScaleTransform(node), transformOrigin: "center" }}>
             <div className="text-xs leading-5 text-red-300">{node.metadata?.errorDetails || "生成失败"}</div>
             <button
                 type="button"
@@ -705,9 +747,19 @@ function UnknownNodeContent({ theme }: Pick<NodeContentRendererProps, "theme">) 
     );
 }
 
-function TextContent({ node, theme, isEditingContent, textareaRef, mentionReferences, onContentChange, onStopEditing }: NodeContentRendererProps) {
+function TextContent({ node, theme, isEditingContent, textareaRef, mentionReferences, onContentChange, onStopEditing, onResize }: NodeContentRendererProps) {
     const fontSize = node.metadata?.fontSize || 14;
     const textStyle = { fontSize: `${fontSize}px`, lineHeight: `${Math.round(fontSize * 1.65)}px`, color: theme.node.text, boxSizing: "border-box" } as React.CSSProperties;
+    const content = node.metadata?.content || "";
+    const displayRef = useRef<HTMLDivElement>(null);
+
+    // 文本超出时自动增高（只增不减）。只在内容/字号/宽度变化时补齐，尊重手动拉出的尺寸。
+    useLayoutEffect(() => {
+        const el = isEditingContent ? textareaRef.current : displayRef.current;
+        if (!el || !onResize) return;
+        const overflow = el.scrollHeight - el.clientHeight;
+        if (overflow > 2) onResize(node.id, node.width, node.height + overflow + 4);
+    }, [content, fontSize, node.width, isEditingContent, node.id, onResize, textareaRef]);
 
     return (
         <div className="flex h-full w-full flex-col overflow-hidden">
@@ -716,7 +768,7 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
                     ref={textareaRef}
                     className="thin-scrollbar block h-full w-full resize-none overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent p-4 m-0 font-mono outline-none select-text appearance-none"
                     style={textStyle}
-                    value={node.metadata?.content || ""}
+                    value={content}
                     references={mentionReferences}
                     highlightLabels={false}
                     onChange={(value) => onContentChange(node.id, value)}
@@ -730,11 +782,11 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
                 />
             ) : (
                 <div
+                    ref={displayRef}
                     className="thin-scrollbar block h-full w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent p-4 font-mono"
                     style={textStyle}
-                    onWheelCapture={(event) => event.stopPropagation()}
                 >
-                    {node.metadata?.content || <span style={{ color: theme.node.placeholder }}>双击编辑文字</span>}
+                    {content || <span style={{ color: theme.node.placeholder }}>双击编辑文字</span>}
                 </div>
             )}
         </div>
@@ -797,7 +849,7 @@ function PanoramaNodeContent(props: NodeContentRendererProps) {
 function EmptyImageContent({ node, theme, isBatchRoot, batchCount, batchExpanded, batchOpening, batchRecovering, onToggleBatch }: NodeContentRendererProps) {
     const isPanorama = node.type === CanvasNodeType.Panorama;
     const content = (
-        <div className={`flex h-full w-full flex-col items-center justify-center ${isPanorama ? "gap-1.5 px-2" : "gap-3"}`} style={{ color: theme.node.placeholder }}>
+        <div className={`flex h-full w-full flex-col items-center justify-center ${isPanorama ? "gap-1.5 px-2" : "gap-3"}`} style={{ color: theme.node.placeholder, transform: contentScaleTransform(node), transformOrigin: "center" }}>
             {!isPanorama && <div className="flex size-14 items-center justify-center rounded-2xl" style={{ background: theme.toolbar.activeBg }}>
                 <ImageIcon className="size-6 opacity-30" />
             </div>}
@@ -842,7 +894,7 @@ function VideoNodeContent({ node, theme, isSelected, onViewImage, onResize, onCo
     }, [isSelected, node.metadata?.content]);
     if (!node.metadata?.content)
         return (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder }}>
+            <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, transform: contentScaleTransform(node), transformOrigin: "center" }}>
                 <Video className="size-7 opacity-35" />
                 <span className="text-sm">空视频节点</span>
             </div>
@@ -1091,14 +1143,23 @@ function LinkHint({ right, width }: { right: number; width: number }) {
 }
 
 function ConnectionHandleDot({ side, visible, onMouseDown }: { side: "left" | "right"; visible: boolean; onMouseDown: (event: React.MouseEvent) => void }) {
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
-
     return (
         <div
-            className={`absolute top-1/2 z-30 flex size-12 -translate-y-1/2 cursor-crosshair items-center justify-center transition-opacity duration-150 ${side === "left" ? "-left-6" : "-right-6"
-                } ${visible ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
+            className={`absolute top-1/2 z-30 -translate-x-1/2 -translate-y-1/2 ${side === "left" ? "left-0" : "left-full"} ${visible ? "pointer-events-auto" : "pointer-events-none"}`}
             onMouseDown={onMouseDown}
         >
+            {visible ? <ConnectionHandleDotContent /> : null}
+        </div>
+    );
+}
+
+// 圆点和热区按视口缩放反向放大，画布缩小时仍保持屏幕尺寸可见、可拖。
+function ConnectionHandleDotContent() {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const scale = useCanvasStageStore((state) => state.viewport.k);
+    const inverse = Math.min(6, 1 / Math.max(0.15, scale));
+    return (
+        <div className="flex size-12 cursor-crosshair items-center justify-center" style={{ transform: `scale(${inverse})` }}>
             <div className="size-3 rounded-full border-2 transition-all hover:scale-125" style={{ background: theme.node.panel, borderColor: theme.node.muted }} />
         </div>
     );

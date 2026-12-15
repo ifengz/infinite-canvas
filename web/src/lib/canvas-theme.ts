@@ -30,6 +30,7 @@ export const canvasThemes = {
             itemHover: "#e7e5df",
             activeBg: "#e7e5df",
             activeText: "#292524",
+            localAccent: "#3f6fb5",
         },
     },
     dark: {
@@ -59,6 +60,7 @@ export const canvasThemes = {
             itemHover: "#303030",
             activeBg: "#3b3b3b",
             activeText: "#e0e0e0",
+            localAccent: "#8ab0e0",
         },
     },
 };
@@ -71,7 +73,7 @@ function workbench(mode: CanvasColorTheme, background: string, panel: string, fi
         selectedOption: mode === "dark" ? { background: active, color: text, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${accent} 40%, transparent)` } : { background: text, color: panel },
         canvas: { ...base.canvas, background, selectionStroke: accent, selectionFill: active },
         node: { label: muted, fill, panel, stroke: border, activeStroke: accent, text, muted, faint: muted, placeholder: muted },
-        toolbar: { panel, border, item: text, itemHover: fill, activeBg: active, activeText: accent },
+        toolbar: { panel, border, item: text, itemHover: fill, activeBg: active, activeText: accent, localAccent: mode === "dark" ? "#8ab0e0" : "#3f6fb5" },
     };
 }
 

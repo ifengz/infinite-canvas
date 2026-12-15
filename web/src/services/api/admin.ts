@@ -221,6 +221,7 @@ export type AdminModelChannel = {
     remark: string;
     uploadApiKey?: string;
     bridgeId?: string;
+    comfyMode?: string;
     comfyUrl?: string;
     workflowDir?: string;
     workflows?: WorkflowEntry[];
@@ -326,8 +327,17 @@ export type AdminStorageProvider = {
     capacityExceeded: boolean;
 };
 
+export type AdminComfyUISetting = {
+    name: string;
+    enabled: boolean;
+    url: string;
+    timeout: number;
+    workflows: WorkflowEntry[];
+};
+
 export type AdminPrivateSettings = {
     channels: AdminModelChannel[];
+    comfyui: AdminComfyUISetting;
     promptSync: {
         enabled: boolean;
         cron: string;
@@ -533,6 +543,14 @@ export async function fetchAdminSettings(token: string) {
 
 export async function saveAdminSettings(token: string, settings: AdminSettings) {
     return apiPost<AdminSettings>("/api/admin/settings", settings, token);
+}
+
+export async function listComfyUIWorkflows(token: string, url?: string) {
+    return apiGet<string[]>(`/api/admin/comfyui/workflows${url ? `?url=${encodeURIComponent(url)}` : ""}`, undefined, token);
+}
+
+export async function inspectComfyUIWorkflow(token: string, name: string, url?: string) {
+    return apiPost<WorkflowEntry>("/api/admin/comfyui/workflows/inspect", { name, url }, token);
 }
 
 export async function saveModelCapabilities(token: string, channel: AdminModelChannel, draft: ModelCapabilities) {

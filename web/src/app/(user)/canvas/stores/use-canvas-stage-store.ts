@@ -4,6 +4,15 @@ import { create, useStore } from "zustand";
 
 import type { Position, SelectionBox, ViewportTransform } from "../types";
 
+export type NodeResizeSize = { width: number; height: number; position: Position };
+
+/** 读取某个节点的尺寸预览：批量缩放时取 sizes 里的那份，单节点缩放时取预览本身。 */
+export function getResizeSizeFor(state: Pick<CanvasStageStore, "resizePreview">, nodeId: string): NodeResizeSize | null {
+    const preview = state.resizePreview;
+    if (!preview) return null;
+    return preview.sizes?.[nodeId] ?? (preview.nodeId === nodeId ? preview : null);
+}
+
 type CanvasStageStore = {
     /** 实时视口。平移缩放每帧都变，放在 React 渲染树之外，只有世界层等少数订阅者跟着重渲染。 */
     viewport: ViewportTransform;
@@ -25,8 +34,8 @@ type CanvasStageStore = {
     setSelectionBox: (box: SelectionBox | null) => void;
     setPanning: (panning: boolean) => void;
     setHoveredNodeId: (nodeId: string | null) => void;
-    /** 调整大小中的节点尺寸预览，同一时间只有一个节点在调整；松手后写回 nodes 并清空。 */
-    resizePreview: { nodeId: string; width: number; height: number; position: Position } | null;
+    /** 调整大小中的节点尺寸预览：nodeId/width/height/position 是被拖节点的实时值；批量缩放时 sizes 存所有选中节点的目标尺寸。松手后写回 nodes 并清空。 */
+    resizePreview: (NodeResizeSize & { nodeId: string; sizes?: Readonly<Record<string, NodeResizeSize>> }) | null;
     setResizePreview: (preview: CanvasStageStore["resizePreview"], alignmentGuides?: CanvasAlignmentGuides) => void;
 };
 

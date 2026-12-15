@@ -1,17 +1,18 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Brush, Camera, Copy, FileText, Grid2x2, Layers, Lock, LockOpen, Maximize2, Scissors, Sparkles, Upload, ZoomIn } from "lucide-react";
+import { Brush, Camera, Copy, FileText, Grid2x2, Layers, Lock, LockOpen, Maximize2, Scissors, SlidersHorizontal, Sparkles, Upload, ZoomIn } from "lucide-react";
 
 import type { CanvasNodeData } from "../types";
 import { isAIImageTool } from "../utils/canvas-overlay";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { canvasThemes } from "@/lib/canvas-theme";
 
-export function ImageToolRows<T extends { id: string }>({ tools, render, more, viewportWidth }: {
+export function ImageToolRows<T extends { id: string }>({ tools, render, more, localRow, viewportWidth }: {
     tools: T[];
     render: (tool: T) => ReactNode;
     more: ReactNode;
+    localRow?: ReactNode;
     viewportWidth: number;
 }) {
     const { toolbar } = canvasThemes[useThemeStore(state => state.theme)];
@@ -19,22 +20,27 @@ export function ImageToolRows<T extends { id: string }>({ tools, render, more, v
     const edit = tools.filter(tool => !isAIImageTool(tool.id));
     return <div className="grid w-max">
         <div role="group" aria-label="图片编辑" className="flex items-center justify-between">
-            {viewportWidth >= 260 && <span className="w-[52px] shrink-0 border-r text-center font-medium" style={{ borderColor: toolbar.border }}>编辑</span>}
+            {viewportWidth >= 260 && <span className="w-[100px] shrink-0 border-r text-center font-medium" style={{ borderColor: toolbar.border }}>编辑(PS功能)</span>}
             {edit.map(render)}
             {more}
         </div>
-        {ai.length > 0 && <div role="group" aria-label="AI 工具" className="flex items-center justify-between border-t [&_svg]:text-teal-700 dark:[&_svg]:text-teal-400" style={{ borderColor: toolbar.border }}>
-            {viewportWidth >= 260 && <span className="flex w-[52px] shrink-0 items-center justify-center gap-1 border-r font-semibold text-teal-700 dark:text-teal-400" style={{ borderColor: toolbar.border }}><Sparkles size={14} />AI</span>}
+        {ai.length > 0 && <div role="group" aria-label="AI 线上渠道" className="flex items-center justify-between border-t [&_svg]:text-teal-700 dark:[&_svg]:text-teal-400" style={{ borderColor: toolbar.border }}>
+            {viewportWidth >= 260 && <span className="flex w-[100px] shrink-0 items-center justify-center gap-1 border-r text-xs font-semibold text-teal-700 dark:text-teal-400" style={{ borderColor: toolbar.border }}><Sparkles size={14} />AI线上渠道</span>}
             {ai.map(render)}
+        </div>}
+        {localRow && <div role="group" aria-label="AI本地模型" className="flex items-center justify-between border-t" style={{ borderColor: toolbar.border }}>
+            {viewportWidth >= 260 && <span className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap border-r px-2 text-xs font-semibold" style={{ borderColor: toolbar.border, color: toolbar.localAccent }}><Sparkles size={14} />AI本地模型（快）</span>}
+            {localRow}
         </div>}
     </div>;
 }
 
-export type ImageNodeActionToolId = "copyPrompt" | "reversePrompt" | "replace" | "resize" | "maskEdit" | "crop" | "split" | "upscale" | "superResolve" | "layers" | "angle" | "view";
+export type ImageNodeActionToolId = "pixelEdit" | "copyPrompt" | "reversePrompt" | "replace" | "resize" | "maskEdit" | "crop" | "split" | "upscale" | "superResolve" | "layers" | "angle" | "view";
 export type ImageQuickToolId = "info" | "delete" | "saveAsset" | "download" | "edit" | ImageNodeActionToolId;
 
 export type ImageToolHandlers = {
     onUpload: (node: CanvasNodeData) => void;
+    onPixelEdit: (node: CanvasNodeData) => void;
     onToggleFreeResize: (node: CanvasNodeData) => void;
     onMaskEdit: (node: CanvasNodeData) => void;
     onCrop: (node: CanvasNodeData) => void;
@@ -65,12 +71,21 @@ export type ImageQuickToolsConfig = {
 };
 
 // 默认工具有增减时递增版本号，让已保存的快捷工具配置回到新的默认值
-export const IMAGE_QUICK_TOOLS_STORAGE_KEY = "canvas-image-quick-tools-v7";
+export const IMAGE_QUICK_TOOLS_STORAGE_KEY = "canvas-image-quick-tools-v8";
 export const PANORAMA_QUICK_TOOLS_STORAGE_KEY = "canvas-panorama-quick-tools-v1";
 
 const defaultBaseToolIds: ImageQuickToolId[] = ["info", "delete", "saveAsset", "download"];
 
 export const imageToolDefinitions: ImageToolDefinition[] = [
+    {
+        id: "pixelEdit",
+        defaultVisible: true,
+        panelLabel: "像素编辑",
+        label: "像素编辑",
+        title: "本地贴图、擦除、变换、调色",
+        icon: () => <SlidersHorizontal className="size-4" />,
+        run: (node, handlers) => handlers.onPixelEdit(node),
+    },
     {
         id: "copyPrompt",
         defaultVisible: true,

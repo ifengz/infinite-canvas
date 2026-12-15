@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, type ComponentProps } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { ArrowUp, Bot, Check, ChevronDown, ChevronRight, ImageIcon, ImagePlus, LoaderCircle, Maximize2, Music2, Palette, Search, SlidersHorizontal, Square, Star, Video } from "lucide-react";
 import { App, Button, Input, Modal, Popover, Segmented, Tooltip } from "antd";
 import { imageRoles, togglePromptLine, visualPresets } from "../utils/canvas-visual-prompt";
@@ -12,7 +12,7 @@ import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 import { useAutoDLWorkflow } from "@/hooks/use-autodl-workflow";
 import { getAutoDLCapabilities, isAutoDLConfig } from "@/lib/autodl";
 import { defaultConfig, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
-import { canvasModelConfig, sameWorkflow, saveCanvasDefault } from "../utils/canvas-model-selection";
+import { canvasModelConfig, saveCanvasDefault } from "../utils/canvas-model-selection";
 import { editorMaxHeight } from "../utils/canvas-overlay";
 import { CreditSymbol, requestCreditCost } from "@/constant/credits";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -77,12 +77,20 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
     const sourcePrompt = isPanorama ? node.metadata?.panoramaSourcePrompt || "" : node.metadata?.prompt || "";
     const [prompt, setPrompt] = useState(sourcePrompt);
     const [expanded, setExpanded] = useState(false);
-    const [size, saveSize] = useCanvasPreference("prompt-size", { width: mode === "text" ? 500 : 600, height: 108 }, validSize);
+    const [size, saveSize] = useCanvasPreference("prompt-size-v2", { width: mode === "text" ? 500 : 600, height: 76 }, validSize);
     const maxHeight = editorMaxHeight(viewportSize);
     const maxPromptHeight = Math.max(36, Math.min(maxHeight - 84, viewportSize.height - 376));
+    const [editorHeight, setEditorHeight] = useState(size.height);
     const drag = useRef<{ left: number; top: number; start: EditorSize; next: EditorSize; frame: number } | null>(null);
     const editor = useRef<HTMLDivElement>(null);
     useEffect(() => () => { if (drag.current) cancelAnimationFrame(drag.current.frame); }, []);
+    useEffect(() => { setEditorHeight(size.height); }, [node.id, size.height]);
+    // 文本超过当前高度时自动拉高编辑框（不超过上限），用户手动拖拽仍可调整高度。
+    useEffect(() => {
+        const input = editor.current?.querySelector<HTMLElement>('[contenteditable="true"]');
+        if (!input || input.scrollHeight <= input.clientHeight + 2) return;
+        setEditorHeight(Math.min(maxPromptHeight, Math.max(76, input.scrollHeight)));
+    }, [prompt, maxPromptHeight, node.id, size.width]);
     const workflowRef = node.metadata?.workflowRef;
     const billingModel = workflowRef
         ? `workflow:${workflowRef.scope}:${workflowRef.channelId}:${workflowRef.kind}:${workflowRef.workflowId}`
@@ -155,7 +163,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                 onSubmit={submit}
                 submitShortcut="ctrl-enter"
                 className="thin-scrollbar w-full rounded-xl px-2 py-2 text-sm leading-5 outline-none"
-                style={{ background: "transparent", color: theme.node.text, height: `var(--prompt-height, ${size.height}px)`, maxHeight: maxPromptHeight }}
+                style={{ background: "transparent", color: theme.node.text, height: `var(--prompt-height, ${editorHeight}px)`, maxHeight: maxPromptHeight }}
                 placeholder={isPanorama ? "想象你站在场景正中央，上传的东西围绕在你四周。写下：什么场景 + 东西摆在哪。例：厨房，咖啡机在桌上，沥水架在水槽旁。" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
             />
 
@@ -272,7 +280,8 @@ export const CanvasModelPicker = memo(function CanvasModelPicker({ mode, node, o
     const [expanded, setExpanded] = useState("");
     const favorites = useCanvasUiStore((state) => state.favoriteModelIds);
     const descriptions = useConfigStore((state) => state.publicSettings?.modelChannel.modelDescriptions);
-    const { channelOptions, modelLabel } = useModelOptions(config, mode, mode !== "text");
+    const { channelOptions, modelLabel } = useModelOptions(config, mode, false);
+    const publicChannels = useConfigStore((state) => state.publicSettings?.modelChannel.channels);
     const { message } = App.useApp();
     const saving = useCanvasUiStore((state) => state.savingModelDefault);
     const [modeLabel, Icon] = modelModes[mode];
@@ -280,14 +289,17 @@ export const CanvasModelPicker = memo(function CanvasModelPicker({ mode, node, o
     const target = useDefault && open ? undefined : node;
     const workflowKey = mode === "text" ? undefined : `${mode}WorkflowRef` as const;
     const workflow = target ? target.metadata?.workflowRef : workflowKey && config[workflowKey];
+    const workflowName = useMemo(() => {
+        if (!workflow) return "";
+        const channel = (publicChannels || []).find((item) => item.id === workflow.channelId);
+        const entry = channel?.workflows?.find((item) => item.workflowId === workflow.workflowId && item.kind === workflow.kind);
+        return entry ? entry.shortName || entry.title || entry.workflowId : workflow.workflowId;
+    }, [publicChannels, workflow]);
     const { model, activeChannelId: channelId } = canvasModelConfig(config, mode, target?.metadata);
-    const current = channelOptions.find((option) => {
-        if (!workflow) return option.model === model && option.channelId === channelId && !("workflowRef" in option);
-        return "workflowRef" in option && sameWorkflow(option.workflowRef, workflow);
-    });
+    const current = channelOptions.find((option) => !("workflowRef" in option) && option.model === model && option.channelId === channelId);
     type Option = typeof channelOptions[number];
     const name = (option: Option) => "workflowRef" in option ? option.label : modelLabel(option.model, option);
-    const title = current ? name(current) : workflow ? "工作流不可用" : model && channelOptions.some((option) => option.model === model) ? "请选择渠道" : "选择模型";
+    const title = workflow ? `本地 · ${workflowName}` : current ? name(current) : model && channelOptions.some((option) => option.model === model) ? "请选择渠道" : "选择模型";
     const recent = config.recentModels || [];
     const scope = target ? "当前节点" : mode === "text" ? "创作助手 · 文本默认" : "默认模型";
     const latest = mode === "image" && !workflow && /^gpt-image-[12]([.-]5)?$/.test(model) && channelOptions.find((option) => /^gpt-image-2[.-]6$/.test(option.model));
@@ -326,6 +338,7 @@ export const CanvasModelPicker = memo(function CanvasModelPicker({ mode, node, o
         const ids = new Set(channelOptions.map((option) => option.model || option.key));
         const options = tab === "最近" ? recent.flatMap((key) => channelOptions.filter((option) => option.key === key)) : channelOptions;
         for (const option of options) {
+            if ("workflowRef" in option) continue;
             const id = option.model || option.key;
             const channelLabel = [option.channelName, option.protocol].filter(Boolean).join(" · ");
             if (option.channelId) channels.set(option.channelId, channelLabel);
@@ -362,6 +375,10 @@ export const CanvasModelPicker = memo(function CanvasModelPicker({ mode, node, o
                     <select aria-label="筛选渠道" className="min-w-0 flex-1 rounded-md p-2" style={{ background: theme.node.fill }} value={channel} onChange={(event) => { setChannel(event.target.value); setExpanded(""); }}><option value="">全部渠道</option>{[...channels].map(([id, value]) => <option value={id} key={id}>{value}</option>)}</select>
                 </div>}
                 <div className="thin-scrollbar -mx-1 max-h-[min(320px,45dvh)] overflow-y-auto" key={tab + task + channel + query}>
+                    {workflow && <div className="mb-1 rounded-md px-2 py-1.5 text-xs" style={{ background: theme.node.fill }}>
+                        <div className="truncate"><span className="opacity-65">本地工作流：</span><span className="font-medium">{workflowName}</span></div>
+                        <div className="mt-0.5 opacity-55">选择下方模型可切回线上渠道</div>
+                    </div>}
                     {latest && tab === "推荐" && !filtered && !query && <>
                         <button type="button" className="flex w-full justify-between rounded-md bg-current/5 p-2 text-xs" onClick={() => setExpanded(comparison ? "" : "compare-version")}>
                             <span>Image 2.6 可用</span>{comparison ? "收起对比" : "对比新版 →"}
@@ -390,7 +407,7 @@ export const CanvasModelPicker = memo(function CanvasModelPicker({ mode, node, o
                     })}
                     {!entries.length && <div className="py-5 text-center text-xs opacity-70">暂无匹配项</div>}
                 </div>
-                <div className="flex items-center justify-between gap-2 border-t pt-2 text-xs" style={{ borderColor: theme.toolbar.border }}><span className="truncate" style={{ color: theme.node.muted }}>{!target && saving ? "正在保存默认模型…" : current?.channelName || "未匹配渠道"}</span>{settings}</div>
+                <div className="flex items-center justify-between gap-2 border-t pt-2 text-xs" style={{ borderColor: theme.toolbar.border }}><span className="truncate" style={{ color: theme.node.muted }}>{!target && saving ? "正在保存默认模型…" : workflow ? "本地工作流" : current?.channelName || "未匹配渠道"}</span>{settings}</div>
             </div>
         );
     }
@@ -409,7 +426,7 @@ export const CanvasModelPicker = memo(function CanvasModelPicker({ mode, node, o
 
     const showTitle = node || mode === "image" ? "@[620px]:inline" : "@[900px]:inline";
     return <>
-        <button ref={trigger} type="button" data-canvas-no-zoom aria-expanded={open} aria-label={`${label}模型：${title}`} title={`${scope} · ${title} · ${current?.channelName || "未匹配渠道"}`} className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] hover:bg-current/5 ${toolbar ? "shrink" : mode === "video" ? "w-32" : "w-[180px]"}`} style={toolbar && open ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.toolbar.item }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={() => changeOpen(!open)}>
+        <button ref={trigger} type="button" data-canvas-no-zoom aria-expanded={open} aria-label={`${label}模型：${title}`} title={`${scope} · ${title} · ${workflow ? "本地工作流" : current?.channelName || "未匹配渠道"}`} className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] hover:bg-current/5 ${toolbar ? "shrink" : mode === "video" ? "w-32" : "w-[180px]"}`} style={toolbar && open ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.toolbar.item }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={() => changeOpen(!open)}>
             {toolbar ? <><Icon className="size-4 shrink-0" /><span className="hidden shrink-0 @[560px]:inline">{label}</span></> : <ModelIcon model={model} />}
             <span className={`truncate ${toolbar ? `hidden max-w-32 ${showTitle}` : ""}`}>{title}</span>
             {latest && <span className="shrink-0 text-xs font-medium">新</span>}

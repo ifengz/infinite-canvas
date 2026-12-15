@@ -62,6 +62,8 @@ export type WorkflowEntry = {
     kind: WorkflowKind;
     workflowId: string;
     title: string;
+    shortName?: string;
+    sortOrder?: number;
     capability: WorkflowCapability;
     enabled: boolean;
     fields: WorkflowFieldMapping[];
@@ -69,7 +71,18 @@ export type WorkflowEntry = {
     workflowGraph?: WorkflowGraphPreview;
 };
 
-export type WorkflowSummary = Pick<WorkflowEntry, "provider" | "kind" | "workflowId" | "title" | "capability" | "enabled">;
+export type WorkflowInputs = {
+    prompt?: boolean;
+    promptRequired?: boolean;
+    mask?: boolean;
+    maskRequired?: boolean;
+    aspectRatio?: boolean;
+    imageSlots?: number;
+    scale?: { nodeId: string; fieldName: string; default: number; options?: string[] };
+    toggle?: { nodeId: string; fieldName: string; default: boolean; label?: string };
+};
+
+export type WorkflowSummary = Pick<WorkflowEntry, "provider" | "kind" | "workflowId" | "title" | "shortName" | "sortOrder" | "capability" | "enabled"> & { inputs?: WorkflowInputs };
 
 export type WorkflowChannelData = {
     channelId: string;

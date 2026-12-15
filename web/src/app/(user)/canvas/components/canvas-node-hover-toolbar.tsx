@@ -2,13 +2,16 @@
 
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { App, Dropdown, Modal, Segmented, Tooltip } from "antd";
-import { Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, Trash2, Upload, Video } from "lucide-react";
+import { Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, Sparkles, Trash2, Upload, Video } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { formatBytes, getDataUrlByteSize, webSource } from "@/lib/image-utils";
 import { useCopyText } from "@/hooks/use-copy-text";
+import type { WorkflowRef } from "@/lib/workflow-channel";
+import { useConfigStore } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
+import { useUserStore } from "@/stores/use-user-store";
+import { getResizeSizeFor, useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
 import { canvasDockSpace, clampOverlayCenter, layoutImageTools, useOverlaySize } from "../utils/canvas-overlay";
@@ -26,6 +29,7 @@ type CanvasNodeHoverToolbarProps = {
     onToggleDialog: (node: CanvasNodeData) => void;
     onGenerateImage: (node: CanvasNodeData) => void;
     onUpload: (node: CanvasNodeData) => void;
+    onPixelEdit: (node: CanvasNodeData) => void;
     onExtractAudio: (node: CanvasNodeData) => void;
     onTrimAudio: (node: CanvasNodeData) => void;
     onDownload: (node: CanvasNodeData) => void;
@@ -44,6 +48,7 @@ type CanvasNodeHoverToolbarProps = {
     onRetry: (node: CanvasNodeData) => void;
     onToggleFreeResize: (node: CanvasNodeData) => void;
     onDelete: (node: CanvasNodeData) => void;
+    onRunLocalWorkflow?: (node: CanvasNodeData, workflow: WorkflowRef) => void;
 };
 
 type ToolbarTool = {
@@ -67,6 +72,7 @@ export function CanvasNodeHoverToolbar({
     onToggleDialog,
     onGenerateImage,
     onUpload,
+    onPixelEdit,
     onExtractAudio,
     onTrimAudio,
     onDownload,
@@ -85,6 +91,7 @@ export function CanvasNodeHoverToolbar({
     onRetry,
     onToggleFreeResize,
     onDelete,
+    onRunLocalWorkflow,
 }: CanvasNodeHoverToolbarProps) {
     const [quickToolsConfigs, setQuickToolsConfigs] = useState(() => ({
         [IMAGE_QUICK_TOOLS_STORAGE_KEY]: { ids: defaultImageQuickToolIds, showLabels: true },
@@ -94,6 +101,12 @@ export function CanvasNodeHoverToolbar({
     const [draftShowImageToolLabels, setDraftShowImageToolLabels] = useState(true);
     const [imageToolSettingsOpen, setImageToolSettingsOpen] = useState(false);
     const { message } = App.useApp();
+    const { toolbar: toolbarTheme } = canvasThemes[useThemeStore((state) => state.theme)];
+    const comfyChannel = useConfigStore((state) => state.publicSettings?.modelChannel.channels.find((channel) => channel.protocol === "comfyui"));
+    const localWorkflowToken = useUserStore((state) => Boolean(state.token));
+    const localWorkflows = useMemo(() => (comfyChannel?.workflows || [])
+        .filter((entry) => entry.enabled && entry.provider === "comfyui" && entry.capability === "image")
+        .sort((first, second) => (first.sortOrder || 0) - (second.sortOrder || 0) || (first.shortName || first.title || first.workflowId).localeCompare(second.shortName || second.title || second.workflowId, "zh")), [comfyChannel]);
     const node = useCanvasStageStore((state) => state.draggingNode) ? null : targetNode;
     const copyText = useCopyText();
     const isPanorama = isPanoramaNodeType(node?.type);
@@ -147,7 +160,7 @@ export function CanvasNodeHoverToolbar({
         }
         copyText(prompt, "提示词已复制");
     };
-    const imageTools = buildImageToolbarTools(node, { onUpload, onToggleFreeResize, onMaskEdit, onCrop, onSplit, onUpscale, onSuperResolve, onDecomposeLayers, onAngle, onViewImage, onCopyPrompt: copyImagePrompt, onReversePrompt }).filter((tool) => !isPanorama || tool.id !== "replace");
+    const imageTools = buildImageToolbarTools(node, { onUpload, onPixelEdit, onToggleFreeResize, onMaskEdit, onCrop, onSplit, onUpscale, onSuperResolve, onDecomposeLayers, onAngle, onViewImage, onCopyPrompt: copyImagePrompt, onReversePrompt }).filter((tool) => !isPanorama || (tool.id !== "replace" && tool.id !== "pixelEdit"));
 
     function openImageToolSettings() {
         onKeep(node!.id);
@@ -195,6 +208,28 @@ export function CanvasNodeHoverToolbar({
     const { toolbarTools, moreTools } = hasImage
         ? layoutImageTools(tools, quickImageToolIds, showImageToolLabels, viewportSize.width)
         : { toolbarTools: tools, moreTools: [] };
+    const localWorkflowLabel = (entry: (typeof localWorkflows)[number]) => entry.shortName || entry.title || entry.workflowId;
+    const runLocalWorkflow = (entry: (typeof localWorkflows)[number]) => onRunLocalWorkflow?.(node, { scope: "system", channelId: comfyChannel?.id || "comfyui", kind: entry.kind || "workflow", workflowId: entry.workflowId });
+    const localWorkflowRow = hasImage && localWorkflowToken && onRunLocalWorkflow && localWorkflows.length > 0 ? (
+        <Dropdown
+            trigger={["click"]}
+            placement="bottomRight"
+            menu={{
+                style: { maxHeight: "min(440px, 60dvh)", overflowY: "auto" },
+                items: localWorkflows.map((entry) => ({
+                    key: `${entry.kind}:${entry.workflowId}`,
+                    label: localWorkflowLabel(entry),
+                    title: entry.title || entry.workflowId,
+                    icon: <Sparkles className="size-4" style={{ color: toolbarTheme.localAccent }} />,
+                    onClick: () => runLocalWorkflow(entry),
+                })),
+            }}
+        >
+            <button type="button" aria-label="本地模型" title={`本地模型（${localWorkflows.length}）`} className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 transition-colors hover:bg-current/5" style={{ color: toolbarTheme.localAccent }}>
+                <Sparkles className="size-4" />本地模型
+            </button>
+        </Dropdown>
+    ) : null;
 
     const closeImageToolSettings = () => {
         setImageToolSettingsOpen(false);
@@ -231,6 +266,7 @@ export function CanvasNodeHoverToolbar({
                 {!hasImage ? toolbarTools.map(tool => <ToolbarAction key={tool.id} {...tool} showLabel={showImageToolLabels} />) : (
                     <ImageToolRows tools={toolbarTools} viewportWidth={viewportSize.width}
                         render={tool => <ToolbarAction key={tool.id} {...tool} showLabel={showImageToolLabels} />}
+                        localRow={localWorkflowRow}
                         more={
                     <Dropdown
                         key={node.id}
@@ -279,7 +315,7 @@ function ToolbarPosition({ node, viewportSize, onKeep, onLeave, imageToolSetting
     const panning = visibleViewport === null;
     const viewport = visibleViewport ?? useCanvasStageStore.getState().viewport;
     // 调整大小过程中节点的新位置和尺寸只在舞台 store 里，松手才写回节点。
-    const resizePreview = useCanvasStageStore((state) => (state.resizePreview?.nodeId === node?.id ? state.resizePreview : null));
+    const resizePreview = useCanvasStageStore((state) => (node ? getResizeSizeFor(state, node.id) : null));
     const { ref: toolbarRef, size: toolbarSize } = useOverlaySize<HTMLDivElement>(node?.id);
     const [panelHeight, setPanelHeight] = useState(0);
     useLayoutEffect(() => {

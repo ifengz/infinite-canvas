@@ -21,6 +21,7 @@ export type LocalModelChannel = {
     modelCapabilities?: ModelCapabilities;
     uploadApiKey?: string;
     bridgeId?: string;
+    comfyMode?: string;
     comfyUrl?: string;
     workflowDir?: string;
     workflowSummaries?: WorkflowSummary[];
@@ -567,6 +568,7 @@ export function normalizeLocalChannels(config: Partial<AiConfig>): LocalModelCha
         ...(isWorkflowProtocol(channel.protocol || "") ? {
             uploadApiKey: channel.uploadApiKey || "",
             bridgeId: channel.bridgeId || "",
+            comfyMode: channel.comfyMode || "",
             comfyUrl: channel.comfyUrl || "",
             workflowDir: channel.workflowDir || "",
             workflowSummaries: Array.isArray(channel.workflowSummaries) ? channel.workflowSummaries : [],

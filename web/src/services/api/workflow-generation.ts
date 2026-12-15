@@ -34,6 +34,7 @@ export type WorkflowGenerationTask = {
     id: string;
     status: "queued" | "running" | "succeeded" | "failed";
     progress: number;
+    queuePosition?: number;
     urls?: string[];
     error?: string;
 };

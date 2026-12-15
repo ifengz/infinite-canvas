@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { EditorView } from "@uiw/react-codemirror";
 
 import { ChannelModelSelectorModal } from "@/components/channel-model-selector-modal";
+import { ComfyUISettingsPanel } from "@/app/(admin)/admin/settings/components/comfyui-settings-panel";
 import { videoResolutionOptions } from "@/components/video-settings-panel";
 import type { WorkflowChannelSettings } from "@/components/workflow/workflow-channel-pane";
 import { useAutoDLWorkflowNames } from "@/hooks/use-autodl-workflow";
@@ -56,13 +57,13 @@ const emptySettings: AdminSettings = {
         auth: { allowRegister: true, linuxDo: { enabled: false } },
         storage: { mode: "local_indexeddb", allowUserProvider: false },
     },
-    private: { channels: [], promptSync: { enabled: true, cron: "0 0 * * *" }, modelPriceSync: { enabled: true, cron: "0 9 * * *" }, aiLog: { localDirectReportEnabled: false, cleanup: { enabled: false, retentionDays: 14, cron: "0 3 * * *" } }, auth: { linuxDo: { clientId: "", clientSecret: "" } }, storage: { mode: "local_indexeddb", allowUserProvider: false, allowUserGlobalProvider: true, autoSyncAllAssets: false, providers: [], roundRobinCursor: 0, capacityCheck: { enabled: false, cron: "0 */6 * * *" }, capacityLimitBytes: 9 * 1024 * 1024 * 1024 } },
+    private: { channels: [], comfyui: { name: "", enabled: false, url: "", timeout: 600, workflows: [] }, promptSync: { enabled: true, cron: "0 0 * * *" }, modelPriceSync: { enabled: true, cron: "0 9 * * *" }, aiLog: { localDirectReportEnabled: false, cleanup: { enabled: false, retentionDays: 14, cron: "0 3 * * *" } }, auth: { linuxDo: { clientId: "", clientSecret: "" } }, storage: { mode: "local_indexeddb", allowUserProvider: false, allowUserGlobalProvider: true, autoSyncAllAssets: false, providers: [], roundRobinCursor: 0, capacityCheck: { enabled: false, cron: "0 */6 * * *" }, capacityLimitBytes: 9 * 1024 * 1024 * 1024 } },
 };
 const emptyChannel: AdminModelChannel = { id: "", protocol: "openai", name: "", baseUrl: modelChannelDefaultBaseUrls.openai, apiKey: "", apiKeys: [], headers: {}, models: [], weight: 1, timeout: 600, enabled: true, remark: "" };
 const emptyS3StorageProvider: AdminStorageProvider = { id: "", name: "", type: "s3", endpoint: "", region: "auto", bucket: "", bucketInHost: false, accessKeyId: "", secretAccessKey: "", publicBaseUrl: "", pathPrefix: "canvas", username: "", password: "", weight: 1, enabled: true, ownerUserId: "", capacityBytes: 0, capacityCheckedAt: "", capacityExceeded: false };
 const emptyWebDAVStorageProvider: AdminStorageProvider = { ...emptyS3StorageProvider, name: "", type: "webdav", region: "", allowPrivateNetwork: false };
 
-type SettingsTabKey = "public" | "private";
+type SettingsTabKey = "public" | "private" | "comfyui";
 type EditorMode = "visual" | "json";
 const modelTypes = [
     { key: "image", label: "图片", color: "blue" },
@@ -101,8 +102,8 @@ export default function AdminSettingsPage() {
     const { message } = App.useApp();
     const [form] = Form.useForm<AdminSettings>();
     const [activeTab, setActiveTab] = useState<SettingsTabKey>("public");
-    const [editorMode, setEditorMode] = useState<Record<SettingsTabKey, EditorMode>>({ public: "visual", private: "visual" });
-    const [jsonText, setJsonText] = useState<Record<SettingsTabKey, string>>({ public: "", private: "" });
+    const [editorMode, setEditorMode] = useState<Record<SettingsTabKey, EditorMode>>({ public: "visual", private: "visual", comfyui: "visual" });
+    const [jsonText, setJsonText] = useState<Record<SettingsTabKey, string>>({ public: "", private: "", comfyui: "" });
     const [channels, setChannels] = useState<AdminModelChannel[]>([]);
     const [modelSearch, setModelSearch] = useState("");
     const [modelDrawer, setModelDrawer] = useState<{ index: number; tab: string } | null>(null);
@@ -147,7 +148,8 @@ export default function AdminSettingsPage() {
         const label = publicModelLabel(model);
         return source?.name ? `${label} · ${source.name}` : label;
     };
-    const channelWorkflows = useMemo(() => collectChannelWorkflows(channels), [channels]);
+    const comfyWorkflows = (Form.useWatch(["private", "comfyui", "workflows"], { form, preserve: true }) as AdminSettings["private"]["comfyui"]["workflows"] | undefined) || [];
+    const channelWorkflows = useMemo(() => collectChannelWorkflows(channels, comfyWorkflows), [channels, comfyWorkflows]);
     const channelTableData = useMemo(() => channels.map((channel, index) => ({
         ...channel, _index: index, _rowKey: `${index}-${channel.name}-${channel.baseUrl}`,
         matches: isWorkflowProtocol(channel.protocol) ? [] : channelModelRows(channel, modelSearch),
@@ -168,6 +170,7 @@ export default function AdminSettingsPage() {
             setJsonText({
                 public: JSON.stringify(data.public, null, 2),
                 private: JSON.stringify(data.private, null, 2),
+                comfyui: JSON.stringify(data.private.comfyui, null, 2),
             });
             setSettingsLoaded(true);
         } catch (error) {
@@ -246,6 +249,7 @@ export default function AdminSettingsPage() {
             setJsonText({
                 public: JSON.stringify(merged.public, null, 2),
                 private: JSON.stringify(merged.private, null, 2),
+                comfyui: JSON.stringify(merged.private.comfyui, null, 2),
             });
             await useConfigStore.getState().loadPublicSettings().catch(() => undefined);
             message.success("已保存");
@@ -260,7 +264,7 @@ export default function AdminSettingsPage() {
         if (nextMode === "json") {
             setJsonText((current) => ({
                 ...current,
-                [tab]: JSON.stringify(tab === "public" ? normalizePublicSetting(form.getFieldValue(["public"]) as Partial<AdminSettings["public"]>) : normalizePrivateSetting(form.getFieldValue(["private"]) as Partial<AdminSettings["private"]>), null, 2),
+                [tab]: JSON.stringify(tab === "public" ? normalizePublicSetting(form.getFieldValue(["public"]) as Partial<AdminSettings["public"]>) : tab === "comfyui" ? normalizeComfyUI(form.getFieldValue(["private", "comfyui"]) as Partial<AdminSettings["private"]["comfyui"]>) : normalizePrivateSetting(form.getFieldValue(["private"]) as Partial<AdminSettings["private"]>), null, 2),
             }));
             setEditorMode((current) => ({ ...current, [tab]: nextMode }));
             return;
@@ -270,10 +274,11 @@ export default function AdminSettingsPage() {
             message.error("JSON 格式不正确");
             return;
         }
-        form.setFieldsValue({ [tab]: parsed } as Partial<AdminSettings>);
+        if (tab === "comfyui") form.setFieldsValue({ private: { ...normalizePrivateSetting(form.getFieldValue(["private"]) as Partial<AdminSettings["private"]>), comfyui: parsed as AdminSettings["private"]["comfyui"] } });
+        else form.setFieldsValue({ [tab]: parsed } as Partial<AdminSettings>);
         if (tab === "private") setChannels((parsed as AdminSettings["private"]).channels);
         if (tab === "public") setModelCosts((parsed as AdminSettings["public"]).modelChannel.modelCosts);
-        rememberKnownModels({ ...normalizeSettings(form.getFieldsValue(true) as AdminSettings), [tab]: parsed });
+        if (tab !== "comfyui") rememberKnownModels({ ...normalizeSettings(form.getFieldsValue(true) as AdminSettings), [tab]: parsed });
         setEditorMode((current) => ({ ...current, [tab]: nextMode }));
     };
 
@@ -433,7 +438,7 @@ export default function AdminSettingsPage() {
         if (!token) throw new Error("请先登录");
         const values = normalizeSettings(form.getFieldsValue(true) as AdminSettings);
         const nextChannelModels = collectChannelModels(nextChannels);
-        const nextChannelWorkflows = collectChannelWorkflows(nextChannels);
+        const nextChannelWorkflows = collectChannelWorkflows(nextChannels, form.getFieldValue(["private", "comfyui", "workflows"]) || []);
         const nextSettings = normalizeSettings({
             ...values,
             public: { ...values.public, modelChannel: { ...values.public.modelChannel, availableModels: filterModels(values.public.modelChannel.availableModels, nextChannelModels), availableWorkflows: filterModels(values.public.modelChannel.availableWorkflows, nextChannelWorkflows.map((item) => item.value)) } },
@@ -450,6 +455,7 @@ export default function AdminSettingsPage() {
         setJsonText({
             public: JSON.stringify(merged.public, null, 2),
             private: JSON.stringify(merged.private, null, 2),
+            comfyui: JSON.stringify(merged.private.comfyui, null, 2),
         });
         await useConfigStore.getState().loadPublicSettings().catch(() => undefined);
         message.success("已保存");
@@ -463,7 +469,7 @@ export default function AdminSettingsPage() {
             const result = await measureAdminStorageProvider(token, { index, provider });
             const next = normalizeSettings(await fetchAdminSettings(token));
             form.setFieldsValue(next);
-            setJsonText({ public: JSON.stringify(next.public, null, 2), private: JSON.stringify(next.private, null, 2) });
+            setJsonText({ public: JSON.stringify(next.public, null, 2), private: JSON.stringify(next.private, null, 2), comfyui: JSON.stringify(next.private.comfyui, null, 2) });
             message.success(`容量统计完成：${formatStorageBytes(result.bytes)}${result.overLimit ? "，已达到上限并禁用" : ""}`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "容量统计失败");
@@ -483,6 +489,7 @@ export default function AdminSettingsPage() {
                             items={[
                                 { key: "public", label: "公开配置" },
                                 { key: "private", label: "私有配置" },
+                                { key: "comfyui", label: "ComfyUI配置" },
                             ]}
                         />
                         <div className="flex flex-wrap items-center gap-2 py-1.5">
@@ -703,7 +710,25 @@ export default function AdminSettingsPage() {
                                     extensions={[json(), jsonEditorTheme]}
                                     basicSetup={{ foldGutter: true, lineNumbers: true, highlightActiveLine: true, highlightActiveLineGutter: true }}
                                     theme="none"
-                                    onChange={(value) => setJsonText((current) => ({ ...current, public: value }))}
+                                    onChange={(value) => setJsonText((current) => ({ ...current, [activeTab]: value }))}
+                                    style={{ fontSize: 13 }}
+                                />
+                            </div>
+                        )
+                    ) : activeTab === "comfyui" ? (
+                        activeMode === "visual" ? (
+                            <Form form={form} layout="vertical" initialValues={emptySettings} requiredMark={false}>
+                                <ComfyUISettingsPanel form={form} />
+                            </Form>
+                        ) : (
+                            <div style={{ overflow: "hidden", border: "1px solid var(--ant-color-border)", borderRadius: 6 }}>
+                                <CodeMirror
+                                    value={activeJsonText}
+                                    height="520px"
+                                    extensions={[json(), jsonEditorTheme]}
+                                    basicSetup={{ foldGutter: true, lineNumbers: true, highlightActiveLine: true, highlightActiveLineGutter: true }}
+                                    theme="none"
+                                    onChange={(value) => setJsonText((current) => ({ ...current, comfyui: value }))}
                                     style={{ fontSize: 13 }}
                                 />
                             </div>
@@ -1229,13 +1254,6 @@ export default function AdminSettingsPage() {
                                     token={token || ""}
                                     admin={{ index: editingChannelIndex ?? undefined, channel: workflowChannelDraft }}
                                     onChannelChange={(patch) => { channelForm.setFieldsValue(patch); setWorkflowChannelDraft((current) => ({ ...current, ...patch })); }}
-                                    onBridgeDeleted={(bridgeId) => {
-                                        const nextChannels = channels.map((channel) => channel.protocol === "comfyui" && channel.bridgeId === bridgeId ? { ...channel, bridgeId: "" } : channel);
-                                        setChannels(nextChannels);
-                                        form.setFieldValue(["private", "channels"], nextChannels);
-                                        channelForm.setFieldValue("bridgeId", "");
-                                        setWorkflowChannelDraft((current) => current.bridgeId === bridgeId ? { ...current, bridgeId: "" } : current);
-                                    }}
                                     onWorkflowsChange={(workflows) => { channelForm.setFieldValue("workflows", workflows); setWorkflowChannelDraft((current) => ({ ...current, workflows })); }}
                                     onBeforeTest={async () => {
                                         const saved = editingChannelIndex === null ? undefined : channels[editingChannelIndex];
@@ -1382,9 +1400,32 @@ function normalizeModelCosts(items: Partial<AdminSettings["public"]["modelChanne
     return items.filter((item) => item.model).map((item) => ({ model: item.model || "", resolution: item.resolution || "", credits: Math.max(0, Number(item.credits) || 0) }));
 }
 
+function normalizeComfyUI(setting: Partial<AdminSettings["private"]["comfyui"]> = {}): AdminSettings["private"]["comfyui"] {
+    return {
+        name: setting.name || "",
+        enabled: setting.enabled === true,
+        url: (setting.url || "").trim().replace(/\/+$/, ""),
+        timeout: Number(setting.timeout) || 600,
+        workflows: (setting.workflows || []).map((entry) => ({
+            provider: "comfyui",
+            kind: "workflow",
+            workflowId: (entry.workflowId || "").trim(),
+            title: (entry.title || "").trim() || (entry.workflowId || "").trim(),
+            shortName: (entry.shortName || "").trim(),
+            sortOrder: Number(entry.sortOrder) || 0,
+            capability: entry.capability || "image",
+            enabled: entry.enabled !== false,
+            fields: entry.fields || [],
+            workflowJson: entry.workflowJson,
+            workflowGraph: entry.workflowGraph,
+        })),
+    };
+}
+
 function normalizePrivateSetting(setting: Partial<AdminSettings["private"]> = {}): AdminSettings["private"] {
     return {
         channels: (setting.channels || []).map(normalizeChannel),
+        comfyui: normalizeComfyUI(setting.comfyui),
         promptSync: {
             enabled: setting.promptSync?.enabled !== false,
             cron: setting.promptSync?.cron || "0 0 * * *",
@@ -1503,6 +1544,7 @@ function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChan
         billing: normalizedBilling,
         uploadApiKey: item.uploadApiKey || "",
         bridgeId: item.bridgeId || "",
+        comfyMode: item.comfyMode || "",
         comfyUrl: item.comfyUrl || "",
         workflowDir: item.workflowDir || "",
         workflows: item.workflows || [],
@@ -1553,8 +1595,11 @@ function collectChannelModels(channels: AdminModelChannel[]) {
     return uniqueModels(channels.filter((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol)).flatMap((channel) => channel.models || []));
 }
 
-function collectChannelWorkflows(channels: AdminModelChannel[]) {
-    return channels.flatMap((channel) => isWorkflowProtocol(channel.protocol) ? (channel.workflows || []).filter((entry) => entry.enabled && entry.provider === channel.protocol).map((entry) => ({ label: `${channel.name} · ${entry.title || entry.workflowId}（工作流）`, value: `workflow:system:${channel.id}:${entry.kind}:${entry.workflowId}` })) : []);
+function collectChannelWorkflows(channels: AdminModelChannel[], comfyWorkflows: AdminSettings["private"]["comfyui"]["workflows"] = []) {
+    return [
+        ...channels.flatMap((channel) => isWorkflowProtocol(channel.protocol) ? (channel.workflows || []).filter((entry) => entry.enabled && entry.provider === channel.protocol).map((entry) => ({ label: `${channel.name} · ${entry.title || entry.workflowId}（工作流）`, value: `workflow:system:${channel.id}:${entry.kind}:${entry.workflowId}` })) : []),
+        ...comfyWorkflows.filter((entry) => entry.enabled && entry.workflowId).map((entry) => ({ label: `ComfyUI · ${entry.title || entry.workflowId}（工作流）`, value: `workflow:system:comfyui:${entry.kind || "workflow"}:${entry.workflowId}` })),
+    ];
 }
 
 function collectKnownModels(settings: AdminSettings) {
@@ -1659,9 +1704,11 @@ function formatStorageBytes(bytes: number) {
 
 function parseTabJson(tab: "public", value: string): AdminSettings["public"] | null;
 function parseTabJson(tab: "private", value: string): AdminSettings["private"] | null;
-function parseTabJson(tab: SettingsTabKey, value: string): AdminSettings[SettingsTabKey] | null;
-function parseTabJson(tab: SettingsTabKey, value: string): AdminSettings[SettingsTabKey] | null {
+function parseTabJson(tab: "comfyui", value: string): AdminSettings["private"]["comfyui"] | null;
+function parseTabJson(tab: SettingsTabKey, value: string): AdminSettings["public"] | AdminSettings["private"] | AdminSettings["private"]["comfyui"] | null;
+function parseTabJson(tab: SettingsTabKey, value: string): AdminSettings["public"] | AdminSettings["private"] | AdminSettings["private"]["comfyui"] | null {
     try {
+        if (tab === "comfyui") return normalizeComfyUI(JSON.parse(value) as Partial<AdminSettings["private"]["comfyui"]>);
         return tab === "public" ? normalizePublicSetting(JSON.parse(value) as Partial<AdminSettings["public"]>) : normalizePrivateSetting(JSON.parse(value) as Partial<AdminSettings["private"]>);
     } catch {
         return null;
@@ -1686,8 +1733,16 @@ async function collectSettings(form: any, editorMode: Record<SettingsTabKey, Edi
         }
         values.private = privateSetting;
     }
+    if (editorMode.comfyui === "json") {
+        const comfySetting = parseTabJson("comfyui", jsonText.comfyui);
+        if (!comfySetting) {
+            message.error("ComfyUI 配置 JSON 格式不正确");
+            return null;
+        }
+        values.private = { ...values.private, comfyui: comfySetting };
+    }
     const channelModelList = collectChannelModels(values.private.channels);
-    const channelWorkflowList = collectChannelWorkflows(values.private.channels).map((item) => item.value);
+    const channelWorkflowList = collectChannelWorkflows(values.private.channels, values.private.comfyui?.workflows || []).map((item) => item.value);
     // 只有真的读到渠道模型时才做交集过滤；否则一次没读到渠道列表的保存会把可用模型清空。
     if (channelModelList.length) values.public.modelChannel.availableModels = filterModels(values.public.modelChannel.availableModels, channelModelList);
     if (channelWorkflowList.length) values.public.modelChannel.availableWorkflows = filterModels(values.public.modelChannel.availableWorkflows, channelWorkflowList);
