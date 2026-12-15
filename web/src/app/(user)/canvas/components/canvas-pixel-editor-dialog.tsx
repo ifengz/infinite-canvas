@@ -20,6 +20,13 @@ type HistoryEntry = { layers: PixelEditLayer[]; adjust: PixelColorAdjust; transf
 const iconButton = "grid size-7 shrink-0 place-items-center rounded-lg transition hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-25";
 // 预览画布最长边限制：4K 原图不能整张画进预览，否则每次擦除都重绘几千万像素。
 const PREVIEW_EDGE = 1400;
+// 工作画布相对图片的放大系数：四周留白，图片可在其中自由移动/缩放，导出含留白。
+const WORKSPACE_FACTOR = 1.5;
+function makeWorkspace(meta: { width: number; height: number }) {
+    const width = Math.round(meta.width * WORKSPACE_FACTOR);
+    const height = Math.round(meta.height * WORKSPACE_FACTOR);
+    return { width, height, x: Math.round((width - meta.width) / 2), y: Math.round((height - meta.height) / 2) };
+}
 
 export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     dataUrl: string;
@@ -145,11 +152,12 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         setError("");
         void readImageMeta(dataUrl).then((meta) => {
             if (cancelled) return;
+            const ws = makeWorkspace(meta);
             const base: PixelEditLayer = {
                 id: "layer-base", title: "原图", dataUrl, visible: true,
-                x: 0, y: 0, width: meta.width, height: meta.height, rotation: 0, opacity: 1,
+                x: ws.x, y: ws.y, width: meta.width, height: meta.height, rotation: 0, opacity: 1,
             };
-            setSize({ width: meta.width, height: meta.height });
+            setSize({ width: ws.width, height: ws.height });
             setLayers([base]);
             setSelectedId(base.id);
         }).catch(() => setError("读取图片失败"));
@@ -189,20 +197,22 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         setTool("move");
     }, [size, pushHistory]);
 
-    // 上传图片：作为新底图并让画布贴合其尺寸（不留透明边），清空旧图层。
+    // 上传图片：作为新底图放入带留白的工作画布，可在其中自由移动/缩放，清空旧图层。
     const replaceCanvas = useCallback(async (source: string, title: string) => {
         const meta = await readImageMeta(source);
+        const ws = makeWorkspace(meta);
         const base: PixelEditLayer = {
             id: "layer-base", title: title || "原图", dataUrl: source, visible: true,
-            x: 0, y: 0, width: meta.width, height: meta.height, rotation: 0, opacity: 1,
+            x: ws.x, y: ws.y, width: meta.width, height: meta.height, rotation: 0, opacity: 1,
         };
         setHistory([]);
         setAdjust(defaultColorAdjust);
         setTransform(defaultCanvasTransform);
-        setSize({ width: meta.width, height: meta.height });
+        setSize({ width: ws.width, height: ws.height });
         setLayers([base]);
         setSelectedId(base.id);
         setTool("move");
+        setViewScale(1);
         setError("");
     }, []);
 
@@ -448,7 +458,8 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         }
     };
 
-    const toolbarBtn = "flex h-8 items-center gap-1 rounded-md px-2 text-xs transition hover:bg-current/10";
+    const iconToolbar = "grid size-8 shrink-0 place-items-center rounded-md transition hover:bg-current/10 disabled:cursor-not-allowed disabled:opacity-30";
+    const iconToolbarActive = "!bg-blue-500/15 !text-blue-500";
     const moreMenu = { items: [
         { key: "lock", label: `${lockRatio ? "取消" : "锁定"}比例`, icon: <Crop className="size-4" />, onClick: () => setLockRatio((v) => !v) },
         { key: "info", label: "图片信息", icon: <Info className="size-4" />, onClick: () => setViewLarge(true) },
@@ -460,34 +471,32 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     return (
         <Modal title={null} open={open} onCancel={onClose} footer={null} width={1600} styles={{ body: { paddingTop: 12 } }} centered destroyOnHidden>
             <div className="flex max-h-[86vh] flex-col gap-3">
-                {/* 区域1：工具栏 */}
-                <div className="flex flex-wrap items-center gap-1 rounded-lg border border-black/10 p-1.5 dark:border-white/10">
-                    <Segmented size="small" value={tool} onChange={(value) => setTool(value as Tool)} options={[
-                        { label: <span className="flex items-center gap-1"><Move className="size-3.5" />移动</span>, value: "move" },
-                        { label: <span className="flex items-center gap-1"><Eraser className="size-3.5" />擦除</span>, value: "eraser" },
-                        { label: <span className="flex items-center gap-1"><Type className="size-3.5" />文字</span>, value: "text" },
-                    ]} />
-                    <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
-                    <label className={`${toolbarBtn} cursor-pointer`} title="替换图片（新画布）"><ImagePlus className="size-4" />替换图片<input type="file" accept="image/*" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} /></label>
-                    <button type="button" className={`${toolbarBtn} ${cropMode ? "bg-blue-500/15 text-blue-500" : ""}`} title="裁剪" onClick={() => cropMode ? cancelCrop() : (setTool("move"), setCropMode(true))}><Crop className="size-4" />裁剪</button>
-                    <button type="button" className={toolbarBtn} title="下载图片" onClick={() => void downloadImage()}><Download className="size-4" />下载</button>
-                    <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
-                    <Tooltip title="撤销"><button type="button" className={toolbarBtn} disabled={!history.length} onClick={undo}><Undo2 className="size-4" />撤销</button></Tooltip>
-                    <Tooltip title="逆时针旋转 90°"><button type="button" className={toolbarBtn} onClick={() => rotateCanvas(-1)}><RotateCcw className="size-4" /></button></Tooltip>
-                    <Tooltip title="顺时针旋转 90°"><button type="button" className={toolbarBtn} onClick={() => rotateCanvas(1)}><RotateCw className="size-4" /></button></Tooltip>
-                    <Tooltip title="水平翻转"><button type="button" className={toolbarBtn} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipH: !prev.flipH })); }}><FlipHorizontal className="size-4" /></button></Tooltip>
-                    <Tooltip title="垂直翻转"><button type="button" className={toolbarBtn} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipV: !prev.flipV })); }}><FlipVertical className="size-4" /></button></Tooltip>
-                    <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
-                    <Tooltip title="缩小"><button type="button" className={toolbarBtn} onClick={() => setViewScale((v) => Math.max(0.25, +(v - 0.25).toFixed(2)))}><ZoomOut className="size-4" /></button></Tooltip>
-                    <span className="min-w-10 text-center text-xs tabular-nums">{Math.round(viewScale * 100)}%</span>
-                    <Tooltip title="放大"><button type="button" className={toolbarBtn} onClick={() => setViewScale((v) => Math.min(3, +(v + 0.25).toFixed(2)))}><ZoomIn className="size-4" /></button></Tooltip>
-                    <Tooltip title="适应窗口"><button type="button" className={toolbarBtn} onClick={() => setViewScale(1)}><Maximize2 className="size-4" /></button></Tooltip>
-                    <Tooltip title="查看大图"><button type="button" className={toolbarBtn} onClick={() => setViewLarge(true)}><Eye className="size-4" /></button></Tooltip>
-                    <div className="ml-auto flex items-center gap-1">
+                {/* 区域1：工具栏（PS 风格纯图标 + tooltip） */}
+                <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-black/10 px-1.5 py-1 dark:border-white/10">
+                    <Tooltip title="移动 (V)"><button type="button" className={`${iconToolbar} ${tool === "move" ? iconToolbarActive : ""}`} onClick={() => { setTool("move"); setCropMode(false); }}><Move className="size-4" /></button></Tooltip>
+                    <Tooltip title="擦除 (E)"><button type="button" className={`${iconToolbar} ${tool === "eraser" ? iconToolbarActive : ""}`} onClick={() => { setTool("eraser"); setCropMode(false); }}><Eraser className="size-4" /></button></Tooltip>
+                    <Tooltip title="文字 (T)"><button type="button" className={`${iconToolbar} ${tool === "text" ? iconToolbarActive : ""}`} onClick={() => { setTool("text"); setCropMode(false); }}><Type className="size-4" /></button></Tooltip>
+                    <ToolDivider />
+                    <Tooltip title="替换图片"><label className={`${iconToolbar} cursor-pointer`}><ImagePlus className="size-4" /><input type="file" accept="image/*" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} /></label></Tooltip>
+                    <Tooltip title="裁剪 (C)"><button type="button" className={`${iconToolbar} ${cropMode ? iconToolbarActive : ""}`} onClick={() => cropMode ? cancelCrop() : (setTool("move"), setCropMode(true))}><Crop className="size-4" /></button></Tooltip>
+                    <Tooltip title="下载图片"><button type="button" className={iconToolbar} onClick={() => void downloadImage()}><Download className="size-4" /></button></Tooltip>
+                    <ToolDivider />
+                    <Tooltip title="撤销 (Ctrl+Z)"><button type="button" className={iconToolbar} disabled={!history.length} onClick={undo}><Undo2 className="size-4" /></button></Tooltip>
+                    <Tooltip title="逆时针旋转 90°"><button type="button" className={iconToolbar} onClick={() => rotateCanvas(-1)}><RotateCcw className="size-4" /></button></Tooltip>
+                    <Tooltip title="顺时针旋转 90°"><button type="button" className={iconToolbar} onClick={() => rotateCanvas(1)}><RotateCw className="size-4" /></button></Tooltip>
+                    <Tooltip title="水平翻转"><button type="button" className={iconToolbar} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipH: !prev.flipH })); }}><FlipHorizontal className="size-4" /></button></Tooltip>
+                    <Tooltip title="垂直翻转"><button type="button" className={iconToolbar} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipV: !prev.flipV })); }}><FlipVertical className="size-4" /></button></Tooltip>
+                    <ToolDivider />
+                    <Tooltip title="缩小"><button type="button" className={iconToolbar} onClick={() => setViewScale((v) => Math.max(0.25, +(v - 0.25).toFixed(2)))}><ZoomOut className="size-4" /></button></Tooltip>
+                    <span className="w-12 text-center text-xs tabular-nums opacity-70">{Math.round(viewScale * 100)}%</span>
+                    <Tooltip title="放大"><button type="button" className={iconToolbar} onClick={() => setViewScale((v) => Math.min(3, +(v + 0.25).toFixed(2)))}><ZoomIn className="size-4" /></button></Tooltip>
+                    <Tooltip title="适应窗口 (100%)"><button type="button" className={iconToolbar} onClick={() => setViewScale(1)}><Maximize2 className="size-4" /></button></Tooltip>
+                    <Tooltip title="查看大图"><button type="button" className={iconToolbar} onClick={() => setViewLarge(true)}><Eye className="size-4" /></button></Tooltip>
+                    <div className="ml-auto flex items-center gap-0.5">
                         <Dropdown trigger={["click"]} menu={moreMenu} placement="bottomRight">
-                            <button type="button" className={toolbarBtn}><MoreHorizontal className="size-4" />更多</button>
+                            <button type="button" className={iconToolbar}><MoreHorizontal className="size-4" /></button>
                         </Dropdown>
-                        <button type="button" className={toolbarBtn} title="关闭" onClick={onClose}><X className="size-4" /></button>
+                        <Tooltip title="关闭"><button type="button" className={iconToolbar} onClick={onClose}><X className="size-4" /></button></Tooltip>
                     </div>
                 </div>
 
@@ -515,31 +524,28 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                     </div>
 
                     {/* 右侧面板 */}
-                    <div className="thin-scrollbar flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
-                        {/* 区域3：图片信息 */}
-                        <div className="rounded-xl border border-black/10 p-3 dark:border-white/10">
-                            <div className="mb-2 text-sm font-semibold">图片信息</div>
-                            <div className="grid grid-cols-2 gap-y-1.5 text-xs">
-                                <span className="opacity-60">尺寸</span><span className="text-right font-medium tabular-nums">{size.width ? `${size.width} × ${size.height}px` : "读取中"}</span>
-                                <span className="opacity-60">图层</span><span className="text-right font-medium">{layers.length} 层</span>
-                                <span className="opacity-60">处理</span><span className="text-right font-medium">本地 · 不经 AI</span>
-                                <span className="opacity-60">缩放</span><span className="text-right font-medium tabular-nums">{Math.round(viewScale * 100)}%</span>
-                            </div>
+                    <div className="flex min-h-0 flex-col gap-2">
+                        {/* 区域3：图片信息（紧凑两行） */}
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-black/10 px-3 py-2 text-xs dark:border-white/10">
+                            <span className="opacity-60">尺寸 <b className="ml-1 font-medium tabular-nums opacity-100">{size.width ? `${size.width}×${size.height}` : "读取中"}</b></span>
+                            <span className="opacity-60">图层 <b className="ml-1 font-medium opacity-100">{layers.length}</b></span>
+                            <span className="opacity-60">处理 <b className="ml-1 font-medium opacity-100">本地</b></span>
+                            <span className="opacity-60">缩放 <b className="ml-1 font-medium tabular-nums opacity-100">{Math.round(viewScale * 100)}%</b></span>
                         </div>
 
-                        {/* 区域4：调色 + 选中图层控制 */}
-                        <div className="rounded-xl border border-black/10 p-3 dark:border-white/10">
-                            <div className="mb-2 text-sm font-semibold">调色（整图）</div>
-                            <div className="space-y-2.5">
+                        {/* 区域4：调色 + 选中图层控制（紧凑） */}
+                        <div className="rounded-lg border border-black/10 p-2.5 dark:border-white/10">
+                            <div className="mb-1.5 text-xs font-semibold">调色（整图）</div>
+                            <div className="space-y-1">
                                 {(["brightness", "contrast", "saturate", "temperature"] as const).map((key) => (
-                                    <div key={key} className="space-y-1">
+                                    <div key={key}>
                                         <div className="flex items-center justify-between text-xs"><span className="opacity-70">{{ brightness: "亮度", contrast: "对比度", saturate: "饱和度", temperature: "色温" }[key]}</span><span className="font-medium tabular-nums">{adjust[key]}</span></div>
                                         <Slider min={key === "temperature" ? -100 : 0} max={key === "temperature" ? 100 : 200} value={adjust[key]} onChange={(value) => setAdjust((prev) => ({ ...prev, [key]: value }))} onChangeComplete={pushHistory} />
                                     </div>
                                 ))}
                             </div>
                             {selected ? (
-                                <div className="mt-3 space-y-2 border-t border-black/10 pt-3 dark:border-white/10">
+                                <div className="mt-2 space-y-2 border-t border-black/10 pt-2 dark:border-white/10">
                                     <div className="text-xs font-medium opacity-75">选中图层 · {selected.title}</div>
                                     <div className="grid grid-cols-2 gap-2">
                                         <label className="flex items-center gap-2 text-xs"><span className="w-8 opacity-70">缩放</span><InputNumber size="small" min={10} max={400} value={Math.round((selected.width / Math.max(1, size.width)) * 100)} formatter={(value) => `${value}%`} parser={(value) => Number(value?.replace("%", "") || 100)} onChange={(value) => { if (value && value > 0) { const ratio = value / 100 / (selected.width / Math.max(1, size.width)); updateLayer(selected.id, { width: Math.round(selected.width * ratio), height: Math.round(selected.height * ratio) }); } }} /></label>
@@ -553,7 +559,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                                     </div>
                                 </div>
                             ) : null}
-                            <div className="mt-3 space-y-2 border-t border-black/10 pt-3 dark:border-white/10">
+                            <div className="mt-2 space-y-2 border-t border-black/10 pt-2 dark:border-white/10">
                                 <div className="text-xs font-medium opacity-75">添加文字水印</div>
                                 <div className="flex items-center gap-2">
                                     <input type="color" value={textColor} onChange={(event) => setTextColor(event.target.value)} className="size-9 shrink-0 cursor-pointer rounded-lg border border-black/10 bg-transparent p-1 dark:border-white/10" title="文字颜色" />
@@ -563,10 +569,10 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                             </div>
                         </div>
 
-                        {/* 区域5：图层区 */}
-                        <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-black/10 p-3 dark:border-white/10">
-                            <div className="mb-2 flex items-center justify-between text-sm"><span className="font-semibold">图层（{layers.length}）</span><Layers className="size-4 opacity-60" /></div>
-                            <div className="thin-scrollbar max-h-40 space-y-1 overflow-y-auto">
+                        {/* 区域5：图层区（占满剩余高度） */}
+                        <div className="flex min-h-[140px] flex-1 flex-col rounded-lg border border-black/10 p-2.5 dark:border-white/10">
+                            <div className="mb-1.5 flex items-center justify-between text-xs"><span className="font-semibold">图层（{layers.length}）</span><Layers className="size-4 opacity-60" /></div>
+                            <div className="thin-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto">
                                 {[...layers].reverse().map((layer) => (
                                     <div key={layer.id} className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${layer.id === selectedId ? "border-blue-500" : "border-black/10 dark:border-white/10"}`} onClick={() => setSelectedId(layer.id)}>
                                         <LayerThumb layer={layer} />
@@ -625,3 +631,7 @@ const LayerThumb = memo(function LayerThumb({ layer }: { layer: PixelEditLayer }
     }, [layer.canvas, layer.dataUrl]);
     return <canvas ref={ref} width={24} height={24} className="size-6 shrink-0 rounded object-cover" />;
 });
+
+function ToolDivider() {
+    return <span className="mx-1 h-5 w-px shrink-0 bg-black/10 dark:bg-white/10" />;
+}
