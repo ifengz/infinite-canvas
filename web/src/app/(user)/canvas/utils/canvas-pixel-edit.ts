@@ -1,3 +1,8 @@
+import { getProxyUrl } from "@/services/image-storage";
+
+// 图片源：dataUrl 直接用；远程 URL 走代理，避免跨域/鉴权导致加载失败。
+const resolveSrc = (src: string) => (src.startsWith("data:") || src.startsWith("blob:")) ? src : getProxyUrl(src);
+
 /** 像素编辑器图层：位置/尺寸/旋转都相对编辑画布左上角，画布原图尺寸即基准。 */
 export type PixelEditLayer = {
     id: string;
@@ -78,7 +83,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
             resolve(image);
         };
         image.onerror = () => reject(new Error("读取图片失败"));
-        image.src = src;
+        image.src = resolveSrc(src);
     });
 }
 
@@ -93,7 +98,9 @@ function cachedImage(src: string, onDecoded?: () => void): HTMLImageElement | nu
     const image = new Image();
     decodedImageCache.set(src, image);
     image.onload = () => onDecoded?.();
-    image.src = src;
+    // 加载失败清掉缓存，允许下次操作时重试（不立即 onDecoded，避免失败-重绘死循环）。
+    image.onerror = () => { decodedImageCache.delete(src); };
+    image.src = resolveSrc(src);
     return null;
 }
 

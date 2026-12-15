@@ -88,7 +88,12 @@ export function readImageMeta(dataUrl: string) {
         image.onload = done;
         image.onerror = done;
         setTimeout(done, 3000);
-        image.src = dataUrl;
+        // 远程 URL 走代理；dataUrl/blob 直接用。动态 require 避免循环依赖。
+        if (dataUrl.startsWith("data:") || dataUrl.startsWith("blob:") || !/^https?:/i.test(dataUrl)) {
+            image.src = dataUrl;
+        } else {
+            import("@/services/image-storage").then(({ getProxyUrl }) => { image.src = getProxyUrl(dataUrl); }).catch(() => { image.src = dataUrl; });
+        }
     });
 }
 

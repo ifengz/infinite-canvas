@@ -5,6 +5,7 @@ import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip
 import { ArrowDown, ArrowUp, Circle, Copy, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Square, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
+import { getProxyUrl } from "@/services/image-storage";
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
 import { psdFileToDataUrl, splitDataUrl } from "../utils/canvas-image-data";
@@ -132,7 +133,8 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             const image = new Image();
             image.onload = () => { imageCache.current.set(src, image); resolve(image); };
             image.onerror = () => reject(new Error("读取图片失败"));
-            image.src = src;
+            // 非 dataurl 的 http(s) 图走代理，避免跨域/鉴权失败。
+            image.src = src.startsWith("data:") ? src : getProxyUrl(src);
         });
     }, []);
 
@@ -155,7 +157,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         const pending = paintCompositeSync(context, layers, size.width, size.height, adjust, transform, drawScale, override, () => scheduleRenderRef.current());
         // 裁剪框（原图坐标 -> 预览像素坐标）
         const crop = cropRectRef.current;
-        if (crop && crop.w > 2 && crop.h > 2 && !pending) {
+        if (crop && crop.w > 2 && crop.h > 2) {
             const a = sourceToPreview({ x: crop.x, y: crop.y }, size.width, size.height, transform, drawScale, out.width, out.height);
             const b = sourceToPreview({ x: crop.x + crop.w, y: crop.y + crop.h }, size.width, size.height, transform, drawScale, out.width, out.height);
             context.save();
@@ -367,12 +369,11 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     // 上传/拖拽/粘贴图片：作为新图层以原始尺寸居中放入工作画布，可自由移动/缩放。
     const addPastedImage = useCallback(async (source: string, title: string) => {
         const meta = await readImageMeta(source);
+        const fit = fitToStage(meta.width, meta.height, size);
         const layer: PixelEditLayer = {
             id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             title: title || "图片", dataUrl: source, visible: true,
-            x: Math.round((size.width - meta.width) / 2),
-            y: Math.round((size.height - meta.height) / 2),
-            width: meta.width, height: meta.height, rotation: 0, opacity: 1,
+            x: fit.x, y: fit.y, width: fit.width, height: fit.height, rotation: 0, opacity: 1,
         };
         pushHistory();
         setLayers((prev) => [...prev, layer]);
@@ -477,7 +478,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             }
             return;
         }
-        if (tool === "marquee" || tool === "lasso") {
+        if (tool === "marquee" || tool === "lasso" || tool === "fill") {
             selectStartRef.current = point;
             setSelection({ kind: tool === "lasso" ? "lasso" : marqueeShape, points: [point, point] });
             return;
@@ -563,7 +564,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     };
 
     const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        if ((tool === "marquee" || tool === "lasso") && selectStartRef.current) {
+        if ((tool === "marquee" || tool === "lasso" || tool === "fill") && selectStartRef.current) {
             const point = pointerToCanvas(event);
             const start = selectStartRef.current;
             if (tool === "lasso") {
