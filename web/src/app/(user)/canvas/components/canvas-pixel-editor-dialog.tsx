@@ -1,13 +1,13 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Button, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
-import { ArrowDown, ArrowUp, Brush, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Move, RotateCcw, RotateCw, Trash2, Type, Undo2, X } from "lucide-react";
+import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
+import { ArrowDown, ArrowUp, Brush, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Info, Layers, Maximize2, MoreHorizontal, Move, RotateCcw, RotateCw, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
-import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, paintCompositeSync, previewToSource, resizeLayerFromCorner, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
+import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
 
 export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
@@ -51,6 +51,14 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     const [textColor, setTextColor] = useState("#1f2937");
     const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
+    const [viewScale, setViewScale] = useState(1); // 视图缩放（仅显示）
+    const [viewLarge, setViewLarge] = useState(false); // 查看大图
+    const [cropMode, setCropMode] = useState(false); // 裁剪模式
+    const [cropRect, setCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null); // 裁剪框（原图坐标）
+    const [lockRatio, setLockRatio] = useState(true); // 裁剪锁定原图比例
+    const cropStartRef = useRef<{ x: number; y: number } | null>(null);
+    const cropRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+    cropRectRef.current = cropRect;
 
     const selected = useMemo(() => layers.find((layer) => layer.id === selectedId) || null, [layers, selectedId]);
 
@@ -76,18 +84,36 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         const context = canvas?.getContext("2d");
         if (!canvas || !context || !size.width) return;
         const out = transformedSize(size.width, size.height, transform);
-        const pixelWidth = Math.max(1, Math.round(out.width * previewScale));
-        const pixelHeight = Math.max(1, Math.round(out.height * previewScale));
+        const drawScale = previewScale * viewScale;
+        const pixelWidth = Math.max(1, Math.round(out.width * drawScale));
+        const pixelHeight = Math.max(1, Math.round(out.height * drawScale));
         if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
             canvas.width = pixelWidth;
             canvas.height = pixelHeight;
         }
         const override = eraserRef.current && drawRef.current ? { layerId: eraserRef.current.layerId, source: eraserRef.current.canvas } : undefined;
-        const pending = paintCompositeSync(context, layers, size.width, size.height, adjust, transform, previewScale, override, () => scheduleRenderRef.current());
-        // 选中图层画边框和四角拖拽手柄（move 工具下）
-        const active = tool === "move" ? layers.find((layer) => layer.id === selectedId && layer.visible) : null;
+        const pending = paintCompositeSync(context, layers, size.width, size.height, adjust, transform, drawScale, override, () => scheduleRenderRef.current());
+        // 裁剪框（原图坐标 -> 预览像素坐标）
+        const crop = cropRectRef.current;
+        if (crop && crop.w > 2 && crop.h > 2 && !pending) {
+            const a = sourceToPreview({ x: crop.x, y: crop.y }, size.width, size.height, transform, drawScale, out.width, out.height);
+            const b = sourceToPreview({ x: crop.x + crop.w, y: crop.y + crop.h }, size.width, size.height, transform, drawScale, out.width, out.height);
+            context.save();
+            context.fillStyle = "rgba(0,0,0,0.45)";
+            context.beginPath();
+            context.rect(0, 0, canvas.width, canvas.height);
+            context.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+            context.fill("evenodd");
+            context.strokeStyle = "#3b82f6";
+            context.lineWidth = 1.5;
+            context.setLineDash([6, 4]);
+            context.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+            context.restore();
+        }
+        // 选中图层画边框和四角拖拽手柄（move 工具下、非裁剪模式）
+        const active = tool === "move" && !cropMode ? layers.find((layer) => layer.id === selectedId && layer.visible) : null;
         if (active && !pending && !override) {
-            const points = layerHandlePoints(active, transform, previewScale, size.width, size.height);
+            const points = layerHandlePoints(active, transform, drawScale, size.width, size.height);
             context.save();
             context.lineWidth = 1.5;
             context.strokeStyle = "#3b82f6";
@@ -104,7 +130,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
             }
             context.restore();
         }
-    }, [layers, size, adjust, transform, previewScale, selectedId, tool]);
+    }, [layers, size, adjust, transform, previewScale, viewScale, selectedId, tool, cropMode]);
 
     renderRef.current = render;
 
@@ -228,19 +254,24 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     const pointerToCanvas = (event: ReactPointerEvent<HTMLCanvasElement>) => {
         const painted = pointerToPainted(event);
         const out = transformedSize(size.width, size.height, transform);
-        return previewToSource(painted, size.width, size.height, transform, previewScale, out.width, out.height);
+        return previewToSource(painted, size.width, size.height, transform, previewScale * viewScale, out.width, out.height);
     };
 
     const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
         const point = pointerToCanvas(event);
+        if (cropMode) {
+            cropStartRef.current = point;
+            setCropRect({ x: point.x, y: point.y, w: 0, h: 0 });
+            return;
+        }
         if (tool === "move") {
             const active = layers.find((layer) => layer.id === selectedId && layer.visible);
             if (active) {
                 // 先检测四角手柄（预览像素坐标，命中半径 10px）
                 const painted = pointerToPainted(event);
-                const handle = layerHandlePoints(active, transform, previewScale, size.width, size.height)
+                const handle = layerHandlePoints(active, transform, previewScale * viewScale, size.width, size.height)
                     .find((item) => Math.abs(item.x - painted.x) <= 10 && Math.abs(item.y - painted.y) <= 10);
                 if (handle) {
                     pushHistory();
@@ -308,6 +339,20 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     };
 
     const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+        if (cropMode && cropStartRef.current) {
+            const point = pointerToCanvas(event);
+            const start = cropStartRef.current;
+            let w = point.x - start.x;
+            let h = point.y - start.y;
+            if (lockRatio && size.width && size.height) {
+                const ratio = size.width / size.height;
+                if (Math.abs(w) / Math.abs(h || 1) > ratio) h = w / ratio; else w = h * ratio;
+            }
+            const x = w < 0 ? start.x + w : start.x;
+            const y = h < 0 ? start.y + h : start.y;
+            setCropRect({ x, y, w: Math.abs(w), h: Math.abs(h) });
+            return;
+        }
         if (resizeRef.current) {
             const resize = resizeRef.current;
             const layer = layers.find((item) => item.id === resize.id);
@@ -360,6 +405,34 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         setTransform((prev) => ({ ...prev, rotation: (((prev.rotation + steps * 90) % 360) + 360) % 360 as PixelCanvasTransform["rotation"] }));
     };
 
+    // 应用裁剪：画布缩到裁剪框，所有图层相对裁剪起点平移
+    const applyCrop = () => {
+        const crop = cropRectRef.current;
+        if (!crop || crop.w < 16 || crop.h < 16) { setError("裁剪区域太小"); return; }
+        pushHistory();
+        setLayers((prev) => prev.map((layer) => ({ ...layer, x: layer.x - crop.x, y: layer.y - crop.y })));
+        setSize({ width: Math.round(crop.w), height: Math.round(crop.h) });
+        setCropRect(null);
+        setCropMode(false);
+        cropStartRef.current = null;
+        setViewScale(1);
+    };
+    const cancelCrop = () => { setCropMode(false); setCropRect(null); cropStartRef.current = null; };
+
+    const getCompositeDataUrl = async () => {
+        const result = await compositePixelLayers(layers, size.width, size.height, adjust, transform);
+        return result.dataUrl;
+    };
+    const downloadImage = async () => {
+        try {
+            const url = await getCompositeDataUrl();
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `pixel-edit-${Date.now()}.png`;
+            link.click();
+        } catch { setError("下载失败"); }
+    };
+
     const submit = async () => {
         setError("");
         setSubmitting(true);
@@ -375,106 +448,151 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         }
     };
 
+    const toolbarBtn = "flex h-8 items-center gap-1 rounded-md px-2 text-xs transition hover:bg-current/10";
+    const moreMenu = { items: [
+        { key: "lock", label: `${lockRatio ? "取消" : "锁定"}比例`, icon: <Crop className="size-4" />, onClick: () => setLockRatio((v) => !v) },
+        { key: "info", label: "图片信息", icon: <Info className="size-4" />, onClick: () => setViewLarge(true) },
+        { key: "download", label: "下载图片", icon: <Download className="size-4" />, onClick: () => void downloadImage() },
+        { type: "divider" as const },
+        { key: "resetView", label: "重置视图", icon: <Maximize2 className="size-4" />, onClick: () => setViewScale(1) },
+    ] };
+
     return (
-        <Modal title={null} open={open} onCancel={onClose} footer={null} width={1180} centered destroyOnHidden>
-            <div className="grid gap-5 lg:grid-cols-[minmax(360px,1fr)_360px]">
-                <div className="flex min-h-[480px] flex-col gap-3">
-                    <div className="flex items-center gap-1 rounded-lg border border-black/10 p-1 dark:border-white/10">
-                        <Segmented size="small" value={tool} onChange={(value) => setTool(value as Tool)} options={[
-                            { label: <span className="flex items-center gap-1"><Move className="size-3.5" />移动</span>, value: "move" },
-                            { label: <span className="flex items-center gap-1"><Eraser className="size-3.5" />擦除</span>, value: "eraser" },
-                            { label: <span className="flex items-center gap-1"><Type className="size-3.5" />文字</span>, value: "text" },
-                        ]} />
-                        <div className="ml-auto flex items-center gap-1">
-                            <Tooltip title="撤销"><Button size="small" icon={<Undo2 className="size-4" />} disabled={!history.length} onClick={undo} /></Tooltip>
-                            <Tooltip title="逆时针旋转"><Button size="small" icon={<RotateCcw className="size-4" />} onClick={() => rotateCanvas(-1)} /></Tooltip>
-                            <Tooltip title="顺时针旋转"><Button size="small" icon={<RotateCw className="size-4" />} onClick={() => rotateCanvas(1)} /></Tooltip>
-                            <Tooltip title="水平翻转"><Button size="small" icon={<FlipHorizontal className="size-4" />} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipH: !prev.flipH })); }} /></Tooltip>
-                            <Tooltip title="垂直翻转"><Button size="small" icon={<FlipVertical className="size-4" />} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipV: !prev.flipV })); }} /></Tooltip>
-                        </div>
+        <Modal title={null} open={open} onCancel={onClose} footer={null} width={1600} styles={{ body: { paddingTop: 12 } }} centered destroyOnHidden>
+            <div className="flex max-h-[86vh] flex-col gap-3">
+                {/* 区域1：工具栏 */}
+                <div className="flex flex-wrap items-center gap-1 rounded-lg border border-black/10 p-1.5 dark:border-white/10">
+                    <Segmented size="small" value={tool} onChange={(value) => setTool(value as Tool)} options={[
+                        { label: <span className="flex items-center gap-1"><Move className="size-3.5" />移动</span>, value: "move" },
+                        { label: <span className="flex items-center gap-1"><Eraser className="size-3.5" />擦除</span>, value: "eraser" },
+                        { label: <span className="flex items-center gap-1"><Type className="size-3.5" />文字</span>, value: "text" },
+                    ]} />
+                    <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
+                    <label className={`${toolbarBtn} cursor-pointer`} title="替换图片（新画布）"><ImagePlus className="size-4" />替换图片<input type="file" accept="image/*" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} /></label>
+                    <button type="button" className={`${toolbarBtn} ${cropMode ? "bg-blue-500/15 text-blue-500" : ""}`} title="裁剪" onClick={() => cropMode ? cancelCrop() : (setTool("move"), setCropMode(true))}><Crop className="size-4" />裁剪</button>
+                    <button type="button" className={toolbarBtn} title="下载图片" onClick={() => void downloadImage()}><Download className="size-4" />下载</button>
+                    <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
+                    <Tooltip title="撤销"><button type="button" className={toolbarBtn} disabled={!history.length} onClick={undo}><Undo2 className="size-4" />撤销</button></Tooltip>
+                    <Tooltip title="逆时针旋转 90°"><button type="button" className={toolbarBtn} onClick={() => rotateCanvas(-1)}><RotateCcw className="size-4" /></button></Tooltip>
+                    <Tooltip title="顺时针旋转 90°"><button type="button" className={toolbarBtn} onClick={() => rotateCanvas(1)}><RotateCw className="size-4" /></button></Tooltip>
+                    <Tooltip title="水平翻转"><button type="button" className={toolbarBtn} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipH: !prev.flipH })); }}><FlipHorizontal className="size-4" /></button></Tooltip>
+                    <Tooltip title="垂直翻转"><button type="button" className={toolbarBtn} onClick={() => { pushHistory(); setTransform((prev) => ({ ...prev, flipV: !prev.flipV })); }}><FlipVertical className="size-4" /></button></Tooltip>
+                    <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
+                    <Tooltip title="缩小"><button type="button" className={toolbarBtn} onClick={() => setViewScale((v) => Math.max(0.25, +(v - 0.25).toFixed(2)))}><ZoomOut className="size-4" /></button></Tooltip>
+                    <span className="min-w-10 text-center text-xs tabular-nums">{Math.round(viewScale * 100)}%</span>
+                    <Tooltip title="放大"><button type="button" className={toolbarBtn} onClick={() => setViewScale((v) => Math.min(3, +(v + 0.25).toFixed(2)))}><ZoomIn className="size-4" /></button></Tooltip>
+                    <Tooltip title="适应窗口"><button type="button" className={toolbarBtn} onClick={() => setViewScale(1)}><Maximize2 className="size-4" /></button></Tooltip>
+                    <Tooltip title="查看大图"><button type="button" className={toolbarBtn} onClick={() => setViewLarge(true)}><Eye className="size-4" /></button></Tooltip>
+                    <div className="ml-auto flex items-center gap-1">
+                        <Dropdown trigger={["click"]} menu={moreMenu} placement="bottomRight">
+                            <button type="button" className={toolbarBtn}><MoreHorizontal className="size-4" />更多</button>
+                        </Dropdown>
+                        <button type="button" className={toolbarBtn} title="关闭" onClick={onClose}><X className="size-4" /></button>
                     </div>
-                    <div className="grid min-h-[380px] flex-1 place-items-center overflow-hidden rounded-xl border border-black/10 p-3 dark:border-white/10" style={{ backgroundImage: "linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%), linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%)", backgroundSize: "16px 16px", backgroundPosition: "0 0, 8px 8px" }}>
-                        <canvas ref={previewRef} className="max-h-[62vh] max-w-full cursor-crosshair touch-none rounded-lg shadow" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} />
-                    </div>
-                    {error ? <div className="text-xs text-red-500">{error}</div> : null}
                 </div>
 
-                <div className="flex min-h-[480px] flex-col gap-5">
-                    <div>
-                        <h2 className="text-xl font-semibold">像素编辑</h2>
-                        <div className="mt-2 text-sm opacity-60">{size.width ? `${size.width} x ${size.height}px` : "读取中"} · 本地处理，不经过 AI</div>
+                <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+                    {/* 区域2：编辑区 */}
+                    <div className="flex min-h-[420px] min-w-0 flex-col gap-2">
+                        <div className="relative grid min-h-0 flex-1 place-items-center overflow-auto rounded-xl border border-black/10 p-3 dark:border-white/10" style={{ backgroundImage: "linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%), linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%)", backgroundSize: "16px 16px", backgroundPosition: "0 0, 8px 8px" }}>
+                            <canvas ref={previewRef} className={`max-w-full cursor-crosshair touch-none rounded-lg shadow ${cropMode ? "cursor-crosshair" : ""}`} style={{ maxHeight: "64vh" }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} />
+                        </div>
+                        {cropMode ? (
+                            <div className="flex items-center justify-center gap-2 rounded-lg border border-blue-500/40 bg-blue-500/5 p-2 text-xs">
+                                <span className="opacity-75">在图片上拖拽框选要保留的区域</span>
+                                <Button size="small" onClick={() => setLockRatio((v) => !v)}>{lockRatio ? "锁定比例" : "自由比例"}</Button>
+                                <Button size="small" type="primary" onClick={applyCrop}>应用裁剪</Button>
+                                <Button size="small" onClick={cancelCrop}>取消</Button>
+                            </div>
+                        ) : null}
+                        {tool === "eraser" ? (
+                            <div className="flex items-center gap-3 rounded-lg border border-black/10 p-2 text-xs dark:border-white/10">
+                                <span className="shrink-0 font-medium opacity-75">笔刷大小 {brushSize}px</span>
+                                <Slider className="flex-1" min={8} max={400} value={brushSize} onChange={setBrushSize} />
+                            </div>
+                        ) : null}
+                        {error ? <div className="text-xs text-red-500">{error}</div> : null}
                     </div>
 
-                    <div className="space-y-2">
-                        <div className="text-sm font-medium opacity-75">贴图与文字</div>
-                        <label className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-black/10 text-sm transition hover:opacity-70 dark:border-white/10">
-                            <ImagePlus className="size-4" />上传图片（替换画布）
-                            <input type="file" accept="image/*" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} />
-                        </label>
-                        <div className="flex items-center gap-2">
-                            <input type="color" value={textColor} onChange={(event) => setTextColor(event.target.value)} className="size-10 shrink-0 cursor-pointer rounded-lg border border-black/10 bg-transparent p-1 dark:border-white/10" title="文字颜色" />
-                            <Input.TextArea rows={2} value={textValue} placeholder="输入文字，点添加作为水印" onChange={(event) => setTextValue(event.target.value)} onPressEnter={(event) => { event.preventDefault(); addText(); }} />
-                        </div>
-                        <Button block icon={<Type className="size-4" />} onClick={addText} disabled={!textValue.trim()}>添加文字图层</Button>
-                    </div>
-
-                    {tool === "eraser" ? (
-                        <div className="space-y-2">
-                            <div className="flex items-center justify-between text-sm"><span className="font-medium opacity-75">笔刷大小</span><span className="font-semibold">{brushSize}px</span></div>
-                            <Slider min={8} max={400} value={brushSize} onChange={setBrushSize} />
-                            <div className="text-xs opacity-55">在左侧图片上按住涂抹即可擦成透明，包括原图层</div>
-                        </div>
-                    ) : null}
-
-                    <div className="space-y-3">
-                        <div className="text-sm font-medium opacity-75">调色（整图）</div>
-                        {(["brightness", "contrast", "saturate", "temperature"] as const).map((key) => (
-                            <div key={key} className="space-y-1">
-                                <div className="flex items-center justify-between text-xs"><span className="opacity-70">{{ brightness: "亮度", contrast: "对比度", saturate: "饱和度", temperature: "色温" }[key]}</span><span className="font-medium">{adjust[key]}</span></div>
-                                <Slider min={key === "temperature" ? -100 : 0} max={key === "temperature" ? 100 : 200} value={adjust[key]} onChange={(value) => setAdjust((prev) => ({ ...prev, [key]: value }))} onChangeComplete={pushHistory} />
-                            </div>
-                        ))}
-                    </div>
-
-                    {selected ? (
-                        <div className="space-y-2">
-                            <div className="text-sm font-medium opacity-75">选中图层 · {selected.title}</div>
-                            <div className="grid grid-cols-2 gap-2">
-                                <label className="flex items-center gap-2 text-xs"><span className="w-8 opacity-70">缩放</span><InputNumber size="small" min={10} max={400} value={Math.round((selected.width / Math.max(1, size.width)) * 100)} formatter={(value) => `${value}%`} parser={(value) => Number(value?.replace("%", "") || 100)} onChange={(value) => { if (value && value > 0) { const ratio = value / 100 / (selected.width / Math.max(1, size.width)); updateLayer(selected.id, { width: Math.round(selected.width * ratio), height: Math.round(selected.height * ratio) }); } }} /></label>
-                                <label className="flex items-center gap-2 text-xs"><span className="w-8 opacity-70">旋转</span><InputNumber size="small" min={-180} max={180} value={Math.round(selected.rotation)} onChange={(value) => updateLayer(selected.id, { rotation: value || 0 })} /></label>
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <Tooltip title="水平翻转"><Button size="small" icon={<FlipHorizontal className="size-4" />} onClick={() => updateLayer(selected.id, { flipH: !selected.flipH })} /></Tooltip>
-                                <Tooltip title="垂直翻转"><Button size="small" icon={<FlipVertical className="size-4" />} onClick={() => updateLayer(selected.id, { flipV: !selected.flipV })} /></Tooltip>
-                                <Button size="small" icon={<Brush className="size-4" />} onClick={() => setTool("eraser")}>擦除</Button>
-                                {selected.id !== "layer-base" ? <Button size="small" danger icon={<Trash2 className="size-4" />} onClick={deleteLayer} /> : null}
+                    {/* 右侧面板 */}
+                    <div className="thin-scrollbar flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
+                        {/* 区域3：图片信息 */}
+                        <div className="rounded-xl border border-black/10 p-3 dark:border-white/10">
+                            <div className="mb-2 text-sm font-semibold">图片信息</div>
+                            <div className="grid grid-cols-2 gap-y-1.5 text-xs">
+                                <span className="opacity-60">尺寸</span><span className="text-right font-medium tabular-nums">{size.width ? `${size.width} × ${size.height}px` : "读取中"}</span>
+                                <span className="opacity-60">图层</span><span className="text-right font-medium">{layers.length} 层</span>
+                                <span className="opacity-60">处理</span><span className="text-right font-medium">本地 · 不经 AI</span>
+                                <span className="opacity-60">缩放</span><span className="text-right font-medium tabular-nums">{Math.round(viewScale * 100)}%</span>
                             </div>
                         </div>
-                    ) : null}
 
-                    <div className="mt-auto space-y-2">
-                        <div className="flex items-center justify-between text-sm"><span className="font-medium opacity-75">图层（{layers.length}）</span><Layers className="size-4 opacity-60" /></div>
-                        <div className="thin-scrollbar max-h-32 space-y-1 overflow-y-auto">
-                            {[...layers].reverse().map((layer) => (
-                                <div key={layer.id} className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${layer.id === selectedId ? "border-blue-500" : "border-black/10 dark:border-white/10"}`} onClick={() => setSelectedId(layer.id)}>
-                                    <LayerThumb layer={layer} />
-                                    <span className="min-w-0 flex-1 truncate">{layer.title}</span>
-                                    <button className={iconButton} title="上移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, 1); }}><ArrowUp className="size-3" /></button>
-                                    <button className={iconButton} title="下移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, -1); }}><ArrowDown className="size-3" /></button>
-                                    <button className={iconButton} title={layer.visible ? "隐藏" : "显示"} onClick={(event) => { event.stopPropagation(); updateLayer(layer.id, { visible: !layer.visible }); }}>{layer.visible ? <Eye className="size-3" /> : <EyeOff className="size-3" />}</button>
+                        {/* 区域4：调色 + 选中图层控制 */}
+                        <div className="rounded-xl border border-black/10 p-3 dark:border-white/10">
+                            <div className="mb-2 text-sm font-semibold">调色（整图）</div>
+                            <div className="space-y-2.5">
+                                {(["brightness", "contrast", "saturate", "temperature"] as const).map((key) => (
+                                    <div key={key} className="space-y-1">
+                                        <div className="flex items-center justify-between text-xs"><span className="opacity-70">{{ brightness: "亮度", contrast: "对比度", saturate: "饱和度", temperature: "色温" }[key]}</span><span className="font-medium tabular-nums">{adjust[key]}</span></div>
+                                        <Slider min={key === "temperature" ? -100 : 0} max={key === "temperature" ? 100 : 200} value={adjust[key]} onChange={(value) => setAdjust((prev) => ({ ...prev, [key]: value }))} onChangeComplete={pushHistory} />
+                                    </div>
+                                ))}
+                            </div>
+                            {selected ? (
+                                <div className="mt-3 space-y-2 border-t border-black/10 pt-3 dark:border-white/10">
+                                    <div className="text-xs font-medium opacity-75">选中图层 · {selected.title}</div>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <label className="flex items-center gap-2 text-xs"><span className="w-8 opacity-70">缩放</span><InputNumber size="small" min={10} max={400} value={Math.round((selected.width / Math.max(1, size.width)) * 100)} formatter={(value) => `${value}%`} parser={(value) => Number(value?.replace("%", "") || 100)} onChange={(value) => { if (value && value > 0) { const ratio = value / 100 / (selected.width / Math.max(1, size.width)); updateLayer(selected.id, { width: Math.round(selected.width * ratio), height: Math.round(selected.height * ratio) }); } }} /></label>
+                                        <label className="flex items-center gap-2 text-xs"><span className="w-8 opacity-70">旋转</span><InputNumber size="small" min={-180} max={180} value={Math.round(selected.rotation)} onChange={(value) => updateLayer(selected.id, { rotation: value || 0 })} /></label>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <Tooltip title="水平翻转"><Button size="small" icon={<FlipHorizontal className="size-4" />} onClick={() => updateLayer(selected.id, { flipH: !selected.flipH })} /></Tooltip>
+                                        <Tooltip title="垂直翻转"><Button size="small" icon={<FlipVertical className="size-4" />} onClick={() => updateLayer(selected.id, { flipV: !selected.flipV })} /></Tooltip>
+                                        <Button size="small" icon={<Brush className="size-4" />} onClick={() => setTool("eraser")}>擦除</Button>
+                                        {selected.id !== "layer-base" ? <Button size="small" danger icon={<Trash2 className="size-4" />} onClick={deleteLayer} /> : null}
+                                    </div>
                                 </div>
-                            ))}
+                            ) : null}
+                            <div className="mt-3 space-y-2 border-t border-black/10 pt-3 dark:border-white/10">
+                                <div className="text-xs font-medium opacity-75">添加文字水印</div>
+                                <div className="flex items-center gap-2">
+                                    <input type="color" value={textColor} onChange={(event) => setTextColor(event.target.value)} className="size-9 shrink-0 cursor-pointer rounded-lg border border-black/10 bg-transparent p-1 dark:border-white/10" title="文字颜色" />
+                                    <Input.TextArea rows={2} value={textValue} placeholder="输入文字作为水印" onChange={(event) => setTextValue(event.target.value)} onPressEnter={(event) => { event.preventDefault(); addText(); }} />
+                                </div>
+                                <Button block size="small" icon={<Type className="size-4" />} onClick={addText} disabled={!textValue.trim()}>添加文字图层</Button>
+                            </div>
                         </div>
-                        <div className="flex items-center justify-between gap-2 pt-1">
-                            <Button icon={<RotateCcw className="size-4" />} onClick={undo} disabled={!history.length}>还原</Button>
-                            <div className="flex items-center gap-2">
-                                <Button icon={<X className="size-4" />} onClick={onClose} disabled={submitting}>取消</Button>
-                                <Button type="primary" icon={<ImagePlus className="size-4" />} onClick={() => void submit()} loading={submitting}>完成并合成</Button>
+
+                        {/* 区域5：图层区 */}
+                        <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-black/10 p-3 dark:border-white/10">
+                            <div className="mb-2 flex items-center justify-between text-sm"><span className="font-semibold">图层（{layers.length}）</span><Layers className="size-4 opacity-60" /></div>
+                            <div className="thin-scrollbar max-h-40 space-y-1 overflow-y-auto">
+                                {[...layers].reverse().map((layer) => (
+                                    <div key={layer.id} className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${layer.id === selectedId ? "border-blue-500" : "border-black/10 dark:border-white/10"}`} onClick={() => setSelectedId(layer.id)}>
+                                        <LayerThumb layer={layer} />
+                                        <span className="min-w-0 flex-1 truncate">{layer.title}</span>
+                                        <button className={iconButton} title="上移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, 1); }}><ArrowUp className="size-3" /></button>
+                                        <button className={iconButton} title="下移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, -1); }}><ArrowDown className="size-3" /></button>
+                                        <button className={iconButton} title={layer.visible ? "隐藏" : "显示"} onClick={(event) => { event.stopPropagation(); updateLayer(layer.id, { visible: !layer.visible }); }}>{layer.visible ? <Eye className="size-3" /> : <EyeOff className="size-3" />}</button>
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+                                <Button size="small" icon={<RotateCcw className="size-4" />} onClick={undo} disabled={!history.length}>还原</Button>
+                                <div className="flex items-center gap-2">
+                                    <Button size="small" icon={<X className="size-4" />} onClick={onClose} disabled={submitting}>取消</Button>
+                                    <Button size="small" type="primary" icon={<ImagePlus className="size-4" />} onClick={() => void submit()} loading={submitting}>完成并合成</Button>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
             </div>
+
+            {/* 查看大图 */}
+            <Modal open={viewLarge} onCancel={() => setViewLarge(false)} footer={null} width="90vw" centered title="查看大图">
+                <img src={dataUrl} alt="预览" className="mx-auto max-h-[80vh] max-w-full object-contain" />
+            </Modal>
         </Modal>
     );
 }
