@@ -2,11 +2,12 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
-import { ArrowDown, ArrowUp, Brush, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Info, Layers, Maximize2, MoreHorizontal, Move, RotateCcw, RotateCw, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowUp, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Info, Layers, Maximize2, MoreHorizontal, Move, RotateCcw, RotateCw, Scissors, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
+import { splitDataUrl } from "../utils/canvas-image-data";
 import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
 
 export type PixelEditorConfirmPayload = {
@@ -18,15 +19,6 @@ type Tool = "move" | "eraser" | "text";
 type HistoryEntry = { layers: PixelEditLayer[]; adjust: PixelColorAdjust; transform: PixelCanvasTransform };
 
 const iconButton = "grid size-7 shrink-0 place-items-center rounded-lg transition hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-25";
-// 预览画布最长边限制：4K 原图不能整张画进预览，否则每次擦除都重绘几千万像素。
-const PREVIEW_EDGE = 1400;
-// 工作画布相对图片的放大系数：四周留白，图片可在其中自由移动/缩放，导出含留白。
-const WORKSPACE_FACTOR = 1.5;
-function makeWorkspace(meta: { width: number; height: number }) {
-    const width = Math.round(meta.width * WORKSPACE_FACTOR);
-    const height = Math.round(meta.height * WORKSPACE_FACTOR);
-    return { width, height, x: Math.round((width - meta.width) / 2), y: Math.round((height - meta.height) / 2) };
-}
 
 export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     dataUrl: string;
@@ -35,6 +27,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     onConfirm: (payload: PixelEditorConfirmPayload) => void;
 }) {
     const previewRef = useRef<HTMLCanvasElement>(null);
+    const stageRef = useRef<HTMLDivElement>(null);
     const imageCache = useRef(new Map<string, HTMLImageElement>());
     const dragRef = useRef<{ id: string; startX: number; startY: number; originX: number; originY: number } | null>(null);
     const resizeRef = useRef<{ id: string; corner: PixelCorner } | null>(null);
@@ -46,7 +39,8 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     const renderRef = useRef<() => void>(() => {});
     const scheduleRenderRef = useRef<() => void>(() => {});
 
-    const [size, setSize] = useState({ width: 0, height: 0 });
+    const [size, setSize] = useState({ width: 0, height: 0 }); // 工作画布 = 编辑区容器尺寸
+    const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
     const [layers, setLayers] = useState<PixelEditLayer[]>([]);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [tool, setTool] = useState<Tool>("move");
@@ -77,6 +71,22 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
     }, [open]);
 
+    // 工作画布跟随编辑区容器尺寸：图片可在整个容器自由移动，缩放直接作用于绘制。
+    useEffect(() => {
+        if (!open) return;
+        const el = stageRef.current;
+        if (!el) return;
+        const measure = () => {
+            const width = Math.max(1, Math.round(el.clientWidth));
+            const height = Math.max(1, Math.round(el.clientHeight));
+            setStageSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [open]);
+
     const selected = useMemo(() => layers.find((layer) => layer.id === selectedId) || null, [layers, selectedId]);
 
     const pushHistory = useCallback(() => {
@@ -94,20 +104,21 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         });
     }, []);
 
-    const previewScale = size.width ? Math.min(1, PREVIEW_EDGE / Math.max(size.width, size.height)) : 1;
+    // canvas 内部像素 = 工作画布（容器）尺寸；viewScale 只作用于绘制内容，放大后超出部分裁剪，CSS 1:1 显示，缩放真正生效。
+    const previewScale = 1;
 
     const render = useCallback(() => {
         const canvas = previewRef.current;
         const context = canvas?.getContext("2d");
         if (!canvas || !context || !size.width) return;
         const out = transformedSize(size.width, size.height, transform);
-        const drawScale = previewScale * viewScale;
-        const pixelWidth = Math.max(1, Math.round(out.width * drawScale));
-        const pixelHeight = Math.max(1, Math.round(out.height * drawScale));
+        const pixelWidth = Math.max(1, Math.round(out.width));
+        const pixelHeight = Math.max(1, Math.round(out.height));
         if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
             canvas.width = pixelWidth;
             canvas.height = pixelHeight;
         }
+        const drawScale = viewScale;
         const override = eraserRef.current && drawRef.current ? { layerId: eraserRef.current.layerId, source: eraserRef.current.canvas } : undefined;
         const pending = paintCompositeSync(context, layers, size.width, size.height, adjust, transform, drawScale, override, () => scheduleRenderRef.current());
         // 裁剪框（原图坐标 -> 预览像素坐标）
@@ -151,6 +162,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
 
     renderRef.current = render;
 
+    const pendingImageRef = useRef<{ dataUrl: string; width: number; height: number } | null>(null);
     useEffect(() => {
         if (!open) return;
         let cancelled = false;
@@ -160,19 +172,30 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         setTool("move");
         setSelectedId(null);
         setError("");
+        setLayers([]);
         void readImageMeta(dataUrl).then((meta) => {
             if (cancelled) return;
-            const ws = makeWorkspace(meta);
-            const base: PixelEditLayer = {
-                id: "layer-base", title: "原图", dataUrl, visible: true,
-                x: ws.x, y: ws.y, width: meta.width, height: meta.height, rotation: 0, opacity: 1,
-            };
-            setSize({ width: ws.width, height: ws.height });
-            setLayers([base]);
-            setSelectedId(base.id);
+            pendingImageRef.current = { dataUrl, width: meta.width, height: meta.height };
         }).catch(() => setError("读取图片失败"));
         return () => { cancelled = true; };
     }, [dataUrl, open]);
+
+    // 容器尺寸就绪后，把图片以原始尺寸居中放入工作画布（画布=容器，图片可拖到任意位置、可放大溢出）。
+    useEffect(() => {
+        const pending = pendingImageRef.current;
+        if (!pending || !stageSize.width || !stageSize.height || !open) return;
+        const base: PixelEditLayer = {
+            id: "layer-base", title: "原图", dataUrl: pending.dataUrl, visible: true,
+            x: Math.round((stageSize.width - pending.width) / 2),
+            y: Math.round((stageSize.height - pending.height) / 2),
+            width: pending.width, height: pending.height, rotation: 0, opacity: 1,
+        };
+        setSize(stageSize);
+        setLayers([base]);
+        setSelectedId(base.id);
+        setViewScale(1);
+        pendingImageRef.current = null;
+    }, [stageSize, open]);
 
     useEffect(() => {
         cancelAnimationFrame(rafRef.current);
@@ -207,31 +230,29 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         setTool("move");
     }, [size, pushHistory]);
 
-    // 上传图片：作为新底图放入带留白的工作画布，可在其中自由移动/缩放，清空旧图层。
-    const replaceCanvas = useCallback(async (source: string, title: string) => {
+    // 上传/拖拽/粘贴图片：作为新图层以原始尺寸居中放入工作画布，可自由移动/缩放。
+    const addPastedImage = useCallback(async (source: string, title: string) => {
         const meta = await readImageMeta(source);
-        const ws = makeWorkspace(meta);
-        const base: PixelEditLayer = {
-            id: "layer-base", title: title || "原图", dataUrl: source, visible: true,
-            x: ws.x, y: ws.y, width: meta.width, height: meta.height, rotation: 0, opacity: 1,
+        const layer: PixelEditLayer = {
+            id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            title: title || "图片", dataUrl: source, visible: true,
+            x: Math.round((size.width - meta.width) / 2),
+            y: Math.round((size.height - meta.height) / 2),
+            width: meta.width, height: meta.height, rotation: 0, opacity: 1,
         };
-        setHistory([]);
-        setAdjust(defaultColorAdjust);
-        setTransform(defaultCanvasTransform);
-        setSize({ width: ws.width, height: ws.height });
-        setLayers([base]);
-        setSelectedId(base.id);
+        pushHistory();
+        setLayers((prev) => [...prev, layer]);
+        setSelectedId(layer.id);
         setTool("move");
-        setViewScale(1);
         setError("");
-    }, []);
+    }, [size, pushHistory]);
 
     const handleFile = useCallback((file?: File) => {
         if (!file || !file.type.startsWith("image/")) return;
         const reader = new FileReader();
-        reader.onload = () => { void replaceCanvas(String(reader.result), file.name.replace(/\.[^.]+$/, "")); };
+        reader.onload = () => { void addPastedImage(String(reader.result), file.name.replace(/\.[^.]+$/, "")); };
         reader.readAsDataURL(file);
-    }, [replaceCanvas]);
+    }, [addPastedImage]);
 
     // 拖图片进编辑区 / 直接粘贴剪贴板图片：都作为新画布载入
     const handleDrop = useCallback((event: ReactDragEvent<HTMLCanvasElement>) => {
@@ -283,19 +304,16 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         const canvas = previewRef.current;
         if (!canvas) return { x: 0, y: 0 };
         const rect = canvas.getBoundingClientRect();
-        // canvas 用 object-contain 显示：内容按比例居中，需扣掉 letterbox 留白再换算到内部像素。
-        const fit = Math.min(rect.width / Math.max(1, canvas.width), rect.height / Math.max(1, canvas.height));
-        const shownW = canvas.width * fit, shownH = canvas.height * fit;
-        const offsetX = (rect.width - shownW) / 2, offsetY = (rect.height - shownH) / 2;
+        // canvas CSS 尺寸 = 内部像素尺寸，1:1 换算。
         return {
-            x: ((event.clientX - rect.left - offsetX) / Math.max(1, shownW)) * canvas.width,
-            y: ((event.clientY - rect.top - offsetY) / Math.max(1, shownH)) * canvas.height,
+            x: ((event.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width,
+            y: ((event.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height,
         };
     };
     const pointerToCanvas = (event: ReactPointerEvent<HTMLCanvasElement>) => {
         const painted = pointerToPainted(event);
         const out = transformedSize(size.width, size.height, transform);
-        return previewToSource(painted, size.width, size.height, transform, previewScale * viewScale, out.width, out.height);
+        return previewToSource(painted, size.width, size.height, transform, viewScale, out.width, out.height);
     };
 
     const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -312,7 +330,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
             if (active) {
                 // 先检测四角手柄（预览像素坐标，命中半径 10px）
                 const painted = pointerToPainted(event);
-                const handle = layerHandlePoints(active, transform, previewScale * viewScale, size.width, size.height)
+                const handle = layerHandlePoints(active, transform, viewScale, size.width, size.height)
                     .find((item) => Math.abs(item.x - painted.x) <= 10 && Math.abs(item.y - painted.y) <= 10);
                 if (handle) {
                     pushHistory();
@@ -460,6 +478,34 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     };
     const cancelCrop = () => { setCropMode(false); setCropRect(null); cropStartRef.current = null; };
 
+    // 切图：把选中图层按网格切成多个图层，平铺在工作画布上。
+    const splitLayer = async (cols: number, rows: number) => {
+        if (!selected) { setError("请先选中要切图的图层"); return; }
+        setSubmitting(true);
+        setError("");
+        try {
+            const source = selected.canvas ? selected.canvas.toDataURL("image/png") : selected.dataUrl;
+            const pieces = await splitDataUrl(source, {
+                verticalLines: Array.from({ length: cols - 1 }, (_, i) => (i + 1) / cols),
+                horizontalLines: Array.from({ length: rows - 1 }, (_, i) => (i + 1) / rows),
+            });
+            const gap = 12;
+            const pw = selected.width / cols, ph = selected.height / rows;
+            const newLayers: PixelEditLayer[] = pieces.map((piece, index) => ({
+                id: `layer-${Date.now()}-${index}`,
+                title: `切片 ${index + 1}`,
+                dataUrl: piece.dataUrl, visible: true,
+                x: Math.round(selected.x + (index % cols) * (pw + gap)),
+                y: Math.round(selected.y + Math.floor(index / cols) * (ph + gap)),
+                width: pw, height: ph, rotation: 0, opacity: 1,
+            }));
+            pushHistory();
+            setLayers((prev) => [...prev.filter((layer) => layer.id !== selected.id), ...newLayers]);
+            setSelectedId(newLayers[0]?.id || null);
+        } catch { setError("切图失败"); }
+        finally { setSubmitting(false); }
+    };
+
     const getCompositeDataUrl = async () => {
         const result = await compositePixelLayers(layers, size.width, size.height, adjust, transform);
         return result.dataUrl;
@@ -491,6 +537,9 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
 
     const iconToolbar = "grid size-8 shrink-0 place-items-center rounded-md transition hover:bg-current/10 disabled:cursor-not-allowed disabled:opacity-30";
     const iconToolbarActive = "!bg-blue-500/15 !text-blue-500";
+    const splitMenu = { items: ([
+        [2, 2], [3, 2], [2, 3], [3, 3], [4, 4],
+    ] as const).map(([cols, rows]) => ({ key: `${cols}x${rows}`, label: `${cols} × ${rows} 网格`, onClick: () => void splitLayer(cols, rows) })) };
     const moreMenu = { items: [
         { key: "lock", label: `${lockRatio ? "取消" : "锁定"}比例`, icon: <Crop className="size-4" />, onClick: () => setLockRatio((v) => !v) },
         { key: "info", label: "图片信息", icon: <Info className="size-4" />, onClick: () => setViewLarge(true) },
@@ -510,6 +559,9 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                     <ToolDivider />
                     <Tooltip title="替换图片"><label className={`${iconToolbar} cursor-pointer`}><ImagePlus className="size-4" /><input type="file" accept="image/*" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} /></label></Tooltip>
                     <Tooltip title="裁剪 (C)"><button type="button" className={`${iconToolbar} ${cropMode ? iconToolbarActive : ""}`} onClick={() => cropMode ? cancelCrop() : (setTool("move"), setCropMode(true))}><Crop className="size-4" /></button></Tooltip>
+                    <Dropdown trigger={["click"]} menu={splitMenu} placement="bottomRight">
+                        <Tooltip title="切图（切片）"><button type="button" className={iconToolbar}><Scissors className="size-4" /></button></Tooltip>
+                    </Dropdown>
                     <Tooltip title="下载图片"><button type="button" className={iconToolbar} onClick={() => void downloadImage()}><Download className="size-4" /></button></Tooltip>
                     <ToolDivider />
                     <Tooltip title="撤销 (Ctrl+Z)"><button type="button" className={iconToolbar} disabled={!history.length} onClick={undo}><Undo2 className="size-4" /></button></Tooltip>
@@ -534,8 +586,8 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                 <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
                     {/* 区域2：编辑区 */}
                     <div className="flex min-h-[420px] min-w-0 flex-col gap-2">
-                        <div className="relative flex min-h-[420px] min-w-0 flex-1 overflow-hidden rounded-xl border border-black/10 p-2 dark:border-white/10" style={{ backgroundImage: "linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%), linear-gradient(45deg, rgba(128,128,128,.15) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.15) 75%)", backgroundSize: "16px 16px", backgroundPosition: "0 0, 8px 8px" }}>
-                            <canvas ref={previewRef} className="m-auto h-full w-full cursor-crosshair touch-none object-contain" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDragOver={(event) => event.preventDefault()} onDrop={handleDrop} />
+                        <div ref={stageRef} className="relative flex min-h-[420px] min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-black/10 bg-[#1e1e1e] p-2 dark:border-white/10">
+                            <canvas ref={previewRef} className="block cursor-crosshair touch-none rounded-sm" style={{ width: size.width || "100%", height: size.height || "100%" }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDragOver={(event) => event.preventDefault()} onDrop={handleDrop} />
                         </div>
                         {cropMode ? (
                             <div className="flex items-center justify-center gap-2 rounded-lg border border-blue-500/40 bg-blue-500/5 p-2 text-xs">
@@ -578,14 +630,10 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                             {selected ? (
                                 <div className="mt-2 space-y-2 border-t border-black/10 pt-2 dark:border-white/10">
                                     <div className="text-xs font-medium opacity-75">选中图层 · {selected.title}</div>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <label className="flex items-center gap-2 text-xs"><span className="w-8 opacity-70">缩放</span><InputNumber size="small" min={10} max={400} value={Math.round((selected.width / Math.max(1, size.width)) * 100)} formatter={(value) => `${value}%`} parser={(value) => Number(value?.replace("%", "") || 100)} onChange={(value) => { if (value && value > 0) { const ratio = value / 100 / (selected.width / Math.max(1, size.width)); updateLayer(selected.id, { width: Math.round(selected.width * ratio), height: Math.round(selected.height * ratio) }); } }} /></label>
-                                        <label className="flex items-center gap-2 text-xs"><span className="w-8 opacity-70">旋转</span><InputNumber size="small" min={-180} max={180} value={Math.round(selected.rotation)} onChange={(value) => updateLayer(selected.id, { rotation: value || 0 })} /></label>
-                                    </div>
+                                    <label className="flex items-center gap-2 text-xs"><span className="w-8 opacity-70">旋转</span><InputNumber size="small" min={-180} max={180} value={Math.round(selected.rotation)} onChange={(value) => updateLayer(selected.id, { rotation: value || 0 })} /></label>
                                     <div className="flex items-center gap-2">
                                         <Tooltip title="水平翻转"><Button size="small" icon={<FlipHorizontal className="size-4" />} onClick={() => updateLayer(selected.id, { flipH: !selected.flipH })} /></Tooltip>
                                         <Tooltip title="垂直翻转"><Button size="small" icon={<FlipVertical className="size-4" />} onClick={() => updateLayer(selected.id, { flipV: !selected.flipV })} /></Tooltip>
-                                        <Button size="small" icon={<Brush className="size-4" />} onClick={() => setTool("eraser")}>擦除</Button>
                                         {selected.id !== "layer-base" ? <Button size="small" danger icon={<Trash2 className="size-4" />} onClick={deleteLayer} /> : null}
                                     </div>
                                 </div>
