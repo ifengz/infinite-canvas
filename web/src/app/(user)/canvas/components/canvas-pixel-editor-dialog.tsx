@@ -236,6 +236,14 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         transform: snap.transform,
     });
 
+    // 把图片按容器 contain 缩放（留 8% 边距），完整自适应显示；用户可用四角手柄再放大。
+    const fitToStage = (w: number, h: number, stage: { width: number; height: number }) => {
+        const scale = Math.min((stage.width * 0.92) / Math.max(1, w), (stage.height * 0.92) / Math.max(1, h), 1);
+        const fw = Math.max(1, Math.round(w * scale));
+        const fh = Math.max(1, Math.round(h * scale));
+        return { x: Math.round((stage.width - fw) / 2), y: Math.round((stage.height - fh) / 2), width: fw, height: fh };
+    };
+
     const initializedRef = useRef(false);
     useEffect(() => {
         if (!open) { initializedRef.current = false; return; }
@@ -248,14 +256,13 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         dirtyRef.current.clear();
         savedRef.current.clear();
         setSavedVersion((v) => v + 1);
-        // 同步建立图层：优先用传入的节点尺寸，立刻可见；再异步用真实图片尺寸校正。
+        // 同步建立图层：按容器自适应缩放，完整显示；再异步用真实图片尺寸校正。
         const snapshots = images.map((img) => {
             const w = img.width || 1024, h = img.height || 1024;
+            const fit = fitToStage(w, h, stageSize);
             const base: PixelEditLayer = {
                 id: "layer-base", title: "原图", dataUrl: img.dataUrl, visible: true,
-                x: Math.round((stageSize.width - w) / 2),
-                y: Math.round((stageSize.height - h) / 2),
-                width: w, height: h, rotation: 0, opacity: 1,
+                x: fit.x, y: fit.y, width: fit.width, height: fit.height, rotation: 0, opacity: 1,
             };
             return { img, snapshot: {
                 size: stageSize, layers: [base], selectedId: base.id,
@@ -277,10 +284,9 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                 const snap = statesRef.current.get(id);
                 if (!snap || !snap.layers.length) continue;
                 const layer = snap.layers[0];
-                if (Math.abs(layer.width - meta.width) > 1 || Math.abs(layer.height - meta.height) > 1) {
-                    const base = { ...layer, width: meta.width, height: meta.height,
-                        x: Math.round((snap.size.width - meta.width) / 2),
-                        y: Math.round((snap.size.height - meta.height) / 2) };
+                const fit = fitToStage(meta.width, meta.height, snap.size);
+                if (Math.abs(layer.width - fit.width) > 1 || Math.abs(layer.height - fit.height) > 1) {
+                    const base = { ...layer, ...fit };
                     snap.layers = [base];
                     initialStatesRef.current.set(id, fingerprint(snap));
                     needRefresh = true;
