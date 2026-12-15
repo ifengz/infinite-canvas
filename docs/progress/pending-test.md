@@ -12,6 +12,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 - 图片节点工具栏第三行「AI本地模型（快）」改回工作流按钮平铺：按短名长度估算宽度依次填充，放不下的收进末尾「…」下拉（全部放得下则不显示下拉）。像素编辑为快捷工具默认项（配置键升到 v8）。需验证：工作流按钮平铺显示、窄屏溢出进下拉、点击正常触发工作流。
 - 像素编辑弹窗返工：右侧改为与其他编辑器一致的分组卡片布局（标题+描述+分区）；擦除放开到原图层（可擦成透明）；文字可选颜色、默认深色且单独按钮添加；预览画布限制最长边 1400px、擦除笔迹用离屏 buffer 实时预览、仅松手时编码一次，解决 4K 图上操作卡住；旋转/翻转后的指针命中按逆变换修正。需验证：4K 图擦除跟手不卡、原图层可擦、深色文字可见、旋转翻转后擦除位置正确。
 - 像素编辑弹窗交互补强：①编辑区 canvas 从 `max-h-[64vh] max-w-full` 改为 `w-full h-full object-contain` 填满容器（解决"图片只能框在小区域、到不了棋盘格其它位置"），pointerToPainted 加 object-fit letterbox 换算修正；②Shift 等比：resizeLayerFromCorner 加 keepRatio 参数（按住 Shift 按图层宽高比等比缩放），裁剪拖拽也支持 Shift 覆盖 lockRatio；③文字水印面板改为仅 tool==="text"（点 T）时显示；④支持拖图片进编辑区(onDrop/handleDrop)和直接粘贴剪贴板图片(paste 监听)，都走 replaceCanvas 作为新画布载入。需实测：图片可在整个编辑区移动、Shift 四角等比、点T出文字框、拖入/粘贴图片成功载入。
+- 套索改画开放线：用户反馈"套索为什么是画圈，不是画线吗"。render 里套索绘制原 `context.closePath()` 自动从终点连回起点形成闭合圈，改为不闭合、按手绘线原样显示；执行填充/复制/蒙版时各自内部仍 closePath 保证区域有效。需实测：套索画的是开放线、点填充仍能填充闭合区域。
 - 像素编辑关闭按钮恢复：之前把Modal自带X设为closeIcon=null、只在工具栏末尾放X，用户反馈"关闭按钮不见了"(工具栏X在长工具栏右端看不到)。改回恢复Modal右上角默认X(styles.close top/right 14 zIndex2)，删掉工具栏末尾那个X避免重复，X图标import去掉。需实测：弹窗右上角有关闭X。
 - 查看大图改为按选中图层：原来固定显示 activeImage.dataUrl(原图)，加进来的图层/选中图层不生效。新增 openViewLarge：有 selected 则显示该图层内容(canvas.toDataURL或dataUrl,远程URL走getProxyUrl)，无选中才用 compositePixelLayers 生成合成图；largeSrc state；Modal 标题动态显示图层名。需实测：选中不同图层点查看大图显示对应图层、无选中显示合成图。
 - 像素编辑弹窗加高：外层容器 `max-h-[86vh]` 改 `h-[92vh] min-h-[560px]`(固定高度而非上限)，编辑区 flex-1 自动拿到更多垂直空间。需实测：弹窗上下更高、图片容器更大。

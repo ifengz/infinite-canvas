@@ -210,7 +210,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             } else {
                 context.moveTo(pts[0].x, pts[0].y);
                 for (let i = 1; i < pts.length; i++) context.lineTo(pts[i].x, pts[i].y);
-                if (sel.kind === "lasso") context.closePath();
+                // 套索按用户手绘的线显示，不自动闭合（执行填充/复制等操作时内部再闭合）。
                 if (sel.kind === "rect") {
                     const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
                     const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
