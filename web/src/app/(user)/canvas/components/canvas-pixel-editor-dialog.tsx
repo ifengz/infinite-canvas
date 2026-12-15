@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
 import { ArrowDown, ArrowUp, Brush, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Move, RotateCcw, RotateCw, Trash2, Type, Undo2, X } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
-import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, paintComposite, toSourcePoint, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelEditLayer } from "../utils/canvas-pixel-edit";
+import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, paintCompositeSync, toSourcePoint, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelEditLayer } from "../utils/canvas-pixel-edit";
 
 export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
@@ -34,6 +34,9 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     const lastDrawRef = useRef<{ x: number; y: number } | null>(null);
     const eraserRef = useRef<{ layerId: string; canvas: HTMLCanvasElement; toImage: (point: { x: number; y: number }) => { x: number; y: number }; lineWidth: number } | null>(null);
     const rafRef = useRef(0);
+    // 高频绘制（擦除/拖动）直接走 rAF + 最新 render，不触发 React state，避免整弹窗每帧重渲染。
+    const renderRef = useRef<() => void>(() => {});
+    const scheduleRenderRef = useRef<() => void>(() => {});
 
     const [size, setSize] = useState({ width: 0, height: 0 });
     const [layers, setLayers] = useState<PixelEditLayer[]>([]);
@@ -45,7 +48,6 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     const [history, setHistory] = useState<HistoryEntry[]>([]);
     const [textValue, setTextValue] = useState("");
     const [textColor, setTextColor] = useState("#1f2937");
-    const [strokeTick, setStrokeTick] = useState(0);
     const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
 
@@ -80,8 +82,10 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
             canvas.height = pixelHeight;
         }
         const override = eraserRef.current && drawRef.current ? { layerId: eraserRef.current.layerId, source: eraserRef.current.canvas } : undefined;
-        void paintComposite(context, layers, size.width, size.height, adjust, transform, undefined, { scale: previewScale, override }).catch(() => setError("预览渲染失败"));
-    }, [layers, size, adjust, transform, previewScale, strokeTick]);
+        paintCompositeSync(context, layers, size.width, size.height, adjust, transform, previewScale, override, () => scheduleRenderRef.current());
+    }, [layers, size, adjust, transform, previewScale]);
+
+    renderRef.current = render;
 
     useEffect(() => {
         if (!open) return;
@@ -110,6 +114,13 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         rafRef.current = requestAnimationFrame(render);
         return () => cancelAnimationFrame(rafRef.current);
     }, [render]);
+
+    // 高频绘制走 rAF，读最新 render，不触发 React 重渲染。
+    const scheduleRender = useCallback(() => {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = requestAnimationFrame(() => renderRef.current());
+    }, []);
+    scheduleRenderRef.current = scheduleRender;
 
     const updateLayer = useCallback((id: string, patch: Partial<PixelEditLayer>) => {
         setLayers((prev) => prev.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)));
@@ -237,7 +248,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
             context.arc(a.x, a.y, context.lineWidth / 2, 0, Math.PI * 2);
             context.fill();
         }
-        setStrokeTick((tick) => tick + 1);
+        scheduleRender();
     };
 
     const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -256,22 +267,25 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
 
     const onPointerUp = () => {
         const buffer = eraserRef.current;
-        if (buffer) {
-            const id = buffer.layerId;
-            const dataUrl = buffer.canvas.toDataURL("image/png");
-            setLayers((prev) => prev.map((layer) => (layer.id === id ? { ...layer, dataUrl } : layer)));
-        }
         dragRef.current = null;
         drawRef.current = false;
         lastDrawRef.current = null;
         eraserRef.current = null;
+        if (!buffer) return;
+        const id = buffer.layerId;
+        const finished = buffer.canvas;
+        // 擦除结果只挂 canvas 作为绘制源，绝不在交互路径里做 PNG 编码（4K PNG 编码 ~600ms）。
+        // dataUrl 延后到「完成并合成」时一次性生成，保证每一笔擦除都跟手。
+        setLayers((prev) => prev.map((layer) => (layer.id === id ? { ...layer, canvas: finished } : layer)));
+        scheduleRender();
     };
 
     const addText = useCallback(() => {
         const text = textValue.trim();
         if (!text || !size.width) return;
-        const dataUrl = createTextLayerDataUrl(text, { fontSize: Math.max(16, Math.round(size.width / 16)), color: textColor, x: size.width / 2, y: size.height / 2, bold: true }, size.width, size.height);
-        void addImageLayer(dataUrl, text.slice(0, 12));
+        void createTextLayerDataUrl(text, { fontSize: Math.max(16, Math.round(size.width / 16)), color: textColor, x: size.width / 2, y: size.height / 2, bold: true }, size.width, size.height).then((dataUrl) => {
+            void addImageLayer(dataUrl, text.slice(0, 12));
+        });
         setTextValue("");
     }, [textValue, size, textColor, addImageLayer]);
 
@@ -377,7 +391,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                         <div className="thin-scrollbar max-h-32 space-y-1 overflow-y-auto">
                             {[...layers].reverse().map((layer) => (
                                 <div key={layer.id} className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${layer.id === selectedId ? "border-blue-500" : "border-black/10 dark:border-white/10"}`} onClick={() => setSelectedId(layer.id)}>
-                                    <img src={layer.dataUrl} alt="" className="size-6 rounded object-cover" />
+                                    <LayerThumb layer={layer} />
                                     <span className="min-w-0 flex-1 truncate">{layer.title}</span>
                                     <button className={iconButton} title="上移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, 1); }}><ArrowUp className="size-3" /></button>
                                     <button className={iconButton} title="下移" onClick={(event) => { event.stopPropagation(); moveLayer(layer.id, -1); }}><ArrowDown className="size-3" /></button>
@@ -398,3 +412,32 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         </Modal>
     );
 }
+
+// 图层缩略图：优先用内存 canvas（擦除后立即反映），否则从 dataUrl 解码。
+// 单独 memo + 离屏 24px 绘制，避免把 4K dataUrl 直接塞进 <img> 反复解码。
+const LayerThumb = memo(function LayerThumb({ layer }: { layer: PixelEditLayer }) {
+    const ref = useRef<HTMLCanvasElement>(null);
+    useEffect(() => {
+        const canvas = ref.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        let cancelled = false;
+        const draw = (source: CanvasImageSource) => {
+            if (cancelled) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const sw = "naturalWidth" in source ? source.naturalWidth : (source as HTMLCanvasElement).width;
+            const sh = "naturalHeight" in source ? source.naturalHeight : (source as HTMLCanvasElement).height;
+            if (!sw || !sh) return;
+            const scale = Math.max(canvas.width / sw, canvas.height / sh);
+            const w = sw * scale, h = sh * scale;
+            ctx.drawImage(source, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+        };
+        if (layer.canvas) { draw(layer.canvas); return; }
+        const image = new Image();
+        image.onload = () => draw(image);
+        image.src = layer.dataUrl;
+        return () => { cancelled = true; };
+    }, [layer.canvas, layer.dataUrl]);
+    return <canvas ref={ref} width={24} height={24} className="size-6 shrink-0 rounded object-cover" />;
+});
