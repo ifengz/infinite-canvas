@@ -111,15 +111,15 @@ export function CanvasToolbar(props: {
             <style>{`@keyframes canvas-discover{0%,100%{opacity:.26;transform:scale(.9)}45%{opacity:.95;transform:scale(1.12)}}`}</style>
             <div className="pointer-events-auto flex h-14 max-w-full items-center gap-1 rounded-xl border px-2 shadow-lg backdrop-blur" style={dock}>
                 <div className="thin-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-2 [&>*]:shrink-0">
-                    <Tooltip title={props.canvasTool === "select" ? "选择" : "移动"}>
-                        <Button type="text" aria-label={props.canvasTool === "select" ? "选择" : "移动"} style={{ background: toolbar.activeBg, color: toolbar.activeText }} icon={props.canvasTool === "select" ? <MousePointer2 size={18} /> : <Hand size={18} />} onClick={() => run(() => props.onCanvasToolChange(props.canvasTool === "select" ? "pan" : "select"))} />
-                    </Tooltip>
                     <Tooltip title="PS编辑（像素编辑）">
-                        <button type="button" aria-label="PS编辑" disabled={!selected || selected.type !== CanvasNodeType.Image} className="grid size-9 shrink-0 place-items-center rounded-lg hover:bg-current/5 disabled:opacity-30" onClick={() => run(props.onPixelEdit)}>
-                            <ScanLine size={18} />
+                        <button type="button" aria-label="PS编辑" className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-blue-500/50 bg-blue-500/10 px-2.5 text-xs font-medium text-blue-500 transition hover:bg-blue-500/20" onClick={() => run(props.onPixelEdit)}>
+                            <ScanLine size={17} />PS编辑
                         </button>
                     </Tooltip>
                     <span className="mx-0.5 h-6 w-px shrink-0" style={{ background: toolbar.border }} />
+                    <Tooltip title={props.canvasTool === "select" ? "选择" : "移动"}>
+                        <Button type="text" aria-label={props.canvasTool === "select" ? "选择" : "移动"} style={{ background: toolbar.activeBg, color: toolbar.activeText }} icon={props.canvasTool === "select" ? <MousePointer2 size={18} /> : <Hand size={18} />} onClick={() => run(() => props.onCanvasToolChange(props.canvasTool === "select" ? "pan" : "select"))} />
+                    </Tooltip>
                     {tools.filter(tool => !hidden.includes(tool.id)).sort((first, second) => compact ? Number(!!second.feature) - Number(!!first.feature) : 0).map(tool => (
                         <Tooltip key={tool.id} title={panel ? null : tool.label}>
                             <button type="button" aria-label={tool.label} data-replay-source={tool.feature === preview ? preview : undefined} disabled={tool.disabled} className="group relative grid size-9 place-items-center rounded-lg hover:bg-current/5 disabled:opacity-30" onClick={event => {

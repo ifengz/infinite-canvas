@@ -6087,6 +6087,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onPixelEdit={() => {
                         const selected = activeNodeId ? nodeById.get(activeNodeId) : undefined;
                         if (selected?.type === CanvasNodeType.Image && selected.metadata?.content) setPixelEditorNodeId(selected.id);
+                        else message.info("请先选中一张图片节点");
                     }}
                     onAddImage={() => createNode(CanvasNodeType.Image)}
                     onAddVideo={() => createNode(CanvasNodeType.Video)}
