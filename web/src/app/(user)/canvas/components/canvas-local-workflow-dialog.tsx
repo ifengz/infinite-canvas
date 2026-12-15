@@ -64,7 +64,7 @@ export function CanvasLocalWorkflowDialog({
         const options = nextScale?.options || [];
         const defaultText = String(nextScale?.default ?? 2);
         const matched = options.find((option) => option === defaultText || option === `x${defaultText}`);
-        setScale(options.length ? (matched || options[0]) : (nextScale?.default || 2));
+        setScale(options.length ? (matched || options[0]) : String(nextScale?.default || 2));
         setToggle(workflow?.inputs?.toggle?.default ?? true);
         setImage(null);
         void readImageMeta(dataUrl).then(setImage);
@@ -196,7 +196,7 @@ export function CanvasLocalWorkflowDialog({
                             <Select
                                 className="w-full"
                                 value={scale}
-                                options={scaleOptions.length ? scaleOptions.map((value) => ({ label: value, value })) : Array.from(new Set([2, 3, 4, Number(scale)])).sort((a, b) => a - b).map((value) => ({ label: `${value}x`, value }))}
+                                options={scaleOptions.length ? scaleOptions.map((value) => ({ label: value, value })) : Array.from(new Set([2, 3, 4, Number(scale)])).sort((a, b) => a - b).map((value) => ({ label: `${value}x`, value: String(value) }))}
                                 onChange={setScale}
                             />
                         </div>
