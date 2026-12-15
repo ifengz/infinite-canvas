@@ -930,7 +930,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
 
     return (
         <Modal title={null} open={open} onCancel={requestClose} footer={null} width={1600} closeIcon={null} styles={{ body: { paddingTop: 12 } }} centered destroyOnHidden>
-            <div className="flex max-h-[86vh] flex-col gap-3">
+            <div className="flex h-[92vh] min-h-[560px] flex-col gap-3">
                 {/* 区域1：工具栏（PS 风格纯图标 + tooltip） */}
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-black/10 px-1.5 py-1 dark:border-white/10">
                     <Tooltip title="移动 (V)"><button type="button" className={`${iconToolbar} ${tool === "move" ? iconToolbarActive : ""}`} onClick={() => { setTool("move"); setCropMode(false); }}><Move className="size-4" /></button></Tooltip>
