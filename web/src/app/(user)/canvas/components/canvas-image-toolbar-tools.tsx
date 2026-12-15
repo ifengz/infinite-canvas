@@ -17,16 +17,12 @@ export function ImageToolRows<T extends { id: string }>({ tools, render, more, l
 }) {
     const { toolbar } = canvasThemes[useThemeStore(state => state.theme)];
     const ai = tools.filter(tool => isAIImageTool(tool.id));
-    const edit = tools.filter(tool => !isAIImageTool(tool.id));
+    // PS 编辑功能已全部整合进「PS编辑」弹窗（底部工具栏入口），悬浮工具栏不再显示编辑行。
     return <div className="grid w-max">
-        <div role="group" aria-label="图片编辑" className="flex items-center justify-between">
-            {viewportWidth >= 260 && <span className="w-[100px] shrink-0 border-r text-center font-medium" style={{ borderColor: toolbar.border }}>编辑(PS功能)</span>}
-            {edit.map(render)}
-            {more}
-        </div>
-        {ai.length > 0 && <div role="group" aria-label="AI 线上渠道" className="flex items-center justify-between border-t [&_svg]:text-teal-700 dark:[&_svg]:text-teal-400" style={{ borderColor: toolbar.border }}>
+        {ai.length > 0 && <div role="group" aria-label="AI 线上渠道" className="flex items-center justify-between [&_svg]:text-teal-700 dark:[&_svg]:text-teal-400">
             {viewportWidth >= 260 && <span className="flex w-[100px] shrink-0 items-center justify-center gap-1 border-r text-xs font-semibold text-teal-700 dark:text-teal-400" style={{ borderColor: toolbar.border }}><Sparkles size={14} />AI线上渠道</span>}
             {ai.map(render)}
+            {more}
         </div>}
         {localRow && <div role="group" aria-label="AI本地模型" className="flex items-center justify-between border-t" style={{ borderColor: toolbar.border }}>
             {viewportWidth >= 260 && <span className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap border-r px-2 text-xs font-semibold" style={{ borderColor: toolbar.border, color: toolbar.localAccent }}><Sparkles size={14} />AI本地模型（快）</span>}

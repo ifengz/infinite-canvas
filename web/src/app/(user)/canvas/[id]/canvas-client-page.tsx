@@ -6084,6 +6084,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     canRedo={historyState.canRedo}
                     backgroundMode={backgroundMode}
                     showImageInfo={showImageInfo}
+                    onPixelEdit={() => {
+                        const selected = activeNodeId ? nodeById.get(activeNodeId) : undefined;
+                        if (selected?.type === CanvasNodeType.Image && selected.metadata?.content) setPixelEditorNodeId(selected.id);
+                    }}
                     onAddImage={() => createNode(CanvasNodeType.Image)}
                     onAddVideo={() => createNode(CanvasNodeType.Video)}
                     onAddAudio={() => createNode(CanvasNodeType.Audio)}

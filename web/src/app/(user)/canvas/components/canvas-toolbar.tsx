@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Button, Segmented, Switch, Tooltip, theme as antdTheme } from "antd";
-import { Aperture, ArrowUpRight, Orbit, CircleDot, Ellipsis, Eraser, Globe2, Grid2x2, Hand, Image as ImageIcon, Library, Moon, MousePointer2, Music2, Palette, Redo2, Settings2, SlidersHorizontal, Square, Sun, Trash2, Type, Undo2, Upload, Video, X, type LucideIcon } from "lucide-react";
+import { Aperture, ArrowUpRight, Orbit, CircleDot, Ellipsis, Eraser, Globe2, Grid2x2, Hand, Image as ImageIcon, Library, Moon, MousePointer2, Music2, Palette, Redo2, ScanLine, Settings2, SlidersHorizontal, Square, Sun, Trash2, Type, Undo2, Upload, Video, X, type LucideIcon } from "lucide-react";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
@@ -32,6 +32,7 @@ export function CanvasToolbar(props: {
     showImageInfo: boolean;
     snapEnabled: boolean;
     onSnapChange: (enabled: boolean) => void;
+    onPixelEdit: () => void;
     onAddImage: () => void;
     onAddVideo: () => void;
     onAddAudio: () => void;
@@ -113,6 +114,12 @@ export function CanvasToolbar(props: {
                     <Tooltip title={props.canvasTool === "select" ? "选择" : "移动"}>
                         <Button type="text" aria-label={props.canvasTool === "select" ? "选择" : "移动"} style={{ background: toolbar.activeBg, color: toolbar.activeText }} icon={props.canvasTool === "select" ? <MousePointer2 size={18} /> : <Hand size={18} />} onClick={() => run(() => props.onCanvasToolChange(props.canvasTool === "select" ? "pan" : "select"))} />
                     </Tooltip>
+                    <Tooltip title="PS编辑（像素编辑）">
+                        <button type="button" aria-label="PS编辑" disabled={!selected || selected.type !== CanvasNodeType.Image} className="grid size-9 shrink-0 place-items-center rounded-lg hover:bg-current/5 disabled:opacity-30" onClick={() => run(props.onPixelEdit)}>
+                            <ScanLine size={18} />
+                        </button>
+                    </Tooltip>
+                    <span className="mx-0.5 h-6 w-px shrink-0" style={{ background: toolbar.border }} />
                     {tools.filter(tool => !hidden.includes(tool.id)).sort((first, second) => compact ? Number(!!second.feature) - Number(!!first.feature) : 0).map(tool => (
                         <Tooltip key={tool.id} title={panel ? null : tool.label}>
                             <button type="button" aria-label={tool.label} data-replay-source={tool.feature === preview ? preview : undefined} disabled={tool.disabled} className="group relative grid size-9 place-items-center rounded-lg hover:bg-current/5 disabled:opacity-30" onClick={event => {
