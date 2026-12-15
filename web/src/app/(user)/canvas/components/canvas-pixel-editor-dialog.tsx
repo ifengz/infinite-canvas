@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
-import { ArrowDown, ArrowUp, Circle, Copy, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Square, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowUp, Circle, Copy, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Square, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
 import { getProxyUrl } from "@/services/image-storage";
@@ -946,7 +946,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     ] as const).map(([cols, rows]) => ({ key: `${cols}x${rows}`, label: `${cols} × ${rows} 网格`, onClick: () => void splitLayer(cols, rows) })) };
 
     return (
-        <Modal title={null} open={open} onCancel={requestClose} footer={null} width={1600} closeIcon={null} styles={{ body: { paddingTop: 12 } }} centered destroyOnHidden>
+        <Modal title={null} open={open} onCancel={requestClose} footer={null} width={1600} styles={{ body: { paddingTop: 12 }, close: { top: 14, right: 14, zIndex: 2 } }} centered destroyOnHidden>
             <div className="flex h-[92vh] min-h-[560px] flex-col gap-3">
                 {/* 区域1：工具栏（PS 风格纯图标 + tooltip） */}
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-black/10 px-1.5 py-1 dark:border-white/10">
@@ -983,8 +983,6 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                     <Tooltip title={lockRatio ? "裁剪：锁定比例（点击取消）" : "裁剪：自由比例（点击锁定）"}><button type="button" className={`${iconToolbar} ${lockRatio ? iconToolbarActive : ""}`} onClick={() => setLockRatio((v) => !v)}><Scan className="size-4" /></button></Tooltip>
                     <ToolDivider />
                     <Tooltip title="还原 (Ctrl+Z)"><button type="button" className={iconToolbar} disabled={!history.length} onClick={undo}><Undo2 className="size-4" /></button></Tooltip>
-                    <ToolDivider />
-                    <Tooltip title="关闭"><button type="button" className={iconToolbar} onClick={requestClose}><X className="size-4" /></button></Tooltip>
                 </div>
 
                 <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
