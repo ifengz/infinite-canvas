@@ -306,3 +306,30 @@ function loadImage(dataUrl: string) {
         image.src = src;
     });
 }
+
+// 读取 PSD 文件，合成其可见图层为一张 PNG dataUrl（供像素编辑/贴图使用）。
+export async function psdFileToDataUrl(file: File): Promise<string> {
+    const { readPsd } = await import("ag-psd");
+    // 浏览器环境 ag-psd 自动使用全局 canvas，无需 Node 版 initialize-canvas。
+    const buffer = await file.arrayBuffer();
+    const psd = readPsd(buffer);
+    const canvas = document.createElement("canvas");
+    canvas.width = psd.width;
+    canvas.height = psd.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("无法创建画布");
+    const drawChildren = (children: typeof psd.children) => {
+        for (const child of children || []) {
+            if ("children" in child && child.children) { drawChildren(child.children); continue; }
+            if (child.hidden) continue;
+            const layerCanvas = (child as { canvas?: HTMLCanvasElement }).canvas;
+            if (layerCanvas) {
+                context.globalAlpha = "opacity" in child && typeof child.opacity === "number" ? child.opacity / 100 : 1;
+                context.drawImage(layerCanvas, child.left || 0, child.top || 0);
+            }
+        }
+    };
+    drawChildren(psd.children);
+    context.globalAlpha = 1;
+    return canvas.toDataURL("image/png");
+}

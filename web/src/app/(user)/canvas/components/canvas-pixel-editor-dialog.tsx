@@ -2,12 +2,12 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
-import { ArrowDown, ArrowUp, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Info, Layers, Maximize2, MoreHorizontal, Move, RotateCcw, RotateCw, Scissors, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowUp, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Maximize2, Move, RotateCcw, RotateCw, Scan, Scissors, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
-import { splitDataUrl } from "../utils/canvas-image-data";
+import { psdFileToDataUrl, splitDataUrl } from "../utils/canvas-image-data";
 import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
 
 export type PixelEditorConfirmPayload = {
@@ -54,6 +54,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     const [submitting, setSubmitting] = useState(false);
     const [viewScale, setViewScale] = useState(1); // 视图缩放（仅显示）
     const [viewLarge, setViewLarge] = useState(false); // 查看大图
+    const [dragOver, setDragOver] = useState(false); // 拖拽悬停高亮
     const [cropMode, setCropMode] = useState(false); // 裁剪模式
     const [cropRect, setCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null); // 裁剪框（原图坐标）
     const [lockRatio, setLockRatio] = useState(true); // 裁剪锁定原图比例
@@ -247,24 +248,38 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
         setError("");
     }, [size, pushHistory]);
 
+    const isImageFile = (file?: File) => Boolean(file && (
+        file.type.startsWith("image/") || /\.(psd|png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(file.name)
+    ));
     const handleFile = useCallback((file?: File) => {
-        if (!file || !file.type.startsWith("image/")) return;
+        if (!isImageFile(file)) return;
+        const title = file!.name.replace(/\.[^.]+$/, "");
+        setError("");
+        if (/\.psd$/i.test(file!.name) || file!.type === "image/vnd.adobe.photoshop") {
+            void psdFileToDataUrl(file!).then((url) => addPastedImage(url, title)).catch(() => setError("PSD 读取失败"));
+            return;
+        }
         const reader = new FileReader();
-        reader.onload = () => { void addPastedImage(String(reader.result), file.name.replace(/\.[^.]+$/, "")); };
-        reader.readAsDataURL(file);
+        reader.onload = () => { void addPastedImage(String(reader.result), title); };
+        reader.readAsDataURL(file!);
     }, [addPastedImage]);
 
-    // 拖图片进编辑区 / 直接粘贴剪贴板图片：都作为新画布载入
-    const handleDrop = useCallback((event: ReactDragEvent<HTMLCanvasElement>) => {
+    // 拖图片进整个编辑区容器（含空白区）/ 直接粘贴剪贴板图片
+    const handleDrop = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
         event.preventDefault();
-        const file = Array.from(event.dataTransfer?.files || []).find((item) => item.type.startsWith("image/"));
+        setDragOver(false);
+        const file = Array.from(event.dataTransfer?.files || []).find(isImageFile);
         handleFile(file);
     }, [handleFile]);
 
     useEffect(() => {
         if (!open) return;
         const onPaste = (event: ClipboardEvent) => {
-            const file = Array.from(event.clipboardData?.files || []).find((item) => item.type.startsWith("image/"));
+            let file = Array.from(event.clipboardData?.files || []).find(isImageFile);
+            if (!file) {
+                const item = Array.from(event.clipboardData?.items || []).find((it) => it.kind === "file" && it.type.startsWith("image/"));
+                file = item?.getAsFile() || undefined;
+            }
             if (file) { event.preventDefault(); handleFile(file); }
         };
         window.addEventListener("paste", onPaste);
@@ -540,16 +555,9 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
     const splitMenu = { items: ([
         [2, 2], [3, 2], [2, 3], [3, 3], [4, 4],
     ] as const).map(([cols, rows]) => ({ key: `${cols}x${rows}`, label: `${cols} × ${rows} 网格`, onClick: () => void splitLayer(cols, rows) })) };
-    const moreMenu = { items: [
-        { key: "lock", label: `${lockRatio ? "取消" : "锁定"}比例`, icon: <Crop className="size-4" />, onClick: () => setLockRatio((v) => !v) },
-        { key: "info", label: "图片信息", icon: <Info className="size-4" />, onClick: () => setViewLarge(true) },
-        { key: "download", label: "下载图片", icon: <Download className="size-4" />, onClick: () => void downloadImage() },
-        { type: "divider" as const },
-        { key: "resetView", label: "重置视图", icon: <Maximize2 className="size-4" />, onClick: () => setViewScale(1) },
-    ] };
 
     return (
-        <Modal title={null} open={open} onCancel={onClose} footer={null} width={1600} styles={{ body: { paddingTop: 12 } }} centered destroyOnHidden>
+        <Modal title={null} open={open} onCancel={onClose} footer={null} width={1600} styles={{ body: { paddingTop: 12 }, close: { top: -34, right: -34, zIndex: 2 } }} centered destroyOnHidden>
             <div className="flex max-h-[86vh] flex-col gap-3">
                 {/* 区域1：工具栏（PS 风格纯图标 + tooltip） */}
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-black/10 px-1.5 py-1 dark:border-white/10">
@@ -557,7 +565,7 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                     <Tooltip title="擦除 (E)"><button type="button" className={`${iconToolbar} ${tool === "eraser" ? iconToolbarActive : ""}`} onClick={() => { setTool("eraser"); setCropMode(false); }}><Eraser className="size-4" /></button></Tooltip>
                     <Tooltip title="文字 (T)"><button type="button" className={`${iconToolbar} ${tool === "text" ? iconToolbarActive : ""}`} onClick={() => { setTool("text"); setCropMode(false); }}><Type className="size-4" /></button></Tooltip>
                     <ToolDivider />
-                    <Tooltip title="替换图片"><label className={`${iconToolbar} cursor-pointer`}><ImagePlus className="size-4" /><input type="file" accept="image/*" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} /></label></Tooltip>
+                    <Tooltip title="添加图片 / PSD"><label className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs transition hover:bg-current/10"><ImagePlus className="size-4" />添加图片<input type="file" accept="image/*,.psd,image/vnd.adobe.photoshop" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} /></label></Tooltip>
                     <Tooltip title="裁剪 (C)"><button type="button" className={`${iconToolbar} ${cropMode ? iconToolbarActive : ""}`} onClick={() => cropMode ? cancelCrop() : (setTool("move"), setCropMode(true))}><Crop className="size-4" /></button></Tooltip>
                     <Dropdown trigger={["click"]} menu={splitMenu} placement="bottomRight">
                         <Tooltip title="切图（切片）"><button type="button" className={iconToolbar}><Scissors className="size-4" /></button></Tooltip>
@@ -574,20 +582,20 @@ export function CanvasPixelEditorDialog({ dataUrl, open, onClose, onConfirm }: {
                     <span className="w-12 text-center text-xs tabular-nums opacity-70">{Math.round(viewScale * 100)}%</span>
                     <Tooltip title="放大"><button type="button" className={iconToolbar} onClick={() => setViewScale((v) => Math.min(3, +(v + 0.25).toFixed(2)))}><ZoomIn className="size-4" /></button></Tooltip>
                     <Tooltip title="适应窗口 (100%)"><button type="button" className={iconToolbar} onClick={() => setViewScale(1)}><Maximize2 className="size-4" /></button></Tooltip>
-                    <Tooltip title="查看大图"><button type="button" className={iconToolbar} onClick={() => setViewLarge(true)}><Eye className="size-4" /></button></Tooltip>
-                    <div className="ml-auto flex items-center gap-0.5">
-                        <Dropdown trigger={["click"]} menu={moreMenu} placement="bottomRight">
-                            <button type="button" className={iconToolbar}><MoreHorizontal className="size-4" /></button>
-                        </Dropdown>
-                        <Tooltip title="关闭"><button type="button" className={iconToolbar} onClick={onClose}><X className="size-4" /></button></Tooltip>
-                    </div>
+                    <Tooltip title="查看大图 / 图片信息"><button type="button" className={iconToolbar} onClick={() => setViewLarge(true)}><Eye className="size-4" /></button></Tooltip>
+                    <Tooltip title={lockRatio ? "裁剪：锁定比例（点击取消）" : "裁剪：自由比例（点击锁定）"}><button type="button" className={`${iconToolbar} ${lockRatio ? iconToolbarActive : ""}`} onClick={() => setLockRatio((v) => !v)}><Scan className="size-4" /></button></Tooltip>
                 </div>
 
                 <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
                     {/* 区域2：编辑区 */}
                     <div className="flex min-h-[420px] min-w-0 flex-col gap-2">
-                        <div ref={stageRef} className="relative flex min-h-[420px] min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-black/10 bg-[#1e1e1e] p-2 dark:border-white/10">
-                            <canvas ref={previewRef} className="block cursor-crosshair touch-none rounded-sm" style={{ width: size.width || "100%", height: size.height || "100%" }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDragOver={(event) => event.preventDefault()} onDrop={handleDrop} />
+                        <div ref={stageRef}
+                            className={`relative flex min-h-[420px] min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl border bg-[#1e1e1e] p-2 transition-colors ${dragOver ? "border-blue-500 ring-2 ring-inset ring-blue-500/50" : "border-black/10 dark:border-white/10"}`}
+                            onDragEnter={(event) => { event.preventDefault(); setDragOver(true); }}
+                            onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+                            onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOver(false); }}
+                            onDrop={handleDrop}>
+                            <canvas ref={previewRef} className="block cursor-crosshair touch-none rounded-sm" style={{ width: size.width || "100%", height: size.height || "100%" }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} />
                         </div>
                         {cropMode ? (
                             <div className="flex items-center justify-center gap-2 rounded-lg border border-blue-500/40 bg-blue-500/5 p-2 text-xs">
