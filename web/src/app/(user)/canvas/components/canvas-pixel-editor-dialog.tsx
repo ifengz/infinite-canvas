@@ -654,7 +654,15 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         const point = pointerToCanvas(event);
         if (dragRef.current) {
             const drag = dragRef.current;
-            updateLayer(drag.id, { x: drag.originX + point.x - drag.startX, y: drag.originY + point.y - drag.startY });
+            let dx = point.x - drag.startX, dy = point.y - drag.startY;
+            // Shift 拖拽约束到水平/垂直/45°（与 PS 一致）
+            if (shiftRef.current) {
+                const ax = Math.abs(dx), ay = Math.abs(dy);
+                if (ax > ay * 2) dy = 0;
+                else if (ay > ax * 2) dx = 0;
+                else { const m = (ax + ay) / 2; dx = Math.sign(dx) * m; dy = Math.sign(dy) * m; }
+            }
+            updateLayer(drag.id, { x: drag.originX + dx, y: drag.originY + dy });
             return;
         }
         if (drawRef.current && eraserRef.current && lastDrawRef.current) {
