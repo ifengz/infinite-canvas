@@ -84,10 +84,13 @@ export function editedAssetOrigin(asset: Asset | null, values: { kind: Asset["ki
 export function readImageMeta(dataUrl: string) {
     return new Promise<{ width: number; height: number; mimeType: string }>((resolve) => {
         const image = new Image();
-        const done = () => resolve({ width: image.naturalWidth || 1024, height: image.naturalHeight || 1024, mimeType: dataUrl.match(/^data:([^;]+)/)?.[1] || "image/png" });
+        const timer = setTimeout(done, 3000);
+        function done() {
+            clearTimeout(timer);
+            resolve({ width: image.naturalWidth || 1024, height: image.naturalHeight || 1024, mimeType: dataUrl.match(/^data:([^;]+)/)?.[1] || "image/png" });
+        }
         image.onload = done;
         image.onerror = done;
-        setTimeout(done, 3000);
         // 远程 URL 走代理；dataUrl/blob 直接用。动态 require 避免循环依赖。
         if (dataUrl.startsWith("data:") || dataUrl.startsWith("blob:") || !/^https?:/i.test(dataUrl)) {
             image.src = dataUrl;

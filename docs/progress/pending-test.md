@@ -1214,3 +1214,12 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 1. Ctrl+A 全选画布上多个不同尺寸的图片节点，拖其中一个角手柄，其余节点应按同一比例一起变大/变小，位置不移动。
 2. 缩放过程中相连连线的端点、悬浮工具栏都应跟随各自节点；松手后尺寸稳定，不闪回。
 3. 只选中其中两个节点拖动，只有这两个缩放，其他节点不变；单选节点拖动仍按原逻辑（含保持比例、最小尺寸、对齐吸附）。
+
+## 像素编辑器质量评审修复（ponytail-review）
+
+- **撤销被污染**：applySelection 原来直接原地改 `layer.canvas`，而 pushHistory 存的是同一引用，撤销时拿到的是已改过的图。改为始终新建 canvas 复制内容再改，绝不原地改。需实测：框选填充/删除后点撤销，能回到操作前的图。
+- **保存后再编辑不提示未保存**：fingerprint 把 canvas 统一序列化成字符串，内容变化无法识别。给图层加 `rev` 版本号（擦除/填充/蒙版完成时 +1），fingerprint 展开 layer 时自然包含它。需实测：保存后再次擦除，直接关闭应弹出未保存提示。
+- **解码缓存无上限**：反复擦除/换图的新 dataUrl 会让 decodedImageCache 无限增长（4K 图每张约 30MB）。加上限 24 张，超出淘汰最早项。
+- **4 处重复的坐标变换**：beginErase/applySelection/copySelection/addMask 各写了一份相同的原图→图片像素坐标换算，抽成 `layerToImage` 共用。纯几何函数（含此函数）迁到 `canvas-pixel-geometry.ts`，`canvas-pixel-edit.ts` re-export 保持调用方不变，使这些函数可脱离浏览器单测。
+- **补齐单测**：新增 `canvas-pixel-geometry.test.ts`（8 例），覆盖坐标正逆变换在旋转/翻转/缩放下互逆、transformedSize、layerToImage 中心映射、resizeLayerFromCorner 对角固定/等比/最小尺寸、filterString。`node --test` 全部通过。
+- **小修**：readImageMeta 的 3 秒超时定时器在图片加载完成后清除；hexToRgb 移到组件外；render 依赖去掉恒为 1 的 previewScale。

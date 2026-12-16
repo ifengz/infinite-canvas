@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const g = await import(new URL("./canvas-pixel-geometry.ts", import.meta.url).href);
+
+const near = (a: number, b: number, msg?: string) => assert.ok(Math.abs(a - b) < 1e-6, `${msg || ""} expected ${b}, got ${a}`);
+const nearPoint = (a: { x: number; y: number }, b: { x: number; y: number }, msg?: string) => { near(a.x, b.x, `${msg} x`); near(a.y, b.y, `${msg} y`); };
+
+const W = 1000, H = 600;
+const transforms = [
+    g.defaultCanvasTransform,
+    { rotation: 90 as const, flipH: false, flipV: false },
+    { rotation: 180 as const, flipH: true, flipV: false },
+    { rotation: 270 as const, flipH: false, flipV: true },
+];
+
+test("previewToSource undoes sourceToPreview under rotation and flip", () => {
+    for (const t of transforms) {
+        const out = g.transformedSize(W, H, t);
+        for (const p of [{ x: 0, y: 0 }, { x: 317, y: 208 }, { x: W, y: H }]) {
+            const preview = g.sourceToPreview(p, W, H, t, 1, out.width, out.height);
+            const back = g.previewToSource(preview, W, H, t, 1, out.width, out.height);
+            nearPoint(back, p, `t=${t.rotation}/${t.flipH}/${t.flipV} p=${p.x},${p.y}`);
+        }
+    }
+});
+
+test("previewToSource undoes sourceToPreview at non-unit preview scale", () => {
+    const t = { rotation: 90 as const, flipH: true, flipV: false };
+    const out = g.transformedSize(W, H, t);
+    const p = { x: 250, y: 175 };
+    const preview = g.sourceToPreview(p, W, H, t, 1.5, out.width, out.height);
+    nearPoint(g.previewToSource(preview, W, H, t, 1.5, out.width, out.height), p);
+});
+
+test("transformedSize swaps width and height at 90/270 only", () => {
+    assert.deepEqual(g.transformedSize(W, H, { rotation: 0, flipH: false, flipV: false }), { width: W, height: H });
+    assert.deepEqual(g.transformedSize(W, H, { rotation: 180, flipH: false, flipV: false }), { width: W, height: H });
+    assert.deepEqual(g.transformedSize(W, H, { rotation: 90, flipH: false, flipV: false }), { width: H, height: W });
+    assert.deepEqual(g.transformedSize(W, H, { rotation: 270, flipH: false, flipV: false }), { width: H, height: W });
+});
+
+test("layerToImage maps layer center to image center regardless of rotation and flip", () => {
+    const layer = { id: "l", title: "l", dataUrl: "data:", visible: true, x: 100, y: 80, width: 400, height: 200, rotation: 0, opacity: 1, flipH: false, flipV: false };
+    const iw = 800, ih = 400;
+    for (const angle of [0, 90, 180, 270]) {
+        for (const flipH of [false, true]) {
+            const l = { ...layer, rotation: angle, flipH };
+            nearPoint(g.layerToImage({ x: l.x + l.width / 2, y: l.y + l.height / 2 }, l, iw, ih), { x: iw / 2, y: ih / 2 }, `angle=${angle} flipH=${flipH}`);
+        }
+    }
+});
+
+test("layerToImage maps the top-left corner at identity transform", () => {
+    const layer = { id: "l", title: "l", dataUrl: "data:", visible: true, x: 100, y: 80, width: 400, height: 200, rotation: 0, opacity: 1, flipH: false, flipV: false };
+    nearPoint(g.layerToImage({ x: layer.x, y: layer.y }, layer, 800, 400), { x: 0, y: 0 });
+    nearPoint(g.layerToImage({ x: layer.x + layer.width, y: layer.y + layer.height }, layer, 800, 400), { x: 800, y: 400 });
+});
+
+test("resizeLayerFromCorner keeps the opposite corner fixed and respects min size", () => {
+    const layer = { id: "l", title: "l", dataUrl: "data:", visible: true, x: 100, y: 100, width: 200, height: 100, rotation: 0, opacity: 1, flipH: false, flipV: false };
+    // drag the "se" corner outward; "nw" corner stays put
+    const next = g.resizeLayerFromCorner(layer, "se", { x: 400, y: 300 });
+    near(next.x, layer.x);
+    near(next.y, layer.y);
+    assert.equal(next.width, 300);
+    assert.equal(next.height, 200);
+    // dragging past the opposite corner clamps to the minimum size, never zero/negative
+    const tiny = g.resizeLayerFromCorner(layer, "se", { x: 100, y: 100 });
+    assert.ok(tiny.width >= 16 && tiny.height >= 16);
+});
+
+test("resizeLayerFromCorner keeps ratio when keepRatio is set", () => {
+    const layer = { id: "l", title: "l", dataUrl: "data:", visible: true, x: 0, y: 0, width: 200, height: 100, rotation: 0, opacity: 1, flipH: false, flipV: false };
+    const next = g.resizeLayerFromCorner(layer, "se", { x: 500, y: 200 }, true);
+    near(next.width / next.height, layer.width / layer.height);
+});
+
+test("filterString is none at defaults and includes adjustments otherwise", () => {
+    assert.equal(g.filterString(g.defaultColorAdjust), "none");
+    const adjusted = g.filterString({ brightness: 120, contrast: 90, saturate: 130, temperature: 20 });
+    assert.ok(adjusted.includes("brightness(120%)"));
+    assert.ok(adjusted.includes("sepia("));
+});

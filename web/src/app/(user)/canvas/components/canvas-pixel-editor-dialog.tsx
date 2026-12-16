@@ -9,7 +9,7 @@ import { getProxyUrl } from "@/services/image-storage";
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
 import { psdFileToDataUrl, splitDataUrl } from "../utils/canvas-image-data";
-import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
+import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, layerToImage, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
 
 export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
@@ -30,6 +30,11 @@ type EditorSnapshot = {
 };
 
 const iconButton = "grid size-7 shrink-0 place-items-center rounded-lg transition hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-25";
+
+const hexToRgb = (hex: string) => {
+    const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex);
+    return m ? `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}` : "255, 255, 255";
+};
 
 export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     images: PixelEditorImage[];
@@ -79,10 +84,6 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     selectionRef.current = selection;
     const [marqueeShape, setMarqueeShape] = useState<"rect" | "ellipse">("rect");
     const [pickedColor, setPickedColor] = useState("#ffffff"); // 填充颜色
-    const hexToRgb = (hex: string) => {
-        const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex);
-        return m ? `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}` : "255, 255, 255";
-    };
     const selectStartRef = useRef<{ x: number; y: number } | null>(null);
     const [cropMode, setCropMode] = useState(false); // 裁剪模式
     const [cropRect, setCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null); // 裁剪框（原图坐标）
@@ -224,7 +225,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             context.stroke(); // 蓝色虚线
             context.restore();
         }
-    }, [layers, size, adjust, transform, previewScale, viewScale, selectedId, tool, cropMode, selection, cropRect]);
+    }, [layers, size, adjust, transform, viewScale, selectedId, tool, cropMode, selection, cropRect]);
 
     renderRef.current = render;
 
@@ -528,16 +529,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         if (!context) return;
         if (layer.canvas) context.drawImage(layer.canvas, 0, 0);
         else context.drawImage(await loadImage(layer.dataUrl), 0, 0);
-        const toImage = (value: { x: number; y: number }) => {
-            let dx = value.x - (layer.x + layer.width / 2);
-            let dy = value.y - (layer.y + layer.height / 2);
-            const angle = (-layer.rotation * Math.PI) / 180;
-            const rx = dx * Math.cos(angle) - dy * Math.sin(angle);
-            const ry = dx * Math.sin(angle) + dy * Math.cos(angle);
-            dx = layer.flipH ? -rx : rx;
-            dy = layer.flipV ? -ry : ry;
-            return { x: ((dx + layer.width / 2) / layer.width) * iw, y: ((dy + layer.height / 2) / layer.height) * ih };
-        };
+        const toImage = (value: { x: number; y: number }) => layerToImage(value, layer, iw, ih);
         eraserRef.current = { layerId: layer.id, canvas, toImage, lineWidth: Math.max(1, (brushSize / layer.width) * iw) };
         strokeErase(point, point);
     }, [brushSize, loadImage]);
@@ -624,7 +616,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         const finished = buffer.canvas;
         // 擦除结果只挂 canvas 作为绘制源，绝不在交互路径里做 PNG 编码（4K PNG 编码 ~600ms）。
         // dataUrl 延后到「完成并合成」时一次性生成，保证每一笔擦除都跟手。
-        setLayers((prev) => prev.map((layer) => (layer.id === id ? { ...layer, canvas: finished } : layer)));
+        setLayers((prev) => prev.map((layer) => (layer.id === id ? { ...layer, canvas: finished, rev: (layer.rev || 0) + 1 } : layer)));
         scheduleRender();
     };
 
@@ -633,29 +625,18 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         const sel = selectionRef.current;
         if (!sel || sel.points.length < 2 || !selected) { setError("请先在图片上框选区域"); return; }
         const layer = selected;
-        let canvas = layer.canvas;
-        if (!canvas) {
-            const image = await loadImage(layer.dataUrl);
-            canvas = document.createElement("canvas");
-            canvas.width = image.width;
-            canvas.height = image.height;
-            canvas.getContext("2d")?.drawImage(image, 0, 0);
-        }
+        // 始终新建 canvas 复制内容再改：绝不原地改 layer.canvas，否则会污染 pushHistory 里保存的同一引用，撤销失效。
+        let source: CanvasImageSource;
+        if (layer.canvas) source = layer.canvas;
+        else source = await loadImage(layer.dataUrl);
+        const canvas = document.createElement("canvas");
+        canvas.width = "naturalWidth" in source ? source.naturalWidth : source.width;
+        canvas.height = "naturalHeight" in source ? source.naturalHeight : source.height;
         const context = canvas.getContext("2d");
         if (!context) return;
+        context.drawImage(source, 0, 0);
         pushHistory();
-        // 原图坐标 -> 图层图片像素坐标
-        const toImage = (value: { x: number; y: number }) => {
-            let dx = value.x - (layer.x + layer.width / 2);
-            let dy = value.y - (layer.y + layer.height / 2);
-            const angle = (-layer.rotation * Math.PI) / 180;
-            const rx = dx * Math.cos(angle) - dy * Math.sin(angle);
-            const ry = dx * Math.sin(angle) + dy * Math.cos(angle);
-            dx = layer.flipH ? -rx : rx;
-            dy = layer.flipV ? -ry : ry;
-            return { x: ((dx + layer.width / 2) / layer.width) * canvas.width, y: ((dy + layer.height / 2) / layer.height) * canvas.height };
-        };
-        const pts = sel.points.map(toImage);
+        const pts = sel.points.map((p) => layerToImage(p, layer, canvas.width, canvas.height));
         context.save();
         context.beginPath();
         if (sel.kind === "ellipse") {
@@ -675,7 +656,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             context.fillRect(0, 0, canvas.width, canvas.height);
         }
         context.restore();
-        setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas } : item)));
+        setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas, rev: (item.rev || 0) + 1 } : item)));
         setSelection(null);
         scheduleRender();
     };
@@ -693,16 +674,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             source.width = image.width; source.height = image.height;
             source.getContext("2d")?.drawImage(image, 0, 0);
         }
-        const toImage = (value: { x: number; y: number }) => {
-            let dx = value.x - (layer.x + layer.width / 2);
-            let dy = value.y - (layer.y + layer.height / 2);
-            const angle = (-layer.rotation * Math.PI) / 180;
-            const rx = dx * Math.cos(angle) - dy * Math.sin(angle);
-            const ry = dx * Math.sin(angle) + dy * Math.cos(angle);
-            dx = layer.flipH ? -rx : rx;
-            dy = layer.flipV ? -ry : ry;
-            return { x: ((dx + layer.width / 2) / layer.width) * source.width, y: ((dy + layer.height / 2) / layer.height) * source.height };
-        };
+        const toImage = (value: { x: number; y: number }) => layerToImage(value, layer, source.width, source.height);
         const imgPts = sel.points.map(toImage);
         const xs = imgPts.map((p) => p.x), ys = imgPts.map((p) => p.y);
         const bx = Math.max(0, Math.floor(Math.min(...xs))), by = Math.max(0, Math.floor(Math.min(...ys)));
@@ -753,16 +725,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             source.width = image.width; source.height = image.height;
             source.getContext("2d")?.drawImage(image, 0, 0);
         }
-        const toImage = (value: { x: number; y: number }) => {
-            let dx = value.x - (layer.x + layer.width / 2);
-            let dy = value.y - (layer.y + layer.height / 2);
-            const angle = (-layer.rotation * Math.PI) / 180;
-            const rx = dx * Math.cos(angle) - dy * Math.sin(angle);
-            const ry = dx * Math.sin(angle) + dy * Math.cos(angle);
-            dx = layer.flipH ? -rx : rx;
-            dy = layer.flipV ? -ry : ry;
-            return { x: ((dx + layer.width / 2) / layer.width) * source.width, y: ((dy + layer.height / 2) / layer.height) * source.height };
-        };
+        const toImage = (value: { x: number; y: number }) => layerToImage(value, layer, source.width, source.height);
         const pts = sel.points.map(toImage);
         const masked = document.createElement("canvas");
         masked.width = source.width; masked.height = source.height;
@@ -782,7 +745,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         mctx.fill();
         mctx.globalCompositeOperation = "source-over";
         pushHistory();
-        setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas: masked } : item)));
+        setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas: masked, rev: (item.rev || 0) + 1 } : item)));
         setSelection(null);
         scheduleRender();
     };
