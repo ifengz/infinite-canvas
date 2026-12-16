@@ -760,30 +760,53 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         const px = data.data;
         const at = (x: number, y: number) => (y * canvas.width + x) * 4;
         const start = at(sx, sy);
-        const target = [px[start], px[start + 1], px[start + 2], px[start + 3]];
+        const tr = px[start], tg = px[start + 1], tb = px[start + 2], ta = px[start + 3];
         const hex = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(pickedColor);
         const fill = hex ? [parseInt(hex[1], 16), parseInt(hex[2], 16), parseInt(hex[3], 16), 255] : [255, 255, 255, 255];
-        if (target.every((v, i) => Math.abs(v - fill[i]) < 2)) return;
+        if (Math.abs(tr - fill[0]) < 2 && Math.abs(tg - fill[1]) < 2 && Math.abs(tb - fill[2]) < 2 && Math.abs(ta - fill[3]) < 2) return;
         // 容差 32：颜色距离小于该值视为同色；透明区与非透明区绝不互通。
-        const near = (i: number) => (px[i + 3] > 0) === (target[3] > 0)
-            && Math.abs(px[i] - target[0]) < 32 && Math.abs(px[i + 1] - target[1]) < 32
-            && Math.abs(px[i + 2] - target[2]) < 32 && Math.abs(px[i + 3] - target[3]) < 32;
-        // 栈存一维像素索引（一个数字而非 [x,y] 小数组），300 万像素时内存与 GC 压力降一个数量级。
+        // 用标量局部变量而非数组索引，热循环里省掉属性查找与函数调用。
+        const opaque = ta > 0;
+        const near = (i: number) => (px[i + 3] > 0) === opaque
+            && Math.abs(px[i] - tr) < 32 && Math.abs(px[i + 1] - tg) < 32
+            && Math.abs(px[i + 2] - tb) < 32 && Math.abs(px[i + 3] - ta) < 32;
+        // 32 位像素视图：按平台字节序组装填充色，保证 RGBA 写回顺序正确。
+        const px32 = new Uint32Array(data.data.buffer);
+        const orderProbe = new Uint8Array(new Uint32Array([0x01020304]).buffer);
+        const fill32 = orderProbe[0] === 4
+            ? ((fill[3] << 24) | (fill[2] << 16) | (fill[1] << 8) | fill[0]) >>> 0
+            : ((fill[0] << 24) | (fill[1] << 16) | (fill[2] << 8) | fill[3]) >>> 0;
+        // Scanline flood fill：整行连续段一次填充，栈只存段起点。
+        // 逐像素版对 300 万像素要入栈上千万次；scanline 只在段的上下边界换行，栈操作降到行数级。
         const w = canvas.width, h = canvas.height;
-        const stack = [sy * w + sx];
         const seen = new Uint8Array(w * h);
+        const stack: number[] = [sy * w + sx];
+        const isFillable = (idx: number) => !seen[idx] && near(idx * 4);
         while (stack.length) {
-            const idx = stack.pop()!;
-            if (seen[idx]) continue;
-            seen[idx] = 1;
-            const i = idx * 4;
-            if (!near(i)) continue;
-            px[i] = fill[0]; px[i + 1] = fill[1]; px[i + 2] = fill[2]; px[i + 3] = fill[3];
-            const x = idx % w, y = (idx - x) / w;
-            if (x + 1 < w) stack.push(idx + 1);
-            if (x > 0) stack.push(idx - 1);
-            if (y + 1 < h) stack.push(idx + w);
-            if (y > 0) stack.push(idx - w);
+            const seed = stack.pop()!;
+            const y = (seed / w) | 0, seedX = seed - y * w;
+            if (!isFillable(seed)) continue;
+            // 向左右扩展出该行连续可填段
+            let left = seedX, right = seedX;
+            while (left > 0 && isFillable(y * w + left - 1)) left--;
+            while (right < w - 1 && isFillable(y * w + right + 1)) right++;
+            // 整段填充并标记：用 32 位视图一次写一个像素（4 次字节写降到 1 次）。
+            const rowBase = y * w;
+            for (let x = left; x <= right; x++) {
+                seen[rowBase + x] = 1;
+                px32[rowBase + x] = fill32;
+            }
+            // 相邻两行在 [left,right] 内找可填段的起点入栈（每段只压一个点）
+            for (const ny of [y - 1, y + 1]) {
+                if (ny < 0 || ny >= h) continue;
+                let x = left;
+                while (x <= right) {
+                    if (isFillable(ny * w + x)) {
+                        stack.push(ny * w + x);
+                        while (x <= right && isFillable(ny * w + x)) x++;
+                    } else x++;
+                }
+            }
         }
         context.putImageData(data, 0, 0);
         pushHistory();
