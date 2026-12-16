@@ -19,7 +19,7 @@ export type PixelEditorConfirmPayload = {
 
 type Tool = "move" | "eraser" | "text" | "marquee" | "lasso" | "picker" | "fill";
 type Selection = { kind: "rect" | "ellipse" | "lasso"; points: { x: number; y: number }[] };
-type HistoryEntry = { layers: PixelEditLayer[]; adjust: PixelColorAdjust; transform: PixelCanvasTransform };
+type HistoryEntry = { layers: PixelEditLayer[]; adjust: PixelColorAdjust; transform: PixelCanvasTransform; size: { width: number; height: number } };
 type EditorSnapshot = {
     size: { width: number; height: number };
     layers: PixelEditLayer[];
@@ -137,8 +137,8 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const selected = useMemo(() => layers.find((layer) => layer.id === selectedId) || null, [layers, selectedId]);
 
     const pushHistory = useCallback(() => {
-        setHistory((prev) => [...prev.slice(-29), { layers, adjust, transform }]);
-    }, [layers, adjust, transform]);
+        setHistory((prev) => [...prev.slice(-29), { layers, adjust, transform, size }]);
+    }, [layers, adjust, transform, size]);
 
     const loadImage = useCallback((src: string) => {
         const cached = imageCache.current.get(src);
@@ -459,6 +459,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             setLayers(entry.layers);
             setAdjust(entry.adjust);
             setTransform(entry.transform);
+            setSize(entry.size);
             return prev.slice(0, -1);
         });
     }, []);
