@@ -200,7 +200,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const label = data.type === CanvasNodeType.Text ? data.metadata?.content || "双击编辑文字" : "";
     const inlineText = compact && label && !data.metadata?.status && !data.metadata?.layers?.length && label.length * fontSize + 40 <= nodeWidth && 2 * fontSize + 40 <= nodeHeight && !/[\r\n\t]/.test(label);
     const activeBorder = isSelected || isConnectionTarget ? selectionBlue : `${selectionBlue}80`;
-    const imageBorderColor = isActive ? activeBorder : isRelated && !isBatchChild ? theme.node.muted : "transparent";
+    const imageBorderColor = isActive ? activeBorder : isRelated ? theme.node.related : theme.node.faint;
     // 蓝边只出现在少数高亮节点：仅这些节点订阅缩放，用 1/k 补偿边宽；其余节点 selector 恒为 1，缩放时不重渲染。
     const edgeScale = useCanvasStageStore((state) => isActive || isRelated || isGroupDropTarget ? 1 / state.viewport.k : 1);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -489,9 +489,9 @@ export const CanvasNode = React.memo(function CanvasNode({
                 className={`relative h-full w-full overflow-visible border ${isGroup ? "rounded-xl" : "rounded-3xl border-2"}`}
                 style={{
                     background: isGroup ? theme.node.panel : hasImageContent || hasVideoContent ? "transparent" : theme.node.fill,
-                    borderColor: isGroup ? isGroupDropTarget || isActive ? selectionBlue : theme.node.stroke : hasImageContent ? imageBorderColor : isActive ? activeBorder : isRelated ? theme.node.muted : theme.node.stroke,
-                    borderWidth: `${(isGroup ? 1 : 2) * edgeScale}px`,
-                    boxShadow: isGroupDropTarget ? `0 0 0 ${2 * edgeScale}px ${selectionBlue}66` : isSelected && !isGroup ? `0 0 0 ${4 * edgeScale}px ${selectionBlue}26` : isActive ? `0 0 0 ${edgeScale}px ${selectionBlue}55` : isRelated && !isBatchChild ? `0 0 0 ${edgeScale}px ${theme.node.muted}55, 0 18px 48px rgba(0,0,0,.14)` : undefined,
+                    borderColor: isGroup ? isGroupDropTarget || isActive ? selectionBlue : theme.node.stroke : hasImageContent ? imageBorderColor : isActive ? activeBorder : isRelated ? theme.node.related : theme.node.stroke,
+                    borderWidth: `${(isGroup || (hasImageContent && !isActive && !isRelated) ? 1 : 2) * edgeScale}px`,
+                    boxShadow: isGroupDropTarget ? `0 0 0 ${2 * edgeScale}px ${selectionBlue}66` : isSelected && !isGroup ? `0 0 0 ${4 * edgeScale}px ${selectionBlue}26` : isActive ? `0 0 0 ${edgeScale}px ${selectionBlue}55` : isRelated ? `0 0 0 ${edgeScale}px ${theme.node.related}55` : undefined,
                 }}
                 onMouseDown={(event) => onMouseDown(event, data.id)}
                 onDoubleClick={(event) => {

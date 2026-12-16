@@ -61,11 +61,11 @@ export const ConnectionPath = memo(function ConnectionPath({
             />
             <path
                 d={pathD}
-                stroke={highlighted ? theme.node.activeStroke : theme.node.muted}
+                stroke={highlighted ? theme.node.related : theme.node.muted}
                 strokeWidth={highlighted ? 3 : 2}
                 strokeOpacity={highlighted ? 1 : 0.82}
                 fill="none"
-                style={{ filter: highlighted ? `drop-shadow(0 0 8px ${theme.node.activeStroke}66)` : undefined, pointerEvents: "none" }}
+                style={{ filter: highlighted ? `drop-shadow(0 0 8px ${theme.node.related}66)` : undefined, pointerEvents: "none" }}
             />
         </g>
     );

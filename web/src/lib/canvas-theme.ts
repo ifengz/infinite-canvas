@@ -22,6 +22,7 @@ export const canvasThemes = {
             text: "#292524",
             muted: "#78716c",
             faint: "#a8a29e",
+            related: "#DEA47C",
         },
         toolbar: {
             panel: "rgba(251,250,247,.96)",
@@ -52,6 +53,7 @@ export const canvasThemes = {
             text: "#e0e0e0",
             muted: "#bcbcbc",
             faint: "#959595",
+            related: "#D9A07E",
         },
         toolbar: {
             panel: "rgba(37,37,37,.96)",
@@ -72,7 +74,7 @@ function workbench(mode: CanvasColorTheme, background: string, panel: string, fi
     return {
         selectedOption: mode === "dark" ? { background: active, color: text, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${accent} 40%, transparent)` } : { background: text, color: panel },
         canvas: { ...base.canvas, background, selectionStroke: accent, selectionFill: active },
-        node: { label: muted, fill, panel, stroke: border, activeStroke: accent, text, muted, faint: muted, placeholder: muted },
+        node: { label: muted, fill, panel, stroke: border, activeStroke: accent, text, muted, faint: muted, placeholder: muted, related: base.node.related },
         toolbar: { panel, border, item: text, itemHover: fill, activeBg: active, activeText: accent, localAccent: mode === "dark" ? "#8ab0e0" : "#3f6fb5" },
     };
 }
