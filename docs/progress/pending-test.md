@@ -1243,3 +1243,9 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - 裁剪框乱跳+Enter无效：根因 onPointerUp 没清 `cropStartRef`，拖完框松手后鼠标再移动仍用旧起点不断重画框。修复：onPointerUp 清 cropStartRef；新增 Enter 确认裁剪、Esc 取消（经 cropHandlerRef 转发 applyCrop/cancelCrop）。实测：拖框后移动鼠标再按 Enter，尺寸 1162×864→336×250（裁剪框未被鼠标带跑、Enter 生效）。
 - 裁剪后撤销图缩小：根因 `HistoryEntry` 只存 layers/adjust/transform，没存 size；裁剪改了 size（1162×864→389×257），撤销只恢复图层不恢复尺寸，图按大画布坐标塞进小画布→显示缩小错位。修复：HistoryEntry 加 size，pushHistory 存 size，undo 恢复 setSize(entry.size)（applySnapshot 恢复整段 history 已自动含 size）。实测：裁剪前 1162×864、裁剪后 202×150、撤销后恢复 1162×864。
 - 像素编辑成品节点跟随上一张：用户反馈新节点编辑框还显示上一张的 prompt（"换成冰山"）、参考内容还有上一张缩略图。根因是 confirmPixelEdit 保存时故意 `prompt: node.metadata?.prompt` 继承源提示词 + 自动加源→新节点的连线（原为方便继续 AI 迭代）。按"成品图干净"诉求改为：不继承 prompt、不加源连线；图层数据仍保留（提取图层能力不受影响）。实测：保存后新节点面板 prompts 为空、无参考内容条。取舍：想继续 AI 迭代需自己输入 prompt/加参考。
+
+## requesting-code-review 独立评审修复（全部未发布提交）
+- 评审范围 origin/main..HEAD 43 提交/47 文件，独立评审员报 1 Important/Likely + 1 Minor/Likely，辩证确认均为真风险并修复。
+- **同步 init 闭包陈旧（Important）**：openAndInit 先 `set({images:B})` 再同步调 initHook，此刻 React 未重渲染，hook 仍是上次预热 A 时注册的闭包→用 A 初始化图层但 activeImage 是 B→保存把 A 内容以 B id 提交（静默错图）。修复：doInit 内始终读 `usePixelEditorStore.getState().images` 而非闭包 images。新增 `use-pixel-editor-store.test.ts`（3 例）锁住"hook 触发前 store 已是新 images"契约。需实测：hover 预热 A→改选 B→点 B 的 PS 编辑，图层应只有 B。
+- **异步尺寸校正吞新增图层（Minor）**：`snap.layers = [base]` 整体替换数组，会丢掉校正窗口内新增的图层。修复：改为 `[ {...layer,...fit}, ...snap.layers.slice(1) ]` 只校正基础层、保留其余。
+- 评审员其余结论：无 Critical；几何单测 10/10、tsc 改动文件无新错误；既存类型错误（admin/settings 等）与本批无关；所有 bug fix root cause 判定 Proven/Partial，change shape 基本 Minimal/Acceptable。

@@ -271,9 +271,12 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
 
     const initializedRef = useRef(false);
     const doInit = useCallback((force: boolean) => {
+        // 同步 initHook 在 set({images}) 后当帧调用，此时 React 尚未重渲染，闭包里的 images
+        // 可能是上次 hover 预热的旧值。必须读 store 当前值，否则会用上一张图初始化图层 → 保存错图。
+        const currentImages = usePixelEditorStore.getState().images;
         if (!force && !usePixelEditorStore.getState().open) return;
         if (force) initializedRef.current = false;
-        if (initializedRef.current || !images.length || stageSize.width <= 1 || stageSize.height <= 1) return;
+        if (initializedRef.current || !currentImages.length || stageSize.width <= 1 || stageSize.height <= 1) return;
         initializedRef.current = true;
         setActiveIndex(0);
         setTool("move");
@@ -283,7 +286,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         savedRef.current.clear();
         setSavedVersion((v) => v + 1);
         // 同步建立图层：按容器自适应缩放，完整显示；再异步用真实图片尺寸校正。
-        const snapshots = images.map((img) => {
+        const snapshots = currentImages.map((img) => {
             const w = img.width || 1024, h = img.height || 1024;
             const fit = fitToStage(w, h, stageSize);
             const base: PixelEditLayer = {
@@ -301,7 +304,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         }
         applySnapshot(snapshots[0].snapshot);
         // 异步校正真实尺寸（不阻塞显示）
-        void Promise.all(images.map(async (img) => {
+        void Promise.all(currentImages.map(async (img) => {
             const meta = await readImageMeta(img.dataUrl);
             return [img.id, meta] as const;
         })).then((entries) => {
@@ -312,8 +315,8 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
                 const layer = snap.layers[0];
                 const fit = fitToStage(meta.width, meta.height, snap.size);
                 if (Math.abs(layer.width - fit.width) > 1 || Math.abs(layer.height - fit.height) > 1) {
-                    const base = { ...layer, ...fit };
-                    snap.layers = [base];
+                    // 只校正基础层尺寸，保留用户在校正窗口内新增的其它图层（原来整体替换会吞掉它们）。
+                    snap.layers = [ { ...layer, ...fit }, ...snap.layers.slice(1) ];
                     initialStatesRef.current.set(id, fingerprint(snap));
                     needRefresh = true;
                 }
