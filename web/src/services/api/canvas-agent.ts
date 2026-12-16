@@ -4,6 +4,7 @@ import { aiApiUrl, aiHeaders, ImageRequestError, isEventStreamResponse, readJson
 import { imageToDataUrl } from "@/services/image-storage";
 import { channelProtocolForConfig, localChannelForActiveModel, type AiConfig } from "@/stores/use-config-store";
 import { tokenDanceRecoveryMessage } from "./protocols/tokendance";
+import { shouldFallbackResponsesToChat } from "./canvas-agent-fallback";
 import type { CanvasAgentContent, CanvasAgentContextUsage, CanvasAgentProtocolMessage, CanvasAgentToolCall, CanvasAgentToolMode } from "@/app/(user)/canvas/types";
 import type { CanvasAgentToolDefinition } from "@/app/(user)/canvas/agent/canvas-agent-tools";
 import { CANVAS_AGENT_COMPACTION_PREFIX, calibrateCanvasAgentTokenEstimate, estimateCanvasAgentInputTokens } from "@/app/(user)/canvas/agent/canvas-agent-memory";
@@ -296,7 +297,18 @@ export async function requestCanvasAgentCheckpoint(input: {
 async function requestCompletion(config: CanvasAgentAiConfig, systemPrompt: string, messages: CanvasAgentProtocolMessage[], tools: CanvasAgentToolDefinition[], jsonSchema?: Record<string, unknown>, signal?: AbortSignal, onReasoning?: RequestCanvasAgentTurnInput["onReasoning"]) {
     // Gemini 协议有独立的原生工具调用格式，必须先于 responses 判断，避免被强制走 OpenAI responses 接口。
     if (isGeminiConfig(config)) return requestGeminiCompletion(config, systemPrompt, messages, tools, jsonSchema, signal, onReasoning);
-    if (config.apiMode === "responses") return requestResponsesCompletion(config, systemPrompt, messages, tools, jsonSchema, signal, onReasoning);
+    if (config.apiMode === "responses") {
+        try {
+            return await requestResponsesCompletion(config, systemPrompt, messages, tools, jsonSchema, signal, onReasoning);
+        } catch (error) {
+            // 很多 OpenAI 兼容中转只实现了 /chat/completions，没有 /responses。
+            // 仅在这种"接口不兼容"时降级重试；限流/维护/上游故障是渠道级问题，换端点无用，不降级。
+            if (shouldFallbackResponsesToChat(error)) {
+                return requestCompletion({ ...config, apiMode: "chat" }, systemPrompt, messages, tools, jsonSchema, signal, onReasoning);
+            }
+            throw error;
+        }
+    }
     const body: Record<string, unknown> = {
         model: config.model,
         messages: [{ role: "system", content: systemPrompt }, ...messages.map(toRequestMessage)],
