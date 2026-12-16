@@ -93,9 +93,18 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const cropRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
     cropRectRef.current = cropRect;
     const shiftRef = useRef(false);
+    // 裁剪快捷键：确认/取消经 ref 转发，避免键盘监听依赖后面定义的 applyCrop/cancelCrop。
+    const cropHandlerRef = useRef<{ confirm: () => void; cancel: () => void; active: boolean } | null>(null);
 
     useEffect(() => {
-        const down = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; };
+        const down = (event: KeyboardEvent) => {
+            shiftRef.current = event.shiftKey;
+            const h = cropHandlerRef.current;
+            if (h?.active) {
+                if (event.key === "Enter") { event.preventDefault(); h.confirm(); }
+                else if (event.key === "Escape") { event.preventDefault(); h.cancel(); }
+            }
+        };
         const up = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; };
         window.addEventListener("keydown", down);
         window.addEventListener("keyup", up);
@@ -616,6 +625,8 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const onPointerUp = () => {
         const buffer = eraserRef.current;
         selectStartRef.current = null;
+        // 拖完裁剪框松手后必须清空起点，否则鼠标再移动会用旧起点不断重画框（看起来框一直在变）。
+        cropStartRef.current = null;
         resizeRef.current = null;
         dragRef.current = null;
         drawRef.current = false;
@@ -801,6 +812,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         setViewScale(1);
     };
     const cancelCrop = () => { setCropMode(false); setCropRect(null); cropStartRef.current = null; };
+    cropHandlerRef.current = { confirm: applyCrop, cancel: cancelCrop, active: cropMode };
 
     // 切图：把选中图层按网格切成多个图层，平铺在工作画布上。
     const splitLayer = async (cols: number, rows: number) => {
