@@ -1233,3 +1233,4 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
   3. 工具栏 PS 按钮 `onPointerEnter`/`onFocus` 触发 `prewarm` 提前致好编辑目标；`openIfReady` 命中预热只切 open。初始化经 store 的 `initHook` 同步触发，省去 useEffect 一帧延迟。
 - 实测（生产构建）：click→弹窗可见 首次 51ms、后续稳定 30-37ms（测量粒度 ±16ms）；dev 模式约 180ms（jsxDEV + 双渲染开销，生产无此问题）。
 - 需实测：真实用户环境下点击秒开；hover 按钮后点击更快；未保存修改关闭仍弹提示（已验证）；图片正常显示、擦除/调色等功能不变。
+- 提速回归修复（图片空白）：常驻挂载 forceRender 后，弹窗隐藏时容器 clientWidth/Height=0，measure 用 `Math.max(1,...)` 写成 1×1 伪尺寸，图片按 1×1 初始化→显示空白（截图"尺寸 1×1"）。修复：measure 遇到 0 尺寸直接返回不写；doInit 守卫要求 stageSize>1。这样点击时同步 init 因尺寸无效跳过，等 ResizeObserver 测到真实尺寸后 doInit(false) 再初始化。实测生产版：click→可见 46ms、尺寸 1162×864、非透明像素 766021（图片正常）。

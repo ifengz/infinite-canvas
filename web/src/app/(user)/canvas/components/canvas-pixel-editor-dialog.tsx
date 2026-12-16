@@ -111,8 +111,11 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         stageObserverRef.current = null;
         if (!el) return;
         const measure = () => {
-            const width = Math.max(1, Math.round(el.clientWidth));
-            const height = Math.max(1, Math.round(el.clientHeight));
+            // 常驻挂载下弹窗隐藏时容器 clientWidth/Height 为 0，忽略该伪尺寸，
+            // 否则会写成 1×1 并让图片按 1×1 初始化（显示空白）。
+            if (el.clientWidth <= 0 || el.clientHeight <= 0) return;
+            const width = Math.round(el.clientWidth);
+            const height = Math.round(el.clientHeight);
             setStageSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
         };
         measure();
@@ -261,7 +264,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const doInit = useCallback((force: boolean) => {
         if (!force && !usePixelEditorStore.getState().open) return;
         if (force) initializedRef.current = false;
-        if (initializedRef.current || !images.length || !stageSize.width || !stageSize.height) return;
+        if (initializedRef.current || !images.length || stageSize.width <= 1 || stageSize.height <= 1) return;
         initializedRef.current = true;
         setActiveIndex(0);
         setTool("move");
