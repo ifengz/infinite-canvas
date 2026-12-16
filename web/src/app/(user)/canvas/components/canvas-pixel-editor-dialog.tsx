@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Circle, Copy, Crop, Download, Eraser, Eye, EyeOff, 
 
 import { readImageMeta } from "@/lib/image-utils";
 import { getProxyUrl } from "@/services/image-storage";
+import { usePixelEditorStore, type PixelEditorImage } from "../stores/use-pixel-editor-store";
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
 import { psdFileToDataUrl, splitDataUrl } from "../utils/canvas-image-data";
@@ -15,7 +16,6 @@ export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
     layers: CanvasNodeLayer[];
 };
-export type PixelEditorImage = { id: string; title: string; dataUrl: string; width?: number; height?: number };
 
 type Tool = "move" | "eraser" | "text" | "marquee" | "lasso" | "picker" | "fill";
 type Selection = { kind: "rect" | "ellipse" | "lasso"; points: { x: number; y: number }[] };
@@ -36,12 +36,13 @@ const hexToRgb = (hex: string) => {
     return m ? `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}` : "255, 255, 255";
 };
 
-export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
-    images: PixelEditorImage[];
-    open: boolean;
+// 编辑内容：持有全部 state 与 UI，用 memo 隔离。open 由外层壳控制，切换显示时不重渲染这 35 个控件。
+const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm, closeRef }: {
     onClose: () => void;
     onConfirm: (imageId: string, payload: PixelEditorConfirmPayload) => void;
+    closeRef: React.MutableRefObject<() => void>;
 }) {
+    const images = usePixelEditorStore((s) => s.images);
     const previewRef = useRef<HTMLCanvasElement>(null);
     const stageRef = useRef<HTMLDivElement>(null);
     const imageCache = useRef(new Map<string, HTMLImageElement>());
@@ -94,13 +95,12 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     const shiftRef = useRef(false);
 
     useEffect(() => {
-        if (!open) return;
         const down = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; };
         const up = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; };
         window.addEventListener("keydown", down);
         window.addEventListener("keyup", up);
         return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
-    }, [open]);
+    }, []);
 
     // 工作画布跟随编辑区容器尺寸：图片可在整个容器自由移动，缩放直接作用于绘制。
     // 用 callback ref 在容器挂载时立即测量（destroyOnHidden 下 effect 执行时 stageRef 可能仍为 null）。
@@ -258,8 +258,9 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     };
 
     const initializedRef = useRef(false);
-    useEffect(() => {
-        if (!open) { initializedRef.current = false; return; }
+    const doInit = useCallback((force: boolean) => {
+        if (!force && !usePixelEditorStore.getState().open) return;
+        if (force) initializedRef.current = false;
         if (initializedRef.current || !images.length || !stageSize.width || !stageSize.height) return;
         initializedRef.current = true;
         setActiveIndex(0);
@@ -310,7 +311,13 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
                 if (snap) applySnapshot(snap);
             }
         }).catch(() => {});
-    }, [open, images, stageSize]);
+    }, [images, stageSize, activeImage?.id]);
+    // 注册同步 init：store.openWith/openIfReady 在点击当帧直接调用，无 useEffect 一帧延迟。
+    useEffect(() => {
+        usePixelEditorStore.getState().setInitHook(() => doInit(true));
+        doInit(false);
+        return () => usePixelEditorStore.getState().setInitHook(null);
+    }, [doInit]);
 
     useEffect(() => {
         cancelAnimationFrame(rafRef.current);
@@ -409,8 +416,8 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     }, [handleFile]);
 
     useEffect(() => {
-        if (!open) return;
         const onPaste = (event: ClipboardEvent) => {
+            if (!usePixelEditorStore.getState().open) return;
             let file = Array.from(event.clipboardData?.files || []).find(isImageFile);
             if (!file) {
                 const item = Array.from(event.clipboardData?.items || []).find((it) => it.kind === "file" && it.type.startsWith("image/"));
@@ -420,7 +427,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         };
         window.addEventListener("paste", onPaste);
         return () => window.removeEventListener("paste", onPaste);
-    }, [open, handleFile]);
+    }, [handleFile]);
 
     const moveLayer = useCallback((id: string, direction: -1 | 1) => {
         setLayers((prev) => {
@@ -901,6 +908,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
         }
         onClose();
     };
+    closeRef.current = requestClose;
 
     const iconToolbar = "grid size-8 shrink-0 place-items-center rounded-md transition hover:bg-current/10 disabled:cursor-not-allowed disabled:opacity-30";
     const iconToolbarActive = "!bg-blue-500/15 !text-blue-500";
@@ -909,7 +917,7 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
     ] as const).map(([cols, rows]) => ({ key: `${cols}x${rows}`, label: `${cols} × ${rows} 网格`, onClick: () => void splitLayer(cols, rows) })) };
 
     return (
-        <Modal title={null} open={open} onCancel={requestClose} footer={null} width={1600} styles={{ body: { paddingTop: 12 }, close: { top: 14, right: 14, zIndex: 2 } }} centered destroyOnHidden>
+        <>
             <div className="flex h-[92vh] min-h-[560px] flex-col gap-3">
                 {/* 区域1：工具栏（PS 风格纯图标 + tooltip） */}
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-black/10 px-1.5 py-1 dark:border-white/10">
@@ -1070,9 +1078,24 @@ export function CanvasPixelEditorDialog({ images, open, onClose, onConfirm }: {
             <Modal open={viewLarge} onCancel={() => setViewLarge(false)} footer={null} width="90vw" centered title={selected ? `查看大图 · ${selected.title}` : "查看大图 · 合成图"}>
                 {largeSrc ? <img src={largeSrc} alt="预览" className="mx-auto max-h-[80vh] max-w-full object-contain" /> : null}
             </Modal>
+        </>
+    );
+});
+
+// 外层薄壳：只订阅 open 并渲染 Modal。切换显示时 <PixelEditorContent/> 的 element 引用稳定，
+// memo 会跳过整个编辑内容（35 个控件）的重渲染，点击响应不再受内容体量影响。
+export const CanvasPixelEditorDialog = memo(function CanvasPixelEditorDialog({ onClose, onConfirm }: {
+    onClose: () => void;
+    onConfirm: (imageId: string, payload: PixelEditorConfirmPayload) => void;
+}) {
+    const open = usePixelEditorStore((s) => s.open);
+    const closeRef = useRef<() => void>(() => onClose());
+    return (
+        <Modal title={null} open={open} onCancel={() => closeRef.current()} footer={null} width={1600} transitionName="" styles={{ body: { paddingTop: 12 }, close: { top: 14, right: 14, zIndex: 2 } }} centered forceRender>
+            <PixelEditorContent onClose={onClose} onConfirm={onConfirm} closeRef={closeRef} />
         </Modal>
     );
-}
+});
 
 // 图层缩略图：优先用内存 canvas（擦除后立即反映），否则从 dataUrl 解码。
 // 单独 memo + 离屏 24px 绘制，避免把 4K dataUrl 直接塞进 <img> 反复解码。

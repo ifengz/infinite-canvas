@@ -33,6 +33,7 @@ export function CanvasToolbar(props: {
     snapEnabled: boolean;
     onSnapChange: (enabled: boolean) => void;
     onPixelEdit: () => void;
+    onPixelEditPrewarm: () => void;
     onAddImage: () => void;
     onAddVideo: () => void;
     onAddAudio: () => void;
@@ -112,7 +113,7 @@ export function CanvasToolbar(props: {
             <div className="pointer-events-auto flex h-14 max-w-full items-center gap-1 rounded-xl border px-2 shadow-lg backdrop-blur" style={dock}>
                 <div className="thin-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-2 [&>*]:shrink-0">
                     <Tooltip title="PS编辑（像素编辑）">
-                        <button type="button" aria-label="PS编辑" className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs hover:bg-current/5" onClick={() => run(props.onPixelEdit)}>
+                        <button type="button" aria-label="PS编辑" className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs hover:bg-current/5" onPointerEnter={() => props.onPixelEditPrewarm()} onFocus={() => props.onPixelEditPrewarm()} onClick={() => run(props.onPixelEdit)}>
                             <ScanLine size={17} />PS编辑
                         </button>
                     </Tooltip>

@@ -1223,3 +1223,13 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - **4 处重复的坐标变换**：beginErase/applySelection/copySelection/addMask 各写了一份相同的原图→图片像素坐标换算，抽成 `layerToImage` 共用。纯几何函数（含此函数）迁到 `canvas-pixel-geometry.ts`，`canvas-pixel-edit.ts` re-export 保持调用方不变，使这些函数可脱离浏览器单测。
 - **补齐单测**：新增 `canvas-pixel-geometry.test.ts`（8 例），覆盖坐标正逆变换在旋转/翻转/缩放下互逆、transformedSize、layerToImage 中心映射、resizeLayerFromCorner 对角固定/等比/最小尺寸、filterString。`node --test` 全部通过。
 - **小修**：readImageMeta 的 3 秒超时定时器在图片加载完成后清除；hexToRgb 移到组件外；render 依赖去掉恒为 1 的 previewScale。
+
+## PS 编辑弹窗打开提速（点击→可见 <50ms）
+
+- 问题：点 PS 编辑按钮到弹窗出现 350-500ms（实测），用户要求 50ms 内。profile 定位：点击瞬间同步渲染 35 个重型控件（Tooltip/Dropdown/Slider/Button）+ 触发巨型 canvas-client-page（上千节点）重渲染。
+- 方案（功能完全不变）：
+  1. 新建 `stores/use-pixel-editor-store.ts`：把弹窗开关与编辑目标从 client-page 抽到独立 zustand store，点击只通知弹窗订阅者，不再触发画布页重渲染。
+  2. Dialog 拆两层：外层薄壳只订阅 `open` 并渲染 Modal（`forceRender` 常驻 + `transitionName=""` 关入场动画）；内层 `PixelEditorContent` 用 memo 隔离全部 state 与 35 个控件，open 切换时引用稳定、跳过重建。关闭确认（未保存提示）经 `closeRef` 转发。
+  3. 工具栏 PS 按钮 `onPointerEnter`/`onFocus` 触发 `prewarm` 提前致好编辑目标；`openIfReady` 命中预热只切 open。初始化经 store 的 `initHook` 同步触发，省去 useEffect 一帧延迟。
+- 实测（生产构建）：click→弹窗可见 首次 51ms、后续稳定 30-37ms（测量粒度 ±16ms）；dev 模式约 180ms（jsxDEV + 双渲染开销，生产无此问题）。
+- 需实测：真实用户环境下点击秒开；hover 按钮后点击更快；未保存修改关闭仍弹提示（已验证）；图片正常显示、擦除/调色等功能不变。
