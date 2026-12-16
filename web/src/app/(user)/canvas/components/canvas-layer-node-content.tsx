@@ -26,13 +26,15 @@ export function LayerStackContent({ node }: { node: CanvasNodeData }) {
     // 和单图节点一样：缩放跨过“预览不够清晰”的阈值才重渲染，不跟随每一帧缩放。
     const useOriginal = useCanvasStageStore((state) => Math.max(node.width, node.height) * state.viewport.k * (globalThis.devicePixelRatio || 1) > imagePreviewLongEdge(node.metadata?.naturalWidth, node.metadata?.naturalHeight));
 
-    // 像素编辑合成图（pixelEditComposite）已裁掉透明边，是成品图，不铺棋盘格背景。
+    // 像素编辑合成图（pixelEditComposite）是成品图：不铺棋盘格/纯色背景，完全透明以透出画布。
     return (
-        <div className="relative h-full w-full overflow-hidden rounded-3xl" style={node.metadata?.pixelEditComposite ? { backgroundColor: theme.node.fill } : { ...CANVAS_LAYER_CHECKER, backgroundColor: theme.node.fill }}>
+        <div className="relative h-full w-full overflow-hidden rounded-3xl" style={node.metadata?.pixelEditComposite ? undefined : { ...CANVAS_LAYER_CHECKER, backgroundColor: theme.node.fill }}>
             {layers
                 .filter((layer) => layer.visible)
                 .map((layer) => (
-                    <StackLayer key={layer.id} projectId={projectId} nodeId={node.id} layer={layer} useOriginal={useOriginal} objectClass={node.metadata?.freeResize ? "object-fill" : "object-contain"} />
+                    // 像素编辑合成的各层是同一尺寸的画布图，必须 object-fill 才能像素级对齐；
+                    // object-contain 会因快照与节点盒子的比例微差留白、看起来像有背景块。
+                    <StackLayer key={layer.id} projectId={projectId} nodeId={node.id} layer={layer} useOriginal={useOriginal} objectClass={node.metadata?.freeResize || node.metadata?.pixelEditComposite ? "object-fill" : "object-contain"} />
                 ))}
             <span className="absolute left-2.5 top-2.5 z-30 flex h-7 items-center gap-1 rounded-full border px-2 text-xs font-medium backdrop-blur-md" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
                 <Layers className="size-3.5 opacity-70" />
