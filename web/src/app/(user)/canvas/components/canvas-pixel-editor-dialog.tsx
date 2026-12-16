@@ -673,6 +673,14 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
 
     const onPointerUp = () => {
         const buffer = eraserRef.current;
+        // fill 工具单击（未拖拽）= 油漆桶填充点下连通区；拖拽则是选区填充，二者分开。
+        if (tool === "fill" && !cropMode && selectionRef.current) {
+            const pts = selectionRef.current.points;
+            if (pts.length >= 2) {
+                const a = pts[0], b = pts[pts.length - 1];
+                if (Math.abs(b.x - a.x) < 6 && Math.abs(b.y - a.y) < 6) void fillAtPoint(a);
+            }
+        }
         panGestureRef.current = null;
         selectStartRef.current = null;
         // 拖完裁剪框松手后必须清空起点，否则鼠标再移动会用旧起点不断重画框（看起来框一直在变）。
@@ -727,6 +735,54 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             context.fillRect(0, 0, canvas.width, canvas.height);
         }
         context.restore();
+        setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas, rev: (item.rev || 0) + 1 } : item)));
+        setSelection(null);
+        scheduleRender();
+    };
+
+    // 油漆桶：fill 工具单击时，从点击像素做 flood fill 填充连通的同色区域。
+    const fillAtPoint = async (point: { x: number; y: number }) => {
+        const layer = selected;
+        if (!layer) return;
+        let source: CanvasImageSource;
+        if (layer.canvas) source = layer.canvas;
+        else source = await loadImage(layer.dataUrl);
+        const canvas = document.createElement("canvas");
+        canvas.width = "naturalWidth" in source ? source.naturalWidth : source.width;
+        canvas.height = "naturalHeight" in source ? source.naturalHeight : source.height;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (!context) return;
+        context.drawImage(source, 0, 0);
+        const p = layerToImage(point, layer, canvas.width, canvas.height);
+        const sx = Math.floor(p.x), sy = Math.floor(p.y);
+        if (sx < 0 || sy < 0 || sx >= canvas.width || sy >= canvas.height) return;
+        const data = context.getImageData(0, 0, canvas.width, canvas.height);
+        const px = data.data;
+        const at = (x: number, y: number) => (y * canvas.width + x) * 4;
+        const start = at(sx, sy);
+        const target = [px[start], px[start + 1], px[start + 2], px[start + 3]];
+        const hex = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(pickedColor);
+        const fill = hex ? [parseInt(hex[1], 16), parseInt(hex[2], 16), parseInt(hex[3], 16), 255] : [255, 255, 255, 255];
+        if (target.every((v, i) => Math.abs(v - fill[i]) < 2)) return;
+        // 容差 32：颜色距离小于该值视为同色；透明区与非透明区绝不互通。
+        const near = (i: number) => (px[i + 3] > 0) === (target[3] > 0)
+            && Math.abs(px[i] - target[0]) < 32 && Math.abs(px[i + 1] - target[1]) < 32
+            && Math.abs(px[i + 2] - target[2]) < 32 && Math.abs(px[i + 3] - target[3]) < 32;
+        const stack = [[sx, sy]];
+        const seen = new Uint8Array(canvas.width * canvas.height);
+        while (stack.length) {
+            const [x, y] = stack.pop()!;
+            if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) continue;
+            const idx = y * canvas.width + x;
+            if (seen[idx]) continue;
+            seen[idx] = 1;
+            const i = idx * 4;
+            if (!near(i)) continue;
+            px[i] = fill[0]; px[i + 1] = fill[1]; px[i + 2] = fill[2]; px[i + 3] = fill[3];
+            stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+        }
+        context.putImageData(data, 0, 0);
+        pushHistory();
         setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas, rev: (item.rev || 0) + 1 } : item)));
         setSelection(null);
         scheduleRender();
