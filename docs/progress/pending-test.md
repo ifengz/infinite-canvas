@@ -1249,3 +1249,10 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - **同步 init 闭包陈旧（Important）**：openAndInit 先 `set({images:B})` 再同步调 initHook，此刻 React 未重渲染，hook 仍是上次预热 A 时注册的闭包→用 A 初始化图层但 activeImage 是 B→保存把 A 内容以 B id 提交（静默错图）。修复：doInit 内始终读 `usePixelEditorStore.getState().images` 而非闭包 images。新增 `use-pixel-editor-store.test.ts`（3 例）锁住"hook 触发前 store 已是新 images"契约。需实测：hover 预热 A→改选 B→点 B 的 PS 编辑，图层应只有 B。
 - **异步尺寸校正吞新增图层（Minor）**：`snap.layers = [base]` 整体替换数组，会丢掉校正窗口内新增的图层。修复：改为 `[ {...layer,...fit}, ...snap.layers.slice(1) ]` 只校正基础层、保留其余。
 - 评审员其余结论：无 Critical；几何单测 10/10、tsc 改动文件无新错误；既存类型错误（admin/settings 等）与本批无关；所有 bug fix root cause 判定 Proven/Partial，change shape 基本 Minimal/Acceptable。
+
+## 拆图层不完整（NB3 官方 prompt 对齐）
+- 用户反馈拆层后每个个体物体被裁掉一部分、大小参差。查证（anysearch）：Nano Banana 3 是当前最强拆层模型，2026-12-08 发布，原生支持 layer decomposition，无专门开关、靠 prompt 触发；官方要求每层 full-canvas / pixel-registered，物体保持原坐标，明确"do not re-center, enlarge, or crop any layer"。
+- 根因：我们的拆层 prompt 缺官方硬约束关键词，模型自由发挥把层裁成贴物体小图。不是显示 bug（已确认查看大图里也不完整）。
+- 修复：buildLayerDecompositionPrompt 按官方指南强化——3-6 full-canvas pixel-registered 层、Layer0 不透明背景板、1..N 透明前景、CRITICAL 每层同尺寸原坐标不裁切不留边。
+- 已确认 NB3 是当前最新最强，之前"换专用拆层模型"的判断错误。
+- 需实测：重新拆层一次，确认各层是整张画布尺寸、物体在原位不裁切；旧数据救不回需重拆。

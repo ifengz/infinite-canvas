@@ -83,12 +83,15 @@ type LayerDecompositionConfig = { layerDecomposition?: boolean };
 // layerDecomposition：拆层请求，需保留透明通道并全量保留多图；KIE 拆层模型无需传，按模型识别
 export type CanvasImageTaskOptions = { nodeId?: string; source?: "canvas" | "image-workbench" | "workflow"; sourceId?: string; clientTaskId?: string; signal?: AbortSignal; onServerTask?: () => void; layerDecomposition?: boolean };
 
-/** 拆层提示词：自后向前返回，首张为补全后的不透明背景板，其余为透明前景层。 */
+/** 拆层提示词：自后向前返回，首张为补全后的不透明背景板，其余为透明前景层。
+ *  按 Nano Banana 3 官方 layer decomposition 指南：强调 full-canvas / pixel-registered /
+ *  物体保持原坐标，do not re-center, enlarge, or crop——否则模型会把各层裁成贴边的局部小图。 */
 export function buildLayerDecompositionPrompt(subjects = "") {
     return [
-        "Decompose this image into separate raster layers in back-to-front order.",
-        "First return one opaque inpainted background plate with all foreground subjects removed, then return each foreground subject as its own layer with a fully transparent background, ordered from back to front (bottom to top).",
-        "Keep every layer exactly the same size and canvas position as the input image so they stay perfectly aligned when stacked.",
+        "Decompose this existing image into 3 to 6 full-canvas, pixel-registered PNG raster layers in back-to-front order.",
+        "Layer 0: one opaque inpainted background plate with all foreground subjects removed.",
+        "Layers 1..N: each foreground subject as its own layer on a fully transparent background, ordered from back to front (bottom to top).",
+        "CRITICAL: every layer MUST be the exact same canvas size as the input image, with every element kept at its EXACT original canvas coordinates and scale — do not re-center, enlarge, shrink, or crop any layer, and do not add margins. Each layer is a full-size transparent canvas with only its subject in place, so the layers stack perfectly onto the original image from the top-left corner.",
         subjects ? `Subjects, in bottom-to-top order: ${subjects}.` : "",
     ]
         .filter(Boolean)
