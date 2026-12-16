@@ -3296,6 +3296,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
             setSelectedNodeIds(new Set([childId]));
             setDialogNodeId(null);
+            // 保存成功后关闭像素编辑弹窗，返回画布查看新节点。
+            usePixelEditorStore.getState().close();
         } catch (error) {
             message.error(error instanceof Error ? error.message : "合成失败");
         } finally {
