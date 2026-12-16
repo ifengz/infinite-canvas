@@ -35,7 +35,7 @@ func TestProxyImageLimit(t *testing.T) {
 			}))
 			defer upstream.Close()
 			proxy := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				proxyImage(writer, request, upstream.Client())
+				proxyImage(writer, request, upstream.Client(), false)
 			}))
 			defer proxy.Close()
 			response, err := proxy.Client().Get(proxy.URL + "/api/proxy-image?url=" + url.QueryEscape(upstream.URL))
