@@ -83,11 +83,13 @@ export function paintCompositeSync(
     context: CanvasRenderingContext2D, layers: PixelEditLayer[], width: number, height: number,
     adjust: PixelColorAdjust, transform: PixelCanvasTransform, previewScale: number,
     override?: { layerId: string; source: CanvasImageSource }, onDecoded?: () => void,
+    pan: { x: number; y: number } = { x: 0, y: 0 },
 ): boolean {
     let pending = false;
     const out = transformedSize(width, height, transform);
     context.clearRect(0, 0, context.canvas.width, context.canvas.height);
     context.save();
+    context.translate(pan.x, pan.y);
     context.scale(previewScale, previewScale);
     context.translate(out.width / 2, out.height / 2);
     if (transform.flipH) context.scale(-1, 1);

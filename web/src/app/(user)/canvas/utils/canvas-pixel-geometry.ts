@@ -133,16 +133,16 @@ function layerCornerSource(layer: PixelEditLayer, corner: (typeof CORNERS)[numbe
 }
 
 // 原图坐标 -> 预览 canvas 像素坐标（与 paintCompositeSync 的变换链一致）
-export function sourceToPreview(point: { x: number; y: number }, width: number, height: number, transform: PixelCanvasTransform, previewScale: number, outW: number, outH: number) {
+export function sourceToPreview(point: { x: number; y: number }, width: number, height: number, transform: PixelCanvasTransform, previewScale: number, outW: number, outH: number, pan: { x: number; y: number } = { x: 0, y: 0 }) {
     let p = rotateXY(point.x - width / 2, point.y - height / 2, (transform.rotation * Math.PI) / 180);
     if (transform.flipH) p = { x: -p.x, y: p.y };
     if (transform.flipV) p = { x: p.x, y: -p.y };
-    return { x: (p.x + outW / 2) * previewScale, y: (p.y + outH / 2) * previewScale };
+    return { x: (p.x + outW / 2) * previewScale + pan.x, y: (p.y + outH / 2) * previewScale + pan.y };
 }
 
 // 预览 canvas 像素坐标 -> 原图坐标（sourceToPreview 的逆）
-export function previewToSource(point: { x: number; y: number }, width: number, height: number, transform: PixelCanvasTransform, previewScale: number, outW: number, outH: number) {
-    let p = { x: point.x / previewScale - outW / 2, y: point.y / previewScale - outH / 2 };
+export function previewToSource(point: { x: number; y: number }, width: number, height: number, transform: PixelCanvasTransform, previewScale: number, outW: number, outH: number, pan: { x: number; y: number } = { x: 0, y: 0 }) {
+    let p = { x: (point.x - pan.x) / previewScale - outW / 2, y: (point.y - pan.y) / previewScale - outH / 2 };
     if (transform.flipV) p = { x: p.x, y: -p.y };
     if (transform.flipH) p = { x: -p.x, y: p.y };
     p = rotateXY(p.x, p.y, (-transform.rotation * Math.PI) / 180);
@@ -150,12 +150,18 @@ export function previewToSource(point: { x: number; y: number }, width: number, 
 }
 
 // 选中图层四角在预览 canvas 上的像素坐标，供绘制与命中检测
-export function layerHandlePoints(layer: PixelEditLayer, transform: PixelCanvasTransform, previewScale: number, width: number, height: number) {
+export function layerHandlePoints(layer: PixelEditLayer, transform: PixelCanvasTransform, previewScale: number, width: number, height: number, pan: { x: number; y: number } = { x: 0, y: 0 }) {
     const out = transformedSize(width, height, transform);
     return CORNERS.map((corner) => {
         const src = layerCornerSource(layer, corner);
-        return { key: corner.key, ...sourceToPreview(src, width, height, transform, previewScale, out.width, out.height) };
+        return { key: corner.key, ...sourceToPreview(src, width, height, transform, previewScale, out.width, out.height, pan) };
     });
+}
+
+/** 以屏幕点 anchor 为中心缩放时，保持该点下的内容不动所需的平移。 */
+export function zoomPanAt(pan: { x: number; y: number }, anchor: { x: number; y: number }, oldScale: number, newScale: number) {
+    const ratio = newScale / oldScale;
+    return { x: anchor.x - (anchor.x - pan.x) * ratio, y: anchor.y - (anchor.y - pan.y) * ratio };
 }
 
 // 拖动某角到原图坐标 point，保持对角固定，返回新的位置与尺寸（图层自身旋转时按局部坐标反算）

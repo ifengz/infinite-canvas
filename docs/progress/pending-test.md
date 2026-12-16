@@ -1256,3 +1256,9 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - 修复：buildLayerDecompositionPrompt 按官方指南强化——3-6 full-canvas pixel-registered 层、Layer0 不透明背景板、1..N 透明前景、CRITICAL 每层同尺寸原坐标不裁切不留边。
 - 已确认 NB3 是当前最新最强，之前"换专用拆层模型"的判断错误。
 - 需实测：重新拆层一次，确认各层是整张画布尺寸、物体在原位不裁切；旧数据救不回需重拆。
+
+## 像素编辑视图交互丝滑化（借鉴 mukeshsoni/react-image-editor）
+- 参考同技术栈 MIT 项目 `mukeshsoni/react-image-editor`（纯 React+Canvas 非破坏性编辑器）的交互思路，只补三项核心手感，不加新功能：滚轮指针中心缩放、空格/中键拖拽平移、双击适配。
+- 几何函数 sourceToPreview/previewToSource/layerHandlePoints/paintCompositeSync 加可选 pan 参数（默认 0，向后兼容）；新增纯函数 zoomPanAt 保持缩放锚点不动（已单测）；render 与各调用点传 pan。
+- 跳过惯性滑行（锦上添花，工作量大）；工具栏 +/- 按钮仍只改 scale（滚轮/双击可正确定位）。
+- 实测（生产构建）：滚轮缩放 100%→182%、双击回 100%；空格+拖拽白色块位移 (78,79)→(278,199) 精确等于拖拽量 (200,120)；几何单测含非零 pan 互逆与 zoomPanAt 锚点不变，11/11 通过。平移后选区/手柄命中共用同一 pan 参数，坐标一致。

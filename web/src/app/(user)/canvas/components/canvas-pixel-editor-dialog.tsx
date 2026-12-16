@@ -10,7 +10,7 @@ import { usePixelEditorStore, type PixelEditorImage } from "../stores/use-pixel-
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
 import { psdFileToDataUrl, splitDataUrl } from "../utils/canvas-image-data";
-import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, layerToImage, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
+import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, layerToImage, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, zoomPanAt, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
 
 export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
@@ -77,6 +77,13 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [viewScale, setViewScale] = useState(1); // 视图缩放（仅显示）
+    const [pan, setPan] = useState({ x: 0, y: 0 }); // 视图平移（仅显示），与缩放配合实现指针中心缩放/拖拽平移
+    const panRef = useRef(pan);
+    panRef.current = pan;
+    const spaceRef = useRef(false);
+    const panGestureRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+    const scaleRef = useRef(viewScale);
+    scaleRef.current = viewScale;
     const [viewLarge, setViewLarge] = useState(false); // 查看大图
     const [largeSrc, setLargeSrc] = useState<string>(""); // 大图内容：选中图层或合成图
     const [dragOver, setDragOver] = useState(false); // 拖拽悬停高亮
@@ -99,17 +106,34 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     useEffect(() => {
         const down = (event: KeyboardEvent) => {
             shiftRef.current = event.shiftKey;
+            if (event.code === "Space" && !(event.target instanceof HTMLElement && /INPUT|TEXTAREA/.test(event.target.tagName))) {
+                spaceRef.current = true;
+                event.preventDefault();
+            }
             const h = cropHandlerRef.current;
             if (h?.active) {
                 if (event.key === "Enter") { event.preventDefault(); h.confirm(); }
                 else if (event.key === "Escape") { event.preventDefault(); h.cancel(); }
             }
         };
-        const up = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; };
+        const up = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; if (event.code === "Space") spaceRef.current = false; };
         window.addEventListener("keydown", down);
         window.addEventListener("keyup", up);
         return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
     }, []);
+
+    // 滚轮以指针为中心缩放：缩放前后指针下的内容点保持不动。
+    const onWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
+        event.preventDefault();
+        const rect = event.currentTarget.getBoundingClientRect();
+        const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+        const cur = scaleRef.current;
+        const next = Math.min(3, Math.max(0.25, +(cur * Math.exp(-event.deltaY * 0.0015)).toFixed(3)));
+        if (next === cur) return;
+        setPan((prev) => zoomPanAt(prev, anchor, cur, next));
+        setViewScale(next);
+    };
+    const fitView = useCallback(() => { setViewScale(1); setPan({ x: 0, y: 0 }); }, []);
 
     // 工作画布跟随编辑区容器尺寸：图片可在整个容器自由移动，缩放直接作用于绘制。
     // 用 callback ref 在容器挂载时立即测量（destroyOnHidden 下 effect 执行时 stageRef 可能仍为 null）。
@@ -168,12 +192,12 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         }
         const drawScale = viewScale;
         const override = eraserRef.current && drawRef.current ? { layerId: eraserRef.current.layerId, source: eraserRef.current.canvas } : undefined;
-        const pending = paintCompositeSync(context, layers, size.width, size.height, adjust, transform, drawScale, override, () => scheduleRenderRef.current());
+        const pending = paintCompositeSync(context, layers, size.width, size.height, adjust, transform, drawScale, override, () => scheduleRenderRef.current(), pan);
         // 裁剪框（原图坐标 -> 预览像素坐标）
         const crop = cropRectRef.current;
         if (crop && crop.w > 2 && crop.h > 2) {
-            const a = sourceToPreview({ x: crop.x, y: crop.y }, size.width, size.height, transform, drawScale, out.width, out.height);
-            const b = sourceToPreview({ x: crop.x + crop.w, y: crop.y + crop.h }, size.width, size.height, transform, drawScale, out.width, out.height);
+            const a = sourceToPreview({ x: crop.x, y: crop.y }, size.width, size.height, transform, drawScale, out.width, out.height, pan);
+            const b = sourceToPreview({ x: crop.x + crop.w, y: crop.y + crop.h }, size.width, size.height, transform, drawScale, out.width, out.height, pan);
             context.save();
             context.fillStyle = "rgba(0,0,0,0.45)";
             context.beginPath();
@@ -189,7 +213,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         // 选中图层画边框和四角拖拽手柄（move 工具下、非裁剪模式）
         const active = tool === "move" && !cropMode ? layers.find((layer) => layer.id === selectedId && layer.visible) : null;
         if (active && !pending && !override) {
-            const points = layerHandlePoints(active, transform, drawScale, size.width, size.height);
+            const points = layerHandlePoints(active, transform, drawScale, size.width, size.height, pan);
             context.save();
             context.lineWidth = 1.5;
             context.strokeStyle = "#3b82f6";
@@ -209,7 +233,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         // 选区（蚂蚁线）：原图坐标 -> 预览像素坐标
         const sel = selectionRef.current;
         if (sel && sel.points.length >= 2 && !pending && (tool === "marquee" || tool === "lasso" || tool === "fill")) {
-            const pts = sel.points.map((p) => sourceToPreview(p, size.width, size.height, transform, drawScale, out.width, out.height));
+            const pts = sel.points.map((p) => sourceToPreview(p, size.width, size.height, transform, drawScale, out.width, out.height, pan));
             context.save();
             // 蚂蚁线：先画白色衬底再画蓝色虚线，保证在任意底色/图片上都看得清。
             context.strokeStyle = "rgba(255,255,255,0.9)";
@@ -237,7 +261,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             context.stroke(); // 蓝色虚线
             context.restore();
         }
-    }, [layers, size, adjust, transform, viewScale, selectedId, tool, cropMode, selection, cropRect]);
+    }, [layers, size, adjust, transform, viewScale, pan, selectedId, tool, cropMode, selection, cropRect]);
 
     renderRef.current = render;
 
@@ -480,12 +504,19 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const pointerToCanvas = (event: ReactPointerEvent<HTMLCanvasElement>) => {
         const painted = pointerToPainted(event);
         const out = transformedSize(size.width, size.height, transform);
-        return previewToSource(painted, size.width, size.height, transform, viewScale, out.width, out.height);
+        return previewToSource(painted, size.width, size.height, transform, viewScale, out.width, out.height, panRef.current);
     };
 
     const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
+        // 空格 + 左键 或 中键：平移视图（不占用任何工具）
+        if (spaceRef.current || event.button === 1) {
+            const p = pointerToPainted(event);
+            const cur = panRef.current;
+            panGestureRef.current = { x: p.x, y: p.y, panX: cur.x, panY: cur.y };
+            return;
+        }
         const point = pointerToCanvas(event);
         if (cropMode) {
             cropStartRef.current = point;
@@ -513,7 +544,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             if (active) {
                 // 先检测四角手柄（预览像素坐标，命中半径 10px）
                 const painted = pointerToPainted(event);
-                const handle = layerHandlePoints(active, transform, viewScale, size.width, size.height)
+                const handle = layerHandlePoints(active, transform, viewScale, size.width, size.height, panRef.current)
                     .find((item) => Math.abs(item.x - painted.x) <= 10 && Math.abs(item.y - painted.y) <= 10);
                 if (handle) {
                     pushHistory();
@@ -580,6 +611,12 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     };
 
     const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+        const panning = panGestureRef.current;
+        if (panning) {
+            const p = pointerToPainted(event);
+            setPan({ x: panning.panX + p.x - panning.x, y: panning.panY + p.y - panning.y });
+            return;
+        }
         if ((tool === "marquee" || tool === "lasso" || tool === "fill") && selectStartRef.current) {
             const point = pointerToCanvas(event);
             const start = selectStartRef.current;
@@ -628,6 +665,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
 
     const onPointerUp = () => {
         const buffer = eraserRef.current;
+        panGestureRef.current = null;
         selectStartRef.current = null;
         // 拖完裁剪框松手后必须清空起点，否则鼠标再移动会用旧起点不断重画框（看起来框一直在变）。
         cropStartRef.current = null;
@@ -969,7 +1007,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
                     <Tooltip title="缩小"><button type="button" className={iconToolbar} onClick={() => setViewScale((v) => Math.max(0.25, +(v - 0.25).toFixed(2)))}><ZoomOut className="size-4" /></button></Tooltip>
                     <span className="w-12 text-center text-xs tabular-nums opacity-70">{Math.round(viewScale * 100)}%</span>
                     <Tooltip title="放大"><button type="button" className={iconToolbar} onClick={() => setViewScale((v) => Math.min(3, +(v + 0.25).toFixed(2)))}><ZoomIn className="size-4" /></button></Tooltip>
-                    <Tooltip title="适应窗口 (100%)"><button type="button" className={iconToolbar} onClick={() => setViewScale(1)}><Maximize2 className="size-4" /></button></Tooltip>
+                    <Tooltip title="适应窗口 (100%) · 双击画布"><button type="button" className={iconToolbar} onClick={fitView}><Maximize2 className="size-4" /></button></Tooltip>
                     <Tooltip title={selected ? `查看大图（${selected.title}）` : "查看大图（合成图）"}><button type="button" className={iconToolbar} onClick={() => void openViewLarge()}><Eye className="size-4" /></button></Tooltip>
                     <Tooltip title={lockRatio ? "裁剪：锁定比例（点击取消）" : "裁剪：自由比例（点击锁定）"}><button type="button" className={`${iconToolbar} ${lockRatio ? iconToolbarActive : ""}`} onClick={() => setLockRatio((v) => !v)}><Scan className="size-4" /></button></Tooltip>
                     <ToolDivider />
@@ -985,7 +1023,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
                             onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
                             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOver(false); }}
                             onDrop={handleDrop}>
-                            <canvas ref={previewRef} className="block cursor-crosshair touch-none rounded-sm" style={{ width: size.width || "100%", height: size.height || "100%" }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} />
+                            <canvas ref={previewRef} className="block cursor-crosshair touch-none rounded-sm" style={{ width: size.width || "100%", height: size.height || "100%" }} onWheel={onWheel} onDoubleClick={fitView} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} />
                         </div>
                         {cropMode ? (
                             <div className="flex items-center justify-center gap-2 rounded-lg border border-blue-500/40 bg-blue-500/5 p-2 text-xs">

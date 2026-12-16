@@ -25,12 +25,13 @@ test("previewToSource undoes sourceToPreview under rotation and flip", () => {
     }
 });
 
-test("previewToSource undoes sourceToPreview at non-unit preview scale", () => {
+test("previewToSource undoes sourceToPreview at non-unit scale with pan", () => {
     const t = { rotation: 90 as const, flipH: true, flipV: false };
     const out = g.transformedSize(W, H, t);
     const p = { x: 250, y: 175 };
-    const preview = g.sourceToPreview(p, W, H, t, 1.5, out.width, out.height);
-    nearPoint(g.previewToSource(preview, W, H, t, 1.5, out.width, out.height), p);
+    const pan = { x: -80, y: 45 };
+    const preview = g.sourceToPreview(p, W, H, t, 1.5, out.width, out.height, pan);
+    nearPoint(g.previewToSource(preview, W, H, t, 1.5, out.width, out.height, pan), p);
 });
 
 test("transformedSize swaps width and height at 90/270 only", () => {
@@ -95,6 +96,18 @@ test("hasTransparentPixels detects any non-opaque alpha", () => {
     assert.equal(g.hasTransparentPixels(rgba(0)), true);
     const mixed = new Uint8ClampedArray([0, 0, 0, 255, 1, 2, 3, 255, 4, 5, 6, 128]);
     assert.equal(g.hasTransparentPixels(mixed), true);
+});
+
+test("zoomPanAt keeps the anchored screen point fixed while zooming", () => {
+    const pan = { x: 30, y: -20 };
+    const anchor = { x: 400, y: 300 };
+    const next = g.zoomPanAt(pan, anchor, 1, 2);
+    // 内容点在缩放前后映射到同一屏幕坐标：p = (anchor - pan) / scale
+    const before = { x: (anchor.x - pan.x) / 1, y: (anchor.y - pan.y) / 1 };
+    const after = { x: (anchor.x - next.x) / 2, y: (anchor.y - next.y) / 2 };
+    near(after.x, before.x);
+    near(after.y, before.y);
+    assert.deepEqual(g.zoomPanAt({ x: 0, y: 0 }, anchor, 1, 1), { x: 0, y: 0 });
 });
 
 test("filterString is none at defaults and includes adjustments otherwise", () => {
