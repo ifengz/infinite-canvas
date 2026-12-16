@@ -1234,3 +1234,4 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - 实测（生产构建）：click→弹窗可见 首次 51ms、后续稳定 30-37ms（测量粒度 ±16ms）；dev 模式约 180ms（jsxDEV + 双渲染开销，生产无此问题）。
 - 需实测：真实用户环境下点击秒开；hover 按钮后点击更快；未保存修改关闭仍弹提示（已验证）；图片正常显示、擦除/调色等功能不变。
 - 提速回归修复（图片空白）：常驻挂载 forceRender 后，弹窗隐藏时容器 clientWidth/Height=0，measure 用 `Math.max(1,...)` 写成 1×1 伪尺寸，图片按 1×1 初始化→显示空白（截图"尺寸 1×1"）。修复：measure 遇到 0 尺寸直接返回不写；doInit 守卫要求 stageSize>1。这样点击时同步 init 因尺寸无效跳过，等 ResizeObserver 测到真实尺寸后 doInit(false) 再初始化。实测生产版：click→可见 46ms、尺寸 1162×864、非透明像素 766021（图片正常）。
+- 保存去掉容器透明格子：编辑容器按 92% contain 缩放居中，四周留透明边；保存用整个容器尺寸合成，节点就带棋盘格。新增 `findContentBounds`（纯函数，已单测）扫描非透明像素包围盒；`compositePixelLayers(..., trim=true)` 裁合成图并返回 bounds，`buildPixelLayerSnapshots(..., bounds)` 用同一裁剪框裁各层保证叠加对齐。getImageData 失败时兜底跳过裁剪。实测：容器 1162×864，保存后节点图片 600×400（内容尺寸，透明边已去掉）。需实测：擦除/贴图后保存透明边也正确裁掉。

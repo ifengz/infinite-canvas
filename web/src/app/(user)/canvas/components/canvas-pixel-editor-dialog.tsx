@@ -866,8 +866,9 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         setError("");
         setSubmitting(true);
         try {
-            const result = await compositePixelLayers(layers, size.width, size.height, adjust, transform);
-            const snapshots = await buildPixelLayerSnapshots(layers, size.width, size.height, adjust, transform);
+            // 保存时裁掉四周透明留白，节点不再带容器棋盘格；各图层用同一裁剪框保证叠加对齐。
+            const result = await compositePixelLayers(layers, size.width, size.height, adjust, transform, true);
+            const snapshots = await buildPixelLayerSnapshots(layers, size.width, size.height, adjust, transform, result.bounds);
             const built = buildCanvasNodeLayers(snapshots.map((item) => ({ content: item.content, width: item.width, height: item.height })), snapshots.map((item) => item.title));
             onConfirm(activeImage.id, { composite: result, layers: built });
             savedRef.current.add(activeImage.id);

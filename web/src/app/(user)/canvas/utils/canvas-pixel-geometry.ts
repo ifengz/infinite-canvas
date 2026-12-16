@@ -52,6 +52,25 @@ export function transformedSize(width: number, height: number, transform: PixelC
     return transform.rotation === 90 || transform.rotation === 270 ? { width: height, height: width } : { width, height };
 }
 
+export type ContentBounds = { x: number; y: number; width: number; height: number };
+
+/** 从 RGBA 像素中找出非透明内容的包围盒，用于保存时裁掉四周留白。全透明返回 null。 */
+export function findContentBounds(data: Uint8ClampedArray | Uint8Array, width: number, height: number): ContentBounds | null {
+    let minX = width, minY = height, maxX = -1, maxY = -1;
+    for (let y = 0; y < height; y++) {
+        const row = y * width;
+        for (let x = 0; x < width; x++) {
+            if (data[(row + x) * 4 + 3] > 0) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+    return maxX < 0 ? null : { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
 /** 预览画布坐标（变换后）逆推回原图坐标，供命中检测和擦除定位。 */
 export function toSourcePoint(point: { x: number; y: number }, width: number, height: number, transform: PixelCanvasTransform) {
     const out = transformedSize(width, height, transform);

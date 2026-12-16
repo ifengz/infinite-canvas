@@ -76,6 +76,18 @@ test("resizeLayerFromCorner keeps ratio when keepRatio is set", () => {
     near(next.width / next.height, layer.width / layer.height);
 });
 
+test("findContentBounds trims transparent padding and returns null when fully transparent", () => {
+    const W = 6, H = 5;
+    const set = (buf: Uint8ClampedArray, x: number, y: number, a: number) => { const i = (y * W + x) * 4; buf[i] = 255; buf[i + 3] = a; };
+    const data = new Uint8ClampedArray(W * H * 4);
+    set(data, 2, 1, 255); set(data, 4, 3, 128); // 内容落在 x=2..4, y=1..3
+    assert.deepEqual(g.findContentBounds(data, W, H), { x: 2, y: 1, width: 3, height: 3 });
+    assert.equal(g.findContentBounds(new Uint8ClampedArray(W * H * 4), W, H), null);
+    // 单个像素内容
+    const one = new Uint8ClampedArray(W * H * 4); set(one, 0, 0, 255);
+    assert.deepEqual(g.findContentBounds(one, W, H), { x: 0, y: 0, width: 1, height: 1 });
+});
+
 test("filterString is none at defaults and includes adjustments otherwise", () => {
     assert.equal(g.filterString(g.defaultColorAdjust), "none");
     const adjusted = g.filterString({ brightness: 120, contrast: 90, saturate: 130, temperature: 20 });

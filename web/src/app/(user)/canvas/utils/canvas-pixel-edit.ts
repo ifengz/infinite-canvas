@@ -1,5 +1,5 @@
 import { getProxyUrl } from "@/services/image-storage";
-import { defaultCanvasTransform, defaultColorAdjust, filterString, transformedSize, type PixelCanvasTransform, type PixelColorAdjust, type PixelEditLayer } from "./canvas-pixel-geometry";
+import { defaultCanvasTransform, defaultColorAdjust, filterString, findContentBounds, transformedSize, type ContentBounds, type PixelCanvasTransform, type PixelColorAdjust, type PixelEditLayer } from "./canvas-pixel-geometry";
 
 // 纯几何函数与类型在 canvas-pixel-geometry.ts，可脱离浏览器单测；此处 re-export 保持调用方 import 路径不变。
 export * from "./canvas-pixel-geometry";
@@ -7,7 +7,16 @@ export * from "./canvas-pixel-geometry";
 // 图片源：dataUrl 直接用；远程 URL 走代理，避免跨域/鉴权导致加载失败。
 const resolveSrc = (src: string) => (src.startsWith("data:") || src.startsWith("blob:")) ? src : getProxyUrl(src);
 
-export type PixelCompositeResult = { dataUrl: string; width: number; height: number };
+export type PixelCompositeResult = { dataUrl: string; width: number; height: number; bounds?: ContentBounds };
+
+// 按内容边界裁剪 canvas（四周透明留白去掉），返回新 canvas 与边界。
+function trimCanvas(source: HTMLCanvasElement, bounds: ContentBounds) {
+    const canvas = document.createElement("canvas");
+    canvas.width = bounds.width;
+    canvas.height = bounds.height;
+    canvas.getContext("2d")?.drawImage(source, -bounds.x, -bounds.y);
+    return canvas;
+}
 
 // 异步把 canvas 编码为 PNG dataUrl：toBlob 在后台线程编码，主线程不阻塞
 // （同步 toDataURL 对 4K 图要 ~500ms，是擦除松手卡顿的主因）。
@@ -138,8 +147,8 @@ export async function paintComposite(context: CanvasRenderingContext2D, layers: 
     context.restore();
 }
 
-/** 把所有可见图层合成一张图；整图旋转 90/270 时交换宽高。 */
-export async function compositePixelLayers(layers: PixelEditLayer[], width: number, height: number, adjust: PixelColorAdjust = defaultColorAdjust, transform: PixelCanvasTransform = defaultCanvasTransform): Promise<PixelCompositeResult> {
+/** 把所有可见图层合成一张图；整图旋转 90/270 时交换宽高。trim=true 时裁掉四周透明留白。 */
+export async function compositePixelLayers(layers: PixelEditLayer[], width: number, height: number, adjust: PixelColorAdjust = defaultColorAdjust, transform: PixelCanvasTransform = defaultCanvasTransform, trim = false): Promise<PixelCompositeResult> {
     const size = transformedSize(width, height, transform);
     const canvas = document.createElement("canvas");
     canvas.width = size.width;
@@ -147,21 +156,33 @@ export async function compositePixelLayers(layers: PixelEditLayer[], width: numb
     const context = canvas.getContext("2d");
     if (!context) return { dataUrl: "", width: size.width, height: size.height };
     await paintComposite(context, layers, width, height, adjust, transform);
+    if (trim) {
+        try {
+            const bounds = findContentBounds(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+            if (bounds && (bounds.width < canvas.width || bounds.height < canvas.height || bounds.x || bounds.y)) {
+                const trimmed = trimCanvas(canvas, bounds);
+                return { dataUrl: trimmed.toDataURL("image/png"), width: bounds.width, height: bounds.height, bounds };
+            }
+        } catch {
+            // getImageData 失败（如极端跨域）时跳过裁剪，保证保存不中断。
+        }
+    }
     return { dataUrl: canvas.toDataURL("image/png"), width: size.width, height: size.height };
 }
 
-/** 每一层单独渲染成整张画布尺寸的透明图，供节点图层面板叠放显示与单独提取。 */
-export async function buildPixelLayerSnapshots(layers: PixelEditLayer[], width: number, height: number, adjust: PixelColorAdjust = defaultColorAdjust, transform: PixelCanvasTransform = defaultCanvasTransform) {
-    const size = transformedSize(width, height, transform);
+/** 每一层单独渲染成整张画布尺寸的透明图，供节点图层面板叠放显示与单独提取。bounds 用于与合成图一致地裁剪。 */
+export async function buildPixelLayerSnapshots(layers: PixelEditLayer[], width: number, height: number, adjust: PixelColorAdjust = defaultColorAdjust, transform: PixelCanvasTransform = defaultCanvasTransform, bounds?: ContentBounds) {
+    const size = bounds ? { width: bounds.width, height: bounds.height } : transformedSize(width, height, transform);
     const result: { id: string; title: string; content: string; width: number; height: number }[] = [];
     for (const layer of layers) {
         const canvas = document.createElement("canvas");
-        canvas.width = size.width;
-        canvas.height = size.height;
+        canvas.width = bounds ? transformedSize(width, height, transform).width : size.width;
+        canvas.height = bounds ? transformedSize(width, height, transform).height : size.height;
         const context = canvas.getContext("2d");
         if (!context) continue;
         await paintComposite(context, layers, width, height, adjust, transform, layer.id);
-        result.push({ id: layer.id, title: layer.title, content: canvas.toDataURL("image/png"), width: size.width, height: size.height });
+        const final = bounds ? trimCanvas(canvas, bounds) : canvas;
+        result.push({ id: layer.id, title: layer.title, content: final.toDataURL("image/png"), width: size.width, height: size.height });
     }
     return result;
 }
