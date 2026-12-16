@@ -784,7 +784,7 @@ export function CreativeWorkflowWorkspace({
         const settled = await Promise.allSettled(
             taskLogs.map(async (log, index) => {
                 try {
-                    const task = await createCanvasImageTask({ ...runConfig, seedIndex: index, seedCount: count, count: "1" }, prompt, references, { source: "workflow", sourceId: log.id, clientTaskId: log.task?.id || `${taskId}:${index}` });
+                    const task = await createCanvasImageTask({ ...runConfig, seedIndex: index, seedCount: count, count: "1" }, prompt, references, { source: "workflow", sourceId: log.id, clientTaskId: log.task?.id || `${taskId}:${index}`, feature: "工作流" });
                     await saveWorkflowTaskLog({ ...log, task, lastPolledAt: Date.now() });
                 } catch (error) {
                     const messageText = error instanceof Error ? error.message : "工作流图片任务创建失败";

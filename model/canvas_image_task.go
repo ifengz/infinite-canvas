@@ -22,6 +22,7 @@ type CanvasImageTask struct {
 	Progress        int      `json:"progress"`
 	Prompt          string   `json:"prompt" gorm:"type:text"`
 	GenerationType  string   `json:"generationType" gorm:"size:32"`
+	Feature         string   `json:"feature" gorm:"size:32"`
 	Endpoint        string   `json:"endpoint" gorm:"size:191"`
 	ContentType     string   `json:"contentType" gorm:"size:191"`
 	RequestBody     string   `json:"requestBody" gorm:"type:text"`

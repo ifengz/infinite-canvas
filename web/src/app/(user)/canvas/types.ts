@@ -57,6 +57,7 @@ export type CanvasNodeMetadata = {
     fontSize?: number;
     generationMode?: CanvasGenerationMode;
     generationType?: CanvasImageGenerationType;
+    feature?: string;
     retryWithCurrentImageInputs?: boolean;
     model?: string;
     workflowRef?: import("@/lib/workflow-channel").WorkflowRef;

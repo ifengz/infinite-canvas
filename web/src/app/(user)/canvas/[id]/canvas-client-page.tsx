@@ -3401,7 +3401,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const childId = nanoid();
             const clientTaskId = `client_image_task_${nanoid()}`;
             const markedReference = { id: `${node.id}-marked`, name: `image-${node.id}-marked.png`, type: "image/png", dataUrl: payload.markedDataUrl };
-            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [markedReference]);
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [markedReference], "局部编辑");
             const childNode: CanvasNodeData = {
                 id: childId,
                 type: CanvasNodeType.Image,
@@ -3421,7 +3421,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setSelectedConnectionId(null);
             setDialogNodeId(childId);
             try {
-                const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, [markedReference], { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId }));
+                const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, [markedReference], { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId, feature: "局部编辑" }));
                 if (!isNodeTaskActive(childId, clientTaskId)) return;
                 setNodes((prev) => applyCanvasImageTaskUpdate(prev, childId, task, childNode.metadata?.startedAt || Date.now(), { width: node.width, height: node.height }, clientTaskId));
                 setConnections((prev) => isNodeTaskActive(childId, clientTaskId) ? applyCanvasImageTaskConnections(prev, childId, task) : prev);
@@ -3482,7 +3482,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const childId = nanoid();
             const clientTaskId = `client_image_task_${nanoid()}`;
             const reference = { id: node.id, name: `image-${node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey };
-            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [reference]);
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [reference], "AI超分");
             const startedAt = Date.now();
             const childNode: CanvasNodeData = {
                 id: childId,
@@ -3501,7 +3501,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setSelectedNodeIds(new Set([childId]));
             setSelectedConnectionId(null);
             try {
-                const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, "", [reference], { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId }));
+                const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, "", [reference], { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId, feature: "AI超分" }));
                 if (!isNodeTaskActive(childId, clientTaskId)) return;
                 setNodes((prev) => applyCanvasImageTaskUpdate(prev, childId, task, startedAt, { width: node.width, height: node.height }, clientTaskId));
                 setConnections((prev) => isNodeTaskActive(childId, clientTaskId) ? applyCanvasImageTaskConnections(prev, childId, task) : prev);
@@ -3544,7 +3544,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 width: node.width,
                 height: node.height,
                 // 先带上原图：完成后各层叠放显示，缩略图、导出和助手上下文继续用原图。生成信息也带上：失败后重试仍走拆层模型和渠道。
-                metadata: { status: NODE_STATUS_LOADING, startedAt, progress: 0, clientTaskId, imageTaskId: clientTaskId, layerDecomposition: true, prompt, content: node.metadata.content, storageKey: node.metadata.storageKey, mimeType: node.metadata.mimeType, bytes: node.metadata.bytes, naturalWidth: node.metadata.naturalWidth, naturalHeight: node.metadata.naturalHeight, ...buildImageGenerationMetadata("edit", generationConfig, 1, [reference]) },
+                metadata: { status: NODE_STATUS_LOADING, startedAt, progress: 0, clientTaskId, imageTaskId: clientTaskId, layerDecomposition: true, prompt, content: node.metadata.content, storageKey: node.metadata.storageKey, mimeType: node.metadata.mimeType, bytes: node.metadata.bytes, naturalWidth: node.metadata.naturalWidth, naturalHeight: node.metadata.naturalHeight, ...buildImageGenerationMetadata("edit", generationConfig, 1, [reference], "拆图层") },
             };
             const runningRequest = Symbol();
             runningRequestRef.current = runningRequest;
@@ -3554,7 +3554,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setSelectedNodeIds(new Set([childId]));
             setSelectedConnectionId(null);
             try {
-                const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, [reference], { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId, layerDecomposition: true }));
+                const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, [reference], { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId, layerDecomposition: true, feature: "拆图层" }));
                 if (!isNodeTaskActive(childId, clientTaskId)) return;
                 setNodes((prev) => applyCanvasImageTaskUpdate(prev, childId, task, startedAt, { width: node.width, height: node.height }, clientTaskId));
             } catch (error) {
@@ -3711,7 +3711,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     id: nanoid(), type: CanvasNodeType.Image, title,
                     position,
                     ...imageConfig,
-                    metadata: { prompt, status: NODE_STATUS_LOADING, clientTaskId, imageTaskId: clientTaskId, startedAt, progress: 0, ...buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages) },
+                    metadata: { prompt, status: NODE_STATUS_LOADING, clientTaskId, imageTaskId: clientTaskId, startedAt, progress: 0, ...buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages, "换视角") },
                 } satisfies CanvasNodeData;
             });
             const parentId = anchor.id;
@@ -3728,7 +3728,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             signal.throwIfAborted();
                             if (!containerRef.current || !isNodeTaskActive(childId, clientTaskId) || !nodesRef.current.some(item => item.id === childId && item.metadata?.clientTaskId === clientTaskId)) throw new Error("机位任务已取消");
                         }
-                        const request = createCanvasImageTask({ ...generationConfig }, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId });
+                        const request = createCanvasImageTask({ ...generationConfig }, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId, feature: "换视角" });
                         const slot = request.then(() => undefined, () => undefined);
                         submissions.push(slot);
                         try {
@@ -4109,7 +4109,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         width: panoramaNodeConfig.width,
                         height: panoramaNodeConfig.height,
                         metadata: {
-                            ...buildImageGenerationMetadata(referenceImages.length ? "edit" : "generation", panoramaGenerationConfig, count, referenceImages),
+                            ...buildImageGenerationMetadata(referenceImages.length ? "edit" : "generation", panoramaGenerationConfig, count, referenceImages, "全景生成"),
                             workflowRef,
                             prompt: panoramaSourcePrompt,
                             panoramaSourcePrompt,
@@ -4134,7 +4134,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         width: panoramaNodeConfig.width,
                         height: panoramaNodeConfig.height,
                         metadata: {
-                            ...buildImageGenerationMetadata(referenceImages.length ? "edit" : "generation", panoramaGenerationConfig, count, referenceImages),
+                            ...buildImageGenerationMetadata(referenceImages.length ? "edit" : "generation", panoramaGenerationConfig, count, referenceImages, "全景生成"),
                             workflowRef,
                             prompt: panoramaSourcePrompt,
                             panoramaSourcePrompt,
@@ -4173,7 +4173,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             try {
                                 const task = await submitNodeTask(targetId, targetTaskIds[targetId], async (signal, onServerTask) => workflowRef
                                     ? await workflowImageTask(await submitCanvasWorkflowTask(workflowRef, panoramaGenerationConfig, "image", panoramaPrompt, referenceImages, [], [], targetId, projectId, targetTaskIds[targetId], () => onServerTask("workflow"), signal, workflowInputs?.mask, workflowInputs?.fieldValues))
-                                    : await createCanvasImageTask({ ...panoramaGenerationConfig, count: "1", quality: panoramaGenerationConfig.quality === "auto" ? "medium" : panoramaGenerationConfig.quality }, panoramaPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId] }));
+                                    : await createCanvasImageTask({ ...panoramaGenerationConfig, count: "1", quality: panoramaGenerationConfig.quality === "auto" ? "medium" : panoramaGenerationConfig.quality }, panoramaPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId], feature: "全景生成" }));
                                 if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return true;
                                 if (task.image_url || task.url) {
                                     setNodes((prev) => {
@@ -4245,7 +4245,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         : [...generationContext.referenceImages, ...sourceReference];
                     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
                     const generationMetadata = {
-                        ...buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages),
+                        ...buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages, "图片生成"),
                         retryWithCurrentImageInputs: true,
                     };
                     const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
@@ -4353,7 +4353,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             try {
                                 const task = await submitNodeTask(targetId, targetTaskIds[targetId], async (signal, onServerTask) => workflowRef
                                     ? await workflowImageTask(await submitCanvasWorkflowTask(workflowRef, generationConfig, "image", requestPrompt, referenceImages, [], [], targetId, projectId, targetTaskIds[targetId], () => onServerTask("workflow"), signal, workflowInputs?.mask, workflowInputs?.fieldValues))
-                                    : await createCanvasImageTask({ ...generationConfig, count: "1" }, requestPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId] }), overwriteExisting && targetId === nodeId ? runningRequest : undefined);
+                                    : await createCanvasImageTask({ ...generationConfig, count: "1" }, requestPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId], feature: "图片生成" }), overwriteExisting && targetId === nodeId ? runningRequest : undefined);
                                 if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return true;
                                 if (sourceNode?.metadata?.cameraControl?.enabled && !canvasTaskFailed(task.status)) markGuideStep("used:camera");
                                 if (task.image_url || task.url) {
@@ -5006,7 +5006,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     let prompt: string;
                     let referenceImages: ReferenceImage[];
                     let nodeTitle: string;
+                    let feature = "局部编辑";
                     if (action.name === "angle_image") {
+                        feature = "换视角";
                         const params: CanvasImageAngleParams = {
                             horizontalAngle: typeof args.horizontalAngle === "number" ? args.horizontalAngle : 0,
                             pitchAngle: typeof args.pitchAngle === "number" ? args.pitchAngle : 9,
@@ -5025,7 +5027,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         referenceImages = [{ id: `${source.id}-marked`, name: `image-${source.id}-marked.png`, type: "image/png", dataUrl: markedDataUrl }];
                     }
 
-                    const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages);
+                    const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages, feature);
                     const childId = nanoid();
                     const clientTaskId = `client_image_task_${nanoid()}`;
                     const child: CanvasNodeData = {
@@ -5053,7 +5055,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     commitNodes(nextNodes);
                     const startedAt = nextNodes.find((node) => node.id === childId)?.metadata?.startedAt || Date.now();
                     try {
-                        const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId }));
+                        const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, referenceImages, { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId, feature }));
                         if (!isNodeTaskActive(childId, clientTaskId)) return { ok: false, code: "task_cancelled", message: "生成已停止", nodeId: childId };
                         commitNodes(applyCanvasImageTaskUpdate(nodesRef.current, childId, task, startedAt, { width: source.width, height: source.height }, clientTaskId));
                         commitConnections(applyCanvasImageTaskConnections(connectionsRef.current, childId, task));
@@ -5358,11 +5360,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 const task = await submitNodeTask(retryTargetId, retryImageTaskId, async (signal, onServerTask) => retryWorkflowRef
                     ? await workflowImageTask(await submitCanvasWorkflowTask(retryWorkflowRef, generationConfig, "image", requestPrompt, useReferenceImages ? retryImages : [], [], [], retryTargetId, projectId, retryImageTaskId, () => onServerTask("workflow"), signal))
-                    : await createCanvasImageTask({ ...generationConfig, quality: isPanorama && generationConfig.quality === "auto" ? "medium" : generationConfig.quality }, requestPrompt, useReferenceImages ? retryImages : [], { signal, onServerTask, nodeId: node.id, sourceId: projectId, clientTaskId: retryImageTaskId, layerDecomposition: Boolean(node.metadata?.layerDecomposition) }));
+                    : await createCanvasImageTask({ ...generationConfig, quality: isPanorama && generationConfig.quality === "auto" ? "medium" : generationConfig.quality }, requestPrompt, useReferenceImages ? retryImages : [], { signal, onServerTask, nodeId: node.id, sourceId: projectId, clientTaskId: retryImageTaskId, layerDecomposition: Boolean(node.metadata?.layerDecomposition), feature: savedImageMetadata?.feature }));
                 if (!isNodeTaskActive(retryTargetId, retryImageTaskId)) return;
                 const generationMetadata = generationType && savedImageMetadata
-                    ? { generationType, model: generationConfig.model, channelId: generationConfig.imageChannelId || generationConfig.activeChannelId, size: generationConfig.size, quality: generationConfig.quality, count: savedImageMetadata.count || 1, references: savedImageMetadata.references }
-                    : buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, useCurrentImageInputs ? savedImageMetadata?.count || 1 : 1, retryImages);
+                    ? { generationType, ...(savedImageMetadata.feature ? { feature: savedImageMetadata.feature } : {}), model: generationConfig.model, channelId: generationConfig.imageChannelId || generationConfig.activeChannelId, size: generationConfig.size, quality: generationConfig.quality, count: savedImageMetadata.count || 1, references: savedImageMetadata.references }
+                    : buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, useCurrentImageInputs ? savedImageMetadata?.count || 1 : 1, retryImages, savedImageMetadata?.feature);
                 setNodes((prev) => {
                     if (!isNodeTaskActive(retryTargetId, retryImageTaskId)) return prev;
                     let next = prev.map((item) =>
@@ -6892,10 +6894,11 @@ function audioMetadata(audio: UploadedFile): CanvasNodeMetadata {
     return { content: audio.url, storageKey: audio.storageKey, status: "success", bytes: audio.bytes, mimeType: audio.mimeType || "audio/mpeg", durationMs: audio.durationMs };
 }
 
-function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[]): CanvasNodeMetadata {
+function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[], feature?: string): CanvasNodeMetadata {
     return {
         ...clearedImageOrigin,
         generationType: type,
+        ...(feature ? { feature } : {}),
         model: config.model,
         channelId: config.imageChannelId || config.activeChannelId,
         size: config.size,

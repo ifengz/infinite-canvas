@@ -59,7 +59,7 @@ export default function AdminImageTasksPage() {
         setExporting(true);
         try {
             const pages = fetchAdminImageTasksExport(token, filter, total);
-            const header = ["ID", "时间", "运营", "用户ID", "Prompt", "模型", "渠道", "渠道ID", "接口", "状态", "失败原因", "失败详情", "扣点", "上游口径", "上游点数", "上游扣费", "成本来源", "工作流引用", "生成图地址", "MIME", "宽", "高", "字节数", "来源", "来源ID", "节点ID", "生成类型", "开始时间", "完成时间", "耗时", "请求体", "返回体"];
+            const header = ["ID", "时间", "运营", "用户ID", "Prompt", "功能", "模型", "渠道", "渠道ID", "接口", "状态", "失败原因", "失败详情", "扣点", "上游口径", "上游点数", "上游扣费", "成本来源", "工作流引用", "生成图地址", "MIME", "宽", "高", "字节数", "来源", "来源ID", "节点ID", "生成类型", "开始时间", "完成时间", "耗时", "请求体", "返回体"];
             const blob = await taskCsv(pages, header, (item) => {
                 const rawUrl = imageTaskUrl(item) || (item.hasImage ? adminImageMediaUrl(item.id) : "");
                 let imageUrl = "";
@@ -67,7 +67,7 @@ export default function AdminImageTasksPage() {
                     try { imageUrl = new URL(rawUrl, window.location.origin).toString(); } catch { imageUrl = rawUrl; }
                 }
                 return [
-                    item.id, item.createdAt, item.userDisplayName || item.userId, item.userId, item.prompt, item.model,
+                    item.id, item.createdAt, item.userDisplayName || item.userId, item.userId, item.prompt, item.feature || "", item.model,
                     item.channelName, item.channelId ?? "", item.endpoint, statusLabel(item.status), item.error || item.errorDetail || "",
                     item.errorDetail || "", item.credits, item.upstreamBilling || "", item.upstreamPoints ?? (item.costSource === "actual" ? 0 : ""), costAmount(item), costSourceLabel(item.costSource), item.workflowRef || "", imageUrl,
                     item.mimeType || "", item.width || "", item.height || "", item.bytes || "", item.source || "", item.sourceId || "",
@@ -113,6 +113,7 @@ export default function AdminImageTasksPage() {
             { title: "时间", dataIndex: "createdAt", width: 170, render: (value: string) => formatTime(value) },
             { title: "运营", dataIndex: "userDisplayName", width: 140, render: (_: string, item: AdminImageTask) => item.userDisplayName || item.userId || "-" },
             { title: "Prompt", dataIndex: "prompt", ellipsis: true, render: (value: string) => value || "-" },
+            { title: "功能", dataIndex: "feature", width: 100, render: (value: string) => value || "-" },
             { title: "模型", dataIndex: "model", width: 160, ellipsis: true },
             { title: "渠道", dataIndex: "channelName", width: 130, ellipsis: true },
             { title: "接口", dataIndex: "endpoint", width: 160, ellipsis: true },
@@ -146,7 +147,7 @@ export default function AdminImageTasksPage() {
                         loading={loading}
                         columns={columns}
                         dataSource={tasks}
-                        scroll={{ x: 1900 }}
+                        scroll={{ x: 2000 }}
                         pagination={{ current: page, pageSize, total, showSizeChanger: true, onChange: (nextPage, nextPageSize) => { setPage(nextPage); setPageSize(nextPageSize); } }}
                     />
                 </div>
@@ -154,6 +155,7 @@ export default function AdminImageTasksPage() {
                 {detail && (
                     <Flex vertical gap={12}>
                         <div><Typography.Text strong>Prompt：</Typography.Text>{detail.prompt || "-"}</div>
+                        <div><Typography.Text strong>功能：</Typography.Text>{detail.feature || "-"}</div>
                         <div><Typography.Text strong>扣点：</Typography.Text>{detail.credits > 0 ? detail.credits : "-"}</div>
                         <div><Typography.Text strong>上游口径：</Typography.Text>{detail.upstreamBilling || "-"}</div>
                         <div><Typography.Text strong>上游点数：</Typography.Text>{detail.upstreamPoints ?? (detail.costSource === "actual" ? 0 : "-")}</div>

@@ -148,7 +148,7 @@ func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]mod
 // 图片数据常是整段 base64，直接进列表会把响应体撑到几十 MB；列表只给 has_image 标记，缩略图走独立接口。
 var adminImageTaskListSelect = []string{
 	"id", "user_id", "user_display_name", "source", "source_id", "node_id", "model", "channel_id", "user_channel_id", "channel_name",
-	"workflow_ref", "credits", "amount_cny", "upstream_billing", "upstream_points", "cost_source", "status", "progress", "prompt", "generation_type", "endpoint", "content_type",
+	"workflow_ref", "credits", "amount_cny", "upstream_billing", "upstream_points", "cost_source", "status", "progress", "prompt", "generation_type", "feature", "endpoint", "content_type",
 	"error", "storage_key", "mime_type", "bytes", "created_at", "updated_at", "started_at", "completed_at",
 	"(COALESCE(image_url, '') <> '' OR COALESCE(storage_key, '') <> '') AS has_image",
 }

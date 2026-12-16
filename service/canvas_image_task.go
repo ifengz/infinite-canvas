@@ -31,6 +31,7 @@ type CanvasImageTaskCreateInput struct {
 	CostProvider    string
 	Prompt          string
 	GenerationType  string
+	Feature         string
 	Endpoint        string
 	ContentType     string
 	RequestBody     string
@@ -76,6 +77,7 @@ func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageT
 		Progress:        0,
 		Prompt:          strings.TrimSpace(input.Prompt),
 		GenerationType:  strings.TrimSpace(input.GenerationType),
+		Feature:         strings.TrimSpace(input.Feature),
 		Endpoint:        strings.TrimSpace(input.Endpoint),
 		ContentType:     strings.TrimSpace(input.ContentType),
 		RequestBody:     input.RequestBody,
@@ -193,6 +195,7 @@ func CanvasImageTaskResponse(task model.CanvasImageTask) map[string]any {
 		"progress":       task.Progress,
 		"prompt":         task.Prompt,
 		"generationType": task.GenerationType,
+		"feature":        task.Feature,
 		"created_at":     task.CreatedAt,
 		"updated_at":     task.UpdatedAt,
 		"started_at":     task.StartedAt,

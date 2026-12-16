@@ -59,7 +59,7 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 		Fail(w, "未登录或权限不足")
 		return
 	}
-	body, contentType, endpoint, source, nodeID, sourceID, clientTaskID, prompt, channelID, err := readCanvasTaskAIRequest(r, "/images/generations")
+	body, contentType, endpoint, source, nodeID, sourceID, clientTaskID, prompt, channelID, feature, err := readCanvasTaskAIRequest(r, "/images/generations")
 	if err != nil {
 		Fail(w, err.Error())
 		return
@@ -99,6 +99,7 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 		CostProvider:    channel.CostProvider,
 		Prompt:          prompt,
 		GenerationType:  strings.TrimPrefix(endpoint, "/images/"),
+		Feature:         feature,
 		Endpoint:        endpoint,
 		ContentType:     contentType,
 		RequestBody:     summarizeAIRequest(body, contentType),
@@ -192,7 +193,7 @@ func CreateCanvasAudioTask(w http.ResponseWriter, r *http.Request) {
 		Fail(w, "未登录或权限不足")
 		return
 	}
-	body, contentType, endpoint, _, nodeID, sourceID, clientTaskID, prompt, channelID, err := readCanvasTaskAIRequest(r, "/audio/speech")
+	body, contentType, endpoint, _, nodeID, sourceID, clientTaskID, prompt, channelID, _, err := readCanvasTaskAIRequest(r, "/audio/speech")
 	if err != nil {
 		Fail(w, err.Error())
 		return
@@ -452,19 +453,19 @@ func saveFailedCanvasAudioTask(task model.CanvasAudioTask, message string, detai
 	_, _ = service.SaveCanvasAudioTask(task)
 }
 
-func readCanvasTaskAIRequest(r *http.Request, fallbackEndpoint string) ([]byte, string, string, string, string, string, string, string, string, error) {
+func readCanvasTaskAIRequest(r *http.Request, fallbackEndpoint string) ([]byte, string, string, string, string, string, string, string, string, string, error) {
 	contentType := r.Header.Get("Content-Type")
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		return nil, "", "", "", "", "", "", "", "", err
+		return nil, "", "", "", "", "", "", "", "", "", err
 	}
 	if strings.HasPrefix(contentType, "multipart/form-data") {
 		body, cleanedContentType, meta, err := stripCanvasTaskMultipartFields(raw, contentType, strings.HasPrefix(fallbackEndpoint, "/images/"))
 		if err != nil {
-			return nil, "", "", "", "", "", "", "", "", err
+			return nil, "", "", "", "", "", "", "", "", "", err
 		}
 		endpoint := firstNonEmpty(meta["_canvas_endpoint"], fallbackEndpoint)
-		return body, cleanedContentType, endpoint, meta["_canvas_source"], meta["_canvas_node_id"], meta["_canvas_source_id"], meta["_canvas_task_id"], meta["_canvas_prompt"], meta["_canvas_channel_id"], nil
+		return body, cleanedContentType, endpoint, meta["_canvas_source"], meta["_canvas_node_id"], meta["_canvas_source_id"], meta["_canvas_task_id"], meta["_canvas_prompt"], meta["_canvas_channel_id"], meta["_canvas_feature"], nil
 	}
 	var wrapper struct {
 		Endpoint     string          `json:"endpoint"`
@@ -475,21 +476,22 @@ func readCanvasTaskAIRequest(r *http.Request, fallbackEndpoint string) ([]byte, 
 		TaskID       string          `json:"taskId"`
 		Prompt       string          `json:"prompt"`
 		ChannelID    string          `json:"channelId"`
+		Feature      string          `json:"feature"`
 		RequestBody  json.RawMessage `json:"requestBody"`
 		Request      json.RawMessage `json:"request"`
 	}
 	if err := json.Unmarshal(raw, &wrapper); err != nil {
-		return nil, "", "", "", "", "", "", "", "", err
+		return nil, "", "", "", "", "", "", "", "", "", err
 	}
 	body := wrapper.RequestBody
 	if len(body) == 0 {
 		body = wrapper.Request
 	}
 	if len(body) == 0 {
-		return nil, "", "", "", "", "", "", "", "", errors.New("任务请求体不能为空")
+		return nil, "", "", "", "", "", "", "", "", "", errors.New("任务请求体不能为空")
 	}
 	endpoint := firstNonEmpty(wrapper.Endpoint, fallbackEndpoint)
-	return body, "application/json", endpoint, wrapper.Source, wrapper.NodeID, wrapper.SourceID, firstNonEmpty(wrapper.ClientTaskID, wrapper.TaskID), wrapper.Prompt, wrapper.ChannelID, nil
+	return body, "application/json", endpoint, wrapper.Source, wrapper.NodeID, wrapper.SourceID, firstNonEmpty(wrapper.ClientTaskID, wrapper.TaskID), wrapper.Prompt, wrapper.ChannelID, wrapper.Feature, nil
 }
 
 func stripCanvasTaskMultipartFields(raw []byte, contentType string, normalizeImages bool) ([]byte, string, map[string]string, error) {

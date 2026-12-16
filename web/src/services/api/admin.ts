@@ -441,6 +441,7 @@ export type AdminImageTask = {
     sourceId: string;
     nodeId: string;
     prompt: string;
+    feature: string;
     model: string;
     channelId: string;
     channelName: string;

@@ -545,7 +545,7 @@ export default function ImagePage() {
                     { ...snapshot.requestConfig, seedIndex: index, seedCount: taskCount, count: "1" } as AiConfig & { seedIndex?: number; seedCount?: number },
                     snapshot.text,
                     snapshot.references,
-                    { source: "image-workbench", sourceId: pendingLog.id, clientTaskId: imageLogTaskId(pendingLog) },
+                    { source: "image-workbench", sourceId: pendingLog.id, clientTaskId: imageLogTaskId(pendingLog), feature: snapshot.text.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX) ? "局部编辑" : "图片生成" },
                 );
             }
             const nextLog = { ...pendingLog, task, lastPolledAt: Date.now() };

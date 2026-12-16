@@ -81,7 +81,7 @@ export type CanvasImageTask = {
 type LayerDecompositionConfig = { layerDecomposition?: boolean };
 
 // layerDecomposition：拆层请求，需保留透明通道并全量保留多图；KIE 拆层模型无需传，按模型识别
-export type CanvasImageTaskOptions = { nodeId?: string; source?: "canvas" | "image-workbench" | "workflow"; sourceId?: string; clientTaskId?: string; signal?: AbortSignal; onServerTask?: () => void; layerDecomposition?: boolean };
+export type CanvasImageTaskOptions = { nodeId?: string; source?: "canvas" | "image-workbench" | "workflow"; sourceId?: string; clientTaskId?: string; feature?: string; signal?: AbortSignal; onServerTask?: () => void; layerDecomposition?: boolean };
 
 /** 拆层提示词：自后向前返回，首张为补全后的不透明背景板，其余为透明前景层。
  *  按 Nano Banana 3 官方 layer decomposition 指南：强调 full-canvas / pixel-registered /
@@ -1205,7 +1205,7 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
     }
     if (!translation && (config.imageOutputFormat === "gif" || config.imageOutputFormat === "svg")) config = { ...config, streamImages: "" };
     const params = createImageRequestParams({ ...config, count: "1" });
-    const request: RequestInit = translation ? {method:"POST",headers:translationHeaders(config,translation),body:JSON.stringify({endpoint:references.length ? "/images/edits" : "/images/generations",nodeId:options.nodeId || "",source:options.source || "canvas",sourceId:options.sourceId || "",clientTaskId:options.clientTaskId || "",prompt,request:translationBody(config,await imageTranslationInput(config,prompt,references,params))})} : await createCanvasImageTaskRequest({ ...config, count: "1", layerDecomposition }, prompt, references, params, options);
+    const request: RequestInit = translation ? {method:"POST",headers:translationHeaders(config,translation),body:JSON.stringify({endpoint:references.length ? "/images/edits" : "/images/generations",nodeId:options.nodeId || "",source:options.source || "canvas",sourceId:options.sourceId || "",clientTaskId:options.clientTaskId || "",feature:options.feature || "",prompt,request:translationBody(config,await imageTranslationInput(config,prompt,references,params))})} : await createCanvasImageTaskRequest({ ...config, count: "1", layerDecomposition }, prompt, references, params, options);
     options.signal?.throwIfAborted();
     options.onServerTask?.();
     const response = await fetch("/api/v1/canvas/image-tasks", request);
@@ -1241,7 +1241,7 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
     const taskChannelHeader: Record<string, string> = config.channelMode === "remote" && taskChannelId ? { "X-Model-Channel-ID": taskChannelId } : {};
     const tokenHeaders = { ...aiHeaders(config), ...taskChannelHeader };
     const jsonHeaders = { ...aiHeaders(config, "application/json"), ...taskChannelHeader };
-    const meta = { nodeId: options.nodeId || "", source: options.source || "canvas", sourceId: options.sourceId || "", clientTaskId: options.clientTaskId || "", prompt, channelId: taskChannelId };
+    const meta = { nodeId: options.nodeId || "", source: options.source || "canvas", sourceId: options.sourceId || "", clientTaskId: options.clientTaskId || "", feature: options.feature || "", prompt, channelId: taskChannelId };
     if (channelProtocolForConfig(config) === "ucloud") {
         const { createUCloudImageBody } = await import("./ucloud");
         const body = await createUCloudImageBody(config, withPromptGuard(config, withSystemPrompt(config, prompt)), references, MINIMAX_IMAGE_AREAS[params.quality] || "1K");
@@ -1322,6 +1322,7 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
         formData.set("_canvas_node_id", meta.nodeId);
         formData.set("_canvas_source_id", meta.sourceId);
         formData.set("_canvas_task_id", meta.clientTaskId);
+        formData.set("_canvas_feature", meta.feature);
         formData.set("_canvas_prompt", meta.prompt);
         if (meta.channelId) formData.set("_canvas_channel_id", meta.channelId);
         formData.set("model", config.model);
