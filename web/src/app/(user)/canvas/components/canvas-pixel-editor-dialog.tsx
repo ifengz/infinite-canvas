@@ -674,7 +674,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const onPointerUp = () => {
         const buffer = eraserRef.current;
         // fill 工具单击（未拖拽）= 油漆桶填充点下连通区；拖拽则是选区填充，二者分开。
-        if (tool === "fill" && !cropMode && selectionRef.current) {
+        if (tool === "fill" && !cropMode && !panGestureRef.current && selectionRef.current) {
             const pts = selectionRef.current.points;
             if (pts.length >= 2) {
                 const a = pts[0], b = pts[pts.length - 1];
@@ -768,18 +768,22 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         const near = (i: number) => (px[i + 3] > 0) === (target[3] > 0)
             && Math.abs(px[i] - target[0]) < 32 && Math.abs(px[i + 1] - target[1]) < 32
             && Math.abs(px[i + 2] - target[2]) < 32 && Math.abs(px[i + 3] - target[3]) < 32;
-        const stack = [[sx, sy]];
-        const seen = new Uint8Array(canvas.width * canvas.height);
+        // 栈存一维像素索引（一个数字而非 [x,y] 小数组），300 万像素时内存与 GC 压力降一个数量级。
+        const w = canvas.width, h = canvas.height;
+        const stack = [sy * w + sx];
+        const seen = new Uint8Array(w * h);
         while (stack.length) {
-            const [x, y] = stack.pop()!;
-            if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) continue;
-            const idx = y * canvas.width + x;
+            const idx = stack.pop()!;
             if (seen[idx]) continue;
             seen[idx] = 1;
             const i = idx * 4;
             if (!near(i)) continue;
             px[i] = fill[0]; px[i + 1] = fill[1]; px[i + 2] = fill[2]; px[i + 3] = fill[3];
-            stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+            const x = idx % w, y = (idx - x) / w;
+            if (x + 1 < w) stack.push(idx + 1);
+            if (x > 0) stack.push(idx - 1);
+            if (y + 1 < h) stack.push(idx + w);
+            if (y > 0) stack.push(idx - w);
         }
         context.putImageData(data, 0, 0);
         pushHistory();

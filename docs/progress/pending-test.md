@@ -1281,3 +1281,9 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 ## 助手文本接口统一 Responses
 - 用户要求移除 Chat 选项，OpenAI 兼容渠道统一走 Responses。改动：① requestCompletion 把 isGeminiConfig 判断挪到 responses 之前（保护 Gemini 原生工具调用不被强制走 OpenAI responses）；② 默认 textApiMode 改 responses（canvas-client-page 含强制覆盖旧存储值、首页 page.tsx）；③ 助手设置弹窗移除「文本接口」Chat/Responses 切换 UI 与 Segmented import。
 - 类型检查通过、go test 全过。需实测：助手发消息走 /responses、Gemini 渠道助手仍走原生 generateContent。
+
+## ponytail-review 评审(未发布6提交)
+- 评审 v1.1.3..HEAD 6 提交/18 文件。发现并修 2 处：
+  1. flood fill 用 `[[x,y]]` 小数组栈 + 入栈不查边界 → 300万像素耗时 1693ms。改一维索引栈(存数字)+入栈查边界 → 505ms(快3.3倍)。
+  2. 空格平移松手时 fill 单击判断不看 panGestureRef，可能误触发上一次 0×0 选区的填充。加 `!panGestureRef.current` 保护。
+- 类型检查通过、go test/几何单测全过。价格改动(统一人民币口径)有 parseGrsaiPrices 单测覆盖，分支顺序改动(gemini 先于 responses)逻辑正确。
