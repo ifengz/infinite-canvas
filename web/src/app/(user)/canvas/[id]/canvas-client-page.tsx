@@ -556,9 +556,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
     const resolvedAgentConfig = useMemo<CanvasAgentConfig>(
         () => {
-            const defaults = { textApiMode: "responses" as const, autoGenerateMedia: false };
+            const defaults = { textApiMode: "chat" as const, autoGenerateMedia: false };
             return agentConfig ? { ...defaults, ...agentConfig } : {
-                textApiMode: "responses",
+                textApiMode: "chat",
                 autoGenerateMedia: false,
                 imageQuality: effectiveConfig.quality,
                 imageSize: effectiveConfig.size,
