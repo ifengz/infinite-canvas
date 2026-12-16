@@ -308,19 +308,19 @@ func normalizePublicSettingWithChannels(setting model.PublicSetting, channels []
 	return setting
 }
 
-// DefaultModelPrices 预置的常用图片模型上游成本价（按 ¥99 充值档折算，单位：元/张）。
+// DefaultModelPrices 预置的常用图片模型上游成本价（grsai 模型页公开 ¥/张标价）。
 func DefaultModelPrices() []model.ModelPrice {
 	seeds := []model.ModelPrice{
-		{Model: "gpt-image-2.6", UnitPrice: 0.0371},
-		{Model: "gpt-image-2.6-sunburst", UnitPrice: 0.1733},
-		{Model: "gpt-image-2.6-flare", UnitPrice: 0.1609},
-		{Model: "gpt-image-2.5", UnitPrice: 0.0371},
-		{Model: "gpt-image-2.5-sunburst", UnitPrice: 0.1733},
-		{Model: "gpt-image-2.5-flare", UnitPrice: 0.1609},
-		{Model: "gpt-image-2", UnitPrice: 0.0371},
-		{Model: "nano-banana-2.1", UnitPrice: 0.0743},
-		{Model: "nano-banana-2", UnitPrice: 0.0743},
-		{Model: "nano-banana-pro", UnitPrice: 0.1114},
+		{Model: "gpt-image-2.6", UnitPrice: 0.03},
+		{Model: "gpt-image-2.6-sunburst", UnitPrice: 0.14},
+		{Model: "gpt-image-2.6-flare", UnitPrice: 0.13},
+		{Model: "gpt-image-2.5", UnitPrice: 0.03},
+		{Model: "gpt-image-2.5-sunburst", UnitPrice: 0.14},
+		{Model: "gpt-image-2.5-flare", UnitPrice: 0.13},
+		{Model: "gpt-image-2", UnitPrice: 0.03},
+		{Model: "nano-banana-2.1", UnitPrice: 0.06},
+		{Model: "nano-banana-2", UnitPrice: 0.06},
+		{Model: "nano-banana-pro", UnitPrice: 0.09},
 	}
 	for i := range seeds {
 		seeds[i].Provider = "grsai"

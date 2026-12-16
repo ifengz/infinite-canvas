@@ -26,6 +26,14 @@ export const PROVIDER_LABELS: Record<string, string> = {
     gemiaude: "gemiaude",
 };
 
+// 各供应商单价的人民币口径，直接展示在对比图下方，避免把不同依据的数字当成同一口径对账。
+export const PROVIDER_BASIS: Record<string, string> = {
+    grsai: "模型页公开 ¥/张标价",
+    relaycore: "快照余额价 1 CNY = 1 余额",
+    tokenfree: "人工维护 $0.60/张 ÷ 10",
+    gemiaude: "人工维护价",
+};
+
 // canvas 的 fillStyle 只认 rgb()/rgba()/#hex，解析不了 oklch()/lab()/color()。
 export function isCanvasColor(value: string) {
     const text = value.trim().toLowerCase();

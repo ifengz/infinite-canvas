@@ -34,8 +34,8 @@ func TestModelUnitPriceCNY(t *testing.T) {
 	defer connection.Close()
 
 	// 数据库尚无价格配置时，应回退到预置价（与用户端 PublicSettings 一致）。
-	if got := ModelUnitPriceCNY("gpt-image-2.6", "grsai", "", ""); got != 0.0371 {
-		t.Fatalf("预置价回退 = %v, want 0.0371", got)
+	if got := ModelUnitPriceCNY("gpt-image-2.6", "grsai", "", ""); got != 0.03 {
+		t.Fatalf("预置价回退 = %v, want 0.03", got)
 	}
 
 	settings := model.Settings{Public: model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{ModelPrices: []model.ModelPrice{

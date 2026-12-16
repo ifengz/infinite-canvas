@@ -166,7 +166,7 @@ export default function AdminModelPricesPage() {
                         </Button>
                     </Space>
                 </Flex>
-                <Typography.Text type="secondary">仅估算上游成本，不影响算力点。拉取价格只覆盖自动来源，手动价格保留。</Typography.Text>
+                <Typography.Text type="secondary">统一人民币口径估算上游成本，不影响算力点。自动来源：grsai 取模型页公开 ¥/张标价，RelayCore 取快照余额价（平台 1 CNY = 1 余额）；手动来源：TokenFree 按平台 $0.60/张 ÷ 10 = ¥0.06/张。均为估算价，不是对账数字。</Typography.Text>
                 <details>
                     <summary className="cursor-pointer font-medium">供应商成本对比</summary>
                     <Typography.Paragraph type="secondary">仅比较至少两家供应商提供的模型。拉取价格或保存后更新。</Typography.Paragraph>
@@ -175,6 +175,7 @@ export default function AdminModelPricesPage() {
                 <details>
                     <summary className="cursor-pointer font-medium">计价与同步规则</summary>
                     <Typography.Paragraph type="secondary">按模型、分辨率和质量档精确匹配，未匹配时不显示费用。同名模型跨渠道共用用途说明。</Typography.Paragraph>
+                    <Typography.Paragraph type="secondary">统一人民币口径：grsai 使用模型页公开 ¥/张标价，不再按充值档把 credits 折算；RelayCore 使用公开快照余额价，平台 1 CNY = 1 余额；TokenFree 平台 $ 是自有单位，1 CNY = 10 $，后台维护 $0.60/张 ÷ 10 = ¥0.06/张。全部仅用于估算，不是对账数字。</Typography.Paragraph>
                     <Typography.Text type="secondary">默认每天 09:00 从 grsai / RelayCore 拉取，可在系统设置 → 私有配置 → 定时同步中调整。TokenFree 价格需手动维护。</Typography.Text>
                 </details>
                     <Table<Row>

@@ -18,9 +18,8 @@ import (
 )
 
 const (
-	grsaiModelsURL     = "https://grsai.com/dashboard/models"
-	relayCoreSnapshot  = "https://api.relaycore.cn/api/public/transit/snapshot"
-	grsaiCreditsPerCNY = 16161.62 // ¥99 充值档：1,600,000 credits / 99 元
+	grsaiModelsURL    = "https://grsai.com/dashboard/models"
+	relayCoreSnapshot = "https://api.relaycore.cn/api/public/transit/snapshot"
 )
 
 var (
@@ -32,7 +31,6 @@ var (
 	grsaiArticleRe = regexp.MustCompile(`(?s)<article\b(.*?)</article>`)
 	grsaiNameRe    = regexp.MustCompile(`(?s)<h4[^>]*>([^<]+)</h4>`)
 	grsaiPriceRe   = regexp.MustCompile(`¥<!-- -->\s*([0-9.]+)`)
-	grsaiCreditRe  = regexp.MustCompile(`(?s)([0-9,]+)<!-- -->.*?credits`)
 	grsaiImageRe   = regexp.MustCompile(`gpt-image|nano-banana`)
 )
 
@@ -110,27 +108,31 @@ func fetchGrsaiPrices() ([]model.ModelPrice, error) {
 	if err != nil {
 		return nil, err
 	}
-	articles := grsaiArticleRe.FindAllStringSubmatch(html, -1)
+	return parseGrsaiPrices(html)
+}
+
+// parseGrsaiPrices 取模型卡片上直接标注的 ¥/request 公开标价，和 RelayCore 的余额价、TokenFree 的人工人民币价保持同一人民币口径。
+func parseGrsaiPrices(body string) ([]model.ModelPrice, error) {
+	articles := grsaiArticleRe.FindAllStringSubmatch(body, -1)
 	prices := make([]model.ModelPrice, 0, len(articles))
 	for _, article := range articles {
 		nameMatch := grsaiNameRe.FindStringSubmatch(article[1])
 		priceMatch := grsaiPriceRe.FindStringSubmatch(article[1])
-		creditMatch := grsaiCreditRe.FindStringSubmatch(article[1])
-		if nameMatch == nil || priceMatch == nil || creditMatch == nil {
+		if nameMatch == nil || priceMatch == nil {
 			continue
 		}
 		name := strings.TrimSpace(nameMatch[1])
 		if !grsaiImageRe.MatchString(name) {
 			continue
 		}
-		credits, err := strconv.ParseFloat(strings.ReplaceAll(creditMatch[1], ",", ""), 64)
-		if err != nil || credits <= 0 {
+		price, err := strconv.ParseFloat(priceMatch[1], 64)
+		if err != nil || price <= 0 {
 			continue
 		}
 		prices = append(prices, model.ModelPrice{
 			Model:     name,
 			Provider:  "grsai",
-			UnitPrice: roundPrice(credits / grsaiCreditsPerCNY),
+			UnitPrice: roundPrice(price),
 			Source:    model.ModelPriceSourceAuto,
 		})
 	}

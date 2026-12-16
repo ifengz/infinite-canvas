@@ -4,7 +4,7 @@ import { Chart } from "chart.js/auto";
 import { Empty, Segmented, Select } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { buildComparison, isCanvasColor, providerColor, PROVIDER_FALLBACK, PROVIDER_LABELS, type Row } from "@/lib/model-price-comparison";
+import { buildComparison, isCanvasColor, providerColor, PROVIDER_BASIS, PROVIDER_FALLBACK, PROVIDER_LABELS, type Row } from "@/lib/model-price-comparison";
 
 // 刻度文字、网格线同样走 canvas 渲染，解析失败时退回这些浅色值（现代浏览器下
 // oklch 变量已被 readColor 规范成 rgba()，正常不会落到这里）。
@@ -183,7 +183,10 @@ export function ModelPriceComparisonChart({ rows, loading }: { rows: Row[]; load
                 </canvas>
             </div>
             <p className="m-0 text-xs text-muted-foreground">
-                共 {comparable.length} 个模型被两个以上供应商同时覆盖，当前显示 {visible.length} 个。数据取自本页成本价表，拉取上游价格后自动刷新。
+                共 {comparable.length} 个模型被两个以上供应商同时覆盖，当前显示 {visible.length} 个。统一为人民币元/张；数据取自本页成本价表，拉取上游价格后自动刷新。均为估算价，不是对账数字。
+            </p>
+            <p className="m-0 text-xs text-muted-foreground">
+                口径：{chartProviders.map((provider) => `${PROVIDER_LABELS[provider] ?? provider} = ${PROVIDER_BASIS[provider] ?? "人工维护价"}`).join("；")}。
             </p>
         </div>
     );
