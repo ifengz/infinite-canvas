@@ -26,8 +26,9 @@ export function LayerStackContent({ node }: { node: CanvasNodeData }) {
     // 和单图节点一样：缩放跨过“预览不够清晰”的阈值才重渲染，不跟随每一帧缩放。
     const useOriginal = useCanvasStageStore((state) => Math.max(node.width, node.height) * state.viewport.k * (globalThis.devicePixelRatio || 1) > imagePreviewLongEdge(node.metadata?.naturalWidth, node.metadata?.naturalHeight));
 
+    // 像素编辑合成图（pixelEditComposite）已裁掉透明边，是成品图，不铺棋盘格背景。
     return (
-        <div className="relative h-full w-full overflow-hidden rounded-3xl" style={{ ...CANVAS_LAYER_CHECKER, backgroundColor: theme.node.fill }}>
+        <div className="relative h-full w-full overflow-hidden rounded-3xl" style={node.metadata?.pixelEditComposite ? { backgroundColor: theme.node.fill } : { ...CANVAS_LAYER_CHECKER, backgroundColor: theme.node.fill }}>
             {layers
                 .filter((layer) => layer.visible)
                 .map((layer) => (
