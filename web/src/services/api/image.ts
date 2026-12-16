@@ -3,6 +3,7 @@ import { executeParameterTranslation, findParameterTranslation, normalizeTransla
 
 import { isMiniMaxChannel, miniMaxModels } from "@/lib/minimax-video";
 import { dataUrlToFile, detectedImageMime, imageMime } from "@/lib/image-utils";
+import { hasTransparentPixels } from "@/app/(user)/canvas/utils/canvas-pixel-geometry";
 import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
 import { isMimoChannel, mimoModels } from "@/lib/mimo-tts";
 import { isMiniMaxOfficialBaseUrl, miniMaxImageModels, modelChannelAttributionHeaders, modelChannelDefaultBaseUrls } from "@/lib/model-channel";
@@ -1133,7 +1134,7 @@ export async function requestGeneration(config: AiConfig & { seedIndex?: number;
 
 export async function requestEdit(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[]) {
     try {
-        const images = await requestImages(config, prompt, references);
+        const images = await requestImages(config, prompt, await Promise.all(references.map(flattenReferenceOnWhite)));
         refreshRemoteUser(config);
         return syncGeneratedImages(images);
     } catch (error) {
@@ -1142,7 +1143,42 @@ export async function requestEdit(config: AiConfig & { seedIndex?: number; seedC
     }
 }
 
+// 给 AI 的参考图若含透明区（擦除洞/留白），先在白底上合成一份再发送：
+// 多数图像模型按 RGB 处理参考图，透明区会被当成黑/白而不稳定；白底是最小、最不会出错的输入。
+// 只改发送的副本，不动节点里保存的原图（透明信息保留）。
+async function flattenReferenceOnWhite(ref: ReferenceImage): Promise<ReferenceImage> {
+    try {
+        const src = await imageToDataUrl(ref);
+        const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error("参考图加载失败"));
+            img.src = src;
+        });
+        const probe = document.createElement("canvas");
+        probe.width = image.naturalWidth;
+        probe.height = image.naturalHeight;
+        const probeCtx = probe.getContext("2d");
+        if (!probeCtx) return ref;
+        probeCtx.drawImage(image, 0, 0);
+        if (!hasTransparentPixels(probeCtx.getImageData(0, 0, probe.width, probe.height).data)) return ref;
+        const flat = document.createElement("canvas");
+        flat.width = probe.width;
+        flat.height = probe.height;
+        const ctx = flat.getContext("2d");
+        if (!ctx) return ref;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, flat.width, flat.height);
+        ctx.drawImage(image, 0, 0);
+        return { ...ref, dataUrl: flat.toDataURL("image/png"), storageKey: undefined, url: undefined };
+    } catch {
+        return ref;
+    }
+}
+
 export async function createCanvasImageTask(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[], options: CanvasImageTaskOptions = {}): Promise<CanvasImageTask> {
+    // 仅展平含透明的参考图；不透明图原样传，零改动零重编码。
+    references = await Promise.all(references.map(flattenReferenceOnWhite));
 	const translation = await findParameterTranslation(config);
 	const layerDecomposition = Boolean(options.layerDecomposition) || isKIESeedreamLayerDecompositionModel(config.model);
 	if (!usesAccountProxy(config)) {

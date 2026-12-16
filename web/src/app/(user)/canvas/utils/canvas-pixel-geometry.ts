@@ -52,6 +52,12 @@ export function transformedSize(width: number, height: number, transform: PixelC
     return transform.rotation === 90 || transform.rotation === 270 ? { width: height, height: width } : { width, height };
 }
 
+/** 检测 RGBA 像素中是否存在非全不透明的像素（擦除洞/留白），用于 AI 参考图展平判断。 */
+export function hasTransparentPixels(data: Uint8ClampedArray | Uint8Array): boolean {
+    for (let i = 3; i < data.length; i += 4) if (data[i] < 255) return true;
+    return false;
+}
+
 export type ContentBounds = { x: number; y: number; width: number; height: number };
 
 /** 从 RGBA 像素中找出非透明内容的包围盒，用于保存时裁掉四周留白。全透明返回 null。 */

@@ -88,6 +88,15 @@ test("findContentBounds trims transparent padding and returns null when fully tr
     assert.deepEqual(g.findContentBounds(one, W, H), { x: 0, y: 0, width: 1, height: 1 });
 });
 
+test("hasTransparentPixels detects any non-opaque alpha", () => {
+    const rgba = (a: number) => new Uint8ClampedArray([0, 0, 0, a]);
+    assert.equal(g.hasTransparentPixels(rgba(255)), false);
+    assert.equal(g.hasTransparentPixels(rgba(254)), true);
+    assert.equal(g.hasTransparentPixels(rgba(0)), true);
+    const mixed = new Uint8ClampedArray([0, 0, 0, 255, 1, 2, 3, 255, 4, 5, 6, 128]);
+    assert.equal(g.hasTransparentPixels(mixed), true);
+});
+
 test("filterString is none at defaults and includes adjustments otherwise", () => {
     assert.equal(g.filterString(g.defaultColorAdjust), "none");
     const adjusted = g.filterString({ brightness: 120, contrast: 90, saturate: 130, temperature: 20 });
