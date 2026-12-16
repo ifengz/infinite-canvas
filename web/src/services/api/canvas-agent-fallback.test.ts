@@ -41,3 +41,14 @@ test("non agent errors and chat-mode-shaped errors never fall back", () => {
     assert.equal(shouldFallbackResponsesToChat({ status: 404, message: "Not Found", name: "OtherError" }), false);
     assert.equal(shouldFallbackResponsesToChat(null), false);
 });
+
+test("underscored error codes still match endpoint mismatch after normalization", () => {
+    assert.equal(shouldFallbackResponsesToChat(err(400, "Bad request", "invalid_request_error")), true);
+    assert.equal(shouldFallbackResponsesToChat(err(400, "Bad request", "unsupported_parameter")), true);
+});
+
+test("never fall back once text was streamed to the UI, even for a normally-fallback error", () => {
+    assert.equal(shouldFallbackResponsesToChat(err(200, "文本模型没有返回内容"), true), false);
+    assert.equal(shouldFallbackResponsesToChat(err(404, "Not Found"), true), false);
+    assert.equal(shouldFallbackResponsesToChat(err(400, "Bad request", "invalid_request_error"), true), false);
+});

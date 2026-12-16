@@ -298,12 +298,21 @@ async function requestCompletion(config: CanvasAgentAiConfig, systemPrompt: stri
     // Gemini 协议有独立的原生工具调用格式，必须先于 responses 判断，避免被强制走 OpenAI responses 接口。
     if (isGeminiConfig(config)) return requestGeminiCompletion(config, systemPrompt, messages, tools, jsonSchema, signal, onReasoning);
     if (config.apiMode === "responses") {
+        // 记录本次 responses 是否已经向界面吐过文本：吐过再降级会让 Chat 重发一遍，文本重复。
+        let streamedText = false;
+        const trackedConfig: CanvasAgentAiConfig = config.onTextDelta ? {
+            ...config,
+            onTextDelta(delta) {
+                if (delta !== null) streamedText = true;
+                config.onTextDelta?.(delta);
+            },
+        } : config;
         try {
-            return await requestResponsesCompletion(config, systemPrompt, messages, tools, jsonSchema, signal, onReasoning);
+            return await requestResponsesCompletion(trackedConfig, systemPrompt, messages, tools, jsonSchema, signal, onReasoning);
         } catch (error) {
             // 很多 OpenAI 兼容中转只实现了 /chat/completions，没有 /responses。
             // 仅在这种"接口不兼容"时降级重试；限流/维护/上游故障是渠道级问题，换端点无用，不降级。
-            if (shouldFallbackResponsesToChat(error)) {
+            if (shouldFallbackResponsesToChat(error, streamedText)) {
                 return requestCompletion({ ...config, apiMode: "chat" }, systemPrompt, messages, tools, jsonSchema, signal, onReasoning);
             }
             throw error;

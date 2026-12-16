@@ -1311,7 +1311,8 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 
 ## 助手文本接口恢复切换 + /responses 不兼容自动降级
 - 用户反馈助手换 terra-6.1、gemini-3.1-pro 都执行不了画布指令，截图四种错误：限流、模型维护中、上游暂不可用、当前接口没有返回可执行的画布工具指令。根因是 v1.1.4 把 textApiMode 强制锁 responses 并删掉 Chat 切换 UI，而很多 OpenAI 兼容中转只实现 /chat/completions。前三条是渠道服务端问题（透传，换接口无用），第四条是接口不兼容。
-- 改动：①助手设置弹窗恢复「文本接口」Chat/Responses 切换（默认仍 Responses）；②canvas-client-page 去掉对 agentConfig.textApiMode 的强制覆盖，尊重项目存值；③requestCompletion 在 /responses 抛错时判断是否接口不兼容（404/405、空结构、unsupported/找不到端点等），是则自动用 /chat/completions 重试；限流 401/403/408/409/429、5xx、上下文超限不降级；④修正过期提示文案（原来让切 Chat/Responses 但 UI 已删）。
+- 改动：①助手设置弹窗恢复「文本接口」Chat/Responses 切换；②canvas-client-page 去掉对 agentConfig.textApiMode 的强制覆盖，尊重项目存值；③requestCompletion 在 /responses 抛错时判断是否接口不兼容（404/405、空结构、unsupported/找不到端点等），是则自动用 /chat/completions 重试；限流 401/403/408/409/429、5xx、上下文超限不降级；④修正过期提示文案（原来让切 Chat/Responses 但 UI 已删）。
 - 需实测：第三方中转（terra/gemini 别名）渠道下助手默认走 Responses 失败后自动降级到 Chat 并能执行画布指令；设置里手动切 Chat 生效且刷新后保持；限流/维护错误不做无谓的二次请求；Gemini 原生渠道仍走 generateContent 不受影响；首页文字创作入口不受影响。
 - ponytail-review 评审后修 3 项：①流式已吐文本后才失败（输出未完成/流式未完成）不再降级，否则 Chat 重发会让文本重复；降级判断抽到零依赖纯函数 `canvas-agent-fallback.ts`；②新增 7 个单测（404/405 降级、限流鉴权 5xx 不降级、维护/上游不可用文案不降级、空结构降级、流式失败不降级、上下文超限不降级、非助手错误不降级），node --test 全过；③无可执行指令的提示文案改为中性，不再让已在 Chat 的用户切 Chat。改动文件类型检查 0 错误、go test 全过。
 - 默认接口从 Responses 改回 Chat（canvas-client-page 两处默认值 + 首页 page.tsx）：用户反馈"给用户一个开关让他切没用，真实用户第一次报错就关掉"，且接口是渠道属性不是模型属性，无法按模型分栏。默认 Chat 让绝大多数第三方中转开箱可用；Responses 保留为设置里的可选项 + 自动降级兜底。需实测：全新项目助手默认走 Chat 直接能执行画布指令；v1.1.4 期间在设置里改过配置、项目里存了 textApiMode:"responses" 的老项目仍走 responses（设置里有 Chat 开关可切）；设置切 Responses 生效且刷新保持。
+- requesting-code-review 独立评审 4 提交发现 2 个 Important 并修：①流式已吐文本后若遇到"没有返回内容/端点不匹配"仍会降级，Chat 重发导致文本重复——requestCompletion 包一层 onTextDelta 记录 streamedText，吐过就不降级（shouldFallback 加 streamedText 参数）；②规范错误码 invalid_request_error 用下划线，原正则 invalid\s+request 漏判导致不降级——错误详情按 `[_-]→空格` 归一化后再匹配（与 isToolCompatibilityError 一致），上下文超限仍用原始串判断避免正则失效。新增 2 个单测（下划线错误码降级、吐过文本不降级），共 9/9 通过。
