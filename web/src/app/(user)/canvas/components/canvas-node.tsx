@@ -609,8 +609,9 @@ function NodeContent(props: NodeContentRendererProps) {
     if ((props.node.metadata?.status === "loading" || props.node.metadata?.status === "stopping") && (props.node.type !== CanvasNodeType.Text || !props.node.metadata.content)) return <LoadingContent node={props.node} theme={props.theme} />;
     if (props.node.metadata?.status === "error") return <ErrorContent node={props.node} theme={props.theme} onRetry={props.onRetry} />;
 
-    // 图层组用叠放渲染，而不是单张图
-    if (props.node.metadata?.layers?.length) return <LayerStackContent node={props.node} />;
+    // 图层组用叠放渲染；但像素编辑保存的是成品合成图（已裁边、单图内容），
+    // 直接显示合成图，避免把各带透明边的图层拼合又露出空白块。
+    if (props.node.metadata?.layers?.length && !props.node.metadata?.pixelEditComposite) return <LayerStackContent node={props.node} />;
     const Renderer = nodeContentRenderers[props.node.type];
     return Renderer ? <Renderer {...props} /> : <UnknownNodeContent theme={props.theme} />;
 }
