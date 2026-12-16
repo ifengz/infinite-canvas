@@ -27,7 +27,7 @@ import {
     Video,
     X,
 } from "lucide-react";
-import { App, AutoComplete, Button, Dropdown, Modal, Segmented, Switch, Tooltip } from "antd";
+import { App, AutoComplete, Button, Dropdown, Modal, Switch, Tooltip } from "antd";
 import { motion } from "motion/react";
 import { nanoid } from "nanoid";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
@@ -915,17 +915,6 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             <div className="mt-1 text-xs leading-5 opacity-55">AI设计师用它理解指令并操作画布，请在「模型与设置」中配置</div>
                         </div>
                         <Button size="small" type="link" onClick={() => { setSettingsOpen(false); openConfigDialog(); }}>去配置</Button>
-                    </div> : null}
-                    {mode !== "codex" ? <div className="flex items-center justify-between gap-6 py-2">
-                        <div className="min-w-0">
-                            <div className="text-sm font-medium">文本接口</div>
-                            <div className="mt-1 text-xs leading-5 opacity-55">选择使用 Chat Completions 或 Responses 接口</div>
-                        </div>
-                        <Segmented
-                            value={agentConfig.textApiMode}
-                            options={[{ label: "Chat", value: "chat" }, { label: "Responses", value: "responses" }]}
-                            onChange={(textApiMode) => onAgentConfigChange({ textApiMode: textApiMode as CanvasAgentConfig["textApiMode"] })}
-                        />
                     </div> : null}
                     {mode !== "codex" ? <div className="flex items-center justify-between gap-6 py-2">
                         <div className="min-w-0">

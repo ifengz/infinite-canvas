@@ -296,7 +296,7 @@ export default function IndexPage() {
     const [submitting, setSubmitting] = useState(false);
     const [submitTarget, setSubmitTarget] = useState<"canvas" | "image">("canvas");
     const [agentConfig, setAgentConfig] = useState<CanvasAgentConfig>(() => ({
-        textApiMode: "chat",
+        textApiMode: "responses",
         autoGenerateMedia: false,
         imageQuality: effectiveConfig.quality,
         imageSize: effectiveConfig.size,

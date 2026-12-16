@@ -1277,3 +1277,7 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 2. 后台「模型成本价」点「立即拉取上游价格」，确认 grsai 自动行变为公开 ¥ 标价（gpt-image-2/2.5/2.6 = ¥0.03、flare = ¥0.13、sunburst = ¥0.14、nano-banana-2/2.1 = ¥0.06、pro = ¥0.09）；TokenFree 仍为 ¥0.06 手动，RelayCore 仍为 ¥0.055 自动。
 3. 展开「供应商成本对比」，确认图下方列出三家的人民币口径，且有「均为估算价，不是对账数字」说明。
 4. 给 grsai 渠道生成一张 gpt-image-2，确认「图片记录」上游扣费为 ¥0.0300，而不是旧的 ¥0.0371。
+
+## 助手文本接口统一 Responses
+- 用户要求移除 Chat 选项，OpenAI 兼容渠道统一走 Responses。改动：① requestCompletion 把 isGeminiConfig 判断挪到 responses 之前（保护 Gemini 原生工具调用不被强制走 OpenAI responses）；② 默认 textApiMode 改 responses（canvas-client-page 含强制覆盖旧存储值、首页 page.tsx）；③ 助手设置弹窗移除「文本接口」Chat/Responses 切换 UI 与 Segmented import。
+- 类型检查通过、go test 全过。需实测：助手发消息走 /responses、Gemini 渠道助手仍走原生 generateContent。

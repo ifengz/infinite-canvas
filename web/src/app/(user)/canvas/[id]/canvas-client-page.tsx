@@ -556,9 +556,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
     const resolvedAgentConfig = useMemo<CanvasAgentConfig>(
         () => {
-            const defaults = { textApiMode: "chat" as const, autoGenerateMedia: false };
-            return agentConfig ? { ...defaults, ...agentConfig } : {
-                textApiMode: "chat",
+            const defaults = { textApiMode: "responses" as const, autoGenerateMedia: false };
+            // textApiMode 强制 responses（OpenAI 兼容统一走 Responses），忽略项目里可能存过的旧 chat 值。
+            return agentConfig ? { ...defaults, ...agentConfig, textApiMode: "responses" } : {
+                textApiMode: "responses",
                 autoGenerateMedia: false,
                 imageQuality: effectiveConfig.quality,
                 imageSize: effectiveConfig.size,
