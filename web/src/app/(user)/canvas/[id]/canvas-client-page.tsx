@@ -3290,10 +3290,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 position: { x: node.position.x + node.width + 96, y: node.position.y },
                 width: size.width,
                 height: size.height,
-                metadata: { ...imageMetadata(image), prompt: node.metadata?.prompt, layers: payload.layers, pixelEditComposite: true },
+                // 成品图不继承源节点的提示词/参考连线，避免编辑新图时面板还显示上一张的内容。
+                metadata: { ...imageMetadata(image), layers: payload.layers, pixelEditComposite: true },
             };
             setNodes((prev) => [...prev, child]);
-            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
             setSelectedNodeIds(new Set([childId]));
             setDialogNodeId(null);
             // 保存成功后关闭像素编辑弹窗，返回画布查看新节点。
