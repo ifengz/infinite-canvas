@@ -201,6 +201,41 @@ test("selectRegionAt 单点入口：魔棒只选同色区，对象选择填满�
     assert.equal(object.data[0], 0);
 });
 
+test("平滑不会擦掉 2x2 小物体与 1px 细线，极小选区原样保留", () => {
+    // 20x20 白底：红 2x2 块、蓝 1px 竖线、绿 1x2 极小选区。
+    const width = 20, height = 20;
+    const data = new Uint8ClampedArray(width * height * 4);
+    const put = (x: number, y: number, r: number, g: number, b: number) => {
+        const i = (y * width + x) * 4;
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+    };
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) put(x, y, 255, 255, 255);
+    for (let y = 3; y <= 4; y++) for (let x = 3; x <= 4; x++) put(x, y, 200, 0, 0);
+    for (let y = 3; y <= 10; y++) put(10, y, 0, 0, 200);
+    put(15, 3, 0, 200, 0); put(15, 4, 0, 200, 0);
+    const image = { data, width, height } as ImageData;
+
+    const block = pick(image, 3, 3, 32);
+    for (const [x, y] of [[3, 3], [4, 3], [3, 4], [4, 4]]) assert.equal(block.data[y * width + x], 255);
+    const line = pick(image, 10, 6, 32);
+    assert.equal(line.data[6 * width + 10], 255);
+    assert.equal(line.data[4 * width + 10], 255);
+    const tiny = pick(image, 15, 3, 32);
+    assert.equal(tiny.data[3 * width + 15], 255);
+    assert.equal(tiny.data[4 * width + 15], 255);
+});
+
+test("maskHasPixels：减选减光后的空 mask 不算有效选区", () => {
+    const image = twoColorImage();
+    const left = pick(image, 0, 0, 32);
+    assert.equal(m.maskHasPixels(left), true);
+    const empty = m.combineMasks(left, left, "subtract")!;
+    assert.equal(m.maskHasPixels(empty), false);
+    const none = pick(image, 0, 0, 32, "small");
+    none.data.fill(0);
+    assert.equal(m.maskHasPixels(none), false);
+});
+
 test("快速选择不越过颜色边界", () => {
     const session = m.createQuickSelection(twoColorImage(), 32, 1024);
     session.addPoint(0, 0, 1);

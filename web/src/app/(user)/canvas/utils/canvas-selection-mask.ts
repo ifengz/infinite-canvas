@@ -8,9 +8,11 @@ export type MaskVisual = { canvas: HTMLCanvasElement; x: number; y: number; w: n
 // 容差滑杆(2~100) 映射到色距阈值。
 const thresholdOf = (tolerance: number) => tolerance * 1.8;
 
-// 3x3 多数滤波：去掉单像素毛刺、让选区边缘更顺。数据为 0/255，直接求和比较避免 9 次分支。
+// 3x3 多数滤波：去掉孤立噪点与两像素毛刺、让选区边缘更顺。数据为 0/255，直接求和比较避免 9 次分支。
+// 阈值取 3/9（765）：只清掉邻域内少于 3 个选中像素的孤立点，保住 1px 细线与 2x2 小物体不被整块擦掉。
 function smoothMask(data: Uint8Array, w: number, h: number) {
     const src = data.slice();
+    let kept = 0;
     for (let y = 1; y < h - 1; y++) {
         const row = y * w;
         for (let x = 1; x < w - 1; x++) {
@@ -18,9 +20,13 @@ function smoothMask(data: Uint8Array, w: number, h: number) {
             const sum = src[i - w - 1] + src[i - w] + src[i - w + 1]
                 + src[i - 1] + src[i] + src[i + 1]
                 + src[i + w - 1] + src[i + w] + src[i + w + 1];
-            data[i] = sum >= 1275 ? 255 : 0;
+            const on = src[i] !== 0 && sum >= 765;
+            data[i] = on ? 255 : 0;
+            if (on) kept++;
         }
     }
+    // 极小选区（如单像素、1x2）平滑后会被抹空：此时保留原选区，平滑不能把选区变没。
+    if (!kept) data.set(src);
 }
 
 // 填孔洞：先从图像边缘泛洪标记外部未选区；limit 为 Infinity 时填全部封闭孔洞，否则只填面积 <= limit 的小孔洞。
@@ -82,6 +88,13 @@ export function mergeMasks(...masks: MaskBuffer[]): MaskBuffer {
 }
 
 export type SelectMode = "new" | "add" | "subtract";
+
+/** 选区是否包含至少一个像素；空 mask（如减选减光了）不应被当成有效选区。 */
+export function maskHasPixels(mask: MaskBuffer): boolean {
+    const data = mask.data;
+    for (let i = 0; i < data.length; i++) if (data[i]) return true;
+    return false;
+}
 
 /** 按选区模式合并：new 替换；add 并集；subtract 从原选区减去新选区（原选区为空时返回 null 表示不改变选区）。 */
 export function combineMasks(base: MaskBuffer | null, mask: MaskBuffer, mode: SelectMode): MaskBuffer | null {

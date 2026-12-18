@@ -11,7 +11,7 @@ import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
 import { psdFileToDataUrl, splitDataUrl } from "../utils/canvas-image-data";
 import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, findContentBounds, layerHandlePoints, layerToImage, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, zoomPanAt, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
-import { combineMasks, createMaskTinter, createQuickSelection, maskToCanvas, maskVisual, prepareSelectionImage, selectRegionAt, upscaleMask, type MaskBuffer, type MaskVisual, type QuickSelection, type SelectMode } from "../utils/canvas-selection-mask";
+import { combineMasks, createMaskTinter, createQuickSelection, maskHasPixels, maskToCanvas, maskVisual, prepareSelectionImage, selectRegionAt, upscaleMask, type MaskBuffer, type MaskVisual, type QuickSelection, type SelectMode } from "../utils/canvas-selection-mask";
 
 export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
@@ -867,6 +867,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         context.drawImage(source, 0, 0);
         if (sel.mask) {
             if (sel.mask.width !== canvas.width || sel.mask.height !== canvas.height) { setError("选区与当前图层尺寸不符，请重新选择"); return; }
+            if (!maskHasPixels(sel.mask)) { setError("选区内没有内容"); return; }
             pushHistory();
             const tint = maskToCanvas(sel.mask);
             if (op === "delete") {
@@ -933,10 +934,18 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     };
 
     // 按选区模式合并到现有选区：new 替换、add 并集、subtract 减去（原选区为空时保持原样）。
+    // 合并结果为空（减选减光、点在透明区等）时清掉选区，避免空 mask 被当成有效选区（添加蒙版会清空整层）。
     const applySelectMask = (mask: MaskBuffer, mode: SelectMode) => {
-        const next = combineMasks(selectionRef.current?.mask ?? null, mask, mode);
-        if (!next) return;
-        setSelection({ kind: "mask", points: [], mask: next });
+        const base = selectionRef.current?.mask ?? null;
+        if (mode === "subtract" && !base) return;
+        const next = combineMasks(base, mask, mode);
+        if (next && maskHasPixels(next)) {
+            setSelection({ kind: "mask", points: [], mask: next });
+            scheduleRender();
+            return;
+        }
+        if (mode === "add" && base) return;
+        setSelection(null);
         scheduleRender();
     };
 
@@ -1003,7 +1012,8 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             const full = upscaleMask(small, meta.imageW, meta.imageH);
             const next = combineMasks(meta.base, full, meta.mode);
             quickPreviewRef.current = null;
-            if (next) setSelection({ kind: "mask", points: [], mask: next });
+            if (next && maskHasPixels(next)) setSelection({ kind: "mask", points: [], mask: next });
+            else if (next && meta.mode !== "add") setSelection(null); // 新选/减选结果为空 → 取消选区
         } else {
             quickPreviewRef.current = null;
         }
@@ -1218,6 +1228,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         }
         if (sel.mask) {
             if (sel.mask.width !== source.width || sel.mask.height !== source.height) { setError("选区与当前图层尺寸不符，请重新选择"); return; }
+            if (!maskHasPixels(sel.mask)) { setError("选区内没有内容"); return; }
             const masked = document.createElement("canvas");
             masked.width = source.width; masked.height = source.height;
             const mctx = masked.getContext("2d");
