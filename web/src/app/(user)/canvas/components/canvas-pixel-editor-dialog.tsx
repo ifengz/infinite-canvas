@@ -865,9 +865,9 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         const context = canvas.getContext("2d");
         if (!context) return;
         context.drawImage(source, 0, 0);
-        pushHistory();
         if (sel.mask) {
             if (sel.mask.width !== canvas.width || sel.mask.height !== canvas.height) { setError("选区与当前图层尺寸不符，请重新选择"); return; }
+            pushHistory();
             const tint = maskToCanvas(sel.mask);
             if (op === "delete") {
                 context.globalCompositeOperation = "destination-out";
@@ -887,6 +887,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             scheduleRender();
             return;
         }
+        pushHistory();
         const pts = sel.points.map((p) => layerToImage(p, layer, canvas.width, canvas.height));
         context.save();
         context.beginPath();

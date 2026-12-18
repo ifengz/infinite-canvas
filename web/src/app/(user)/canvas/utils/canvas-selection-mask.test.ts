@@ -141,6 +141,66 @@ test("大笔刷只取落笔点附近的颜色，不把旁边对象带进选区",
     assert.equal(mask.data[5 * 20 + 15], 0);
 });
 
+test("超过 1024 的大图降采样后仍按颜色分区选中", () => {
+    // 2048x64：左半红，右半蓝，长边超过 1024 会走面积平均降采样。
+    const width = 2048, height = 64;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        data[i] = x < 1024 ? 200 : 0;
+        data[i + 2] = x < 1024 ? 0 : 200;
+        data[i + 3] = 255;
+    }
+    const mask = pick({ data, width, height } as ImageData, 100, 10, 32);
+    assert.equal(mask.width, 1024);
+    assert.equal(mask.data[10 * 1024 + 50], 255); // 落笔点附近
+    assert.equal(mask.data[10 * 1024 + 900], 0); // 右半蓝块不选
+});
+
+test("peek 在 finish 前随生长实时更新，与 finish 结果一致", () => {
+    const session = m.createQuickSelection(blockImage(), 32, 1024);
+    session.addPoint(3, 3, 1);
+    const view = session.peek();
+    assert.equal(view.width, 12);
+    assert.equal(view.data[3 * 12 + 3], 255);
+    assert.equal(view.data[8 * 12 + 8], 0);
+    let guard = 0;
+    while (session.step(100) && guard++ < 1000) { /* 推进到生长结束 */ }
+    assert.equal(view.data[8 * 12 + 8], 255); // 未 finish 预览已包含远端
+    const final = session.finish();
+    assert.deepEqual(Array.from(final.data), Array.from(view.data));
+});
+
+test("透明处落笔不取色，后续笔画不会带入附近深色像素", () => {
+    // 8x4：第 0 列透明；1-2 列深灰；3-7 列红。
+    const width = 8, height = 4;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (x === 0) continue;
+        if (x <= 2) { data[i] = 10; data[i + 1] = 10; data[i + 2] = 10; }
+        else data[i] = 200;
+        data[i + 3] = 255;
+    }
+    const session = m.createQuickSelection({ data, width, height } as ImageData, 32, 1024);
+    session.addPoint(0, 1, 3); // 点在透明处
+    session.addPoint(5, 1, 1); // 点在红色处
+    const mask = session.finish("all");
+    assert.equal(mask.data[1 * 8 + 5], 255);
+    assert.equal(mask.data[1 * 8 + 2], 0); // 深灰块不被带选
+    assert.equal(mask.data[1 * 8 + 0], 0);
+});
+
+test("selectRegionAt 单点入口：魔棒只选同色区，对象选择填满内部孔洞", () => {
+    const wand = m.selectRegionAt(twoColorImage(), 0, 0, 32, 0.01, "small");
+    assert.equal(wand.data[0], 255);
+    assert.equal(wand.data[3], 0);
+    const object = m.selectRegionAt(blockImage(), 3, 3, 42, 0.04);
+    assert.equal(object.data[8 * 12 + 8], 255);
+    assert.equal(object.data[5 * 12 + 5], 255);
+    assert.equal(object.data[0], 0);
+});
+
 test("快速选择不越过颜色边界", () => {
     const session = m.createQuickSelection(twoColorImage(), 32, 1024);
     session.addPoint(0, 0, 1);
