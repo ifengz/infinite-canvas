@@ -81,6 +81,14 @@ export function CanvasToolbar(props: {
         { id: "panorama", feature: "panorama", label: "360° 全景", icon: Globe2, run: props.onAddPanorama },
         { id: "director", feature: "director", label: "换视角", icon: Orbit, run: props.onAddDirector },
     ];
+    // 窄窗口把放不下的工具收进「更多」，不用横向滚动条（内容宽度变化会让滚动条反复显隐、闪烁）。
+    // 可用宽度 = 视口减去两侧 inset；固定项(PS编辑/选择/分隔/更多/内边距)约 210px，每个工具 36px+4px 间隔。
+    const dockAvail = props.viewportWidth - (compact ? 24 : 600);
+    const capacity = Math.max(0, Math.floor((dockAvail - 210 - (props.selectedCount ? 40 : 0)) / 40));
+    const sortedTools = tools.filter(tool => !hidden.includes(tool.id)).sort((first, second) => compact ? Number(!!second.feature) - Number(!!first.feature) : 0);
+    const visibleTools = sortedTools.slice(0, capacity);
+    const collapsedTools = sortedTools.slice(capacity);
+    const moreTools = tools.filter(tool => hidden.includes(tool.id) || collapsedTools.includes(tool));
     const run = (action: () => void) => { setPanel(null); action(); };
     const open = (tool: Tool) => {
         setPanel(null);
@@ -111,7 +119,7 @@ export function CanvasToolbar(props: {
         <div ref={root} aria-label="画布底部工具栏" role="toolbar" data-canvas-no-zoom data-compact-dock={compact} className="pointer-events-none absolute z-[75] flex justify-center" style={{ insetInline: compact ? 12 : 300, bottom: compact ? 84 : 20 }}>
             <style>{`@keyframes canvas-discover{0%,100%{opacity:.26;transform:scale(.9)}45%{opacity:.95;transform:scale(1.12)}}`}</style>
             <div className="pointer-events-auto flex h-14 max-w-full items-center gap-1 rounded-xl border px-2 shadow-lg backdrop-blur" style={dock}>
-                <div className="thin-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-2 [&>*]:shrink-0">
+                <div className="flex min-w-0 items-center gap-1 py-2 [&>*]:shrink-0">
                     <Tooltip title="PS编辑（像素编辑）">
                         <button type="button" aria-label="PS编辑" className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs hover:bg-current/5" onPointerEnter={() => props.onPixelEditPrewarm()} onFocus={() => props.onPixelEditPrewarm()} onClick={() => run(props.onPixelEdit)}>
                             <ScanLine size={17} />PS编辑
@@ -121,7 +129,7 @@ export function CanvasToolbar(props: {
                     <Tooltip title={props.canvasTool === "select" ? "选择" : "移动"}>
                         <Button type="text" aria-label={props.canvasTool === "select" ? "选择" : "移动"} style={{ background: toolbar.activeBg, color: toolbar.activeText }} icon={props.canvasTool === "select" ? <MousePointer2 size={18} /> : <Hand size={18} />} onClick={() => run(() => props.onCanvasToolChange(props.canvasTool === "select" ? "pan" : "select"))} />
                     </Tooltip>
-                    {tools.filter(tool => !hidden.includes(tool.id)).sort((first, second) => compact ? Number(!!second.feature) - Number(!!first.feature) : 0).map(tool => (
+                    {visibleTools.map(tool => (
                         <Tooltip key={tool.id} title={panel ? null : tool.label}>
                             <button type="button" aria-label={tool.label} data-replay-source={tool.feature === preview ? preview : undefined} disabled={tool.disabled} className="group relative grid size-9 place-items-center rounded-lg hover:bg-current/5 disabled:opacity-30" onClick={event => {
                                 const rect = event.currentTarget.getBoundingClientRect();
@@ -137,7 +145,7 @@ export function CanvasToolbar(props: {
                     {props.selectedCount > 0 && <Tooltip title="删除选中"><Button type="text" danger aria-label="删除选中" icon={<Trash2 size={18} />} onClick={() => run(props.onDelete)} /></Tooltip>}
                 </div>
                 <span className="h-5 border-l" style={{ borderColor: toolbar.border }} />
-                <Button type="text" aria-label="更多画布工具" data-replay-source={preview && hidden.includes(preview) ? preview : undefined} aria-expanded={panel === "more"} icon={<Ellipsis size={18} />} onClick={event => {
+                <Button type="text" aria-label="更多画布工具" data-replay-source={preview && moreTools.some(tool => tool.feature === preview) ? preview : undefined} aria-expanded={panel === "more"} icon={<Ellipsis size={18} />} onClick={event => {
                     setAnchor(event.currentTarget.getBoundingClientRect().left + 16 - root.current!.getBoundingClientRect().left);
                     setPanel(panel === "more" ? null : "more");
                 }} />
@@ -145,7 +153,7 @@ export function CanvasToolbar(props: {
             {panel === "lens" && cameraNode ? <CanvasCameraControl key={cameraNode.id} dockRef={root} onClose={() => setPanel(null)} value={cameraNode.metadata?.cameraControl} onChange={cameraControl => props.onCameraChange(cameraNode.id, { cameraControl })} /> : panel && (
                 <div data-replay-panel={preview} className="thin-scrollbar pointer-events-auto absolute bottom-[66px] max-w-full -translate-x-1/2 overflow-y-auto rounded-xl border p-3 shadow-xl backdrop-blur" style={{ ...dock, width, maxHeight: `calc(100dvh - ${compact ? 170 : 106}px)`, left: `clamp(min(50%, ${width / 2}px), ${anchor}px, 100% - ${width / 2}px)` }}>
                     {panel === "more" && <>
-                        {tools.filter(tool => hidden.includes(tool.id)).map(tool => <button key={tool.id} type="button" className={row} disabled={tool.disabled} onClick={() => open(tool)}><tool.icon size={16} />{tool.label}</button>)}
+                        {moreTools.map(tool => <button key={tool.id} type="button" className={row} disabled={tool.disabled} onClick={() => open(tool)}><tool.icon size={16} />{tool.label}</button>)}
                         <hr className="my-1" style={{ borderColor: toolbar.border }} />
                         <button type="button" className={row} onClick={() => setPanel("settings")}><SlidersHorizontal size={16} />自定义底部工具栏</button>
                         <button type="button" className={row} style={{ color: token.colorError }} onClick={() => run(props.onClear)}><Eraser size={16} />清空画布</button>
