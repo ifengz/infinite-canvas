@@ -5,6 +5,13 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 画布底部工具栏
+
+- 修复底部工具栏横向滚动条闪烁：原内层用 `overflow-x-auto`，窗口变窄或撤销/删除按钮出现导致内容宽度越过阈值时滚动条反复显隐、一闪一闪。改为按可用宽度算容量（viewport 减去两侧 inset 与固定项，每工具约 40px），放不下的工具自动收进「更多」菜单，去掉 `overflow-x-auto`；更多菜单改为显示 hidden + 自动收起的工具（moreTools），引导回放定位同步改用 moreTools。需实测：拖动窗口变窄时不再出现滚动条、溢出工具进入「更多」可点、恢复宽屏工具回到工具栏。
+- 修复像素编辑弹窗选区工具指针捕获卡死：画框/套索时 `onPointerDown` 调 `setPointerCapture`，但松手若落在画布外 pointerup 不落到 canvas，捕获残留会吃掉后续所有点击（"整个网页点不了"），鼠标移动还继续画框（"超过容器还是选框"）。给 `onPointerUp` 加显式 `releasePointerCapture`（用 captureIdRef 记录 pointerId），把清理逻辑抽成 `clearPointerState`，加 window 级 `pointerup`/`pointercancel` 兜底，并在 `onPointerMove` 检测 `buttons===0` 仍有绘制状态时自愈（覆盖松手在浏览器窗口外、pointerup 彻底丢失）。已用 playwright e2e 验证：画布内按下→画布外松手、以及 pointerup 丢失注入 buttons=0 移动两种场景，捕获均释放、套索按钮仍可点、鼠标移动不再画框。若用户仍复现旧行为多半是浏览器 HMR 断开未加载新代码，需硬刷新。
+- **真正根因（用户报"一选选区整个页面点不了、三工具用不了"）**：智能选择/选框/切图三个 Dropdown 的触发按钮被 antd `Tooltip` 包裹，点开下拉后 tooltip 浮层仍悬停并盖住下拉菜单项（`ant-tooltip-container intercepts pointer events`），导致点菜单项时 onClick 不触发、tool 没切换（操作条不出现），点击落到浮层上像"页面点不了"。修复：这三处去掉 Tooltip 包裹，改用 button 原生 `title`/`aria-label`。playwright e2e 全绿：魔棒/快速选择/对象选择三个工具都能选中并生成选区（SAM 首次加载模型后可用）、选区后页面各按钮可点、复制选区/添加蒙版/删除选区/填充选区四操作画面均生效。教训：antd Dropdown 触发器不要包 Tooltip，悬浮浮层会拦截菜单项点击。
+- **对象选择卡死整个页面修复**：SAM 推理（transformers.js wasm）原来在主线程跑，4K 图推理十几秒期间页面完全无响应（点什么都没反应）。新增 `web/src/app/(user)/canvas/workers/sam-worker.ts`，把 SamModel/SamProcessor/RawImage 加载 + 推理 + mask 后处理全搬进 Web Worker，主线程只收结果；dialog 的 runObjectSelect 改为 postMessage 通信 + 请求 id 回调 map，worker 单例缓存模型，卸载时 terminate。playwright/ego e2e 验证：全新浏览器 profile 首次加载 SAM（约 17 秒）期间，每 1 秒探测主线程响应 17 次全部 `responsive`（blockedCount=0），推理完成后选区生成、工具栏按钮可点。教训：浏览器端 wasm/onnx 推理必须放 Worker，否则主线程阻塞表现为"整个页面卡死"。
+
 ## 画布图片工具栏
 
 - 图片上方分为编辑和 AI 两行，自定义预览同步分组，窄屏溢出项进入更多。换视角打开 3D 导演台产品模式。
@@ -36,6 +43,10 @@ description: 当前版本已实现但仍需人工验证的变更项
 - 像素编辑上传图片改为「替换画布并自动贴合图片尺寸」（用户选画布自动贴合）：`replaceCanvas` 把上传图设为 layer-base、size 改为该图 meta 尺寸、清空旧图层/历史/调色/变换，图片铺满画布不留透明边；按钮文案改「上传图片（替换画布）」。addImageLayer 仅保留给文字图层用。需实测：上传宽扁图后画布贴合、无透明边、可继续擦除/文字/缩放。
 - 像素编辑选中图层加可视化选框与四角拖拽缩放手柄（用户反馈"图层没有拉尺寸的功能"）：move 工具下选中图层画蓝框 + 四角白方块；拖角点直接改图层 width/height 与位置，对角固定。坐标换算用 `canvas-pixel-edit.ts` 新增的 `layerHandlePoints`/`previewToSource`/`resizeLayerFromCorner`（支持整图旋转/翻转与图层自身旋转/翻转）。pointerToCanvas 统一改用 previewToSource。需实测：拖四角能等比/自由拉伸图片、对角不漂移、旋转翻转后位置正确；透明棋盘格区域是画布留白（上传图按 0.8 缩放居中），拉角点可放大铺满。
 - 像素编辑擦除/拖动卡顿修复（用 playwright 实测定位，非猜测）：实测——4K 图纯绘制仅 0.02~0.09ms/帧、4K 解码 4.5ms，但 **4K PNG toDataURL 编码 ~590ms、toBlob ~830ms 且同样阻塞主线程**。真正根因是原 `onPointerUp` 每笔擦除松手都同步 `toDataURL` 编码整张 4K buffer。修复：① `PixelEditLayer` 加可选 `canvas` 字段作实时绘制源，擦除松手只把离屏 canvas 挂到图层、立即重绘，绝不在交互路径编码；dataUrl 延后到「完成并合成」由 compositePixelLayers 一次性生成。② `canvas-pixel-edit.ts` 加 `paintCompositeSync`（图片命中缓存时零 async/await）+ 模块级 `decodedImageCache`；`filterString` 默认调整返回 `none`（避开 canvas 软件滤镜管线）。③ 弹窗 `renderRef`+`scheduleRender` 走 rAF 不经 setState，移除 `strokeTick`。④ 图层缩略图改 memo 化 `LayerThumb`，优先用内存 canvas，避免 `<img src=4K dataUrl>` 反复解码。实测新方案每帧合成 0.09ms（最大 0.5ms）。需实测：4K 图连续擦除每一笔都跟手、无松手卡顿；完成后图层快照正确。
+
+## 智能选择工具（魔棒 / 快速选择 / 对象选择）
+
+- 像素编辑弹窗工具栏「智能选择」下拉新增三个工具，产出像素级 mask 选区，共用「复制选区/添加蒙版/删除选区/填充选区」四个操作：①魔棒——单击按容差选连通同色区，Shift 累加；②快速选择——按住拖动画笔涂抹，松手按路径采样点做半径受限生长，Shift 累加；③对象选择——点击用 SAM（slimsam-77-uniform）智能抠出对象，首次用时动态加载模型，Shift 累加。新增纯算法模块 `canvas-selection-mask.ts`（6 个单测覆盖连通/容差/透明隔离/半径限制/合并/SAM mask 缩放）；mask 用 stamp 复用内存避免每个采样点分配全图数组。新增依赖 `@huggingface/transformers`。需实测：魔棒点选与 Shift 累加、快速选择拖涂松手生成、对象选择首次加载模型后抠图（需联网下载模型）、四种选区操作对新 mask 生效、切图后选区清空。
 
 ## 画布换视角
 
@@ -1316,3 +1327,36 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - ponytail-review 评审后修 3 项：①流式已吐文本后才失败（输出未完成/流式未完成）不再降级，否则 Chat 重发会让文本重复；降级判断抽到零依赖纯函数 `canvas-agent-fallback.ts`；②新增 7 个单测（404/405 降级、限流鉴权 5xx 不降级、维护/上游不可用文案不降级、空结构降级、流式失败不降级、上下文超限不降级、非助手错误不降级），node --test 全过；③无可执行指令的提示文案改为中性，不再让已在 Chat 的用户切 Chat。改动文件类型检查 0 错误、go test 全过。
 - 默认接口从 Responses 改回 Chat（canvas-client-page 两处默认值 + 首页 page.tsx）：用户反馈"给用户一个开关让他切没用，真实用户第一次报错就关掉"，且接口是渠道属性不是模型属性，无法按模型分栏。默认 Chat 让绝大多数第三方中转开箱可用；Responses 保留为设置里的可选项 + 自动降级兜底。需实测：全新项目助手默认走 Chat 直接能执行画布指令；v1.1.4 期间在设置里改过配置、项目里存了 textApiMode:"responses" 的老项目仍走 responses（设置里有 Chat 开关可切）；设置切 Responses 生效且刷新保持。
 - requesting-code-review 独立评审 4 提交发现 2 个 Important 并修：①流式已吐文本后若遇到"没有返回内容/端点不匹配"仍会降级，Chat 重发导致文本重复——requestCompletion 包一层 onTextDelta 记录 streamedText，吐过就不降级（shouldFallback 加 streamedText 参数）；②规范错误码 invalid_request_error 用下划线，原正则 invalid\s+request 漏判导致不降级——错误详情按 `[_-]→空格` 归一化后再匹配（与 isToolCompatibilityError 一致），上下文超限仍用原始串判断避免正则失效。新增 2 个单测（下划线错误码降级、吐过文本不降级），共 9/9 通过。
+
+## 智能选择三工具重做：效果、跟手、响应（替代上方 SAM 方案）
+- 用户反馈卡死已修但"效果差、不跟手、反应慢"。根因：①SAM wasm 单线程推理实测仍要 14 秒（WebGPU fp32 也要 9 秒，机器无 COOP/COEP 无法多线程），对象选择不可用；②快速选择原半径受限生长是串珠条带；③每次点击都全图 getImageData + 分配 32MB stamp；④快速选择松手才出结果无实时预览；⑤mask 用半透明蓝覆盖在深色/蓝色图上分不清边界。
+- 改动：
+  1. 移除 SAM Worker 与 `@huggingface/transformers` 依赖；对象选择改为本地单击小圆盘种子 + 颜色边界生长，点击约 100~180ms 出结果。
+  2. 颜色距离改为 YCbCr 加权（亮度 0.5、色度 1.8）：同一物体受光/阴影亮度变化大但色相一致可整块选中，蓝背景/白丝带被色度拉开；容差滑杆 32 约对应阈值 58。
+  3. 快速选择重写为降采样（≤1024）上的增量区域生长：拖动中每帧 rAF 推进 5 万像素并实时画预览，松手再放大回原图尺寸（canvas 平滑缩放 + 128 阈值），并填内部孔洞 + 3x3 多数滤波平滑边界。
+  4. 缓存图层 ImageData（按 canvas/dataUrl 引用）、缓存降采样图（WeakMap）、复用 stamp 数组；选中智能工具后预热像素缓存，首次点击不等 getImageData。
+  5. mask 可视化改为只画选区外接矩形：淡蓝填充 + 2px 黑白相间蚂蚁线轮廓，任意底色可见；平移缩放复用缓存不重建。
+  6. 快速选择新增跟随指针的笔刷圆圈光标；容差滑杆对对象选择也开放。
+- 实测（commerce-blue 相机图，ego-browser）：快速选择拖动中 rAF 延迟 1~13ms、松手约 100ms，蚂蚁线贴合相机整机轮廓，删除后相机完整擦除、蓝背景与白丝带保留；对象选择单击相机机身 102~183ms 选中整机（含镜头/文字），删除后同样完整保留背景；魔棒点蓝背景选中连通蓝区、Shift 累加合并正常；单测 7/7 通过（魔棒连通/透明隔离/合并、快速选择整块生长/填洞/分段一致/不跨色）。
+- 需实测：真实鼠标分别用魔棒/快速选择/对象选择处理图片并执行复制选区/添加蒙版/删除选区/填充选区；多张不同底图（纯色底、渐变底、多物体、小物体、物体贴边、灰度图）效果与容差调节手感；4K 大图上的耗时。
+
+## 魔棒重做 + 选区加减模式
+- 用户反馈"第三个对象选择好用很多，但魔棒不好用，另外没有 + - 选区"。
+- 魔棒改为与对象选择同一套增量区域生长（种子小圆盘 + YCbCr 色距 + 强边缘阻挡 + 平滑放大），并去掉原扫描线算法：
+  - 种子圆盘取短边 1%（对象选择 4%、容差 +10），整机机身/镜头/丝带/背景都能整块选中且边缘平滑；
+  - 生长结束后只填"噪点/高光级"小孔洞（选区面积约 0.3%），不填大孔洞：点背景不会把被围住的相机/丝带吞进选区，点镜头能填掉镜头内部高光小孔；对象选择保持填满全部孔洞（碰到图像边缘时自动降级为只填小孔洞，点背景不再全选）。
+- 新增选区加减模式：操作条智能工具行加「新选区 / 添加到选区 / 从选区减去」三按钮，三工具共用；按住 Shift 点击/拖动 = 加选，按住 Alt = 减选；`combineMasks` 处理 new/add/subtract（无原选区时减选保持不变）；快速选择拖动中仍实时预览，松手合并。
+- 实测（commerce-blue 相机图，ego-browser，像素采样 + 截图）：魔棒点丝带只选中丝带、点机身选中整机机身（镜头保持未选）、点镜头只选中镜头、点背景只选中背景；新选区→加选机身→减选机身得到仅背景选区，删除后只删背景、相机与丝带完整保留；快速选择拖动选整机后减选镜头，镜头从选区移除；单测 9/9 通过（新增 combineMasks、auto/small 填洞用例）。
+- 需实测：用户用真实鼠标分别试魔棒/快速选择/对象选择的加选、减选、Shift/Alt 快捷操作；多底图下魔棒效果与容差手感。
+- 操作条布局优化：智能工具的「容差」「笔刷」滑块加长（w-20 80px → w-48 192px），操作条拆为两行（第一行颜色+选区模式+滑块，第二行选区操作按钮+提示），拖动调节更精细且按钮不再被挤换行。
+
+## 智能选区性能优化 + 笔刷取样修正
+- 用户要求"性能再优化更快效果更好，功能不能减"。
+- 算法层（`canvas-selection-mask.ts`）：
+  - 预计算每像素 YCbCr 并缓存到降采样图，区域生长热循环不再对每对像素重复换算；
+  - 色表改 `Float64Array`、去闭包与 `Math.min`；`mergeMasks`/`combineMasks` 改 `Uint32Array` 位运算；`smoothMask` 改求和判定；`fillHoles` 复用 state/queue 缓冲；降采样预计算 x 区间表；`upscaleMask`/`maskVisual` 复用模块级画布与 ImageData；
+  - 新增 `prepareSelectionImage`：切到智能工具后空闲时预热降采样与颜色表，首次点击不再等；新增 `peek()` 共享缓冲给拖动预览（不拷贝）；新增 `createMaskTinter` 轻量着色器，拖动预览不重建整张 maskVisual。
+- 弹窗层：拖动预览走 tinter（新选/加选蓝色、减选红色），松手一次合并后才 `setSelection`；真实选区仍走 maskVisual 缓存。
+- 效果修正：快速选择笔刷圆盘不再把整盘像素都并入前景色表（大笔刷会扫到旁边镜头/丝带的颜色导致选区漏到别的对象），改为落笔点周围 3px 内且与落笔点颜色接近的像素才并入；实测机身种子 radius 30 也只选机身，镜头/丝带/背景不再被带选，对象选择点机身同样只选机身。
+- 实测：单测 9/9 通过；4K 合成图离线基准 `finish` 从约 81~85ms 降到约 19ms（约 4 倍），`selectRegionAt` 约 19ms，降采样缓存命中 0.8ms，`addPoint` 0.1ms；ego-browser 实测魔棒四处点选、加选/减选/删除/撤销、快速选择蓝色/红色实时预览与松手结果、对象选择均正常，无残影串图。
+- 需实测：用户在真实图片上拖动快速选择/点魔棒，感受响应速度与边缘效果是否满意。

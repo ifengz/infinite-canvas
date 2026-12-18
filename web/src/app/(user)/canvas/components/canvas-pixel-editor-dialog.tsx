@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
-import { ArrowDown, ArrowUp, Circle, Copy, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Square, Trash2, Type, Undo2, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowUp, Circle, Copy, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Sparkles, Square, SquareMinus, SquarePlus, Trash2, Type, Undo2, WandSparkles, ZoomIn, ZoomOut } from "lucide-react";
 
 import { readImageMeta } from "@/lib/image-utils";
 import { getProxyUrl } from "@/services/image-storage";
@@ -10,15 +10,17 @@ import { usePixelEditorStore, type PixelEditorImage } from "../stores/use-pixel-
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
 import { psdFileToDataUrl, splitDataUrl } from "../utils/canvas-image-data";
-import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, layerHandlePoints, layerToImage, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, zoomPanAt, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
+import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, findContentBounds, layerHandlePoints, layerToImage, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, zoomPanAt, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
+import { combineMasks, createMaskTinter, createQuickSelection, maskToCanvas, maskVisual, prepareSelectionImage, selectRegionAt, upscaleMask, type MaskBuffer, type MaskVisual, type QuickSelection, type SelectMode } from "../utils/canvas-selection-mask";
 
 export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
     layers: CanvasNodeLayer[];
 };
 
-type Tool = "move" | "eraser" | "text" | "marquee" | "lasso" | "picker" | "fill";
-type Selection = { kind: "rect" | "ellipse" | "lasso"; points: { x: number; y: number }[] };
+type Tool = "move" | "eraser" | "text" | "marquee" | "lasso" | "picker" | "fill" | "wand" | "quick" | "object";
+// mask 为图层原图像素级选区；points 选区保持原样。二者互斥：有 mask 时优先用 mask。
+type Selection = { kind: "rect" | "ellipse" | "lasso" | "mask"; points: { x: number; y: number }[]; mask?: MaskBuffer };
 type HistoryEntry = { layers: PixelEditLayer[]; adjust: PixelColorAdjust; transform: PixelCanvasTransform; size: { width: number; height: number } };
 type EditorSnapshot = {
     size: { width: number; height: number };
@@ -90,9 +92,29 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const [selection, setSelection] = useState<Selection | null>(null); // 选区（原图坐标）
     const selectionRef = useRef<Selection | null>(null);
     selectionRef.current = selection;
+    const [tolerance, setTolerance] = useState(32); // 魔棒/快速选择颜色容差
+    const [quickRadius, setQuickRadius] = useState(30); // 快速选择笔刷半径（画布像素）
+    const [selectMode, setSelectMode] = useState<SelectMode>("new"); // 新选区 / 添加 / 减去
+    const selectModeRef = useRef(selectMode);
+    selectModeRef.current = selectMode;
+    const altRef = useRef(false);
+    // 智能选择缓存与状态（均用 ref，避免拖动过程中触发重渲染）
+    const sourceCacheRef = useRef<{ key: unknown; canvas: HTMLCanvasElement; image: ImageData } | null>(null); // 图层原图像素缓存
+    const visualCacheRef = useRef<{ mask: MaskBuffer; visual: MaskVisual } | null>(null); // mask 可视化缓存：视图变化不重建
+    const quickRef = useRef<QuickSelection | null>(null); // 快速选择会话
+    const quickMetaRef = useRef<{ layer: PixelEditLayer; imageW: number; imageH: number; radius: number; base: MaskBuffer | null; mode: SelectMode } | null>(null);
+    const quickPreviewRef = useRef<MaskBuffer | null>(null); // 拖动中的实时预览选区（降采样尺寸，共享会话缓冲）
+    const quickTintRef = useRef<ReturnType<typeof createMaskTinter> | null>(null); // 预览着色画布（每帧复用）
+    const quickModeRef = useRef<SelectMode>("new"); // 当前快速选择拖动使用的选区模式（决定预览颜色）
+    const quickPendingRef = useRef<{ x: number; y: number }[]>([]); // 待加入会话的笔画点（画布坐标）
+    const quickLastRef = useRef<{ x: number; y: number } | null>(null); // 上一个采样点
+    const quickCursorRef = useRef<{ x: number; y: number } | null>(null); // 笔刷光标（预览画布像素坐标）
+    const quickActiveRef = useRef(false); // 快速选择是否正在拖动
+    const quickPumpRef = useRef(0); // 快速选择生长 rAF
     const [marqueeShape, setMarqueeShape] = useState<"rect" | "ellipse">("rect");
     const [pickedColor, setPickedColor] = useState("#ffffff"); // 填充颜色
     const selectStartRef = useRef<{ x: number; y: number } | null>(null);
+    const captureIdRef = useRef<number | null>(null); // 正在捕获的指针 id，松手/取消时释放，避免捕获卡在 canvas 上吃掉后续点击
     const [cropMode, setCropMode] = useState(false); // 裁剪模式
     const [cropRect, setCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null); // 裁剪框（原图坐标）
     const [lockRatio, setLockRatio] = useState(true); // 裁剪锁定原图比例
@@ -103,9 +125,32 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     // 裁剪快捷键：确认/取消经 ref 转发，避免键盘监听依赖后面定义的 applyCrop/cancelCrop。
     const cropHandlerRef = useRef<{ confirm: () => void; cancel: () => void; active: boolean } | null>(null);
 
+    // 松手丢失时的统一清理：释放捕获 + 清掉所有拖拽/绘制状态，避免捕获卡住吃掉点击、指针移动继续画框。
+    const clearPointerState = useCallback(() => {
+        const canvas = previewRef.current;
+        if (canvas && captureIdRef.current !== null && canvas.hasPointerCapture?.(captureIdRef.current)) {
+            canvas.releasePointerCapture(captureIdRef.current);
+        }
+        captureIdRef.current = null;
+        selectStartRef.current = null;
+        cropStartRef.current = null;
+        dragRef.current = null;
+        drawRef.current = false;
+        lastDrawRef.current = null;
+        eraserRef.current = null;
+        panGestureRef.current = null;
+    }, []);
+    // 兜底：松手落在弹窗外时 canvas 收不到 pointerup，捕获会残留并吃掉后续点击。
+    useEffect(() => {
+        window.addEventListener("pointerup", clearPointerState);
+        window.addEventListener("pointercancel", clearPointerState);
+        return () => { window.removeEventListener("pointerup", clearPointerState); window.removeEventListener("pointercancel", clearPointerState); };
+    }, [clearPointerState]);
+
     useEffect(() => {
         const down = (event: KeyboardEvent) => {
             shiftRef.current = event.shiftKey;
+            altRef.current = event.altKey;
             if (event.code === "Space" && !(event.target instanceof HTMLElement && /INPUT|TEXTAREA/.test(event.target.tagName))) {
                 spaceRef.current = true;
                 event.preventDefault();
@@ -116,7 +161,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
                 else if (event.key === "Escape") { event.preventDefault(); h.cancel(); }
             }
         };
-        const up = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; if (event.code === "Space") spaceRef.current = false; };
+        const up = (event: KeyboardEvent) => { shiftRef.current = event.shiftKey; altRef.current = event.altKey; if (event.code === "Space") spaceRef.current = false; };
         window.addEventListener("keydown", down);
         window.addEventListener("keyup", up);
         return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
@@ -230,9 +275,61 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             }
             context.restore();
         }
-        // 选区（蚂蚁线）：原图坐标 -> 预览像素坐标
+        // 智能选择（魔棒/快速选择/对象选择）：像素 mask 画成淡蓝填充 + 黑白蚂蚁线，只绘制选区外接矩形。
+        // 拖动快速选择时用轻量着色画布实时叠加预览，不重建整张 maskVisual。
         const sel = selectionRef.current;
-        if (sel && sel.points.length >= 2 && !pending && (tool === "marquee" || tool === "lasso" || tool === "fill")) {
+        const previewMask = quickPreviewRef.current;
+        const maskLayer = selectedId ? layers.find((layer) => layer.id === selectedId) : null;
+        if (maskLayer && !pending && (sel?.mask || previewMask)) {
+            context.save();
+            context.translate(pan.x, pan.y);
+            context.scale(drawScale, drawScale);
+            context.translate(out.width / 2, out.height / 2);
+            if (transform.flipH) context.scale(-1, 1);
+            if (transform.flipV) context.scale(1, -1);
+            context.rotate((transform.rotation * Math.PI) / 180);
+            context.translate(-size.width / 2, -size.height / 2);
+            const cx = maskLayer.x + maskLayer.width / 2, cy = maskLayer.y + maskLayer.height / 2;
+            context.translate(cx, cy);
+            context.rotate((maskLayer.rotation * Math.PI) / 180);
+            if (maskLayer.flipH) context.scale(-1, 1);
+            if (maskLayer.flipV) context.scale(1, -1);
+            const drawMask = (canvas: HTMLCanvasElement, vx: number, vy: number, vw: number, vh: number, mw: number, mh: number) => {
+                if (!vw || !vh) return;
+                const kx = maskLayer.width / mw, ky = maskLayer.height / mh;
+                context.drawImage(canvas, -maskLayer.width / 2 + vx * kx, -maskLayer.height / 2 + vy * ky, vw * kx, vh * ky);
+            };
+            if (sel?.mask) {
+                // mask 引用不变时复用可视化结果；平移/缩放每帧都会走这里。
+                if (visualCacheRef.current?.mask !== sel.mask) visualCacheRef.current = { mask: sel.mask, visual: maskVisual(sel.mask) };
+                const visual = visualCacheRef.current.visual;
+                drawMask(visual.canvas, visual.x, visual.y, visual.w, visual.h, sel.mask.width, sel.mask.height);
+            }
+            if (previewMask) {
+                if (!quickTintRef.current) quickTintRef.current = createMaskTinter();
+                // 新选/加选预览蓝色，减选预览红色（ImageData 为小端 0xAABBGGRR），松手后合并到真实选区。
+                const canvas = quickTintRef.current(previewMask, quickModeRef.current === "subtract" ? 0x5a4444ef : 0x3cf6823b);
+                drawMask(canvas, 0, 0, previewMask.width, previewMask.height, previewMask.width, previewMask.height);
+            }
+            context.restore();
+        }
+        // 快速选择笔刷光标：跟随指针显示笔刷范围。
+        const cursor = quickCursorRef.current;
+        if (tool === "quick" && cursor && !pending) {
+            context.save();
+            context.beginPath();
+            context.arc(cursor.x, cursor.y, Math.max(2, quickRadius * viewScale), 0, Math.PI * 2);
+            context.lineWidth = 2;
+            context.strokeStyle = "rgba(255,255,255,0.9)";
+            context.stroke();
+            context.lineWidth = 1;
+            context.strokeStyle = "#2563eb";
+            context.setLineDash([4, 4]);
+            context.stroke();
+            context.restore();
+        }
+        // 选区（蚂蚁线）：原图坐标 -> 预览像素坐标
+        if (sel && !sel.mask && sel.points.length >= 2 && !pending && (tool === "marquee" || tool === "lasso" || tool === "fill")) {
             const pts = sel.points.map((p) => sourceToPreview(p, size.width, size.height, transform, drawScale, out.width, out.height, pan));
             context.save();
             // 蚂蚁线：先画白色衬底再画蓝色虚线，保证在任意底色/图片上都看得清。
@@ -261,7 +358,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             context.stroke(); // 蓝色虚线
             context.restore();
         }
-    }, [layers, size, adjust, transform, viewScale, pan, selectedId, tool, cropMode, selection, cropRect]);
+    }, [layers, size, adjust, transform, viewScale, pan, selectedId, tool, cropMode, selection, cropRect, quickRadius]);
 
     renderRef.current = render;
 
@@ -305,6 +402,10 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         setActiveIndex(0);
         setTool("move");
         setError("");
+        setSelection(null);
+        quickPreviewRef.current = null;
+        quickActiveRef.current = false;
+        quickRef.current = null;
         statesRef.current.clear();
         dirtyRef.current.clear();
         savedRef.current.clear();
@@ -510,6 +611,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
+        captureIdRef.current = event.pointerId;
         // 空格 + 左键 或 中键：平移视图（不占用任何工具）
         if (spaceRef.current || event.button === 1) {
             const p = pointerToPainted(event);
@@ -532,6 +634,27 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
                 const data = context.getImageData(px, py, 1, 1).data;
                 if (data[3] > 0) setPickedColor(`#${[data[0], data[1], data[2]].map((v) => v.toString(16).padStart(2, "0")).join("")}`);
             }
+            return;
+        }
+        if (tool === "wand" || tool === "object") {
+            const mode: SelectMode = shiftRef.current ? "add" : altRef.current ? "subtract" : selectModeRef.current;
+            void (tool === "wand" ? runWand(point, mode) : runObjectSelect(point, mode));
+            return;
+        }
+        if (tool === "quick") {
+            if (!selected) return;
+            const mode: SelectMode = shiftRef.current ? "add" : altRef.current ? "subtract" : selectModeRef.current;
+            if (mode === "new") {
+                setSelection(null);
+                selectionRef.current = null;
+            }
+            quickPreviewRef.current = null;
+            quickModeRef.current = mode;
+            quickActiveRef.current = true;
+            quickPendingRef.current = [point];
+            quickLastRef.current = point;
+            quickCursorRef.current = pointerToPainted(event);
+            void startQuick(selected, mode);
             return;
         }
         if (tool === "marquee" || tool === "lasso" || tool === "fill") {
@@ -611,10 +734,32 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     };
 
     const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+        // 自愈：按键已松开(buttons=0)却仍有绘制状态，说明 pointerup 丢失（如松手在浏览器窗口外）。
+        // 不清理会让捕获卡住、点击被吃、指针移动继续画框。
+        if (event.buttons === 0 && captureIdRef.current !== null) {
+            if (tool === "quick" && quickActiveRef.current) finishQuick();
+            clearPointerState();
+            return;
+        }
         const panning = panGestureRef.current;
         if (panning) {
             const p = pointerToPainted(event);
             setPan({ x: panning.panX + p.x - panning.x, y: panning.panY + p.y - panning.y });
+            return;
+        }
+        if (tool === "quick") {
+            quickCursorRef.current = pointerToPainted(event);
+            scheduleRender();
+            if (quickActiveRef.current) {
+                const point = pointerToCanvas(event);
+                const last = quickLastRef.current;
+                // 按笔刷半径 35% 采样路径点，点太多会拖慢生长，太少会漏掉颜色变化。
+                if (!last || Math.abs(point.x - last.x) + Math.abs(point.y - last.y) >= quickRadius * 0.35) {
+                    quickLastRef.current = point;
+                    quickPendingRef.current.push(point);
+                    if (!quickPumpRef.current) quickPumpRef.current = requestAnimationFrame(pumpQuick);
+                }
+            }
             return;
         }
         if ((tool === "marquee" || tool === "lasso" || tool === "fill") && selectStartRef.current) {
@@ -671,8 +816,14 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         }
     };
 
-    const onPointerUp = () => {
+    const onPointerUp = (event?: ReactPointerEvent<HTMLCanvasElement>) => {
+        // 释放指针捕获：松手若落在弹窗外，pointerup 可能不落到 canvas，捕获会一直卡住吃掉后续点击。
+        if (event && captureIdRef.current !== null && event.currentTarget.hasPointerCapture?.(captureIdRef.current)) {
+            event.currentTarget.releasePointerCapture(captureIdRef.current);
+        }
+        captureIdRef.current = null;
         const buffer = eraserRef.current;
+        if (tool === "quick" && quickActiveRef.current) finishQuick();
         // fill 工具单击（未拖拽）= 油漆桶填充点下连通区；拖拽则是选区填充，二者分开。
         if (tool === "fill" && !cropMode && !panGestureRef.current && selectionRef.current) {
             const pts = selectionRef.current.points;
@@ -702,7 +853,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     // 对选区执行删除(擦成透明)/填充。作用在选中图层的离屏 canvas 上。
     const applySelection = async (op: "delete" | "fill") => {
         const sel = selectionRef.current;
-        if (!sel || sel.points.length < 2 || !selected) { setError("请先在图片上框选区域"); return; }
+        if (!sel || (!sel.mask && sel.points.length < 2) || !selected) { setError("请先在图片上框选区域"); return; }
         const layer = selected;
         // 始终新建 canvas 复制内容再改：绝不原地改 layer.canvas，否则会污染 pushHistory 里保存的同一引用，撤销失效。
         let source: CanvasImageSource;
@@ -715,6 +866,27 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         if (!context) return;
         context.drawImage(source, 0, 0);
         pushHistory();
+        if (sel.mask) {
+            if (sel.mask.width !== canvas.width || sel.mask.height !== canvas.height) { setError("选区与当前图层尺寸不符，请重新选择"); return; }
+            const tint = maskToCanvas(sel.mask);
+            if (op === "delete") {
+                context.globalCompositeOperation = "destination-out";
+                context.drawImage(tint, 0, 0);
+            } else {
+                const solid = document.createElement("canvas");
+                solid.width = canvas.width; solid.height = canvas.height;
+                const sctx = solid.getContext("2d")!;
+                sctx.fillStyle = pickedColor;
+                sctx.fillRect(0, 0, solid.width, solid.height);
+                sctx.globalCompositeOperation = "destination-in";
+                sctx.drawImage(tint, 0, 0);
+                context.drawImage(solid, 0, 0);
+            }
+            setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas, rev: (item.rev || 0) + 1 } : item)));
+            setSelection(null);
+            scheduleRender();
+            return;
+        }
         const pts = sel.points.map((p) => layerToImage(p, layer, canvas.width, canvas.height));
         context.save();
         context.beginPath();
@@ -739,6 +911,142 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         setSelection(null);
         scheduleRender();
     };
+
+    // 取图层原图像素数据（智能选择的输入）。按 canvas/dataUrl 引用缓存，避免每次点击都全图 getImageData。
+    const layerPixels = async (layer: PixelEditLayer) => {
+        const key = layer.canvas ?? layer.dataUrl;
+        const cached = sourceCacheRef.current;
+        if (cached?.key === key) return cached;
+        let source: CanvasImageSource;
+        if (layer.canvas) source = layer.canvas;
+        else source = await loadImage(layer.dataUrl);
+        const canvas = document.createElement("canvas");
+        canvas.width = "naturalWidth" in source ? source.naturalWidth : source.width;
+        canvas.height = "naturalHeight" in source ? source.naturalHeight : source.height;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (!context) return null;
+        context.drawImage(source, 0, 0);
+        const entry = { key, canvas, image: context.getImageData(0, 0, canvas.width, canvas.height) };
+        sourceCacheRef.current = entry;
+        return entry;
+    };
+
+    // 按选区模式合并到现有选区：new 替换、add 并集、subtract 减去（原选区为空时保持原样）。
+    const applySelectMask = (mask: MaskBuffer, mode: SelectMode) => {
+        const next = combineMasks(selectionRef.current?.mask ?? null, mask, mode);
+        if (!next) return;
+        setSelection({ kind: "mask", points: [], mask: next });
+        scheduleRender();
+    };
+
+    // 魔棒：单击一点，按容差选出连通同色区。
+    const runWand = async (point: { x: number; y: number }, mode: SelectMode) => {
+        const layer = selected;
+        if (!layer) return;
+        const pixels = await layerPixels(layer);
+        if (!pixels) return;
+        const { image } = pixels;
+        const p = layerToImage(point, layer, image.width, image.height);
+        if (p.x < 0 || p.y < 0 || p.x >= image.width || p.y >= image.height) return;
+        applySelectMask(selectRegionAt(image, p.x, p.y, tolerance, 0.01, "small"), mode);
+    };
+
+    // 快速选择：降采样图上按笔画增量区域生长，拖动中每帧推进生长并实时刷新预览，松手放大回原图尺寸。
+    const pumpQuick = useCallback(() => {
+        quickPumpRef.current = 0;
+        const session = quickRef.current;
+        const meta = quickMetaRef.current;
+        if (!session || !meta || !quickActiveRef.current) return;
+        const pending = quickPendingRef.current;
+        if (pending.length) {
+            for (const p of pending) {
+                const q = layerToImage(p, meta.layer, meta.imageW, meta.imageH);
+                session.addPoint(q.x, q.y, meta.radius);
+            }
+            quickPendingRef.current = [];
+        }
+        const more = session.step(50000);
+        quickPreviewRef.current = session.peek();
+        scheduleRender();
+        if (more) quickPumpRef.current = requestAnimationFrame(pumpQuick);
+    }, [scheduleRender]);
+
+    const startQuick = async (layer: PixelEditLayer, mode: SelectMode) => {
+        const pixels = await layerPixels(layer);
+        if (!pixels || !quickActiveRef.current) return;
+        const { image } = pixels;
+        const base = mode !== "new" ? selectionRef.current?.mask ?? null : null;
+        const radius = Math.max(1, (quickRadius / layer.width) * image.width);
+        quickMetaRef.current = { layer, imageW: image.width, imageH: image.height, radius, base, mode };
+        quickRef.current = createQuickSelection(image, tolerance, 1024);
+        if (!quickPumpRef.current) quickPumpRef.current = requestAnimationFrame(pumpQuick);
+    };
+
+    const finishQuick = useCallback(() => {
+        quickActiveRef.current = false;
+        if (quickPumpRef.current) { cancelAnimationFrame(quickPumpRef.current); quickPumpRef.current = 0; }
+        quickCursorRef.current = null;
+        const session = quickRef.current;
+        const meta = quickMetaRef.current;
+        const pending = quickPendingRef.current;
+        quickRef.current = null;
+        quickMetaRef.current = null;
+        quickPendingRef.current = [];
+        quickLastRef.current = null;
+        if (session && meta) {
+            for (const p of pending) {
+                const q = layerToImage(p, meta.layer, meta.imageW, meta.imageH);
+                session.addPoint(q.x, q.y, meta.radius);
+            }
+            const small = session.finish("auto");
+            const full = upscaleMask(small, meta.imageW, meta.imageH);
+            const next = combineMasks(meta.base, full, meta.mode);
+            quickPreviewRef.current = null;
+            if (next) setSelection({ kind: "mask", points: [], mask: next });
+        } else {
+            quickPreviewRef.current = null;
+        }
+        scheduleRender();
+    }, [scheduleRender]);
+
+    // 对象选择：单击一点，以点击处小圆盘为前景种子，按颜色边界生长出整个对象（与快速选择同一套算法，点击即出结果）。
+    const runObjectSelect = async (point: { x: number; y: number }, mode: SelectMode) => {
+        const layer = selected;
+        if (!layer) return;
+        const pixels = await layerPixels(layer);
+        if (!pixels) return;
+        const { image } = pixels;
+        const p = layerToImage(point, layer, image.width, image.height);
+        if (p.x < 0 || p.y < 0 || p.x >= image.width || p.y >= image.height) return;
+        applySelectMask(selectRegionAt(image, p.x, p.y, tolerance + 10, 0.04), mode);
+    };
+    useEffect(() => () => {
+        cancelAnimationFrame(quickPumpRef.current);
+    }, []);
+    // 选中智能选择工具后预读图层像素并提前降采样，第一次点击不用等 getImageData / 降采样。
+    useEffect(() => {
+        if (tool !== "wand" && tool !== "quick" && tool !== "object") return;
+        if (!selected) return;
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            void layerPixels(selected).then((entry) => {
+                if (!cancelled && entry) prepareSelectionImage(entry.image, 1024);
+            });
+        }, 0);
+        return () => { cancelled = true; window.clearTimeout(timer); };
+    }, [tool, selected]);
+    // 切走快速选择工具时收掉未完成的拖动与预览。
+    useEffect(() => {
+        if (tool === "quick") return;
+        if (quickPumpRef.current) { cancelAnimationFrame(quickPumpRef.current); quickPumpRef.current = 0; }
+        quickActiveRef.current = false;
+        quickRef.current = null;
+        quickMetaRef.current = null;
+        quickPendingRef.current = [];
+        quickLastRef.current = null;
+        quickCursorRef.current = null;
+        if (quickPreviewRef.current) { quickPreviewRef.current = null; scheduleRender(); }
+    }, [tool, scheduleRender]);
 
     // 油漆桶：fill 工具单击时，从点击像素做 flood fill 填充连通的同色区域。
     const fillAtPoint = async (point: { x: number; y: number }) => {
@@ -818,7 +1126,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     // 复制选区：把选区内的像素提取成一个新图层，可独立移动/编辑。
     const copySelection = async () => {
         const sel = selectionRef.current;
-        if (!sel || sel.points.length < 2 || !selected) { setError("请先框选区域"); return; }
+        if (!sel || (!sel.mask && sel.points.length < 2) || !selected) { setError("请先框选区域"); return; }
         const layer = selected;
         let source: HTMLCanvasElement;
         if (layer.canvas) source = layer.canvas;
@@ -827,6 +1135,34 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             source = document.createElement("canvas");
             source.width = image.width; source.height = image.height;
             source.getContext("2d")?.drawImage(image, 0, 0);
+        }
+        if (sel.mask) {
+            if (sel.mask.width !== source.width || sel.mask.height !== source.height) { setError("选区与当前图层尺寸不符，请重新选择"); return; }
+            const picked = document.createElement("canvas");
+            picked.width = source.width; picked.height = source.height;
+            const pctx = picked.getContext("2d");
+            if (!pctx) return;
+            pctx.drawImage(source, 0, 0);
+            pctx.globalCompositeOperation = "destination-in";
+            pctx.drawImage(maskToCanvas(sel.mask), 0, 0);
+            const bounds = findContentBounds(pctx.getImageData(0, 0, picked.width, picked.height).data, picked.width, picked.height);
+            if (!bounds) { setError("选区内没有内容"); return; }
+            const cut = document.createElement("canvas");
+            cut.width = bounds.width; cut.height = bounds.height;
+            cut.getContext("2d")?.drawImage(picked, -bounds.x, -bounds.y);
+            const box = fitToStage(bounds.width, bounds.height, size);
+            const newLayer: PixelEditLayer = {
+                id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                title: "复制选区", dataUrl: cut.toDataURL("image/png"), canvas: cut, visible: true,
+                x: box.x, y: box.y, width: box.width, height: box.height, rotation: 0, opacity: 1,
+            };
+            pushHistory();
+            setLayers((prev) => [...prev, newLayer]);
+            setSelectedId(newLayer.id);
+            setSelection(null);
+            setTool("move");
+            scheduleRender();
+            return;
         }
         const toImage = (value: { x: number; y: number }) => layerToImage(value, layer, source.width, source.height);
         const imgPts = sel.points.map(toImage);
@@ -869,7 +1205,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     // 添加蒙版：保留选区内内容，选区外擦成透明（等效于建立选区蒙版）。
     const addMask = async () => {
         const sel = selectionRef.current;
-        if (!sel || sel.points.length < 2 || !selected) { setError("请先框选要保留的区域"); return; }
+        if (!sel || (!sel.mask && sel.points.length < 2) || !selected) { setError("请先框选要保留的区域"); return; }
         const layer = selected;
         let source: HTMLCanvasElement;
         if (layer.canvas) source = layer.canvas;
@@ -878,6 +1214,21 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             source = document.createElement("canvas");
             source.width = image.width; source.height = image.height;
             source.getContext("2d")?.drawImage(image, 0, 0);
+        }
+        if (sel.mask) {
+            if (sel.mask.width !== source.width || sel.mask.height !== source.height) { setError("选区与当前图层尺寸不符，请重新选择"); return; }
+            const masked = document.createElement("canvas");
+            masked.width = source.width; masked.height = source.height;
+            const mctx = masked.getContext("2d");
+            if (!mctx) return;
+            mctx.drawImage(source, 0, 0);
+            mctx.globalCompositeOperation = "destination-in";
+            mctx.drawImage(maskToCanvas(sel.mask), 0, 0);
+            pushHistory();
+            setLayers((prev) => prev.map((item) => (item.id === layer.id ? { ...item, canvas: masked, rev: (item.rev || 0) + 1 } : item)));
+            setSelection(null);
+            scheduleRender();
+            return;
         }
         const toImage = (value: { x: number; y: number }) => layerToImage(value, layer, source.width, source.height);
         const pts = sel.points.map(toImage);
@@ -1035,6 +1386,10 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         const snap = statesRef.current.get(target.id);
         if (snap) applySnapshot(snap);
         setActiveIndex(index);
+        setSelection(null); // mask 选区绑定图层尺寸，切图后失效
+        quickPreviewRef.current = null;
+        quickActiveRef.current = false;
+        quickRef.current = null;
         setError("");
     };
 
@@ -1077,16 +1432,23 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
                         { key: "rect", label: "矩形选框", icon: <Square className="size-4" />, onClick: () => { setMarqueeShape("rect"); setTool("marquee"); setCropMode(false); } },
                         { key: "ellipse", label: "椭圆选框", icon: <Circle className="size-4" />, onClick: () => { setMarqueeShape("ellipse"); setTool("marquee"); setCropMode(false); } },
                     ] }}>
-                        <Tooltip title="选框 (M)"><button type="button" className={`${iconToolbar} ${tool === "marquee" ? iconToolbarActive : ""}`}><Square className="size-4" /></button></Tooltip>
+                        <button type="button" title="选框 (M)" aria-label="选框 (M)" className={`${iconToolbar} ${tool === "marquee" ? iconToolbarActive : ""}`}><Square className="size-4" /></button>
                     </Dropdown>
                     <Tooltip title="套索 (L)"><button type="button" className={`${iconToolbar} ${tool === "lasso" ? iconToolbarActive : ""}`} onClick={() => { setTool("lasso"); setCropMode(false); }}><Lasso className="size-4" /></button></Tooltip>
+                    <Dropdown trigger={["click"]} menu={{ items: [
+                        { key: "wand", label: "魔棒工具（点击选同色区）", icon: <WandSparkles className="size-4" />, onClick: () => { setTool("wand"); setCropMode(false); } },
+                        { key: "quick", label: "快速选择（拖动涂抹选取）", icon: <Sparkles className="size-4" />, onClick: () => { setTool("quick"); setCropMode(false); } },
+                        { key: "object", label: "对象选择（点击智能抠出对象）", icon: <Scan className="size-4" />, onClick: () => { setTool("object"); setCropMode(false); } },
+                    ] }}>
+                        <button type="button" title="智能选择（魔棒 / 快速选择 / 对象选择）" aria-label="智能选择（魔棒 / 快速选择 / 对象选择）" className={`${iconToolbar} ${tool === "wand" || tool === "quick" || tool === "object" ? iconToolbarActive : ""}`}><WandSparkles className="size-4" /></button>
+                    </Dropdown>
                     <Tooltip title="取色器 (I)"><button type="button" className={`${iconToolbar} ${tool === "picker" ? iconToolbarActive : ""}`} onClick={() => { setTool("picker"); setCropMode(false); }}><Pipette className="size-4" /></button></Tooltip>
                     <Tooltip title="填充 (G)"><button type="button" className={`${iconToolbar} ${tool === "fill" ? iconToolbarActive : ""}`} onClick={() => { setTool("fill"); setCropMode(false); }}><PaintBucket className="size-4" /></button></Tooltip>
                     <ToolDivider />
                     <Tooltip title="添加图片 / PSD"><label className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs transition hover:bg-current/10"><ImagePlus className="size-4" />添加图片<input type="file" accept="image/*,.psd,image/vnd.adobe.photoshop" className="hidden" onChange={(event) => { handleFile(event.target.files?.[0]); event.target.value = ""; }} /></label></Tooltip>
                     <Tooltip title="裁剪 (C)"><button type="button" className={`${iconToolbar} ${cropMode ? iconToolbarActive : ""}`} onClick={() => cropMode ? cancelCrop() : (setTool("move"), setCropMode(true))}><Crop className="size-4" /></button></Tooltip>
                     <Dropdown trigger={["click"]} menu={splitMenu} placement="bottomRight">
-                        <Tooltip title="切图（切片）"><button type="button" className={iconToolbar}><Scissors className="size-4" /></button></Tooltip>
+                        <button type="button" title="切图（切片）" aria-label="切图（切片）" className={iconToolbar}><Scissors className="size-4" /></button>
                     </Dropdown>
                     <Tooltip title="下载图片"><button type="button" className={iconToolbar} onClick={() => void downloadImage()}><Download className="size-4" /></button></Tooltip>
                     <ToolDivider />
@@ -1114,7 +1476,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
                             onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
                             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOver(false); }}
                             onDrop={handleDrop}>
-                            <canvas ref={previewRef} className="block cursor-crosshair touch-none rounded-sm" style={{ width: size.width || "100%", height: size.height || "100%" }} onWheel={onWheel} onDoubleClick={fitView} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} />
+                            <canvas ref={previewRef} className="block cursor-crosshair touch-none rounded-sm" style={{ width: size.width || "100%", height: size.height || "100%" }} onWheel={onWheel} onDoubleClick={fitView} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onPointerLeave={() => { if (quickCursorRef.current) { quickCursorRef.current = null; scheduleRender(); } }} />
                         </div>
                         {cropMode ? (
                             <div className="flex items-center justify-center gap-2 rounded-lg border border-blue-500/40 bg-blue-500/5 p-2 text-xs">
@@ -1143,16 +1505,55 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
                                 })}
                             </div>
                         ) : null}
-                        {tool === "marquee" || tool === "lasso" || tool === "fill" || tool === "picker" ? (
-                            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-black/10 p-2 text-xs dark:border-white/10">
-                                <input type="color" value={pickedColor} onChange={(e) => setPickedColor(e.target.value)} className="size-7 cursor-pointer rounded border border-black/10 bg-transparent p-0.5 dark:border-white/10" title="填充颜色" />
-                                <span className="font-mono tabular-nums">rgb({hexToRgb(pickedColor)})</span>
-                                <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
-                                <Button size="small" icon={<Copy className="size-3.5" />} onClick={() => void copySelection()} disabled={!selection}>复制选区</Button>
-                                <Button size="small" icon={<Eye className="size-3.5" />} onClick={() => void addMask()} disabled={!selection}>添加蒙版</Button>
-                                <Button size="small" icon={<Trash2 className="size-3.5" />} onClick={() => void applySelection("delete")} disabled={!selection}>删除选区</Button>
-                                <Button size="small" icon={<PaintBucket className="size-3.5" />} onClick={() => void applySelection("fill")} disabled={!selection}>填充选区</Button>
-                                <span className="opacity-45">{tool === "picker" ? "点击图片取色，显示 RGB" : tool === "fill" ? "框选后填充" : "拖拽框选 / 套索绘制"}</span>
+                        {tool === "marquee" || tool === "lasso" || tool === "fill" || tool === "picker" || tool === "wand" || tool === "quick" || tool === "object" ? (
+                            <div className="flex flex-col gap-2 rounded-lg border border-black/10 p-2 text-xs dark:border-white/10">
+                                {(tool === "wand" || tool === "quick" || tool === "object") ? (
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                        <input type="color" value={pickedColor} onChange={(e) => setPickedColor(e.target.value)} className="size-7 cursor-pointer rounded border border-black/10 bg-transparent p-0.5 dark:border-white/10" title="填充颜色" />
+                                        <span className="font-mono tabular-nums">rgb({hexToRgb(pickedColor)})</span>
+                                        <span className="h-5 w-px bg-black/10 dark:bg-white/10" />
+                                        <div className="flex items-center gap-0.5 rounded-md border border-black/10 p-0.5 dark:border-white/10">
+                                            {([
+                                                { key: "new", icon: <Square className="size-3.5" />, title: "新选区" },
+                                                { key: "add", icon: <SquarePlus className="size-3.5" />, title: "添加到选区 (Shift)" },
+                                                { key: "subtract", icon: <SquareMinus className="size-3.5" />, title: "从选区减去 (Alt)" },
+                                            ] as const).map((item) => (
+                                                <Tooltip key={item.key} title={item.title}>
+                                                    <button type="button" aria-label={item.title} aria-pressed={selectMode === item.key}
+                                                        className={`grid size-6 place-items-center rounded transition ${selectMode === item.key ? "bg-blue-500 text-white" : "hover:bg-black/5 dark:hover:bg-white/10"}`}
+                                                        onClick={() => { selectModeRef.current = item.key; setSelectMode(item.key); }}>
+                                                        {item.icon}
+                                                    </button>
+                                                </Tooltip>
+                                            ))}
+                                        </div>
+                                        <span className="h-5 w-px bg-black/10 dark:bg-white/10" />
+                                        <div className="flex items-center gap-2">
+                                            <span className="opacity-70">容差</span>
+                                            <Slider className="w-48" min={2} max={100} value={tolerance} onChange={setTolerance} tooltip={{ formatter: (v) => `${v}` }} />
+                                            <span className="w-6 text-right tabular-nums opacity-70">{tolerance}</span>
+                                        </div>
+                                        {tool === "quick" ? (
+                                            <div className="flex items-center gap-2">
+                                                <span className="opacity-70">笔刷</span>
+                                                <Slider className="w-48" min={8} max={120} value={quickRadius} onChange={setQuickRadius} tooltip={{ formatter: (v) => `${v}` }} />
+                                                <span className="w-7 text-right tabular-nums opacity-70">{quickRadius}</span>
+                                            </div>
+                                        ) : null}
+                                    </div>
+                                ) : null}
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {tool !== "wand" && tool !== "quick" && tool !== "object" ? <>
+                                        <input type="color" value={pickedColor} onChange={(e) => setPickedColor(e.target.value)} className="size-7 cursor-pointer rounded border border-black/10 bg-transparent p-0.5 dark:border-white/10" title="填充颜色" />
+                                        <span className="font-mono tabular-nums">rgb({hexToRgb(pickedColor)})</span>
+                                        <span className="mx-1 h-5 w-px bg-black/10 dark:bg-white/10" />
+                                    </> : null}
+                                    <Button size="small" icon={<Copy className="size-3.5" />} onClick={() => void copySelection()} disabled={!selection}>复制选区</Button>
+                                    <Button size="small" icon={<Eye className="size-3.5" />} onClick={() => void addMask()} disabled={!selection}>添加蒙版</Button>
+                                    <Button size="small" icon={<Trash2 className="size-3.5" />} onClick={() => void applySelection("delete")} disabled={!selection}>删除选区</Button>
+                                    <Button size="small" icon={<PaintBucket className="size-3.5" />} onClick={() => void applySelection("fill")} disabled={!selection}>填充选区</Button>
+                                    <span className="opacity-45">{tool === "picker" ? "点击图片取色，显示 RGB" : tool === "fill" ? "框选后填充" : tool === "wand" ? "点击选取同色区域；Shift 加选 / Alt 减选" : tool === "quick" ? "按住拖动画笔涂抹，实时生成选区；Shift 加选 / Alt 减选" : tool === "object" ? "点击对象智能抠出；Shift 加选 / Alt 减选" : "拖拽框选 / 套索绘制"}</span>
+                                </div>
                             </div>
                         ) : null}
                         {error ? <div className="text-xs text-red-500">{error}</div> : null}
