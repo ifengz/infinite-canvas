@@ -944,7 +944,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             scheduleRender();
             return;
         }
-        if (mode === "add" && base) return;
+        if (mode === "add") return; // 加选不会清掉已有选区（含框选/套索 points 选区）
         setSelection(null);
         scheduleRender();
     };
