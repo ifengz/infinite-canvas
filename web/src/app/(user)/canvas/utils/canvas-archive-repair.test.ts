@@ -38,12 +38,13 @@ test("upstream links are swapped for server addresses wherever they are referenc
     const repaired = { "https://up/0.png": o0 };
     const group = node("group", { ...done, content: "/api/files/src/content", naturalWidth: 800, layers: [{ id: "layer-0", title: "背景", content: "https://up/0.png", visible: true }, { id: "layer-1", title: "图层 1", content: "https://up/9.png", visible: true }] });
     const extracted = node("extracted", { status: "success", content: "https://up/0.png", naturalHeight: 600 });
-    const untouched = node("other", { ...done, content: "https://up/1.png" });
+    // 有图层但一处都没换的节点保持原对象，不跟着重渲染。
+    const untouched = node("other", { ...done, content: "/api/files/src/content", layers: [{ id: "layer-0", title: "背景", content: "https://up/9.png", visible: true }] });
     const prev = [group, extracted, untouched];
     const next = replaceArchivedImages(prev, repaired);
     assert.equal(next[0].metadata.layers[0].content, o0);
     assert.equal(next[0].metadata.layers[0].storageKey, "server:o0");
-    assert.equal(next[0].metadata.layers[1].content, "https://up/9.png");
+    assert.equal(next[0].metadata.layers[1], group.metadata.layers[1]);
     assert.equal(next[0].metadata.content, "/api/files/src/content");
     assert.equal(next[1].metadata.content, o0);
     assert.equal(next[1].metadata.storageKey, "server:o0");

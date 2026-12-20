@@ -4,7 +4,7 @@ import { executeParameterTranslation, findParameterTranslation, normalizeTransla
 import { isMiniMaxChannel, miniMaxModels } from "@/lib/minimax-video";
 import { dataUrlToFile, detectedImageMime, imageMime, readImageMeta } from "@/lib/image-utils";
 import { hasTransparentPixels } from "@/app/(user)/canvas/utils/canvas-pixel-geometry";
-import { repairedImageURLs, taskImageURLs } from "@/app/(user)/canvas/utils/canvas-archive-repair";
+import { objectId, repairedImageURLs, taskImageURLs } from "@/app/(user)/canvas/utils/canvas-archive-repair";
 import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
 import { isMimoChannel, mimoModels } from "@/lib/mimo-tts";
 import { isMiniMaxOfficialBaseUrl, miniMaxImageModels, modelChannelAttributionHeaders, modelChannelDefaultBaseUrls } from "@/lib/model-channel";
@@ -1121,11 +1121,11 @@ async function syncGeneratedImages(images: GeneratedImage[]) {
 
 // 任务接口把已归档的结果直接给成服务端地址：它已经是服务端文件，不必再下载重传，地址里就是对象 ID。
 async function archivedImageStorage(url: string, fallback?: { bytes?: number; mimeType?: string }): Promise<UploadedImage | null> {
-    const stored = /^\/api\/files\/([^/?#]+)\/content$/.exec(url);
+    const stored = objectId(url);
     if (!stored) return null;
     const token = useUserStore.getState().token;
-    const [info, meta] = await Promise.all([fetch(`/api/files/${stored[1]}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined).then((response) => response.json() as Promise<{ data?: { bytes?: number; mimeType?: string } | null>).catch(() => null), readImageMeta(url)]);
-    return { url, storageKey: `server:${stored[1]}`, width: meta.width, height: meta.height, bytes: info?.data?.bytes || fallback?.bytes || 0, mimeType: info?.data?.mimeType || fallback?.mimeType || "" };
+    const [info, meta] = await Promise.all([fetch(`/api/files/${stored}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined).then((response) => response.json() as Promise<{ data?: { bytes?: number; mimeType?: string } | null }).catch(() => null), readImageMeta(url)]);
+    return { url, storageKey: `server:${stored}`, width: meta.width, height: meta.height, bytes: info?.data?.bytes || fallback?.bytes || 0, mimeType: info?.data?.mimeType || fallback?.mimeType || "" };
 }
 
 async function syncCanvasImageTask(task: CanvasImageTask, resultId = task.started_at): Promise<CanvasImageTask> {

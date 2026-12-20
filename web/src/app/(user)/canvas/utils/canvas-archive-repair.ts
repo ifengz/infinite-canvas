@@ -1,7 +1,8 @@
 import type { CanvasNodeData } from "../types";
 
 const externalImage = (url?: string) => /^https?:\/\//i.test(url || "");
-const objectId = (url: string) => /^\/api\/files\/([^/?#]+)\/content$/.exec(url)?.[1];
+/** 服务端文件地址里的对象 ID；不是服务端文件地址时为空。 */
+export const objectId = (url: string) => /^\/api\/files\/([^/?#]+)\/content$/.exec(url)?.[1];
 
 /** 已完成却还指着上游外链、又没有转存的节点（含图层）：上游链接是临时的，等归档就绪后要换成服务端地址。调用方先筛好图片节点。 */
 export function needsArchiveRepair(node: CanvasNodeData) {
@@ -52,10 +53,12 @@ export function replaceArchivedImages(nodes: CanvasNodeData[], repaired: Readonl
     const next = nodes.map((node) => {
         const metadata = node.metadata;
         const content = swap(metadata?.content);
-        const layers = metadata?.layers?.map((layer) => {
+        const swapped = metadata?.layers?.map((layer) => {
             const nextContent = swap(layer.content);
             return nextContent ? { ...layer, content: nextContent, storageKey: `server:${objectId(nextContent)}` } : layer;
         });
+        // 没有图层被换时保留原数组，免得无关的图层组节点跟着重渲染。
+        const layers = swapped?.some((layer, index) => layer !== metadata?.layers?.[index]) ? swapped : undefined;
         return content || layers
             ? { ...node, metadata: { ...metadata, ...(content ? { content, storageKey: `server:${objectId(content)}` } : {}), ...(layers ? { layers } : {}) } }
             : node;
