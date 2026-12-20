@@ -1124,7 +1124,7 @@ async function archivedImageStorage(url: string, fallback?: { bytes?: number; mi
     const stored = objectId(url);
     if (!stored) return null;
     const token = useUserStore.getState().token;
-    const [info, meta] = await Promise.all([fetch(`/api/files/${stored}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined).then((response) => response.json() as Promise<{ data?: { bytes?: number; mimeType?: string } | null }).catch(() => null), readImageMeta(url)]);
+    const [info, meta] = await Promise.all([fetch(`/api/files/${stored}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined).then((response) => response.json() as Promise<{ data?: { bytes?: number; mimeType?: string } | null }>).catch(() => null), readImageMeta(url)]);
     return { url, storageKey: `server:${stored}`, width: meta.width, height: meta.height, bytes: info?.data?.bytes || fallback?.bytes || 0, mimeType: info?.data?.mimeType || fallback?.mimeType || "" };
 }
 
