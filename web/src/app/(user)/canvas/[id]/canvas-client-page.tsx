@@ -37,6 +37,7 @@ import { applyCameraPrompt } from "../utils/canvas-camera";
 import { GROUP_PADDING, findContainingGroupId, findGroupDropTarget, getNodeBounds, placeImageResults, snapNodesIntoGroup } from "../utils/canvas-group";
 import { canvasVisibleNodeIds, wheelDeltaPixels } from "../utils/canvas-viewport";
 import { isProgressOnlyUpdate } from "../utils/canvas-history";
+import { needsArchiveRepair, replaceArchivedImages } from "../utils/canvas-archive-repair";
 import {
     calculateCanvasAlignment,
     createCanvasAlignmentContext,
@@ -173,6 +174,11 @@ const CONNECTION_NODE_HIT_PADDING = 32;
 const NODE_STATUS_LOADING = "loading" as const;
 const NODE_STATUS_SUCCESS = "success" as const;
 const NODE_STATUS_ERROR = "error" as const;
+// 上游链接是临时的，结果靠服务端归档兜底；归档是异步的，完成后这段时间内隔一会儿重拉一次任务换地址。
+const ARCHIVE_REPAIR_WINDOW_MS = 15 * 60 * 1000;
+const ARCHIVE_REPAIR_INTERVAL_MS = 30 * 1000;
+// 每轮最多重拉几个，外链节点多时分散到后面的轮次，避免打开画布瞬间一堆请求。
+const ARCHIVE_REPAIR_BATCH = 5;
 const AGENT_PRIMARY_SCRIPT_NODE_SIZE = { width: 550, height: 600 };
 const VIDEO_PREVIEW_CONTROL_CLASS = "flex size-9 items-center justify-center rounded-lg text-white transition-colors hover:bg-white/10";
 const IMAGE_PROMPT_REVERSE_PRESET = `请根据参考图片反推一段适合用于 AI 生图的提示词。
@@ -594,6 +600,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const nodeTaskRunsRef = useRef(new Map<string, CanvasNodeTaskRun>());
     const pollingVideoNodeIdsRef = useRef(new Map<string, AbortController>());
     const pollingImageNodeIdsRef = useRef(new Map<string, AbortController>());
+    const archiveRepairAtRef = useRef(new Map<string, number>());
     const pollingAudioNodeIdsRef = useRef(new Map<string, AbortController>());
 
     const rememberNodeTask = useCallback(<T extends CanvasImageTask | CanvasAudioTask | VideoResponse,>(nodeId: string, id: string | undefined, task: T) => {
@@ -947,14 +954,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [projectId, projectLoaded, updateProject]);
 
     // 轮询只回写进度、耗时时不算一次编辑：跟着更新撤销栈的基准，否则每 5 秒一条进度都会占掉一步撤销记录。
-    const setPolledNodes = useCallback((update: (prev: CanvasNodeData[]) => CanvasNodeData[]) => {
+    // notAnEdit：这次回写整体不算编辑（如把过期外链换成归档地址），同样只跟基准。
+    const setPolledNodes = useCallback((update: (prev: CanvasNodeData[]) => CanvasNodeData[], notAnEdit = false) => {
         const results = new Map<CanvasNodeData[], CanvasNodeData[]>();
         setNodes((prev) => {
             const cached = results.get(prev);
             if (cached) return cached;
             const next = update(prev);
             results.set(prev, next);
-            if (isProgressOnlyUpdate(prev, next) && lastHistoryRef.current?.nodes === prev) lastHistoryRef.current.nodes = next;
+            if ((notAnEdit || isProgressOnlyUpdate(prev, next)) && lastHistoryRef.current?.nodes === prev) lastHistoryRef.current.nodes = next;
             return next;
         });
     }, []);
@@ -1008,6 +1016,41 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         pollingImageNodeIdsRef.current.delete(node.id);
                     });
             });
+            // 已完成却还指着上游外链的节点：重拉任务，把接口换好的归档地址写回节点和图层（含从图层组提取出来的单层）。
+            // 页面有保存错误时不动，免得修复只进了冲突草稿。
+            if (!useCanvasStore.getState().errors[projectId]) {
+                const now = Date.now();
+                nodesRef.current.filter((node) => {
+                    if (!isCanvasImageNodeType(node.type) || !needsArchiveRepair(node) || pollingImageNodeIdsRef.current.has(node.id)) return false;
+                    const last = archiveRepairAtRef.current.get(node.id);
+                    if (last === undefined) return true;
+                    const finishedAt = (node.metadata?.startedAt || 0) + (node.metadata?.durationMs || 0);
+                    return now - finishedAt < ARCHIVE_REPAIR_WINDOW_MS && now - last >= ARCHIVE_REPAIR_INTERVAL_MS;
+                }).slice(0, ARCHIVE_REPAIR_BATCH).forEach((node) => {
+                    const controller = new AbortController();
+                    pollingImageNodeIdsRef.current.set(node.id, controller);
+                    archiveRepairAtRef.current.set(node.id, now);
+                    void pollCanvasImageTaskStatus(node.metadata?.imageTaskId || "", controller.signal)
+                        .then((task) => {
+                            if (controller.signal.aborted) return;
+                            const repaired = task.repaired_urls;
+                            if (!repaired || !Object.keys(repaired).length) return;
+                            const swap = (items: CanvasNodeData[]) => replaceArchivedImages(items, repaired);
+                            // 撤销栈里的旧快照一起换，免得撤销后旧链接又回来。
+                            const swapHistory = () => { for (const entry of [...historyRef.current.past, ...historyRef.current.future]) entry.nodes = swap(entry.nodes); };
+                            swapHistory();
+                            // 有编辑还没提交时，旧快照要等那次提交后才进栈，晚一点再扫一遍。
+                            // shortcut: 只补扫一次，用户连续编辑超过 1 秒不停手时那一条快照会留着旧链接，下次打开画布再修。
+                            window.setTimeout(swapHistory, 1000);
+                            // 换地址不算一次编辑，不占撤销记录。
+                            setPolledNodes(swap, true);
+                        })
+                        .catch(() => undefined)
+                        .finally(() => {
+                            pollingImageNodeIdsRef.current.delete(node.id);
+                        });
+                });
+            }
             const audioTargets = nodesRef.current.filter((node) => node.type === CanvasNodeType.Audio && node.metadata?.status === NODE_STATUS_LOADING && !node.metadata.content && node.metadata.audioTaskId);
             audioTargets.forEach((node) => {
                 if (pollingAudioNodeIdsRef.current.has(node.id) || !node.metadata?.audioTaskId) return;

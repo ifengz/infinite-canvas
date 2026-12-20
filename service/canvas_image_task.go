@@ -106,7 +106,40 @@ func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageT
 }
 
 func GetUserCanvasImageTask(userID string, id string) (model.CanvasImageTask, bool, error) {
-	return repository.GetUserCanvasImageTask(strings.TrimSpace(userID), strings.TrimSpace(id))
+	task, found, err := repository.GetUserCanvasImageTask(strings.TrimSpace(userID), strings.TrimSpace(id))
+	if err != nil || !found {
+		return task, found, err
+	}
+	tasks := []model.CanvasImageTask{task}
+	if err = attachImageArchives(tasks); err != nil {
+		log.Printf("load image archives failed: task=%s err=%v", task.ID, err)
+	}
+	return tasks[0], true, nil
+}
+
+// attachImageArchives 给已完成且带图的任务挂上归档记录，任务接口据此把已归档的结果换成服务端地址。
+func attachImageArchives(tasks []model.CanvasImageTask) error {
+	ids := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		if task.Status == "completed" && task.ImageURL != "" {
+			ids = append(ids, task.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	jobs, err := repository.ImageArchives(ids)
+	if err != nil {
+		return err
+	}
+	for index := range tasks {
+		for _, job := range jobs {
+			if job.TaskID == tasks[index].ID {
+				tasks[index].Archives = append(tasks[index].Archives, job)
+			}
+		}
+	}
+	return nil
 }
 
 func ListUserCanvasImageTasks(userID string, sources []string, limit int) ([]map[string]any, error) {
@@ -167,6 +200,9 @@ func BatchUserCanvasImageTasks(userID string, ids []string) ([]map[string]any, e
 	if err != nil {
 		return nil, err
 	}
+	if err = attachImageArchives(tasks); err != nil {
+		log.Printf("load image archives failed: user=%s err=%v", userID, err)
+	}
 	result := make([]map[string]any, 0, len(tasks))
 	for _, task := range tasks {
 		result = append(result, CanvasImageTaskResponse(task))
@@ -212,12 +248,16 @@ func CanvasImageTaskResponse(task model.CanvasImageTask) map[string]any {
 		"updatedAt":      task.UpdatedAt,
 	}
 	if task.ImageURL != "" {
-		result["url"] = task.ImageURL
-		result["image_url"] = task.ImageURL
+		url, urls, sourceURLs, storageKey := archivedImageResult(task)
+		result["url"] = url
+		result["image_url"] = url
 		if len(task.ImageURLs) > 0 {
-			result["image_urls"] = task.ImageURLs
+			result["image_urls"] = urls
 		}
-		result["storageKey"] = task.StorageKey
+		if len(sourceURLs) > 0 {
+			result["source_urls"] = sourceURLs
+		}
+		result["storageKey"] = storageKey
 		result["width"] = task.Width
 		result["height"] = task.Height
 		result["mimeType"] = task.MimeType
@@ -231,6 +271,38 @@ func CanvasImageTaskResponse(task model.CanvasImageTask) map[string]any {
 		result["error_detail"] = task.ErrorDetail
 	}
 	return result
+}
+
+// archivedImageResult 把已归档的外链结果换成服务端地址：上游链接是临时的，过期后画布节点会白屏，归档副本由服务端自己保存。
+// 只换 ready 的位置，pending、failed 保持原链接；原链接一并返回，画布按原链接把还指着它的节点换过来。
+func archivedImageResult(task model.CanvasImageTask) (string, []string, []string, string) {
+	urls, sources, storageKey := task.ImageURLs, []string(nil), task.StorageKey
+	if len(urls) == 0 {
+		urls = []string{task.ImageURL}
+	}
+	for index, url := range urls {
+		if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+			continue
+		}
+		for _, job := range task.Archives {
+			if job.Position != index || job.Status != "ready" || job.ObjectID == "" {
+				continue
+			}
+			if sources == nil {
+				sources = append([]string{}, urls...)
+				urls = append([]string{}, urls...)
+			}
+			urls[index] = "/api/files/" + job.ObjectID + "/content"
+			if index == 0 && storageKey == "" {
+				storageKey = "server:" + job.ObjectID
+			}
+			break
+		}
+	}
+	if sources == nil {
+		return task.ImageURL, task.ImageURLs, nil, task.StorageKey
+	}
+	return urls[0], urls, sources, storageKey
 }
 
 func normalizeCanvasImageTaskSource(source string) string {

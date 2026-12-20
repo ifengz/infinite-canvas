@@ -2,8 +2,9 @@ import axios from "axios";
 import { executeParameterTranslation, findParameterTranslation, normalizeTranslationAspectRatio, translationBody, translationHeaders, type TranslationInput } from "./channel-parameter-translation";
 
 import { isMiniMaxChannel, miniMaxModels } from "@/lib/minimax-video";
-import { dataUrlToFile, detectedImageMime, imageMime } from "@/lib/image-utils";
+import { dataUrlToFile, detectedImageMime, imageMime, readImageMeta } from "@/lib/image-utils";
 import { hasTransparentPixels } from "@/app/(user)/canvas/utils/canvas-pixel-geometry";
+import { repairedImageURLs, taskImageURLs } from "@/app/(user)/canvas/utils/canvas-archive-repair";
 import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
 import { isMimoChannel, mimoModels } from "@/lib/mimo-tts";
 import { isMiniMaxOfficialBaseUrl, miniMaxImageModels, modelChannelAttributionHeaders, modelChannelDefaultBaseUrls } from "@/lib/model-channel";
@@ -63,6 +64,10 @@ export type CanvasImageTask = {
     url?: string;
     image_url?: string;
     image_urls?: string[];
+    /** 任务接口把已归档的结果换成服务端地址时，按下标带回对应的上游原链接。 */
+    source_urls?: string[];
+    /** 前端整理后的「上游原链接 → 服务端地址」，画布按它把还指着旧链接的节点换过来。 */
+    repaired_urls?: Record<string, string>;
     imageStorage?: Array<UploadedImage | null>;
     storageKey?: string;
     width?: number;
@@ -1114,14 +1119,23 @@ async function syncGeneratedImages(images: GeneratedImage[]) {
     }));
 }
 
+// 任务接口把已归档的结果直接给成服务端地址：它已经是服务端文件，不必再下载重传，地址里就是对象 ID。
+async function archivedImageStorage(url: string, fallback?: { bytes?: number; mimeType?: string }): Promise<UploadedImage | null> {
+    const stored = /^\/api\/files\/([^/?#]+)\/content$/.exec(url);
+    if (!stored) return null;
+    const token = useUserStore.getState().token;
+    const [info, meta] = await Promise.all([fetch(`/api/files/${stored[1]}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined).then((response) => response.json() as Promise<{ data?: { bytes?: number; mimeType?: string } | null>).catch(() => null), readImageMeta(url)]);
+    return { url, storageKey: `server:${stored[1]}`, width: meta.width, height: meta.height, bytes: info?.data?.bytes || fallback?.bytes || 0, mimeType: info?.data?.mimeType || fallback?.mimeType || "" };
+}
+
 async function syncCanvasImageTask(task: CanvasImageTask, resultId = task.started_at): Promise<CanvasImageTask> {
     if (!["completed", "complete", "done", "succeeded", "success"].includes((task.status || "").toLowerCase())) return task;
-    const urls = [...new Set([...(task.image_urls || []), task.image_url || task.url || ""].map((url) => url.trim()).filter(Boolean))];
-    const imageStorage = await Promise.all(urls.map((url, index) => autoSyncImage(url, `${task.id}:${resultId}:${index}`, index === 0 ? task.storageKey : undefined, index === 0 ? task.mimeType : undefined)));
+    const { urls } = taskImageURLs(task);
+    const imageStorage = await Promise.all(urls.map(async (url, index) => (await archivedImageStorage(url, index === 0 ? { bytes: task.bytes, mimeType: task.mimeType } : undefined)) ?? autoSyncImage(url, `${task.id}:${resultId}:${index}`, index === 0 ? task.storageKey : undefined, index === 0 ? task.mimeType : undefined)));
     if (!imageStorage.some(Boolean)) return task;
     const syncedUrls = urls.map((url, index) => imageStorage[index]?.url || url);
     const stored = imageStorage[0];
-    return { ...task, ...(stored ? { storageKey: stored.storageKey, bytes: stored.bytes, mimeType: stored.mimeType } : {}), url: syncedUrls[0], image_url: syncedUrls[0], ...(task.image_urls?.length ? { image_urls: syncedUrls } : {}), imageStorage };
+    return { ...task, source_urls: undefined, repaired_urls: repairedImageURLs(task, syncedUrls), ...(stored ? { storageKey: stored.storageKey, bytes: stored.bytes, mimeType: stored.mimeType } : {}), url: syncedUrls[0], image_url: syncedUrls[0], ...(task.image_urls?.length ? { image_urls: syncedUrls } : {}), imageStorage };
 }
 
 export async function requestGeneration(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string) {

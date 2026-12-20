@@ -10,6 +10,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"log"
 	"net/http"
@@ -227,8 +228,29 @@ func UploadTemporaryFile(ctx context.Context, body io.Reader, contentType string
 	return result.URL, nil
 }
 
+// validateUploadContent 上传内容不能为空；PNG/JPEG/GIF/WebP 要能读出图片头，否则坏图会被当成“上传成功”存下来，节点一直白屏。
+// 声明类型和实际内容任一命中这四种格式就校验；SVG、AVIF 等服务端不解码的格式原样放行。
+func validateUploadContent(contentType string, data []byte) error {
+	if len(data) == 0 {
+		return errors.New("上传内容为空")
+	}
+	for _, candidate := range []string{contentType, http.DetectContentType(data)} {
+		switch strings.ToLower(strings.Split(candidate, ";")[0]) {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+			if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+				return errors.New("图片内容无效或已损坏")
+			}
+		}
+	}
+	return nil
+}
+
 // UploadStorageObjectWithProvider 上传对象到存储（可选用户自定义 Provider）。
 func UploadStorageObjectWithProvider(ctx context.Context, filename string, contentType string, data []byte, providerInput *StorageObjectProviderInput) (UploadedStorageObject, error) {
+	// 校验放在去重短路之前：空内容、坏图不能靠历史对象的哈希蒙混过去。
+	if err := validateUploadContent(contentType, data); err != nil {
+		return UploadedStorageObject{}, err
+	}
 	settings, err := repository.GetSettings()
 	if err != nil {
 		return UploadedStorageObject{}, err
@@ -333,7 +355,8 @@ func RegisterDirectStorageObject(ctx context.Context, input DirectStorageObjectI
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	if input.Bytes < 0 {
+	// 这条路径服务端拿不到文件字节，只能卡声明大小；内容是否完好无法校验。
+	if input.Bytes <= 0 {
 		return UploadedStorageObject{}, errors.New("文件大小无效")
 	}
 	objectID := uuid.NewString()

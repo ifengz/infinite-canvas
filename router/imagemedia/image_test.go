@@ -357,6 +357,19 @@ func TestImageArchive(t *testing.T) {
 	stop = start()
 	defer stop()
 	ready := await(task.ID, "ready", 1, 2)[0]
+	// 归档就绪后，用户侧任务接口直接给归档地址并带回上游原链接：画布据此把还指着临时链接的节点换过来。
+	type served struct {
+		URL        string   `json:"url"`
+		ImageURL   string   `json:"image_url"`
+		ImageURLs  []string `json:"image_urls"`
+		SourceURLs []string `json:"source_urls"`
+		StorageKey string   `json:"storageKey"`
+	}
+	var single served
+	call("GET", "/api/v1/canvas/image-tasks/"+task.ID, "", user.Token, &single)
+	if single.ImageURL != "/api/files/"+ready.ObjectID+"/content" || single.URL != single.ImageURL || single.StorageKey != "server:"+ready.ObjectID || len(single.SourceURLs) != 1 || single.SourceURLs[0] != upstream.URL+"/result.png" {
+		t.Fatalf("archived result not served to its owner: %+v", single)
+	}
 	ctx := service.WithUser(context.Background(), user.User)
 	shared, err := service.UploadStorageObjectWithProvider(ctx, "same.png", "image/png", original.Bytes(), nil)
 	if err != nil || shared.ID != ready.ObjectID || writes.Load() != 2 {
@@ -548,6 +561,16 @@ func TestImageArchive(t *testing.T) {
 	defer stop()
 	await(multi.ID, "ready", 2, 1)
 	stop()
+	// 多图任务：每个位置都换成自己的归档地址，原链接按位置带回；批量接口同样处理。
+	multiJobs, err := repository.ImageArchives([]string{multi.ID})
+	if err != nil || len(multiJobs) != 2 {
+		t.Fatalf("archive jobs: %d %v", len(multiJobs), err)
+	}
+	var status []served
+	call("POST", "/api/v1/canvas/image-tasks/status", fmt.Sprintf(`{"ids":[%q]}`, multi.ID), user.Token, &status)
+	if len(status) != 1 || status[0].ImageURL != "/api/files/"+multiJobs[0].ObjectID+"/content" || len(status[0].ImageURLs) != 2 || status[0].ImageURLs[1] != "/api/files/"+multiJobs[1].ObjectID+"/content" || status[0].StorageKey != "server:"+multiJobs[0].ObjectID || len(status[0].SourceURLs) != 2 || status[0].SourceURLs[0] != upstream.URL+"/batch.png" || status[0].SourceURLs[1] != upstream.URL+"/second.png" {
+		t.Fatalf("batch status not serving archived results: %+v", status)
+	}
 	expired.Store(true)
 	check(multi.ID, "image", 640, 400)
 	check(multi.ID, "image?position=1", 320, 320)

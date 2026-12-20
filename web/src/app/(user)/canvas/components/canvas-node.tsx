@@ -6,11 +6,12 @@ import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { Tooltip } from "antd";
-import { ChevronRight, CirclePlay, Image as ImageIcon, Maximize2, Music2, Pause, Play, RefreshCw, Settings, Star, Video, X } from "lucide-react";
+import { ChevronRight, CirclePlay, Image as ImageIcon, ImageOff, Maximize2, Music2, Pause, Play, RefreshCw, Settings, Star, Video, X } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { imagePreviewLongEdge } from "@/lib/image-thumbnail";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
+import { retryImageWithProxy } from "@/services/image-storage";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { markGuideStep, useCanvasGuide, useGuideProgress } from "../stores/use-canvas-guide";
 import { getResizeSizeFor, subscribeNodeDrag, useCanvasStageStore, useCompactViewport, useNodeDragPosition, useNodeStage, type NodeResizeSize } from "../stores/use-canvas-stage-store";
@@ -1006,24 +1007,40 @@ function ImageContent({
     const previewUrl = useImagePreview(previewKey, hasNaturalSize ? previewSource : undefined);
     // 选择器只返回布尔值：缩放跨过“缩略图不够清晰”的阈值时节点才重渲染，不跟随每一帧缩放。
     const useOriginal = useCanvasStageStore((state) => !previewUrl || Math.max(node.width, node.height) * state.viewport.k * (globalThis.devicePixelRatio || 1) > imagePreviewLongEdge(node.metadata?.naturalWidth, node.metadata?.naturalHeight));
-    const imageSource = useOriginal ? content : previewUrl;
+    // 预览图加载失败就改看原图：记下失败的是哪个预览，内容换了自动恢复。
+    const [failedPreview, setFailedPreview] = useState("");
+    const [failedSource, setFailedSource] = useState("");
+    const imageSource = useOriginal || failedPreview === previewSource ? content : previewUrl;
 
     return (
         <BatchFrame batchCount={isBatchRoot ? batchCount : 0} batchExpanded={batchExpanded} batchOpening={batchOpening} batchRecovering={batchRecovering} onToggleBatch={onToggleBatch}>
             <div className="h-full w-full overflow-hidden rounded-3xl">
-                {media ?? (
+                {media ?? (failedSource === content ? (
+                    // 上游删了图或文件损坏时不再是一块空白，明确告诉用户这张图已经没了。
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-xs" style={{ background: theme.node.fill, color: theme.node.text }}>
+                        <ImageOff className="size-6 opacity-50" />
+                        <span className="opacity-70">图片已失效</span>
+                    </div>
+                ) : (
                     <img
                         src={imageSource}
                         alt={node.title}
                         draggable={false}
                         onLoad={(event) => {
                             const image = event.currentTarget;
+                            setFailedSource("");
                             if (imageSource === content && image.currentSrc === image.src) onResize?.(node.id, image.naturalWidth, image.naturalHeight, undefined, node);
+                        }}
+                        onError={(event) => {
+                            const image = event.currentTarget;
+                            // 外链原图先走一次服务器代理（浏览器直连可能被拦），还不行就显示失效占位。
+                            if (imageSource !== content) setFailedPreview(previewSource);
+                            else if (!retryImageWithProxy(image, content)) setFailedSource(content);
                         }}
                         onDragStart={(event) => event.preventDefault()}
                         className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize ? "object-fill" : "object-contain"}`}
                     />
-                )}
+                ))}
             </div>
             {isBatchRoot ? (
                 <button
