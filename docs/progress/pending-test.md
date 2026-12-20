@@ -19,6 +19,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 - 生图、视频工作台：「生成」「重试」等提交入口 0.5 秒内的重复触发只提交一次。需实测：工作流模式下双击生成只产生一批任务。
 - 素材库：单个素材解析失败不再让整个素材库加载失败（此前水合出错后会把空列表写回本地，等于清空素材库）；删除素材、清理未引用文件时，视频历史里的首尾帧和视频、音频参考也计入引用。需实测：素材库和账号同步正常加载；删除一个曾用作视频首帧的素材后，该视频历史的首帧仍能显示和重试。
 - 新增测试：`go test ./repository -run TestFailInterruptedCanvasTasks -count=1`；`node --test` 运行 `web/src/app/(user)/canvas/utils/` 下的 `canvas-history.test.ts`、`canvas-viewport.test.ts`；`web` 目录下 `bun test --isolate ./src/stores/use-asset-store.test.ts`（去掉素材库修复后这条用例会失败，已验证）。本机均通过。其余改动没有自动化测试，按上面的「需实测」人工验证。
+- v1.1.7 已部署到内网服务器（宝塔容器编排 `infinite-canvas-cloud`，`192.168.1.4:2325`）：镜像版本固定在项目 `.env` 的 `IMAGE_TAG`，改成新版本并保存会自动拉取并重建，`canvas-webdav:local` 拉取报错属正常。部署后 `/api/health` 返回 ok、首页 200，启动日志无报错。上面的「需实测」项目前只做了这一步基础检查，功能还需在该环境逐项验证。
 
 ## 画布底部工具栏
 
