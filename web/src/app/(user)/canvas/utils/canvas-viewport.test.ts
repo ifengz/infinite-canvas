@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { CULL_PADDING, canvasCullKey, canvasViewRect, canvasVisibleNodeIds } = await import(new URL("./canvas-viewport.ts", import.meta.url).href);
+const { CULL_PADDING, canvasCullKey, canvasViewRect, canvasVisibleNodeIds, wheelDeltaPixels } = await import(new URL("./canvas-viewport.ts", import.meta.url).href);
+
+test("wheel deltas reported in lines or pages are scaled up to roughly one mouse notch in pixels", () => {
+    assert.equal(wheelDeltaPixels(-100, 0), -100);
+    assert.equal(wheelDeltaPixels(-3, 1), -120);
+    assert.equal(wheelDeltaPixels(-1, 2), -800);
+});
 
 test("cull key only changes every half the padding, so the pre-mounted margin never runs out", () => {
     const changes: number[] = [];

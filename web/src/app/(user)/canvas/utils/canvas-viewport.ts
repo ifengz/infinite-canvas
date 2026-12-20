@@ -18,6 +18,11 @@ export function canvasViewRect(viewport: ViewportTransform, width: number, heigh
     return { left: -x / k - padding, top: -y / k - padding, right: -x / k + width / k + padding, bottom: -y / k + height / k + padding };
 }
 
+/** Firefox 的滚轮按“行”或“页”上报（一格约 3 行），Chrome 按像素（一格约 100 像素）：统一换算成像素，缩放步长才一致。 */
+export function wheelDeltaPixels(deltaY: number, deltaMode: number) {
+    return deltaY * (deltaMode === 1 ? 40 : deltaMode === 2 ? 800 : 1);
+}
+
 const visibleCache = new WeakMap<object, { deps: unknown[]; ids: string[]; rect: ReturnType<typeof canvasViewRect>; scale: number }>();
 
 /**

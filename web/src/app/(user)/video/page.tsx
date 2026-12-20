@@ -170,6 +170,8 @@ export default function VideoPage() {
     const logsRef = useRef<GenerationLog[]>([]);
     const effectiveConfigRef = useRef(videoConfig);
     const workflowSubmissionRef = useRef(0);
+    // 半秒内的重复触发（双击“生成”“重试”）直接忽略，避免同一批任务提交两次。
+    const lastSubmitAtRef = useRef(0);
 
     const model = effectiveConfig.videoModel || effectiveConfig.model;
     const magi2 = !videoConfig.videoWorkflowRef && modelKey(model) === "magi-2" && videoChannelProtocol(videoConfig, model) === "apimart";
@@ -687,6 +689,8 @@ export default function VideoPage() {
     };
 
     const submitGenerationSnapshot = async (snapshot: { text: string; model: string; config: AiConfig; references: ReferenceImage[]; firstFrame?: ReferenceImage | null; lastFrame?: ReferenceImage | null; videoReferences: ReferenceVideo[]; audioReferences: ReferenceAudio[]; taskCount: number; workflowRef?: WorkflowRef | null }, sourceDraftTaskId?: string) => {
+        if (Date.now() - lastSubmitAtRef.current < 500) return;
+        lastSubmitAtRef.current = Date.now();
         const workflowToken = snapshot.workflowRef ? useUserStore.getState().token : "";
         const submissionId = snapshot.workflowRef ? ++workflowSubmissionRef.current : 0;
         const active = () => !snapshot.workflowRef || useUserStore.getState().token === workflowToken;

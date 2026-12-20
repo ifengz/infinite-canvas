@@ -742,6 +742,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         >
             <motion.aside
                 data-canvas-agent-panel
+                data-canvas-no-zoom
                 className="relative flex shrink-0 flex-col border-l"
                 initial={{ x: 48 }}
                 animate={{ x: closing ? 28 : 0 }}

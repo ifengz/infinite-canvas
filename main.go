@@ -23,6 +23,7 @@ func main() {
 	service.StartPromptSyncScheduler()
 	service.StartModelPriceSyncScheduler()
 	service.StartCanvasProjectCleanupScheduler()
+	service.FailInterruptedCanvasTasks()
 	service.StartImageArchives(context.Background())
 	handler.StartVideoTaskPoller()
 	service.WakeComfyBridgePoller()

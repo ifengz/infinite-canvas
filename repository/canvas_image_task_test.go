@@ -1,0 +1,49 @@
+package repository_test
+
+import (
+	"testing"
+
+	"github.com/tigerowo/infinite-canvas/config"
+	"github.com/tigerowo/infinite-canvas/model"
+	"github.com/tigerowo/infinite-canvas/repository"
+)
+
+func TestFailInterruptedCanvasTasks(t *testing.T) {
+	config.Cfg = config.Config{StorageDriver: "sqlite", DatabaseDSN: ":memory:"}
+	db, err := repository.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []model.CanvasImageTask{
+		{ID: "running", UserID: "owner", Status: "running", Credits: 3},
+		{ID: "workflow", UserID: "owner", Status: "running", WorkflowRef: "workflow"},
+		{ID: "done", UserID: "owner", Status: "completed"},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.CanvasAudioTask{ID: "audio", UserID: "owner", Status: "processing"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repository.FailInterruptedCanvasTasks("2"); err != nil {
+		t.Fatal(err)
+	}
+
+	var running, workflow, done model.CanvasImageTask
+	var audio model.CanvasAudioTask
+	db.First(&running, "id = ?", "running")
+	db.First(&workflow, "id = ?", "workflow")
+	db.First(&done, "id = ?", "done")
+	db.First(&audio, "id = ?", "audio")
+	if running.Status != "failed" || running.Error == "" || running.CompletedAt != "2" {
+		t.Fatalf("interrupted task not failed: %+v", running)
+	}
+	if workflow.Status != "running" || done.Status != "completed" {
+		t.Fatalf("resumable or finished task changed: %+v %+v", workflow, done)
+	}
+	if audio.Status != "failed" {
+		t.Fatalf("interrupted audio task not failed: %+v", audio)
+	}
+}

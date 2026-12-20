@@ -5,8 +5,8 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 
 import { nanoid } from "nanoid";
 import { localForageStorage } from "@/lib/localforage-storage";
-import { cleanupUnusedImages, resolveImageUrl, uploadImage } from "@/services/image-storage";
-import { resolveMediaUrl } from "@/services/file-storage";
+import { cleanupUnusedImages, collectImageStorageKeys, resolveImageUrl, uploadImage } from "@/services/image-storage";
+import { collectMediaStorageKeys, resolveMediaUrl } from "@/services/file-storage";
 import { fetchUserAssetData, syncUserAssetData } from "@/services/api/user-config";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -69,7 +69,8 @@ const assetStorage: PersistStorage<AssetStore> = {
         const value = await localForageStorage.getItem(name);
         if (!value) return null;
         const parsed = JSON.parse(value) as StorageValue<AssetStore>;
-        parsed.state.assets = await Promise.all(parsed.state.assets.map(resolveStoredAsset));
+        // 单个素材解析失败不能拖垮整个素材库：水合一旦抛错，下一次写入会把空列表存回去，等于清空素材库。
+        parsed.state.assets = await Promise.all(parsed.state.assets.map((asset) => resolveStoredAsset(asset).catch(() => asset)));
         return parsed;
     },
     setItem: (name, value) => localForageStorage.setItem(name, JSON.stringify(value)),
@@ -113,8 +114,6 @@ export const useAssetStore = create<AssetStore>()(
                             });
                             // 收集画布中引用的 storageKey
                             const projects = useCanvasStore.getState().projects;
-                            const { collectImageStorageKeys } = await import("@/services/image-storage");
-                            const { collectMediaStorageKeys } = await import("@/services/file-storage");
                             collectImageStorageKeys(projects, usedKeys);
                             collectMediaStorageKeys(projects, usedKeys);
 
@@ -143,16 +142,11 @@ export const useAssetStore = create<AssetStore>()(
                             try {
                                 const localforage = (await import("localforage")).default;
                                 const videoLogStore = localforage.createInstance({ name: "infinite-canvas", storeName: "video_generation_logs" });
-                                await videoLogStore.iterate((log: any) => {
+                                // 首尾帧、视频/音频参考也带 storageKey：整条记录递归收集，漏了就会把还在用的文件删掉。
+                                await videoLogStore.iterate((log) => {
                                     if (log) {
-                                        if (log.video && log.video.storageKey) {
-                                            usedKeys.add(log.video.storageKey);
-                                        }
-                                        if (Array.isArray(log.references)) {
-                                            log.references.forEach((ref: any) => {
-                                                if (ref && ref.storageKey) usedKeys.add(ref.storageKey);
-                                            });
-                                        }
+                                        collectImageStorageKeys(log, usedKeys);
+                                        collectMediaStorageKeys(log, usedKeys);
                                     }
                                 });
                             } catch (e) {
@@ -185,7 +179,7 @@ export const useAssetStore = create<AssetStore>()(
                     const remote = await fetchUserAssetData<AssetSnapshot>(token);
                     const remoteAssets = await Promise.all(
                         (Array.isArray(remote?.assets) ? remote.assets : []).map((asset) =>
-                            asset.kind === "image" && asset.data.storageKey?.startsWith("image:") ? resolveStoredAsset(asset) : asset,
+                            asset.kind === "image" && asset.data.storageKey?.startsWith("image:") ? resolveStoredAsset(asset).catch(() => asset) : asset,
                         ),
                     );
                     if (syncEnabled) {
@@ -234,16 +228,9 @@ export const useAssetStore = create<AssetStore>()(
                             }
                         });
                         const videoLogStore = localforage.createInstance({ name: "infinite-canvas", storeName: "video_generation_logs" });
-                        await videoLogStore.iterate((log: any) => {
+                        await videoLogStore.iterate((log) => {
                             if (log) {
-                                if (log.video && log.video.storageKey) {
-                                    logKeys.push(log.video.storageKey);
-                                }
-                                if (Array.isArray(log.references)) {
-                                    log.references.forEach((ref: any) => {
-                                        if (ref && ref.storageKey) logKeys.push(ref.storageKey);
-                                    });
-                                }
+                                logKeys.push(...collectImageStorageKeys(log), ...collectMediaStorageKeys(log));
                             }
                         });
                     } catch (e) {

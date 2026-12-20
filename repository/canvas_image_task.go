@@ -323,6 +323,24 @@ func HasActiveCanvasImageTasks() (bool, error) {
 	return query.RowsAffected > 0, query.Error
 }
 
+// FailInterruptedCanvasTasks 把在途的图片/音频任务置为失败：这些任务只在进程内的 goroutine 里推进，
+// 重启后没人再管，会永远显示生成中，视频轮询器也因它们永不休眠。工作流任务由轮询器续上，不动。
+func FailInterruptedCanvasTasks(now string) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	for _, task := range []any{&model.CanvasImageTask{}, &model.CanvasAudioTask{}} {
+		if err := db.Model(task).
+			Where("status IN ?", []string{"queued", "processing", "running", "in_progress"}).
+			Where("workflow_ref = '' OR workflow_ref IS NULL").
+			Updates(map[string]any{"status": "failed", "error": "服务重启，任务中断", "completed_at": now, "updated_at": now}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func DeleteFinishedCanvasImageTasksBefore(before string) error {
 	db, err := DB()
 	if err != nil {

@@ -562,7 +562,11 @@ export default function ImagePage() {
             throw error;
         }
     };
+    // 半秒内的重复触发（双击“生成”“重试”）直接忽略，避免同一批任务提交两次。
+    const lastSubmitAtRef = useRef(0);
     const submitGenerationBatch = async (snapshot: RequestSnapshot) => {
+        if (Date.now() - lastSubmitAtRef.current < 500) return;
+        lastSubmitAtRef.current = Date.now();
         if (snapshot.workflowRef) {
             await submitPersistentGenerationBatch(snapshot);
             return;

@@ -803,7 +803,12 @@ export function CreativeWorkflowWorkspace({
             message.error(messageText);
             return;
         }
-        message.success(`已创建 ${createdCount} 个工作流图片任务`);
+        // 任务已交给后端，结果在生图历史里跟进：任务和系列草稿到这里就算完成，否则会一直显示运行中，草稿也无法再次生成。
+        const endedAt = Date.now();
+        if (seriesDraftId) updateSeriesDraft(seriesDraftId, { status: "success" });
+        setWorkflowTasks((value) => value.map((task) => (task.id === taskId ? { ...task, status: "success", endedAt, durationMs: endedAt - startedAt } : task)));
+        onWorkflowTaskSuccess?.({ taskId, images: [], durationMs: endedAt - startedAt, endedAt });
+        message.success(createdCount < count ? `已创建 ${createdCount} 个工作流图片任务，${count - createdCount} 个创建失败` : `已创建 ${createdCount} 个工作流图片任务`);
     };
 
     const executeWorkflowTask = async ({

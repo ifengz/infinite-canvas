@@ -46,6 +46,7 @@ export function CanvasAudioSettingsPopover({ config, onConfigChange, resourceOpt
         const closeOnOutsidePointer = (event: PointerEvent) => {
             const target = event.target;
             if (!(target instanceof Node)) return;
+            if (target instanceof Element && target.closest(".ant-select-dropdown")) return;
             if (buttonRef.current?.contains(target) || panelRef.current?.contains(target)) return;
             setOpen(false);
         };

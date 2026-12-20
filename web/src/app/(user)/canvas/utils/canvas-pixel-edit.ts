@@ -189,16 +189,19 @@ export async function buildPixelLayerSnapshots(layers: PixelEditLayer[], width: 
     return result;
 }
 
-/** 生成透明文字图层，尺寸与编辑画布一致。 */
+/** 生成透明文字图层，尺寸与编辑画布一致。文字以 x 为中心，比画布还宽时逐级缩小字号（最小 8px），避免两侧被裁掉。 */
 export async function createTextLayerDataUrl(text: string, options: { fontSize: number; color: string; x: number; y: number; bold?: boolean }, width: number, height: number) {
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) return "";
-    context.font = `${options.bold ? "700 " : ""}${options.fontSize}px sans-serif`;
-    context.fillStyle = options.color;
+    const font = (size: number) => `${options.bold ? "700 " : ""}${size}px sans-serif`;
+    let fontSize = options.fontSize;
+    context.textAlign = "center";
     context.textBaseline = "top";
+    for (context.font = font(fontSize); fontSize > 8 && context.measureText(text).width > width * 0.9; fontSize = Math.max(8, Math.floor(fontSize * 0.9)), context.font = font(fontSize));
+    context.fillStyle = options.color;
     context.fillText(text, options.x, options.y);
     return canvas.toDataURL("image/png");
 }

@@ -35,7 +35,8 @@ import { captureVideoFrame, type VideoFramePosition } from "../utils/canvas-vide
 import { PANORAMA_IMAGE_SIZE, PANORAMA_NODE_SIZE, buildPanoramaPrompt, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
 import { applyCameraPrompt } from "../utils/canvas-camera";
 import { GROUP_PADDING, findContainingGroupId, findGroupDropTarget, getNodeBounds, placeImageResults, snapNodesIntoGroup } from "../utils/canvas-group";
-import { canvasVisibleNodeIds } from "../utils/canvas-viewport";
+import { canvasVisibleNodeIds, wheelDeltaPixels } from "../utils/canvas-viewport";
+import { isProgressOnlyUpdate } from "../utils/canvas-history";
 import {
     calculateCanvasAlignment,
     createCanvasAlignmentContext,
@@ -554,6 +555,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [openingBatchIds, setOpeningBatchIds] = useState<Set<string>>(new Set());
     const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
+    // 弹窗打开时不响应画布快捷键：否则在弹窗里按 Ctrl+Z / Delete 会撤掉或删掉背后的节点。
+    const canvasModalOpen = Boolean(previewNodeId || infoNodeId || cropNodeId || maskEditNodeId || splitNodeId || upscaleNodeId || angleNodeId || pickAngleSource || audioTrimNodeId || localWorkflowRun || historyOpen || clearConfirmOpen || assetPickerOpen);
     const resolvedAgentConfig = useMemo<CanvasAgentConfig>(
         () => {
             const defaults = { textApiMode: "chat" as const, autoGenerateMedia: false };
@@ -739,7 +742,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         // 只替换仍是那张 base64 图的节点：期间被替换的不动
         return items.map((item) => {
             const entry = stored.get(item.id);
-            return entry && item.metadata?.content === entry.content ? { ...item, metadata: entry.metadata } : item;
+            // 只换图片字段并保留当前状态：这次会话里改过的提示词、参数、分组不能被打开时的快照盖掉
+            return entry && item.metadata?.content === entry.content ? { ...item, metadata: { ...item.metadata, ...entry.metadata, status: item.metadata?.status } } : item;
         });
     }, []);
 
@@ -775,10 +779,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             void deleteUnusedImagePreviews(`canvas-node:${projectId}:`, previewKeys);
             // base64 图转存本地要逐张写库：放到首屏之后再做，结果不回写页面状态，也不进撤销历史。
             const deferredStores: Array<() => Promise<void>> = [];
-            const restoredNodes = await hydrateCanvasImages(resetNodes, (nodeId, content, hydrated, start) => {
+            const restoredNodes = await hydrateCanvasImages(resetNodes, (nodeId, content, start) => {
                 deferredStores.push(() =>
                     start().then((image) => {
-                        storedNodeImagesRef.current.set(nodeId, { content, metadata: { ...hydrated, ...imageMetadata(image) } });
+                        storedNodeImagesRef.current.set(nodeId, { content, metadata: imageMetadata(image) });
                     }),
                 );
             });
@@ -942,6 +946,19 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         });
     }, [projectId, projectLoaded, updateProject]);
 
+    // 轮询只回写进度、耗时时不算一次编辑：跟着更新撤销栈的基准，否则每 5 秒一条进度都会占掉一步撤销记录。
+    const setPolledNodes = useCallback((update: (prev: CanvasNodeData[]) => CanvasNodeData[]) => {
+        const results = new Map<CanvasNodeData[], CanvasNodeData[]>();
+        setNodes((prev) => {
+            const cached = results.get(prev);
+            if (cached) return cached;
+            const next = update(prev);
+            results.set(prev, next);
+            if (isProgressOnlyUpdate(prev, next) && lastHistoryRef.current?.nodes === prev) lastHistoryRef.current.nodes = next;
+            return next;
+        });
+    }, []);
+
     useEffect(() => {
         if (!projectLoaded) return;
         const pollCanvasTasks = () => {
@@ -962,7 +979,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         if (controller.signal.aborted) return;
                         const task = rememberNodeTask(node.id, node.metadata?.clientTaskId, result);
                         if (!isNodeTaskActive(node.id, node.metadata?.clientTaskId)) return;
-                        setNodes((prev) => applyCanvasVideoTaskUpdate(prev, node.id, task, generationConfig, node.metadata?.startedAt || Date.now(), { width: node.width, height: node.height }, node.metadata?.clientTaskId));
+                        setPolledNodes((prev) => applyCanvasVideoTaskUpdate(prev, node.id, task, generationConfig, node.metadata?.startedAt || Date.now(), { width: node.width, height: node.height }, node.metadata?.clientTaskId));
                     })
                     .catch(() => undefined)
                     .finally(() => {
@@ -983,7 +1000,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         if (controller.signal.aborted) return;
                         const task = rememberNodeTask(node.metadata?.clientTaskId ? node.id : node.metadata?.primaryImageId || node.id, node.metadata?.clientTaskId || node.metadata?.imageTaskId, result);
                         if (!node.metadata?.isBatchRoot && !isNodeTaskActive(node.id, node.metadata?.clientTaskId)) return;
-                        setNodes((prev) => applyCanvasImageTaskUpdate(prev, node.id, task, node.metadata?.startedAt || Date.now(), { width: node.width, height: node.height }, node.metadata?.clientTaskId));
+                        setPolledNodes((prev) => applyCanvasImageTaskUpdate(prev, node.id, task, node.metadata?.startedAt || Date.now(), { width: node.width, height: node.height }, node.metadata?.clientTaskId));
                         setConnections((prev) => node.metadata?.isBatchRoot || isNodeTaskActive(node.id, node.metadata?.clientTaskId) ? applyCanvasImageTaskConnections(prev, node.id, task, node.metadata?.batchRootId) : prev);
                     })
                     .catch(() => undefined)
@@ -1004,7 +1021,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         if (controller.signal.aborted) return;
                         rememberNodeTask(node.id, node.metadata?.clientTaskId, task);
                         if (!isNodeTaskActive(node.id, node.metadata?.clientTaskId)) return;
-                        setNodes((prev) => applyCanvasAudioTaskUpdate(prev, node.id, task, node.metadata?.startedAt || Date.now(), node.metadata?.clientTaskId));
+                        setPolledNodes((prev) => applyCanvasAudioTaskUpdate(prev, node.id, task, node.metadata?.startedAt || Date.now(), node.metadata?.clientTaskId));
                     })
                     .catch(() => undefined)
                     .finally(() => {
@@ -1015,7 +1032,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         pollCanvasTasks();
         const timer = window.setInterval(pollCanvasTasks, VIDEO_POLL_INTERVAL_MS);
         return () => window.clearInterval(timer);
-    }, [effectiveConfig, handleStopNode, isAiConfigReady, isNodeTaskActive, projectLoaded, rememberNodeTask]);
+    }, [effectiveConfig, handleStopNode, isAiConfigReady, isNodeTaskActive, projectLoaded, rememberNodeTask, setPolledNodes]);
 
     // 视口一动就关掉右键菜单；视口在 store 里，所以用订阅而不是依赖 state。
     useEffect(() => useCanvasStageStore.subscribe((state, previous) => {
@@ -2599,7 +2616,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const handleShortcut = (event: KeyboardEvent | ClipboardEvent) => {
             if (inspirationOpen) return;
             if (skillReview) return;
-            if (useCanvasGuide.getState().open) return;
+            if (useCanvasGuide.getState().open || usePixelEditorStore.getState().open) return;
+            if (canvasModalOpen) return;
             const isClipboard = event instanceof ClipboardEvent;
             const eventTarget = isClipboard ? document.activeElement : event.target;
             const target = eventTarget instanceof Element ? eventTarget : null;
@@ -2670,9 +2688,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 useCanvasStageStore.getState().setHoveredNodeId(null);
                 setToolbarNodeId(null);
                 setDialogNodeId(null);
-                setInfoNodeId(null);
-                setCropNodeId(null);
-                setMaskEditNodeId(null);
                 setPendingConnectionCreate(null);
             }
         };
@@ -2680,7 +2695,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const shortcutEvents = ["keydown", "copy", "paste"] as const;
         shortcutEvents.forEach((type) => window.addEventListener(type, handleShortcut));
         return () => shortcutEvents.forEach((type) => window.removeEventListener(type, handleShortcut));
-    }, [copySelectedNodes, createGroupFromSelection, deleteConnection, deleteNodes, inspirationOpen, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, skillReview, undoCanvas]);
+    }, [canvasModalOpen, copySelectedNodes, createGroupFromSelection, deleteConnection, deleteNodes, inspirationOpen, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, skillReview, undoCanvas]);
 
     const handleConnectStart = useCallback(
         (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {
@@ -3400,7 +3415,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const prompt = `${IMAGE_MASK_EDIT_PROMPT_PREFIX}${userPrompt}`;
             const childId = nanoid();
             const clientTaskId = `client_image_task_${nanoid()}`;
-            const markedReference = { id: `${node.id}-marked`, name: `image-${node.id}-marked.png`, type: "image/png", dataUrl: payload.markedDataUrl };
+            // 先关弹窗再转存标记图，避免转存期间重复点确认；转存要时间，给个提示，否则看起来像没反应。
+            setMaskEditNodeId(null);
+            const hideLoading = message.loading("正在准备局部编辑...", 0);
+            const markedReference = await storeDataUrlReference({ id: `${node.id}-marked`, name: `image-${node.id}-marked.png`, type: "image/png", dataUrl: payload.markedDataUrl });
+            hideLoading();
+            if (!nodesRef.current.some((item) => item.id === node.id)) return;
             const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [markedReference], "局部编辑");
             const childNode: CanvasNodeData = {
                 id: childId,
@@ -3411,7 +3431,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 height: node.height,
                 metadata: { prompt, status: NODE_STATUS_LOADING, startedAt: Date.now(), progress: 0, clientTaskId, imageTaskId: clientTaskId, ...generationMetadata },
             };
-            setMaskEditNodeId(null);
             const runningRequest = Symbol();
             runningRequestRef.current = runningRequest;
             setRunningNodeId(childId);
@@ -5024,7 +5043,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         const markedDataUrl = await buildRegionMarkedDataUrl(source.metadata.content, regions);
                         prompt = `${IMAGE_MASK_EDIT_PROMPT_PREFIX}${userPrompt}`;
                         nodeTitle = stringValue("title") || userPrompt.slice(0, 32) || "局部编辑结果";
-                        referenceImages = [{ id: `${source.id}-marked`, name: `image-${source.id}-marked.png`, type: "image/png", dataUrl: markedDataUrl }];
+                        referenceImages = [await storeDataUrlReference({ id: `${source.id}-marked`, name: `image-${source.id}-marked.png`, type: "image/png", dataUrl: markedDataUrl })];
                     }
 
                     const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages, feature);
@@ -6458,7 +6477,7 @@ function FullscreenPreview({ src, alt, isVideo, isPanorama, proxyGeneratedPanora
         e.stopPropagation();
         e.preventDefault();
         setZoom((z) => {
-            const next = Math.max(0.2, Math.min(8, z - e.deltaY * 0.001));
+            const next = Math.max(0.2, Math.min(8, z - wheelDeltaPixels(e.deltaY, e.deltaMode) * 0.001));
             if (next <= 1) setPanOffset({ x: 0, y: 0 });
             return next;
         });
@@ -6964,6 +6983,13 @@ function referenceUrl(image: ReferenceImage) {
     return image.storageKey || image.url || (!image.dataUrl.startsWith("data:") ? image.dataUrl : undefined);
 }
 
+// base64 的参考图不会进节点参数（见 referenceUrl）：先转存拿到 storageKey，重试时才找得回同一张图；转存失败就原样使用。
+async function storeDataUrlReference(image: ReferenceImage): Promise<ReferenceImage> {
+    if (image.storageKey || image.url || !image.dataUrl.startsWith("data:")) return image;
+    const stored = await uploadImage(image.dataUrl).catch(() => null);
+    return stored ? { ...image, dataUrl: stored.url, storageKey: stored.storageKey } : image;
+}
+
 function withCanvasVideoAdvancedConfig(config: AiConfig, context: Pick<NodeGenerationContext, "videoMultiPrompt" | "videoElementList">): AiConfig {
     const kieKlingV3 = isKIEKlingV3Config(config, config.model || config.videoModel);
     const kieKlingOmni = kieKlingOmniVariant(config, config.model || config.videoModel);
@@ -7422,7 +7448,9 @@ function applyCanvasImageTaskConnections(connections: CanvasConnection[], nodeId
             return connection.fromNodeId !== batchRootId || !connection.toNodeId.startsWith(resultPrefix) || childIdSet.has(connection.toNodeId);
         });
         const existing = new Set(next.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
-        return [...next, ...childIds.flatMap((childId): CanvasConnection[] => existing.has(`${batchRootId}:${childId}`) ? [] : [{ id: `${batchRootId}-connection-${childId}`, fromNodeId: batchRootId, toNodeId: childId }])];
+        const added = childIds.filter((childId) => !existing.has(`${batchRootId}:${childId}`)).map((childId) => ({ id: `${batchRootId}-connection-${childId}`, fromNodeId: batchRootId, toNodeId: childId }));
+        // 没有变化就返回原数组：轮询每 5 秒调用一次，新数组会被当成一次编辑写进撤销记录。
+        return next.length === connections.length && !added.length ? connections : [...next, ...added];
     }
     return connections;
 }

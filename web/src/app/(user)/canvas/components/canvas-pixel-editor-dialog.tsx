@@ -12,6 +12,7 @@ import { buildCanvasNodeLayers } from "../utils/canvas-layers";
 import { psdFileToDataUrl, splitDataUrl } from "../utils/canvas-image-data";
 import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, findContentBounds, layerHandlePoints, layerToImage, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, zoomPanAt, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
 import { combineMasks, createMaskTinter, createQuickSelection, maskHasPixels, maskToCanvas, maskVisual, prepareSelectionImage, selectRegionAt, upscaleMask, type MaskBuffer, type MaskVisual, type QuickSelection, type SelectMode } from "../utils/canvas-selection-mask";
+import { wheelDeltaPixels } from "../utils/canvas-viewport";
 
 export type PixelEditorConfirmPayload = {
     composite: PixelCompositeResult;
@@ -173,7 +174,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         const rect = event.currentTarget.getBoundingClientRect();
         const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
         const cur = scaleRef.current;
-        const next = Math.min(3, Math.max(0.25, +(cur * Math.exp(-event.deltaY * 0.0015)).toFixed(3)));
+        const next = Math.min(3, Math.max(0.25, +(cur * Math.exp(-wheelDeltaPixels(event.deltaY, event.deltaMode) * 0.0015)).toFixed(3)));
         if (next === cur) return;
         setPan((prev) => zoomPanAt(prev, anchor, cur, next));
         setViewScale(next);

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"log"
 	"strings"
 
 	"github.com/google/uuid"
@@ -35,6 +36,13 @@ type CanvasImageTaskCreateInput struct {
 	Endpoint        string
 	ContentType     string
 	RequestBody     string
+}
+
+// 进程启动时把上一个进程留下的在途图片/音频任务置为失败。
+func FailInterruptedCanvasTasks() {
+	if err := repository.FailInterruptedCanvasTasks(now()); err != nil {
+		log.Printf("fail interrupted canvas tasks failed: %v", err)
+	}
 }
 
 func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageTask, error) {

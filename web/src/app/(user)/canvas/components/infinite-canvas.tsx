@@ -6,6 +6,7 @@ import { theme as antdTheme } from "antd";
 import { canvasThemes, DEFAULT_CANVAS_BACKGROUND, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
+import { wheelDeltaPixels } from "../utils/canvas-viewport";
 import type { ViewportTransform } from "../types";
 
 type InfiniteCanvasProps = {
@@ -112,7 +113,7 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CA
             } else if (target?.closest("[data-canvas-no-zoom],.ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown")) return;
 
             const viewport = useCanvasStageStore.getState().viewport;
-            const newScale = Math.min(Math.max(viewport.k * Math.pow(1.1, -event.deltaY / 100), 0.05), 5);
+            const newScale = Math.min(Math.max(viewport.k * Math.pow(1.1, -wheelDeltaPixels(event.deltaY, event.deltaMode) / 100), 0.05), 5);
             const rect = containerRef.current?.getBoundingClientRect();
             if (!rect) return;
 
