@@ -58,7 +58,7 @@ export function AssetPickerModal({ open, defaultTab = "my-assets", onInsert, onC
 const PAGE_SIZE = 8;
 
 export type Inspiration = InspirationInfo & { blob: Blob };
-const sites = [["花瓣", "https://huaban.com/discovery"], ["Pinterest", "https://www.pinterest.com/"], ["站酷", "https://www.zcool.com.cn/"]];
+const sites = [["花瓣", "https://huaban.com/discovery"], ["Pinterest", "https://www.pinterest.com/"], ["站酷", "https://www.zcool.com.cn/"], ["Behance", "https://www.behance.net/"]];
 const packageLimit = 64 * 1024 * 1024;
 
 function sourceWithoutParams(value?: string) {

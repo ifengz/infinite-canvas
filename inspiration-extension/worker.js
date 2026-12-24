@@ -1,5 +1,6 @@
 const manifest = chrome.runtime.getManifest();
-const sites = manifest.content_scripts[0].matches;
+const builtinSites = manifest.content_scripts[0].matches;
+const builtinImages = manifest.host_permissions;
 const reconnect = "请在已登录的画布页点击扩展连接";
 const limit = 32 * 1024 * 1024;
 let connectionAttempt = 0;
@@ -9,9 +10,18 @@ function permitted(value, patterns) {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
     return patterns.some((pattern) => {
-        const domain = new URL(pattern).hostname.slice(2);
+        // Chrome 会把模式里的 * 编码成 %2A，域名不能从 new URL(pattern) 取
+        const domain = pattern.replace(/^https:\/\/(\*\.)?/, "").replace(/\/.*$/, "");
         return url.hostname === domain || url.hostname.endsWith(`.${domain}`);
     });
+}
+
+async function allowedPatterns() {
+    const { customSites = [] } = await chrome.storage.local.get("customSites");
+    return {
+        sites: [...builtinSites, ...customSites.map((site) => site.page)],
+        images: [...builtinImages, ...customSites.map((site) => site.image)],
+    };
 }
 
 function withoutParams(value) {
@@ -82,11 +92,12 @@ async function readImage(url) {
 
 async function collect(image, link, page, attempt) {
     if (attempt !== connectionAttempt) return reconnect;
-    if (!permitted(page, sites) || !permitted(image, manifest.host_permissions)) return "暂不支持这张图片，请手动导入";
+    const allowed = await allowedPatterns();
+    if (!permitted(page, allowed.sites) || !permitted(image, allowed.images)) return "暂不支持这张图片，请手动导入";
     const { receiver } = await chrome.storage.session.get("receiver");
     if (!receiver || attempt !== connectionAttempt) return reconnect;
     const { tabId, documentId, origin, session } = receiver;
-    const sourceUrl = withoutParams(link && permitted(link, sites) ? link : page);
+    const sourceUrl = withoutParams(link && permitted(link, allowed.sites) ? link : page);
     const base64 = await readImage(image);
     const { receiver: current } = await chrome.storage.session.get("receiver");
     if (attempt !== connectionAttempt || current?.documentId !== documentId || current.session !== session) return reconnect;
@@ -116,8 +127,17 @@ chrome.runtime.onMessage.addListener((request, sender, respond) => {
     return true;
 });
 
-chrome.runtime.onInstalled.addListener(() => {
-    chrome.contextMenus.create({ id: "collect", title: "采集到画布灵感", contexts: ["image"], documentUrlPatterns: sites });
+function buildMenu() {
+    allowedPatterns().then((allowed) => {
+        chrome.contextMenus.removeAll(() => {
+            chrome.contextMenus.create({ id: "collect", title: "采集到画布灵感", contexts: ["image"], documentUrlPatterns: allowed.sites });
+        });
+    });
+}
+
+chrome.runtime.onInstalled.addListener(buildMenu);
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.customSites) buildMenu();
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {

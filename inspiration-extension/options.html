@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>采集素材 · 站点设置</title>
+<style>
+  body { margin: 0; padding: 24px; font: 14px/1.6 system-ui, sans-serif; color: #1f2328; background: #f6f7f8; }
+  main { max-width: 560px; margin: 0 auto; background: #fff; border-radius: 10px; padding: 20px 24px; box-shadow: 0 1px 4px #0001; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  p { margin: 8px 0; color: #57606a; }
+  form { display: grid; gap: 10px; margin: 16px 0; }
+  label { display: grid; gap: 4px; }
+  input { padding: 7px 9px; border: 1px solid #d0d7de; border-radius: 6px; font: inherit; }
+  button { padding: 7px 12px; border: 0; border-radius: 6px; background: #146356; color: #fff; font: inherit; cursor: pointer; }
+  button.danger { background: #fff; color: #cf222e; border: 1px solid #d0d7de; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid #e5e7eb; border-radius: 6px; }
+  #msg { min-height: 22px; color: #146356; }
+</style>
+</head>
+<body>
+<main>
+  <h1>采集素材 · 站点设置</h1>
+  <p>内置站点：花瓣、Pinterest、站酷、Behance。添加站点后刷新该网站页面，图片上就会出现「采集」按钮。</p>
+  <form id="form">
+    <label>站点域名（填主域名，匹配该域名及所有子域名）
+      <input id="site" placeholder="例如 dribbble.com" autocomplete="off" required>
+    </label>
+    <label>图片域名（可选，留空则同站点域名）
+      <input id="image" placeholder="例如 cdn.dribbble.com" autocomplete="off">
+    </label>
+    <button type="submit">添加站点</button>
+  </form>
+  <p id="msg" role="status"></p>
+  <ul id="list"></ul>
+</main>
+<script src="options.js"></script>
+</body>
+</html>

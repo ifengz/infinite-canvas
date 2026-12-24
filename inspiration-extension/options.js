@@ -1,0 +1,76 @@
+const form = document.getElementById("form");
+const msg = document.getElementById("msg");
+const list = document.getElementById("list");
+
+function say(text) {
+    msg.textContent = text;
+}
+
+function hostOf(value) {
+    return value.trim().replace(/^https?:\/\//i, "").replace(/^\*\./, "").replace(/\/.*$/, "").toLowerCase();
+}
+
+function patternOf(host) {
+    return `https://*.${host}/*`;
+}
+
+async function customSites() {
+    const { customSites = [] } = await chrome.storage.local.get("customSites");
+    return customSites;
+}
+
+async function render() {
+    const sites = await customSites();
+    list.replaceChildren(...sites.map((site) => {
+        const item = document.createElement("li");
+        const name = document.createElement("span");
+        name.textContent = site.imageHost && site.imageHost !== site.host ? `${site.host}（图片：${site.imageHost}）` : site.host;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "danger";
+        remove.textContent = "删除";
+        remove.addEventListener("click", () => drop(site));
+        item.append(name, remove);
+        return item;
+    }));
+}
+
+form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const host = hostOf(document.getElementById("site").value);
+    const imageHost = hostOf(document.getElementById("image").value) || host;
+    const valid = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+    if (!valid.test(host) || !valid.test(imageHost)) return say("请输入正确的域名，例如 dribbble.com");
+    const page = patternOf(host);
+    const image = patternOf(imageHost);
+    // 权限申请必须在点击事件里同步发起
+    chrome.permissions.request({ origins: [...new Set([page, image])] }).then(async (granted) => {
+        if (!granted) return say("未授予该域名的访问权限，无法添加");
+        const sites = await customSites();
+        if (sites.some((site) => site.host === host)) return say("该站点已添加");
+        const site = { id: `custom-${Date.now()}`, host, imageHost, page, image };
+        try {
+            await chrome.scripting.registerContentScripts([{ id: site.id, matches: [page], js: ["collector.js"], persistAcrossSessions: true }]);
+        } catch {
+            return say("注册采集脚本失败，请重新加载扩展后再试");
+        }
+        await chrome.storage.local.set({ customSites: [...sites, site] });
+        form.reset();
+        say(`已添加 ${host}，刷新该网站页面后即可采集`);
+        render();
+    }).catch(() => say("添加失败，请重试"));
+});
+
+async function drop(site) {
+    const sites = await customSites();
+    const rest = sites.filter((item) => item.id !== site.id);
+    await chrome.scripting.unregisterContentScripts({ ids: [site.id] }).catch(() => {});
+    const keep = new Set(rest.flatMap((item) => [item.page, item.image]));
+    const origins = [...new Set([site.page, site.image])].filter((origin) => !keep.has(origin));
+    if (origins.length) await chrome.permissions.remove({ origins });
+    await chrome.storage.local.set({ customSites: rest });
+    say(`已删除 ${site.host}`);
+    render();
+}
+
+render();
