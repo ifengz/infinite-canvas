@@ -1,3 +1,5 @@
+const manifest = chrome.runtime.getManifest();
+const builtin = [...manifest.content_scripts[0].matches, ...manifest.host_permissions];
 const form = document.getElementById("form");
 const msg = document.getElementById("msg");
 const list = document.getElementById("list");
@@ -6,8 +8,12 @@ function say(text) {
     msg.textContent = text;
 }
 
+function domainOf(pattern) {
+    return pattern.replace(/^https:\/\/(\*\.)?/, "").replace(/\/.*$/, "");
+}
+
 function hostOf(value) {
-    return value.trim().replace(/^https?:\/\//i, "").replace(/^\*\./, "").replace(/\/.*$/, "").toLowerCase();
+    return value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^\*\./, "").replace(/\/.*$/, "").replace(/^www\./, "");
 }
 
 function patternOf(host) {
@@ -41,6 +47,7 @@ form.addEventListener("submit", (event) => {
     const imageHost = hostOf(document.getElementById("image").value) || host;
     const valid = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
     if (!valid.test(host) || !valid.test(imageHost)) return say("请输入正确的域名，例如 dribbble.com");
+    if (builtin.some((pattern) => domainOf(pattern) === host)) return say("该站点已内置，无需添加");
     const page = patternOf(host);
     const image = patternOf(imageHost);
     // 权限申请必须在点击事件里同步发起
@@ -65,9 +72,9 @@ async function drop(site) {
     const sites = await customSites();
     const rest = sites.filter((item) => item.id !== site.id);
     await chrome.scripting.unregisterContentScripts({ ids: [site.id] }).catch(() => {});
-    const keep = new Set(rest.flatMap((item) => [item.page, item.image]));
-    const origins = [...new Set([site.page, site.image])].filter((origin) => !keep.has(origin));
-    if (origins.length) await chrome.permissions.remove({ origins });
+    const keep = new Set([...builtin, ...rest.flatMap((item) => [item.page, item.image])].map(domainOf));
+    const origins = [...new Set([site.page, site.image])].filter((origin) => !keep.has(domainOf(origin)));
+    if (origins.length) await chrome.permissions.remove({ origins }).catch(() => {});
     await chrome.storage.local.set({ customSites: rest });
     say(`已删除 ${site.host}`);
     render();

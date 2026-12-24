@@ -20,9 +20,15 @@ function setup() {
     const storage = {};
     const local = {};
     const delivered = [];
+    const menus = [];
+    const registered = [];
     const chrome = {
         action: { onClicked: listen("connect"), setBadgeText() {}, setTitle() {} },
-        contextMenus: { onClicked: listen("menu") },
+        contextMenus: {
+            onClicked: listen("menu"),
+            removeAll(callback) { menus.length = 0; callback(); },
+            create(item) { menus.push(item); },
+        },
         runtime: { id: "test", getManifest: () => manifest, onMessage: listen("message"), onInstalled: listen("install") },
         storage: {
             session: {
@@ -36,11 +42,21 @@ function setup() {
             },
             onChanged: listen("storageChanged"),
         },
-        scripting: { executeScript({ target, args }) {
-            if (args[1].connect) return [{ documentId: `doc-${target.tabId}`, result: target.tabId ? { session: `session-${target.tabId}` } : null }];
-            delivered.push(target.documentIds[0]);
-            return [{ result: { saved: true } }];
-        } },
+        scripting: {
+            executeScript({ target, args }) {
+                if (args[1].connect) return [{ documentId: `doc-${target.tabId}`, result: target.tabId ? { session: `session-${target.tabId}` } : null }];
+                delivered.push(target.documentIds[0]);
+                return [{ result: { saved: true } }];
+            },
+            getRegisteredContentScripts: async () => registered.map((script) => ({ ...script })),
+            registerContentScripts: async (scripts) => { registered.push(...scripts); },
+            unregisterContentScripts: async ({ ids }) => {
+                for (const id of ids) {
+                    const index = registered.findIndex((script) => script.id === id);
+                    if (index >= 0) registered.splice(index, 1);
+                }
+            },
+        },
     };
     const context = { chrome, URL: ChromeURL };
     runInNewContext(worker, context);
@@ -49,7 +65,46 @@ function setup() {
     const send = (page, image) => new Promise((resolve) => events.message({ type: "collect", image },
         { id: "test", frameId: 0, url: page }, resolve));
     const collect = () => send("https://huaban.com/discovery", "https://gd-hbimg-edge.huaban.com/image");
-    return { context, connect, collect, send, delivered, local };
+    return { context, connect, collect, send, delivered, local, menus, registered, install: () => events.install() };
+}
+
+function setupOptions(customSites = []) {
+    const options = readFileSync(new URL("options.js", extension), "utf8");
+    const storage = { customSites: [...customSites] };
+    const removedOrigins = [];
+    const registered = [];
+    const unregistered = [];
+    let failRemove = false;
+    const elements = new Map();
+    const makeElement = () => ({
+        textContent: "", value: "", listeners: {},
+        addEventListener(type, callback) { this.listeners[type] = callback; },
+        replaceChildren() {}, reset() {}, append() {},
+    });
+    const document = {
+        getElementById(id) { if (!elements.has(id)) elements.set(id, makeElement()); return elements.get(id); },
+        createElement: makeElement,
+    };
+    const domain = (pattern) => pattern.replace(/^https:\/\/(\*\.)?/, "").replace(/\/.*$/, "");
+    const chrome = {
+        runtime: { getManifest: () => manifest },
+        storage: { local: { get: async () => ({ ...storage }), set: async (record) => Object.assign(storage, record) } },
+        permissions: {
+            request: async () => true,
+            remove: async ({ origins }) => {
+                const builtin = manifest.host_permissions.map(domain);
+                if (failRemove || origins.some((origin) => builtin.includes(domain(origin)))) throw new Error("Cannot remove permission");
+                removedOrigins.push(...origins);
+            },
+        },
+        scripting: {
+            registerContentScripts: async (scripts) => { registered.push(...scripts); },
+            unregisterContentScripts: async ({ ids }) => { unregistered.push(...ids); },
+        },
+    };
+    const context = { chrome, document, URL };
+    runInNewContext(`${options}\n;globalThis.__options = { hostOf, patternOf, drop, submit: () => form.listeners.submit({ preventDefault() {} }) };`, context);
+    return { api: context.__options, storage, removedOrigins, registered, unregistered, el: (id) => document.getElementById(id), setFailRemove: (value) => { failRemove = value; } };
 }
 
 test("behance pages and its image CDN are permitted", async () => {
@@ -63,6 +118,46 @@ test("custom sites saved from the options page are permitted", async () => {
     await connect(1);
     local.customSites = [{ id: "custom-1", host: "dribbble.com", imageHost: "dribbble.com", page: "https://*.dribbble.com/*", image: "https://*.dribbble.com/*" }];
     assert.equal(await send("https://dribbble.com/shots/1", "https://cdn.dribbble.com/userupload/1.png"), "已采集到画布灵感");
+});
+
+test("reload re-registers custom site scripts and keeps them in the context menu", async () => {
+    const { local, menus, registered, install } = setup();
+    local.customSites = [{ id: "custom-1", host: "dribbble.com", imageHost: "cdn.dribbble.com", page: "https://*.dribbble.com/*", image: "https://*.cdn.dribbble.com/*" }];
+    // 模拟扩展重新加载后 Chrome 清空动态内容脚本
+    registered.length = 0;
+    install();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(registered.map((script) => script.id), ["custom-1"]);
+    assert.deepEqual([...registered[0].matches], ["https://*.dribbble.com/*"]);
+    assert.ok(menus[0].documentUrlPatterns.includes("https://*.dribbble.com/*"));
+    assert.ok(menus[0].documentUrlPatterns.includes("https://*.huaban.com/*"));
+});
+
+test("options page strips www and path when building patterns", () => {
+    const { api } = setupOptions();
+    assert.equal(api.hostOf("https://www.Dribbble.com/shots/1?x=1"), "dribbble.com");
+    assert.equal(api.hostOf("*.Example.com/abc"), "example.com");
+    assert.equal(api.patternOf("dribbble.com"), "https://*.dribbble.com/*");
+});
+
+test("options page rejects built-in domains before asking for permission", () => {
+    const { api, el } = setupOptions();
+    el("site").value = "https://www.huaban.com/discovery";
+    api.submit();
+    assert.match(el("msg").textContent, /已内置/);
+});
+
+test("deleting a custom site still saves when its origin cannot be removed", async () => {
+    const builtinSite = { id: "custom-1", host: "huaban.com", imageHost: "huaban.com", page: "https://*.huaban.com/*", image: "https://*.huaban.com/*" };
+    const normalSite = { id: "custom-2", host: "dribbble.com", imageHost: "dribbble.com", page: "https://*.dribbble.com/*", image: "https://*.dribbble.com/*" };
+    const { api, storage, removedOrigins, unregistered, setFailRemove } = setupOptions([builtinSite, normalSite]);
+    await api.drop(builtinSite);
+    assert.deepEqual(storage.customSites.map((site) => site.id), ["custom-2"]);
+    assert.deepEqual(removedOrigins, []);
+    setFailRemove(true);
+    await api.drop(normalSite);
+    assert.deepEqual(storage.customSites, []);
+    assert.deepEqual(unregistered, ["custom-1", "custom-2"]);
 });
 
 test("failed reconnect clears the old target", async () => {

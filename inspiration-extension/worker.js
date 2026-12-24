@@ -135,7 +135,22 @@ function buildMenu() {
     });
 }
 
-chrome.runtime.onInstalled.addListener(buildMenu);
+// Chrome 会在扩展重新加载/更新后清掉动态注册的内容脚本，需要按配置重新注册
+async function syncScripts() {
+    const { customSites = [] } = await chrome.storage.local.get("customSites");
+    const ids = (await chrome.scripting.getRegisteredContentScripts()).map((script) => script.id);
+    if (ids.length) await chrome.scripting.unregisterContentScripts({ ids });
+    if (customSites.length) {
+        await chrome.scripting.registerContentScripts(customSites.map((site) => ({
+            id: site.id, matches: [site.page], js: ["collector.js"], persistAcrossSessions: true,
+        })));
+    }
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+    buildMenu();
+    syncScripts().catch(() => {});
+});
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.customSites) buildMenu();
 });
