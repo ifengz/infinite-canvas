@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 const extension = new URL("../../inspiration-extension/", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("manifest.json", extension), "utf8"));
 const worker = readFileSync(new URL(manifest.background.service_worker, extension), "utf8");
+const imageBase64 = Buffer.from("image").toString("base64");
 
 // Chrome 的 URL 会把主机名里的 * 编码成 %2A，Node 不会
 class ChromeURL extends URL {
@@ -14,40 +15,44 @@ class ChromeURL extends URL {
     }
 }
 
-function setup() {
+function setup({ auth, tabs = [], tabTokens = {} } = {}) {
     const events = {};
     const listen = (name) => ({ addListener(callback) { events[name] = callback; } });
-    const storage = {};
-    const local = {};
-    const delivered = [];
+    const local = auth ? { canvasAuth: auth } : {};
     const menus = [];
     const registered = [];
+    const uploads = [];
+    const meCalls = [];
+    let respond = () => ({ status: 200, ok: true, body: { code: 0, data: true, msg: "ok" } });
+    let meRespond = () => ({ status: 200, ok: true, body: { code: 0, data: { id: "u1", role: "user" } } });
     const chrome = {
-        action: { onClicked: listen("connect"), setBadgeText() {}, setTitle() {} },
+        action: { onClicked: listen("click"), setBadgeText() {}, setTitle() {} },
         contextMenus: {
             onClicked: listen("menu"),
             removeAll(callback) { menus.length = 0; callback(); },
             create(item) { menus.push(item); },
         },
-        runtime: { id: "test", getManifest: () => manifest, onMessage: listen("message"), onInstalled: listen("install") },
+        tabs: {
+            query: async () => tabs,
+            sendMessage: async () => {},
+        },
+        runtime: {
+            id: "test",
+            getManifest: () => manifest,
+            onMessage: listen("message"),
+            onInstalled: listen("install"),
+            onStartup: listen("startup"),
+        },
         storage: {
-            session: {
-                get: () => ({ ...storage }),
-                set: (record) => Object.assign(storage, record),
-                remove: (key) => { delete storage[key]; },
-            },
             local: {
                 get: async () => ({ ...local }),
                 set: async (record) => Object.assign(local, record),
+                remove: async (keys) => { for (const key of [].concat(keys)) delete local[key]; },
             },
             onChanged: listen("storageChanged"),
         },
         scripting: {
-            executeScript({ target, args }) {
-                if (args[1].connect) return [{ documentId: `doc-${target.tabId}`, result: target.tabId ? { session: `session-${target.tabId}` } : null }];
-                delivered.push(target.documentIds[0]);
-                return [{ result: { saved: true } }];
-            },
+            executeScript: async ({ target }) => [{ result: tabTokens[target.tabId] || "" }],
             getRegisteredContentScripts: async () => registered.map((script) => ({ ...script })),
             registerContentScripts: async (scripts) => { registered.push(...scripts); },
             unregisterContentScripts: async ({ ids }) => {
@@ -58,14 +63,37 @@ function setup() {
             },
         },
     };
-    const context = { chrome, URL: ChromeURL };
+    const context = {
+        chrome,
+        URL: ChromeURL,
+        fetch: async (url, options) => {
+            if (url.endsWith("/api/auth/me")) {
+                meCalls.push({ url, options });
+                const result = meRespond(url, options);
+                return { ...result, json: async () => result.body };
+            }
+            uploads.push({ url, options });
+            const result = respond(url, options);
+            return { ...result, json: async () => result.body };
+        },
+        FormData,
+        Blob,
+        Uint8Array,
+        atob,
+        AbortSignal,
+    };
     runInNewContext(worker, context);
-    context.readImage = async () => "image";
-    const connect = (id) => events.connect({ id, url: `http://localhost:2325/canvas/${id}` });
-    const send = (page, image) => new Promise((resolve) => events.message({ type: "collect", image },
-        { id: "test", frameId: 0, url: page }, resolve));
-    const collect = () => send("https://huaban.com/discovery", "https://gd-hbimg-edge.huaban.com/image");
-    return { context, connect, collect, send, delivered, local, menus, registered, install: () => events.install() };
+    context.readImage = async () => imageBase64;
+    const send = (page, image = "https://mir-s3-cdn-cf.behance.net/project_modules/fs/abc.jpg", link) => new Promise((resolve) =>
+        events.message({ type: "collect", image, link }, { id: "test", frameId: 0, url: page }, resolve));
+    const postAuth = (origin, token) => new Promise((resolve) =>
+        events.message({ type: "canvasAuth", token }, { id: "test", frameId: 0, url: `${origin}/` }, resolve));
+    return {
+        context, chrome, local, uploads, meCalls, tabTokens, menus, registered, send, postAuth,
+        setRespond: (fn) => { respond = fn; },
+        setMeRespond: (fn) => { meRespond = fn; },
+        install: () => events.install(),
+    };
 }
 
 function setupOptions(customSites = []) {
@@ -107,30 +135,32 @@ function setupOptions(customSites = []) {
     return { api: context.__options, storage, removedOrigins, registered, unregistered, el: (id) => document.getElementById(id), setFailRemove: (value) => { failRemove = value; } };
 }
 
-test("behance pages and its image CDN are permitted", async () => {
-    const { connect, send } = setup();
-    await connect(1);
-    assert.equal(await send("https://www.behance.net/gallery/123/abc", "https://mir-s3-cdn-cf.behance.net/project_modules/fs/abc.jpg"), "已采集到画布灵感");
+test("uses cached canvas login to upload directly without any canvas tab open", async () => {
+    const state = setup({ auth: { origin: "http://192.168.1.243:8080", token: "tok-ip" } });
+    const text = await state.send("https://www.behance.net/gallery/123/abc?x=1", undefined, "https://www.behance.net/gallery/123/abc?ref=1");
+    assert.equal(text, "已采集到画布灵感");
+    assert.equal(state.uploads.length, 1);
+    assert.equal(state.uploads[0].url, "http://192.168.1.243:8080/api/v1/inspirations");
+    assert.equal(state.uploads[0].options.headers.Authorization, "Bearer tok-ip");
+    assert.equal(state.uploads[0].options.body.get("sourceUrl"), "https://www.behance.net/gallery/123/abc");
+    assert.equal(state.uploads[0].options.body.get("title"), "网页参考图");
 });
 
 test("custom sites saved from the options page are permitted", async () => {
-    const { connect, send, local } = setup();
-    await connect(1);
-    local.customSites = [{ id: "custom-1", host: "dribbble.com", imageHost: "dribbble.com", page: "https://*.dribbble.com/*", image: "https://*.dribbble.com/*" }];
-    assert.equal(await send("https://dribbble.com/shots/1", "https://cdn.dribbble.com/userupload/1.png"), "已采集到画布灵感");
+    const state = setup({ auth: { origin: "http://localhost:3000", token: "tok" } });
+    state.local.customSites = [{ id: "custom-1", host: "dribbble.com", imageHost: "dribbble.com", page: "https://*.dribbble.com/*", image: "https://*.dribbble.com/*" }];
+    assert.equal(await state.send("https://dribbble.com/shots/1", "https://cdn.dribbble.com/userupload/1.png"), "已采集到画布灵感");
 });
 
 test("reload re-registers custom site scripts and keeps them in the context menu", async () => {
-    const { local, menus, registered, install } = setup();
-    local.customSites = [{ id: "custom-1", host: "dribbble.com", imageHost: "cdn.dribbble.com", page: "https://*.dribbble.com/*", image: "https://*.cdn.dribbble.com/*" }];
-    // 模拟扩展重新加载后 Chrome 清空动态内容脚本
-    registered.length = 0;
-    install();
+    const state = setup();
+    state.local.customSites = [{ id: "custom-1", host: "dribbble.com", imageHost: "cdn.dribbble.com", page: "https://*.dribbble.com/*", image: "https://*.cdn.dribbble.com/*" }];
+    state.registered.length = 0;
+    state.install();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual(registered.map((script) => script.id), ["custom-1"]);
-    assert.deepEqual([...registered[0].matches], ["https://*.dribbble.com/*"]);
-    assert.ok(menus[0].documentUrlPatterns.includes("https://*.dribbble.com/*"));
-    assert.ok(menus[0].documentUrlPatterns.includes("https://*.huaban.com/*"));
+    assert.deepEqual(state.registered.map((script) => script.id), ["custom-1"]);
+    assert.ok(state.menus[0].documentUrlPatterns.includes("https://*.dribbble.com/*"));
+    assert.ok(state.menus[0].documentUrlPatterns.includes("https://*.huaban.com/*"));
 });
 
 test("options page strips www and path when building patterns", () => {
@@ -149,7 +179,7 @@ test("options page rejects built-in domains before asking for permission", () =>
 
 test("deleting a custom site still saves when its origin cannot be removed", async () => {
     const builtinSite = { id: "custom-1", host: "huaban.com", imageHost: "huaban.com", page: "https://*.huaban.com/*", image: "https://*.huaban.com/*" };
-    const normalSite = { id: "custom-2", host: "dribbble.com", imageHost: "dribbble.com", page: "https://*.dribbble.com/*", image: "https://*.dribbble.com/*" };
+    const normalSite = { id: "custom-2", host: "dribbble.com", imageHost: "cdn.dribbble.com", page: "https://*.dribbble.com/*", image: "https://*.cdn.dribbble.com/*" };
     const { api, storage, removedOrigins, unregistered, setFailRemove } = setupOptions([builtinSite, normalSite]);
     await api.drop(builtinSite);
     assert.deepEqual(storage.customSites.map((site) => site.id), ["custom-2"]);
@@ -160,61 +190,96 @@ test("deleting a custom site still saves when its origin cannot be removed", asy
     assert.deepEqual(unregistered, ["custom-1", "custom-2"]);
 });
 
-test("failed reconnect clears the old target", async () => {
-    const { connect, collect, delivered } = setup();
-    await connect(1);
-    await collect();
-    await connect(0);
-    assert.match(await collect(), /连接/);
-    assert.deepEqual(delivered, ["doc-1"]);
-});
-
-test("a download cannot follow a changed receiver", async () => {
-    const { context, connect, collect, delivered } = setup();
-    await connect(1);
-    const download = Promise.withResolvers();
-    const started = Promise.withResolvers();
-    context.readImage = () => { started.resolve(); return download.promise; };
-    const pending = collect();
-    const queued = collect();
-    await started.promise;
-    await connect(2);
-    download.resolve("image");
-    assert.match(await pending, /连接/);
-    assert.match(await queued, /连接/);
-    await collect();
-    assert.deepEqual(delivered, ["doc-2"]);
-});
-
-test("burst waits for the previous receipt before downloading the next image", async () => {
-    const { context, connect, collect, delivered } = setup();
-    await connect(1);
-    const execute = context.chrome.scripting.executeScript;
-    const receipt = Promise.withResolvers();
-    const started = Promise.withResolvers();
-    let downloads = 0;
-    context.readImage = async () => { downloads++; return "image"; };
-    context.chrome.scripting.executeScript = async (request) => {
-        const reply = execute(request);
-        started.resolve();
-        await receipt.promise;
-        return reply;
-    };
-    const burst = Array.from({ length: 5 }, collect);
-    await started.promise;
-    assert.equal(downloads, 1);
-    receipt.resolve();
-    assert.deepEqual(await Promise.all(burst), Array(5).fill("已采集到画布灵感"));
-    assert.deepEqual(delivered, Array(5).fill("doc-1"));
-});
-
-test("missing receipt reports uncertainty, not a disconnected canvas", async () => {
-    const { context } = setup();
-    Object.assign(context, {
-        location: { origin: "http://localhost", pathname: "/canvas/test" },
-        MessageChannel, window: { postMessage(_payload, _origin, [port]) { port.close(); } },
-        setTimeout: (callback) => queueMicrotask(callback),
+test("falls back to scanning open tabs for a canvas token and caches it", async () => {
+    const state = setup({
+        tabs: [{ id: 3, url: "https://huaban.com/" }, { id: 7, url: "http://192.168.1.243:9000/canvas/abc" }],
+        tabTokens: { 7: "tab-token" },
     });
-    assert.match((await context.deliver(context.location.origin, {})).error, /尚未确认保存/);
-    assert.equal(await context.deliver(context.location.origin, { connect: true }), null);
+    assert.equal(await state.send("https://huaban.com/discovery", "https://gd-hbimg-edge.huaban.com/image"), "已采集到画布灵感");
+    assert.deepEqual({ ...state.local.canvasAuth }, { origin: "http://192.168.1.243:9000", token: "tab-token" });
+});
+
+test("prompts login when no canvas token exists anywhere and skips upload", async () => {
+    const state = setup();
+    assert.match(await state.send("https://huaban.com/discovery"), /请先.*登录画布/);
+    assert.equal(state.uploads.length, 0);
+});
+
+test("content script auth messages update token on login and clear only matching origin on logout", async () => {
+    const state = setup({ auth: { origin: "http://192.168.1.243:8080", token: "old" } });
+    await state.postAuth("http://192.168.1.243:8080", "new");
+    assert.equal(state.local.canvasAuth.token, "new");
+    await state.postAuth("http://localhost:3000", "");
+    assert.equal(state.local.canvasAuth.token, "new");
+    // 已绑定一个画布来源时，其他来源的非空 token 不会把上传目标切走
+    await state.postAuth("http://localhost:3000", "other-token");
+    assert.equal(state.local.canvasAuth.token, "new");
+    assert.equal(state.meCalls.length, 0);
+    await state.postAuth("http://192.168.1.243:8080", "");
+    assert.equal(state.local.canvasAuth, undefined);
+});
+
+test("uses live token from an open tab of the cached origin instead of stale cached token", async () => {
+    const state = setup({
+        auth: { origin: "http://192.168.1.243:8080", token: "tokenA" },
+        tabs: [{ id: 5, url: "http://192.168.1.243:8080/canvas/1" }],
+        tabTokens: { 5: "tokenB" },
+    });
+    assert.equal(await state.send("https://huaban.com/discovery"), "已采集到画布灵感");
+    assert.equal(state.uploads[0].options.headers.Authorization, "Bearer tokenB");
+    assert.equal(state.local.canvasAuth.token, "tokenB");
+});
+
+test("clears cached token when an open tab of that origin is logged out, even though JWT is still valid", async () => {
+    const state = setup({
+        auth: { origin: "http://192.168.1.243:8080", token: "tokenA" },
+        tabs: [{ id: 5, url: "http://192.168.1.243:8080/" }],
+        tabTokens: { 5: "" },
+    });
+    assert.match(await state.send("https://huaban.com/discovery"), /请先.*登录画布/);
+    assert.equal(state.uploads.length, 0);
+    assert.equal(state.local.canvasAuth, undefined);
+});
+
+test("rejects spoofed localStorage token from a non-canvas origin and never uploads there", async () => {
+    const state = setup({
+        tabs: [{ id: 2, url: "https://other-site.example/" }],
+        tabTokens: { 2: "spoofed-token" },
+    });
+    state.setMeRespond(() => ({ status: 200, ok: true, body: { code: 0, data: { id: "guest", role: "guest" } } }));
+    assert.match(await state.send("https://huaban.com/discovery"), /请先.*登录画布/);
+    assert.equal(state.meCalls.length, 1);
+    assert.equal(state.meCalls[0].url, "https://other-site.example/api/auth/me");
+    assert.equal(state.uploads.length, 0);
+    assert.equal(state.local.canvasAuth, undefined);
+    // 伪造来源发消息也不会被缓存
+    await state.postAuth("https://other-site.example", "spoofed-token");
+    assert.equal(state.local.canvasAuth, undefined);
+});
+
+test("401 clears the rejected token and asks for fresh login", async () => {
+    const state = setup({ auth: { origin: "http://192.168.1.243:8080", token: "expired" } });
+    state.setRespond(() => ({ status: 401, ok: false, body: { code: 1, data: null, msg: "未登录或权限不足" } }));
+    assert.match(await state.send("https://huaban.com/discovery"), /登录已失效/);
+    assert.equal(state.local.canvasAuth, undefined);
+});
+
+test("burst collects upload one at a time", async () => {
+    const state = setup({ auth: { origin: "http://localhost:3000", token: "tok" } });
+    const baseFetch = state.context.fetch;
+    let active = 0;
+    let peak = 0;
+    state.context.fetch = async (url, options) => {
+        active++;
+        peak = Math.max(peak, active);
+        try {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            return await baseFetch(url, options);
+        } finally {
+            active--;
+        }
+    };
+    const results = await Promise.all(Array.from({ length: 5 }, () => state.send("https://huaban.com/discovery", "https://gd-hbimg-edge.huaban.com/image")));
+    assert.deepEqual(results, Array(5).fill("已采集到画布灵感"));
+    assert.equal(peak, 1);
 });
