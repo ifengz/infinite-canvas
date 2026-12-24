@@ -41,8 +41,9 @@ func lockImageContent(digest string) func() {
 
 func StartImageArchives(ctx context.Context) func() {
 	var workers sync.WaitGroup
-	for range 2 {
+	for worker := range 2 {
 		workers.Go(func() {
+			var nextRecovery time.Time
 			for ctx.Err() == nil {
 				job, found, err := repository.ClaimImageArchive()
 				if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -53,6 +54,11 @@ func StartImageArchives(ctx context.Context) func() {
 				} else if found {
 					processImageArchive(job)
 					continue
+				} else if worker == 0 && time.Now().After(nextRecovery) {
+					nextRecovery = time.Now().Add(time.Minute)
+					if err := repository.RequeueFailedImageArchive(); err != nil {
+						log.Printf("image archive recovery failed: %T", err)
+					}
 				}
 				select {
 				case <-ctx.Done():
@@ -105,14 +111,25 @@ func stageArchive(name string, data []byte) error {
 	return os.Rename(temp, name)
 }
 
-func archiveSource(job model.ImageArchive) ([]byte, error) {
-	result, err, _ := archiveReads.Do(archivePath(job), func() (any, error) {
+func archiveSource(job model.ImageArchive, wait time.Duration) ([]byte, error) {
+	// 预览可以提前停止等待，后台归档继续复用同一次下载。
+	result := archiveReads.DoChan(archivePath(job), func() (any, error) {
 		return loadArchiveSource(job)
 	})
-	if err != nil {
-		return nil, err
+	var read singleflight.Result
+	if wait == 0 {
+		read = <-result
+	} else {
+		select {
+		case read = <-result:
+		case <-time.After(wait):
+			return nil, errors.New("等待原图超时，请稍后重试")
+		}
 	}
-	return result.([]byte), nil
+	if read.Err != nil {
+		return nil, read.Err
+	}
+	return read.Val.([]byte), nil
 }
 
 func loadArchiveSource(job model.ImageArchive) ([]byte, error) {
@@ -133,7 +150,7 @@ func loadArchiveSource(job model.ImageArchive) ([]byte, error) {
 		}
 		source = task.ImageURLs[job.Position]
 	}
-	data, err := fetchImageSource(source)
+	data, err := fetchImageSource(source, 45*time.Second)
 	if err == nil {
 		return data, nil
 	}
@@ -149,7 +166,7 @@ func loadArchiveSource(job model.ImageArchive) ([]byte, error) {
 
 func processImageArchive(job model.ImageArchive) {
 	job.Attempts++
-	data, err := archiveSource(job)
+	data, err := archiveSource(job, 0)
 	var stageErr error
 	if err == nil {
 		stageErr = stageArchive(archivePath(job), data)
@@ -174,6 +191,10 @@ func processImageArchive(job model.ImageArchive) {
 				job.Status = "pending"
 				next = min(expires.UnixMilli(), time.Now().Add(time.Hour).UnixMilli())
 			}
+		}
+		if job.Status == "failed" && job.Attempts == 5 {
+			// 给前端转存和远端存储留出恢复时间。旧失败记录 next_at 为零，空闲时即可补一次。
+			next = time.Now().Add(time.Hour).UnixMilli()
 		}
 		if stageErr != nil {
 			job.Error += "；临时盘已满或不可写"

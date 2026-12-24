@@ -277,21 +277,44 @@ type aiLogContext struct {
 }
 
 func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.ModelChannel, logContext aiLogContext, onFailure func()) {
-	response, err := service.HTTPClientForChannel(channel).Do(request)
+	client := service.HTTPClientForChannel(channel)
+	imageTask := logContext.MediaTask && (logContext.Endpoint == "/images/edits" || logContext.Endpoint == "/images/generations")
+	var response *http.Response
+	var err error
+	if imageTask {
+		response, err = service.SendImageRequest(client, request)
+	} else {
+		response, err = client.Do(request)
+	}
 	if err != nil {
-		log.Printf("AI proxy request failed: url=%s err=%v", request.URL.String(), err)
+		message := "AI 接口请求失败"
+		if imageTask {
+			message = "生图渠道请求失败：" + service.ImageNetworkError(err)
+			log.Printf("image request failed: channel=%s model=%s error=%s", channel.ID, logContext.Model, message)
+		} else {
+			log.Printf("AI proxy request failed: url=%s err=%v", request.URL.String(), err)
+		}
 		if onFailure != nil {
 			onFailure()
 		}
+		if imageTask {
+			saveAIProxyLog(logContext, 0, "", message)
+			FailWithStatus(w, http.StatusBadGateway, message)
+			return
+		}
 		saveAIProxyLog(logContext, 0, "", err.Error())
-		Fail(w, "AI 接口请求失败")
+		Fail(w, message)
 		return
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode >= http.StatusBadRequest {
 		payload, _ := io.ReadAll(io.LimitReader(response.Body, 256*1024))
-		log.Printf("AI upstream error: url=%s status=%d body=%s", request.URL.String(), response.StatusCode, strings.TrimSpace(string(payload)))
+		if imageTask {
+			log.Printf("image upstream error: channel=%s model=%s status=%d", channel.ID, logContext.Model, response.StatusCode)
+		} else {
+			log.Printf("AI upstream error: url=%s status=%d body=%s", request.URL.String(), response.StatusCode, strings.TrimSpace(string(payload)))
+		}
 		if onFailure != nil {
 			onFailure()
 		}
@@ -299,6 +322,13 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 		message := readUpstreamAIErrorMessage(payload, response.StatusCode)
 		if service.IsTokenDanceChannel(channel) {
 			message = firstNonEmpty(service.TokenDanceRecoveryMessage(response.Header.Get("TokenDance-Recovery-Action")), message)
+		}
+		if imageTask && response.StatusCode == http.StatusRequestEntityTooLarge {
+			message = fmt.Sprintf("生图渠道拒绝过大的请求（HTTP 413，%d 字节），请压缩或减少参考图", request.ContentLength)
+		}
+		if imageTask {
+			FailWithStatus(w, response.StatusCode, message)
+			return
 		}
 		Fail(w, message)
 		return
@@ -339,6 +369,9 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 	}
 	if err != nil {
 		message = "上游响应传输中断"
+		if recorder, ok := w.(*canvasTaskRecorder); ok && imageTask {
+			recorder.transferErr = fmt.Errorf("生图渠道响应未接收完整：%s（已收到 %d 字节）", service.ImageNetworkError(err), recorder.Body.Len())
+		}
 	}
 	saveAIProxyLog(logContext, response.StatusCode, responseBody, message)
 }

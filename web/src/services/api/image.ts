@@ -1194,6 +1194,12 @@ async function flattenReferenceOnWhite(ref: ReferenceImage): Promise<ReferenceIm
 }
 
 export async function createCanvasImageTask(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[], options: CanvasImageTaskOptions = {}): Promise<CanvasImageTask> {
+    for (const match of prompt.matchAll(/@图片([0-9]+)/g)) {
+        const index = Number(match[1]);
+        if (index < 1 || index > references.length) {
+            throw new ImageRequestError(`提示词引用了 ${match[0]}，实际有 ${references.length} 张参考图，请重新选择`);
+        }
+    }
     // 仅展平含透明的参考图；不透明图原样传，零改动零重编码。
     references = await Promise.all(references.map(flattenReferenceOnWhite));
 	const translation = await findParameterTranslation(config);
@@ -1351,7 +1357,13 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
         if (params.size) formData.set("size", params.size);
         if (config.imageOutputFormat) formData.set("output_format", config.imageOutputFormat);
         const files = await Promise.all(references.map(async (image) => dataUrlToFile({ ...image, dataUrl: await imageToDataUrl(image) })));
-        files.forEach((file) => formData.append("image", file));
+        let bytes = 0;
+        files.forEach((file, index) => {
+            if (!file.size) throw new ImageRequestError(`参考图 ${index + 1} 为空，请重新上传`);
+            bytes += file.size;
+            if (bytes >= 96 * 1024 * 1024) throw new ImageRequestError("生图请求超过 96 MiB，请压缩或减少参考图");
+            formData.append("image", file);
+        });
         return { method: "POST", headers: tokenHeaders, body: formData };
     }
     if (isAgnesImageModel(config.model)) {

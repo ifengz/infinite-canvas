@@ -11,6 +11,8 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -178,9 +180,60 @@ func TestImageArchive(t *testing.T) {
 		dav.ServeHTTP(writer, request)
 	}))
 	defer storage.Close()
-	var downloads, generations atomic.Int32
+	var downloads, generations, edits, slowReads atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
+		case "/slow.png":
+			writer.Header().Set("Access-Control-Allow-Origin", "*")
+			slowReads.Add(1)
+			time.Sleep(10500 * time.Millisecond)
+			writer.Write(original.Bytes())
+		case "/v1/chat/completions":
+			var chat struct {
+				Messages []struct {
+					Role    string
+					Content json.RawMessage
+				}
+			}
+			if json.NewDecoder(request.Body).Decode(&chat) != nil || len(chat.Messages) == 0 {
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			last := chat.Messages[len(chat.Messages)-1]
+			writer.Header().Set("Content-Type", "application/json")
+			if last.Role != "user" {
+				io.WriteString(writer, `{"choices":[{"message":{"role":"assistant","content":"已创建图片节点"},"finish_reason":"stop"}]}`)
+				return
+			}
+			tool := "generate_image"
+			sources := []string{}
+			if _, ref, found := strings.Cut(string(last.Content), "→ 节点 "); found && bytes.Contains(last.Content, []byte("image_url")) {
+				tool = "edit_image"
+				id, _, _ := strings.Cut(ref, "（")
+				sources = append(sources, id)
+			}
+			args, err := json.Marshal(map[string]any{"prompt": "测试商品图", "sourceNodeIds": sources})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			t.Log("browser agent tool", tool)
+			fmt.Fprintf(writer, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call_%d","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, len(chat.Messages), tool, args)
+		case "/v1/images/edits":
+			edits.Add(1)
+			switch request.FormValue("prompt") {
+			case "截断 @图片1":
+				writer.Header().Set("Content-Length", "100")
+				io.WriteString(writer, "{")
+			case "断开 @图片1":
+				panic(http.ErrAbortHandler)
+			case "过大 @图片1":
+				writer.WriteHeader(http.StatusRequestEntityTooLarge)
+			case "空响应 @图片1":
+				writer.WriteHeader(http.StatusOK)
+			default:
+				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/slow.png"}]}`, request.Host)
+			}
 		case "/simultaneous.png":
 			if simultaneous.Add(1) == 1 {
 				close(startedRead)
@@ -203,6 +256,10 @@ func TestImageArchive(t *testing.T) {
 		case "/v1/images/generations":
 			generation := generations.Add(1)
 			writer.Header().Set("Content-Type", "application/json")
+			if generation > 2 && os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {
+				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/stored.png"}]}`, request.Host)
+				return
+			}
 			if generation == 2 {
 				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/batch.png"},{"url":"http://%s/second.png"}]}`, request.Host, request.Host)
 				return
@@ -220,6 +277,7 @@ func TestImageArchive(t *testing.T) {
 			writer.Header().Set("Content-Type", "image/png")
 			io.WriteString(writer, "<html>login required</html>")
 		case "/stored.png":
+			writer.Header().Set("Access-Control-Allow-Origin", "*")
 			writer.Header().Set("Content-Type", "image/png")
 			writer.Write(original.Bytes())
 		default:
@@ -237,6 +295,10 @@ func TestImageArchive(t *testing.T) {
 	settings.Public.ModelChannel.AllowUserRemoteChannel = &allowed
 	settings.Public.ModelChannel.DefaultImageModel = "gpt-image-2.6"
 	settings.Private.Channels = []model.ModelChannel{{ID: "fixture", Name: "E2E", Enabled: true, Models: []string{"gpt-image-2.6"}, BaseURL: upstream.URL, APIKey: rand.Text()}}
+	if os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {
+		settings.Public.ModelChannel.DefaultTextModel = "gpt-4o"
+		settings.Private.Channels[0].Models = append(settings.Private.Channels[0].Models, "gpt-4o")
+	}
 	if _, err := repository.SaveSettings(settings, time.Now().Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +379,7 @@ func TestImageArchive(t *testing.T) {
 	t.Logf("generation visible after %v with worker stopped, zero archive I/O", time.Since(started))
 	await := func(id, status string, count, attempts int) []model.ImageArchive {
 		t.Helper()
-		until := time.Now().Add(10 * time.Second)
+		until := time.Now().Add(16 * time.Second)
 		for {
 			jobs, err := repository.ImageArchives([]string{id})
 			if err != nil || len(jobs) != count {
@@ -706,7 +768,9 @@ func TestImageArchive(t *testing.T) {
 	if err := database.Model(&model.ImageArchive{}).Where("task_id = ?", limit).Update("attempts", 4).Error; err != nil {
 		t.Fatal(err)
 	}
-	runAttempt(limit, "failed", 5)
+	if job := runAttempt(limit, "failed", 5); job.NextAt < time.Now().Add(59*time.Minute).UnixMilli() {
+		t.Fatal("failed archive recovery started too early", job)
+	}
 	if _, err := os.Stat(files[0]); !os.IsNotExist(err) {
 		t.Fatal("expired staging file retained", err)
 	}
@@ -720,6 +784,24 @@ func TestImageArchive(t *testing.T) {
 	if job := runAttempt(recovered, "ready", 1); job.ObjectID != shared.ID {
 		t.Fatal("saved workbench result not recovered", job)
 	}
+	late := newResult(upstream.URL + "/result.png")
+	if err := database.Model(&model.ImageArchive{}).Where("task_id = ?", late).Updates(map[string]any{"attempts": 5, "status": "failed", "next_at": 0}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&model.ImageGenerationLog{ID: rand.Text(), UserID: user.User.ID, TaskID: late, PayloadJSON: payload}).Error; err != nil {
+		t.Fatal(err)
+	}
+	stop = start()
+	defer stop()
+	job := await(late, "ready", 1, 6)[0]
+	stop()
+	var restored served
+	call("GET", "/api/v1/canvas/image-tasks/"+late, "", user.Token, &restored)
+	if job.ObjectID != shared.ID || restored.StorageKey != "server:"+shared.ID || generations.Load() != 2 {
+		t.Fatal("failed history not restored", job, restored.StorageKey, generations.Load())
+	}
+	check(late, "image", 640, 400)
+	t.Log("legacy failure recovered at attempt 6, owner readback 640x400, zero regeneration")
 	webp := "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
 	valid := newResult(webp)
 	runAttempt(valid, "ready", 1)
@@ -729,6 +811,219 @@ func TestImageArchive(t *testing.T) {
 		t.Fatal("truncated WebP accepted", job)
 	}
 	t.Log("expired source recovered from owned result; valid WebP decoded and truncated WebP rejected")
+	t.Run("workbench reliability", func(t *testing.T) {
+		request := httptest.NewRequest("POST", "/api/v1/canvas/image-tasks", nil)
+		request.Header.Set("Content-Type", "multipart/form-data; boundary=large")
+		request.Header.Set("Authorization", "Bearer "+user.Token)
+		request.ContentLength = 96<<20 + 1
+		recorder := httptest.NewRecorder()
+		api.ServeHTTP(recorder, request)
+		if !strings.Contains(recorder.Body.String(), "96 MiB") || edits.Load() != 0 {
+			t.Fatal("large request reached upload or wrong error", recorder.Code)
+		}
+		t.Log("oversized form rejected before body read")
+		// 在获得连接前注入一次超时，后续请求通过真实 HTTP 传输。
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		dial := transport.DialContext
+		var attempts atomic.Int32
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if address == upstream.Listener.Addr().String() && attempts.Add(1) == 1 {
+				return nil, context.DeadlineExceeded
+			}
+			return dial(ctx, network, address)
+		}
+		previous := http.DefaultTransport
+		http.DefaultTransport = transport
+		defer func() {
+			http.DefaultTransport = previous
+			transport.CloseIdleConnections()
+		}()
+		for _, test := range []struct{ prompt, rejection, failure string }{
+			{"缺图 @图片3", "实际有 1 张", ""},
+			{"空图 @图片1", "参考图 1 为空", ""},
+			{"坏图 @图片1", "图片头无效", ""},
+			{"正常 @图片11", "", ""},
+			{"截断 @图片1", "", "未接收完整"},
+			{"断开 @图片1", "", "EOF"},
+			{"过大 @图片1", "", "HTTP 413"},
+			{"空响应 @图片1", "", "JSON"},
+		} {
+			before := edits.Load()
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			for key, value := range map[string]string{
+				"_canvas_source": "image-workbench", "_canvas_endpoint": "/images/edits", "_canvas_channel_id": "fixture",
+				"model": "gpt-image-2.6", "prompt": test.prompt, "_canvas_prompt": test.prompt,
+			} {
+				if err := form.WriteField(key, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data, count := original.Bytes(), 1
+			switch test.prompt {
+			case "空图 @图片1":
+				data = nil
+			case "坏图 @图片1":
+				data = []byte("invalid")
+			case "正常 @图片11":
+				count = 11
+			}
+			for range count {
+				file, err := form.CreateFormFile("image", "reference.png")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := file.Write(data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			request, err := http.NewRequest("POST", server.URL+"/api/v1/canvas/image-tasks", &body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Content-Type", form.FormDataContentType())
+			request.Header.Set("Authorization", "Bearer "+user.Token)
+			response, err := server.Client().Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result struct {
+				Code int
+				Msg  string
+				Data struct {
+					ID, Status, ChannelName string
+					Error                   struct{ Message string }
+				}
+			}
+			err = json.NewDecoder(response.Body).Decode(&result)
+			response.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.rejection != "" {
+				if result.Code == 0 || !strings.Contains(result.Msg, test.rejection) || edits.Load() != before {
+					t.Fatal(result)
+				}
+				t.Log(test.prompt, result.Msg, "upstream=0")
+				continue
+			}
+			if result.Code != 0 || result.Data.ID == "" || result.Data.ChannelName != "E2E" {
+				t.Fatal(result)
+			}
+			until := time.Now().Add(5 * time.Second)
+			for result.Data.Status != "completed" && result.Data.Status != "failed" {
+				if time.Now().After(until) {
+					t.Fatal(result)
+				}
+				time.Sleep(20 * time.Millisecond)
+				call("GET", "/api/v1/canvas/image-tasks/"+result.Data.ID, "", user.Token, &result.Data)
+			}
+			if edits.Load() != before+1 || (test.failure == "") != (result.Data.Status == "completed") || !strings.Contains(result.Data.Error.Message, test.failure) {
+				t.Fatal(test.prompt, result, edits.Load()-before)
+			}
+			t.Log(test.prompt, result.Data.Status, result.Data.Error.Message, "upstream=1")
+			if test.failure == "" {
+				if attempts.Load() != 2 {
+					t.Fatal("dial attempts", attempts.Load())
+				}
+				stop := start()
+				defer stop()
+				if _, _, err := service.AdminCanvasImageFile(result.Data.ID, 0); err == nil || !strings.Contains(err.Error(), "等待原图超时") {
+					t.Fatal("preview wait", err)
+				}
+				await(result.Data.ID, "ready", 1, 1)
+				stop()
+				if slowReads.Load() != 1 {
+					t.Fatal("preview refetched original", slowReads.Load())
+				}
+				check(result.Data.ID, "image", 640, 400)
+				t.Log("2 dials, 1 POST, preview timed out, 1 slow download archived and read back")
+			}
+		}
+	})
+	t.Run("image channel failover", func(t *testing.T) {
+		var primary, backup atomic.Int32
+		bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if primary.Add(1) <= 3 {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer bad.Close()
+		good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			backup.Add(1)
+			fmt.Fprintf(w, `{"data":[{"url":"%s/stored.png"}]}`, upstream.URL)
+		}))
+		defer good.Close()
+		primaryID := rand.Text()
+		routes := settings
+		channel := model.ModelChannel{ID: primaryID, Name: "primary", Enabled: true, Models: []string{"gpt-image-2.6"}, BaseURL: bad.URL, APIKey: rand.Text()}
+		routes.Private.Channels = []model.ModelChannel{channel}
+		channel.ID, channel.Name, channel.Protocol = rand.Text(), "incompatible", "kie"
+		routes.Private.Channels = append(routes.Private.Channels, channel)
+		channel.ID, channel.Name, channel.Protocol, channel.BaseURL = rand.Text(), "backup", "openai", good.URL
+		channel.Billing = &model.ModelChannelBilling{Unit: "image", UnitPriceCNY: 0.25}
+		routes.Private.Channels = append(routes.Private.Channels, channel)
+		save := func(value model.Settings) {
+			if _, err := repository.SaveSettings(value, time.Now().Format(time.RFC3339)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save(routes)
+		defer save(settings)
+		body := fmt.Sprintf(`{"source":"image-workbench","channelId":%q,"request":{"model":"gpt-image-2.6","prompt":"渠道验证"}}`, primaryID)
+		for i := 1; i <= 7; i++ {
+			var result struct {
+				ID, Status, ChannelID, ChannelName string
+				Detail                             string `json:"error_detail"`
+			}
+			call("POST", "/api/v1/canvas/image-tasks", body, user.Token, &result)
+			deadline := time.Now().Add(5 * time.Second)
+			for result.Status != "failed" && result.Status != "completed" {
+				if time.Now().After(deadline) {
+					t.Fatal(result)
+				}
+				time.Sleep(20 * time.Millisecond)
+				call("GET", "/api/v1/canvas/image-tasks/"+result.ID, "", user.Token, &result)
+			}
+			task, found, err := repository.GetUserCanvasImageTask(user.User.ID, result.ID)
+			if err != nil || !found || task.ChannelID != result.ChannelID || task.ChannelName != result.ChannelName {
+				t.Fatal("route mismatch", result, err)
+			}
+			if i <= 6 {
+				status := "HTTP 413"
+				if i > 3 {
+					status = "HTTP 503"
+				}
+				if result.Status != "failed" || result.ChannelID != primaryID || task.Credits != 0 || !strings.Contains(result.Detail, status) {
+					t.Fatal(i, result, task.Credits)
+				}
+			} else if result.Status != "completed" || result.ChannelID != channel.ID || task.AmountCNY != 0.25 || primary.Load() != 6 || backup.Load() != 1 {
+				t.Fatal(result, task.AmountCNY, primary.Load(), backup.Load())
+			}
+		}
+		t.Log("3x413 ignored; 3x503 paused primary; next task used compatible backup once, cost 0.25")
+		routes.Private.Channels = routes.Private.Channels[:2]
+		save(routes)
+		request := httptest.NewRequest("POST", "/api/v1/canvas/image-tasks", strings.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+user.Token)
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+		started := time.Now()
+		api.ServeHTTP(recorder, request)
+		var rejection struct {
+			Code int
+			Msg  string
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &rejection); err != nil || rejection.Code == 0 || !strings.Contains(rejection.Msg, "冷却") || primary.Load() != 6 || backup.Load() != 1 {
+			t.Fatal("expected fast refusal without compatible route", err, rejection)
+		}
+		t.Logf("all compatible routes cooling down: zero upstream calls, returned in %v", time.Since(started))
+	})
 	if os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {
 		frontend, err := url.Parse("http://127.0.0.1:2325")
 		if err != nil {

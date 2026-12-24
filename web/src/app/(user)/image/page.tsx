@@ -1645,7 +1645,7 @@ function ResultsPanel({
                                     </button>
                                 ) : <>
                                     <Image width="100%" height="100%" style={{ objectFit: "contain" }} src={image.dataUrl} alt="当前图片" />
-                                    <ImageTools image={image} index={index} onEdit={onEdit} onMaskEdit={() => onMaskEdit(item, image)} onDownload={onDownload} />
+                                    <ImageTools image={image} index={index} onEdit={onEdit} onDownload={onDownload} />
                                 </> : pending ? (
                                     <span className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle size={16} className="animate-spin" />生成中 {progress ? `${progress}%` : formatDuration(Math.max(0, now - item.createdAt))}</span>
                                 ) : <div className="flex max-w-sm flex-col items-center gap-2 text-sm">
@@ -1663,6 +1663,8 @@ function ResultsPanel({
                             <Button type="text" title="下一张" icon={<ChevronRight size={16} />} onClick={() => focusFrame((index + 1) % frames.length)} />
                         </>)}
                         {!comparing && frame.image && <>
+                            <span className="max-w-48 truncate text-muted-foreground">{[frame.item.task?.model || frame.item.model, frame.item.task?.channelName].filter(Boolean).join(" · ")}</span>
+                            <Button type="text" icon={<Brush size={15} />} onClick={() => onMaskEdit(frame.item, frame.image!)}>局部重绘</Button>
                             <Button type="text" title="下载" icon={<Download size={16} />} onClick={() => onDownload(frame.image!, index)} />
                             <Button type="text" title="保存到素材" icon={<FolderPlus size={16} />} onClick={() => onSaveAsset(frame.image!, index)} />
                             <Button type="text" title="重新生成" icon={<RotateCcw size={16} />} onClick={() => "images" in frame.item ? onRetryLog(frame.item) : onRetry(frame.item)} />
@@ -1847,7 +1849,7 @@ function ImageTools({ image, index, onEdit, onMaskEdit, onDownload }: {
     image: GeneratedImage;
     index: number;
     onEdit: (image: GeneratedImage, index: number) => void;
-    onMaskEdit: (image: GeneratedImage) => void;
+    onMaskEdit?: (image: GeneratedImage) => void;
     onDownload: (image: GeneratedImage, index: number) => void;
 }) {
     const { message } = App.useApp();
@@ -1868,7 +1870,7 @@ function ImageTools({ image, index, onEdit, onMaskEdit, onDownload }: {
             <Button type="text" title="加入参考图" aria-label="加入参考图" icon={<ImagePlus size={16} />} onClick={() => onEdit(image, index)} />
             <Button type="text" title="裁剪为参考图" aria-label="裁剪为参考图" icon={<Crop size={16} />} onClick={() => setTool("crop")} />
             <Button type="text" title="放大为参考图" aria-label="放大为参考图" icon={<ZoomIn size={16} />} onClick={() => setTool("upscale")} />
-            <Button type="text" title="局部重绘" aria-label="局部重绘" icon={<Brush size={16} />} onClick={() => onMaskEdit(image)} />
+            {onMaskEdit && <Button type="text" title="局部重绘" aria-label="局部重绘" icon={<Brush size={16} />} onClick={() => onMaskEdit(image)} />}
             <Button type="text" title="下载" aria-label="下载" icon={<Download size={16} />} onClick={() => onDownload(image, index)} />
             {tool === "crop" && <CanvasNodeCropDialog open dataUrl={image.dataUrl} onClose={close} onConfirm={(crop) => apply(cropDataUrl(image.dataUrl, crop))} />}
             {tool === "upscale" && <CanvasNodeUpscaleDialog open dataUrl={image.dataUrl} onClose={close} onConfirm={(params) => void apply(upscaleDataUrl(image.dataUrl, params))} />}
@@ -2555,9 +2557,15 @@ function errorDetail(error: unknown) {
     }
 }
 
+// 首次建第二个 store 时 IndexedDB 会关闭旧连接，等两个 store 都就绪后再开启读事务。
+async function readyImageHistory() {
+    await Promise.all([logStore.ready(), categoryStore.ready()]);
+}
+
 async function readStoredLogs() {
     if (typeof window === "undefined") return [];
     try {
+        await readyImageHistory();
         const values: GenerationLog[] = [];
         await logStore.iterate<GenerationLog, void>((value) => {
             values.push(value);
@@ -2572,6 +2580,7 @@ async function readStoredLogs() {
 async function readStoredCategories() {
     if (typeof window === "undefined") return [];
     try {
+        await readyImageHistory();
         const value = await categoryStore.getItem<GenerationCategory[]>(CATEGORY_STORE_KEY);
         return Array.isArray(value) ? value.filter((item) => item.id && item.name).sort((a, b) => a.createdAt - b.createdAt) : [];
     } catch {

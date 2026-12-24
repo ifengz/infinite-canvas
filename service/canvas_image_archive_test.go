@@ -2,12 +2,83 @@ package service
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"image"
 	"image/png"
+	"io"
+	"net/url"
+	"strings"
+	"syscall"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
 )
+
+func TestImageChannelRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reserve := func() *ImageChannelAttempt { return reserveImageChannel("primary", "image-test") }
+		reserve().Finish(false, true)
+		reserve().Finish(false, true)
+		time.Sleep(11 * time.Minute)
+		reserve().Finish(false, true)
+		reserve().Finish(false, false)
+		late := reserve()
+		if late == nil {
+			t.Fatal("stale or neutral failures opened circuit")
+		}
+		reserve().Finish(false, true)
+		reserve().Finish(false, true)
+		late.Finish(true, false)
+		if reserveImageChannel("primary", "other") == nil || reserveImageChannel("secondary", "image-test") == nil {
+			t.Fatal("unrelated channel or model blocked")
+		}
+		for _, delay := range []time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour} {
+			time.Sleep(delay - time.Second)
+			if reserve() != nil {
+				t.Fatal("cooldown ended early", delay)
+			}
+			time.Sleep(time.Second)
+			probe := reserve()
+			if probe == nil || reserve() != nil {
+				t.Fatal("expected one probe", delay)
+			}
+			probe.Finish(false, false)
+			probe = reserve()
+			if probe == nil {
+				t.Fatal("cancelled probe blocked recovery")
+			}
+			probe.Finish(delay == 24*time.Hour, delay < 24*time.Hour)
+		}
+		if reserve() == nil || reserve() == nil {
+			t.Fatal("success did not reopen channel")
+		}
+	})
+}
+
+func TestImageNetworkError(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("net/http: TLS handshake timeout"), "TLS 握手超时"},
+		{context.DeadlineExceeded, "请求超时"},
+		{context.Canceled, "请求已取消"},
+		{syscall.ECONNRESET, "连接被重置"},
+		{io.EOF, "连接提前关闭（EOF）"},
+		{io.ErrUnexpectedEOF, "传输意外中断（unexpected EOF）"},
+	} {
+		wrapped := &url.Error{Op: "Get", URL: "https://example.invalid/private", Err: test.err}
+		if got := ImageNetworkError(wrapped); got != test.want {
+			t.Errorf("got %q, want %q", got, test.want)
+		}
+	}
+	if _, err := readImageBytes(strings.NewReader("")); err == nil || err.Error() != "图片内容为空" {
+		t.Fatal("empty source", err)
+	}
+}
 
 func TestArchivedImageResult(t *testing.T) {
 	inline := "data:image/png;base64,AA"

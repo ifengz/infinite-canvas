@@ -5649,6 +5649,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const k = Math.min(Math.max(Math.min((size.width * 0.6) / node.width, (size.height * 0.6) / node.height), 0.05), 1);
             const target = { x: size.width / 2 - worldX * k, y: size.height / 2 - worldY * k, k };
             setSelectedNodeIds(new Set([node.id]));
+            if (node.type === CanvasNodeType.Image && !node.metadata?.content) setDialogNodeId(node.id);
             setSelectedConnectionId(null);
             setContextMenu(null);
             if (focusAnimationRef.current) cancelAnimationFrame(focusAnimationRef.current);

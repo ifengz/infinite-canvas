@@ -2,13 +2,185 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"image"
+	"io"
 	"log"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/tigerowo/infinite-canvas/model"
 	"github.com/tigerowo/infinite-canvas/repository"
 )
+
+var imageMention = regexp.MustCompile(`@图片([0-9]+)`)
+
+type imageRoute struct{ channel, model string }
+
+type imageHealth struct {
+	failures int
+	first    time.Time
+	retryAt  time.Time
+	probing  bool
+}
+
+var imageRoutes = struct {
+	sync.Mutex
+	states map[imageRoute]*imageHealth
+}{states: make(map[imageRoute]*imageHealth)}
+
+type ImageChannelAttempt struct {
+	route imageRoute
+	state *imageHealth
+	probe bool
+}
+
+// 冷却结束后只放行一个真实请求。保留旧状态的指针，避免迟到的响应覆盖新一轮冷却。
+func reserveImageChannel(channelID, modelName string) *ImageChannelAttempt {
+	imageRoutes.Lock()
+	defer imageRoutes.Unlock()
+	key := imageRoute{channelID, modelName}
+	state := imageRoutes.states[key]
+	if state == nil {
+		state = &imageHealth{}
+		imageRoutes.states[key] = state
+	}
+	if state.probing || time.Now().Before(state.retryAt) {
+		return nil
+	}
+	state.probing = !state.retryAt.IsZero()
+	return &ImageChannelAttempt{route: key, state: state, probe: state.probing}
+}
+
+// RouteImageChannel 仅在新任务入库前选择同模型兼容渠道。用户自建渠道和自定义请求不参加调度。
+func RouteImageChannel(preferred model.ModelChannel, modelName string) (model.ModelChannel, *ImageChannelAttempt, error) {
+	if attempt := reserveImageChannel(preferred.ID, modelName); attempt != nil {
+		return preferred, attempt, nil
+	}
+	settings, err := repository.GetSettings()
+	if err != nil {
+		return model.ModelChannel{}, nil, err
+	}
+	channels := normalizePrivateSetting(settings.Private).Channels
+	for _, candidate := range modelChannelsForModel(channels, modelName) {
+		if candidate.ID == preferred.ID || candidate.Protocol != preferred.Protocol || candidate.ParameterTranslation != "" || candidate.ModelCapabilities[modelName] != preferred.ModelCapabilities[modelName] {
+			continue
+		}
+		if attempt := reserveImageChannel(candidate.ID, modelName); attempt != nil {
+			log.Printf("image route switched: model=%q from=%q to=%q", modelName, preferred.ID, candidate.ID)
+			return candidate, attempt, nil
+		}
+	}
+	return model.ModelChannel{}, nil, safeMessageError{message: "该模型的可用渠道正在冷却或恢复中，请稍后重试或更换模型"}
+}
+
+// Finish 仅统计真实的渠道故障。取消、输入错误和本地异常只释放试用名额。
+func (attempt *ImageChannelAttempt) Finish(success, upstreamFailure bool) {
+	if attempt == nil {
+		return
+	}
+	imageRoutes.Lock()
+	defer imageRoutes.Unlock()
+	key, state := attempt.route, attempt.state
+	if imageRoutes.states[key] != state {
+		return
+	}
+	state.probing = false
+	if success {
+		if attempt.probe {
+			log.Printf("image route recovered: model=%q channel=%q", key.model, key.channel)
+		}
+		*state = imageHealth{}
+		return
+	}
+	if !upstreamFailure {
+		return
+	}
+	now := time.Now()
+	if !attempt.probe && now.Sub(state.first) > 10*time.Minute {
+		state.first, state.failures = now, 0
+	}
+	state.failures++
+	if state.failures < 3 {
+		return
+	}
+	delays := [...]time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
+	delay := delays[min(state.failures-3, len(delays)-1)]
+	imageRoutes.states[key] = &imageHealth{failures: state.failures, retryAt: now.Add(delay)}
+	log.Printf("image route paused: model=%q channel=%q failures=%d delay=%s", key.model, key.channel, state.failures, delay)
+}
+
+func ValidateImageReferences(prompts []string, images []*multipart.FileHeader) error {
+	for _, prompt := range prompts {
+		for _, match := range imageMention.FindAllStringSubmatch(prompt, -1) {
+			index, err := strconv.Atoi(match[1])
+			if err != nil || index < 1 || index > len(images) {
+				return fmt.Errorf("提示词引用了 %s，实际有 %d 张参考图，请重新选择", match[0], len(images))
+			}
+		}
+	}
+	for i, header := range images {
+		if header.Size == 0 {
+			return fmt.Errorf("参考图 %d 为空，请重新上传", i+1)
+		}
+		// 只检查服务端已有解码器支持的格式，避免整图解码。
+		switch strings.ToLower(filepath.Ext(header.Filename)) {
+		case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+			file, err := header.Open()
+			if err != nil {
+				return fmt.Errorf("参考图 %d 无法读取，请重新上传", i+1)
+			}
+			_, _, err = image.DecodeConfig(file)
+			file.Close()
+			if err != nil {
+				return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", i+1)
+			}
+		}
+	}
+	return nil
+}
+
+// SendImageRequest 仅在传输层尚未取得连接时重试一次。已发送的 POST 可能已经计费。
+func SendImageRequest(client *http.Client, request *http.Request) (*http.Response, error) {
+	var connecting, connected atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GetConn: func(string) { connecting.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}
+	started := time.Now()
+	response, err := client.Do(request.WithContext(httptrace.WithClientTrace(request.Context(), trace)))
+	if err == nil || !connecting.Load() || connected.Load() || request.GetBody == nil || request.Context().Err() != nil {
+		return response, err
+	}
+	var netErr net.Error
+	if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !(errors.As(err, &netErr) && netErr.Timeout()) {
+		return response, err
+	}
+	retry := *client
+	retry.Timeout -= time.Since(started)
+	if retry.Timeout <= 0 {
+		return response, err
+	}
+	next := request.Clone(request.Context())
+	body, bodyErr := request.GetBody()
+	if bodyErr != nil {
+		return nil, bodyErr
+	}
+	next.Body = body
+	log.Printf("image connection retry before send: %s", ImageNetworkError(err))
+	return retry.Do(next)
+}
 
 type CanvasImageTaskCreateInput struct {
 	UserID          string
@@ -235,6 +407,9 @@ func CanvasImageTaskResponse(task model.CanvasImageTask) map[string]any {
 		"source_id":      task.SourceID,
 		"node_id":        task.NodeID,
 		"model":          task.Model,
+		"channelId":      task.ChannelID,
+		"userChannelId":  task.UserChannelID,
+		"channelName":    task.ChannelName,
 		"status":         task.Status,
 		"progress":       task.Progress,
 		"prompt":         task.Prompt,

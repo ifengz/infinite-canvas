@@ -13,10 +13,12 @@ import (
 	_ "image/png"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
@@ -110,7 +112,7 @@ func readAdminImage(id string, position int) ([]byte, string, error) {
 			}
 			return data, http.DetectContentType(data), nil
 		}
-		data, err := archiveSource(job)
+		data, err := archiveSource(job, 10*time.Second)
 		return data, http.DetectContentType(data), err
 	}
 	task, found, err := repository.GetAdminCanvasImageTaskImage(id)
@@ -150,7 +152,7 @@ func readAdminImage(id string, position int) ([]byte, string, error) {
 				return data, mime, nil
 			}
 		}
-		data, err := fetchImageSource(imageURL)
+		data, err := fetchImageSource(imageURL, 10*time.Second)
 		if err != nil {
 			return nil, "", err
 		}
@@ -237,15 +239,46 @@ func imageResultKey(task model.CanvasImageTask, position int) (string, error) {
 	return "", nil
 }
 
+// ImageNetworkError 只返回固定的错误分类，避免把带签名的源地址放进任务记录。
+func ImageNetworkError(err error) string {
+	var networkError net.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "请求已取消"
+	case strings.Contains(err.Error(), "TLS handshake timeout"):
+		return "TLS 握手超时"
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkError) && networkError.Timeout():
+		return "请求超时"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "传输意外中断（unexpected EOF）"
+	case errors.Is(err, io.EOF):
+		return "连接提前关闭（EOF）"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "连接被重置"
+	case strings.Contains(err.Error(), "无法解析目标地址"):
+		return "无法解析目标地址"
+	case strings.Contains(err.Error(), "禁止访问本地或内网地址"):
+		return "目标地址受限"
+	default:
+		return "网络连接失败"
+	}
+}
+
 func readImageBytes(reader io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, adminImageMaxBytes+1))
-	if err != nil || len(data) == 0 || len(data) > adminImageMaxBytes {
-		return nil, errors.New("图片读取不完整或超过 32 MiB")
+	if err != nil {
+		return nil, errors.New("图片读取失败：" + ImageNetworkError(err))
+	}
+	if len(data) == 0 {
+		return nil, errors.New("图片内容为空")
+	}
+	if len(data) > adminImageMaxBytes {
+		return nil, errors.New("图片超过 32 MiB")
 	}
 	return data, nil
 }
 
-func fetchImageSource(source string) ([]byte, error) {
+func fetchImageSource(source string, timeout time.Duration) ([]byte, error) {
 	if strings.HasPrefix(source, "data:image/") {
 		_, payload, ok := strings.Cut(source, ";base64,")
 		if !ok {
@@ -253,7 +286,7 @@ func fetchImageSource(source string) ([]byte, error) {
 		}
 		return validatedImage(base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload)))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil || (request.URL.Scheme != "http" && request.URL.Scheme != "https") {
@@ -261,7 +294,7 @@ func fetchImageSource(source string) ([]byte, error) {
 	}
 	response, err := SafeProxyHTTPClient().Do(request)
 	if err != nil {
-		return nil, errors.New("无法连接图片源")
+		return nil, errors.New("无法连接图片源：" + ImageNetworkError(err))
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {

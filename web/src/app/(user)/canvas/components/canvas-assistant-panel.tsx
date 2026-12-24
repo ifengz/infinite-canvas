@@ -222,7 +222,9 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         return reference ? [reference] : [];
     }), [nodeById, resourceReferenceById]);
     const composerReferences = useMemo(() => resolveReferences(composerReferenceIds), [composerReferenceIds, resolveReferences]);
-    const finishedImages = lastOutputs && lastOutputs.sessionId === activeSession?.id ? lastOutputs.ids.map((id) => nodeById.get(id)).filter(isReviewImage) : [];
+    const outputNodes = lastOutputs && lastOutputs.sessionId === activeSession?.id ? lastOutputs.ids.map((id) => nodeById.get(id)) : [];
+    const finishedImages = outputNodes.filter(isReviewImage);
+    const draftImage = outputNodes.find(node => node?.type === CanvasNodeType.Image && !node.metadata?.content && (!node.metadata?.status || node.metadata.status === "idle"));
     const selectedImages = Array.from(selectedNodeIds, (id) => nodeById.get(id)).filter(isReviewImage);
     const reviewTargets = selectedImages.length ? selectedImages : finishedImages;
     const inspectionIds = Array.from(selectedNodeIds).filter(id => {
@@ -847,8 +849,18 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         {mode === "codex" ? codexConfirmations.map((confirmation) => <AssistantPanelCard key={confirmation.id} title={confirmation.title} actions={confirmation.actions}>{confirmation.content}</AssistantPanelCard>) : null}
                     </div>
                 ) : null}
-                {view === "chat" && !showCodexConnection && !isRunning && (reviewTargets.length > 0 || inspectionIds.length > 0) && (
+                {view === "chat" && !showCodexConnection && !isRunning && (draftImage || reviewTargets.length > 0 || inspectionIds.length > 0) && (
                     <div className="thin-scrollbar mx-3 flex gap-2 overflow-x-auto py-1">
+                        {draftImage && <Button type="link" size="small" onClick={() => onFocusNode(draftImage.id)}>图片待生成，定位节点</Button>}
+                        {reviewTargets.length === 1 && !composerReferenceIds.includes(reviewTargets[0].id) && (
+                            <Button type="link" size="small" className="self-center" onClick={() => {
+                                const [image] = resolveReferences([reviewTargets[0].id]);
+                                if (!image) return void appMessage.info("请先选择一张已完成的图片");
+                                consumedReferenceNodeClickVersionRef.current = referenceNodeClick.version;
+                                setComposerReferenceIds([...composerReferenceIds, image.id]);
+                                setPrompt("@" + image.label + " " + prompt);
+                            }}>继续改图</Button>
+                        )}
                         {inspectionIds.length > 0 && <Button type="text" size="small" className="self-center" icon={<Clapperboard size={14} />} onClick={() => {
                             const added = resolveReferences(inspectionIds.filter(id => !composerReferenceIds.includes(id)));
                             consumedReferenceNodeClickVersionRef.current = referenceNodeClick.version;

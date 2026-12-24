@@ -62,6 +62,25 @@ func ImageArchiveOwner(taskID string) (model.AuthUser, error) {
 	return owner, err
 }
 
+// RequeueFailedImageArchive 每次只补一个五次失败的结果。条件更新避免多个 worker 重复入队。
+func RequeueFailedImageArchive() error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	var job model.ImageArchive
+	now := time.Now().UnixMilli()
+	result := db.Where("status = 'failed' AND attempts = 5 AND next_at <= ?", now).
+		Where("EXISTS (SELECT 1 FROM canvas_image_tasks WHERE canvas_image_tasks.id = image_archives.task_id AND canvas_image_tasks.status = 'completed' AND " + visibleImageTask + ")").
+		Order("next_at, task_id, position").Limit(1).Find(&job)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return result.Error
+	}
+	return db.Model(&model.ImageArchive{}).
+		Where("task_id = ? AND position = ? AND status = 'failed' AND attempts = 5 AND next_at = ?", job.TaskID, job.Position, job.NextAt).
+		Updates(map[string]any{"status": "pending", "next_at": now}).Error
+}
+
 func ClaimImageArchive() (model.ImageArchive, bool, error) {
 	var job model.ImageArchive
 	db, err := DB()
