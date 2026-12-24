@@ -80,4 +80,25 @@ async function drop(site) {
     render();
 }
 
+const canvasForm = document.getElementById("canvasForm");
+const canvasInput = document.getElementById("canvas");
+chrome.storage.local.get("canvasOrigin").then(({ canvasOrigin = "" }) => { canvasInput.value = canvasOrigin; });
+
+canvasForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const raw = canvasInput.value.trim();
+    if (!raw) {
+        await chrome.storage.local.remove("canvasOrigin");
+        return say("已清除画布地址，只信任内网 IP 和 localhost");
+    }
+    let origin = "";
+    try {
+        origin = new URL(raw).origin;
+    } catch {}
+    if (!/^https?:\/\//.test(origin)) return say("请输入正确的画布地址，例如 https://huabu.example.com");
+    await chrome.storage.local.set({ canvasOrigin: origin });
+    canvasInput.value = origin;
+    say(`已保存画布地址：${origin}`);
+});
+
 render();

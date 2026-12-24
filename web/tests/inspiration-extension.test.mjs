@@ -147,7 +147,11 @@ function setupOptions(customSites = []) {
     const domain = (pattern) => pattern.replace(/^https:\/\/(\*\.)?/, "").replace(/\/.*$/, "");
     const chrome = {
         runtime: { getManifest: () => manifest },
-        storage: { local: { get: async () => ({ ...storage }), set: async (record) => Object.assign(storage, record) } },
+        storage: { local: {
+            get: async () => ({ ...storage }),
+            set: async (record) => Object.assign(storage, record),
+            remove: async (keys) => { for (const key of [].concat(keys)) delete storage[key]; },
+        } },
         permissions: {
             request: async () => true,
             remove: async ({ origins }) => {
@@ -162,7 +166,7 @@ function setupOptions(customSites = []) {
         },
     };
     const context = { chrome, document, URL };
-    runInNewContext(`${options}\n;globalThis.__options = { hostOf, patternOf, drop, submit: () => form.listeners.submit({ preventDefault() {} }) };`, context);
+    runInNewContext(`${options}\n;globalThis.__options = { hostOf, patternOf, drop, submit: () => form.listeners.submit({ preventDefault() {} }), saveCanvas: async (value) => { document.getElementById("canvas").value = value; await canvasForm.listeners.submit({ preventDefault() {} }); } };`, context);
     return { api: context.__options, storage, removedOrigins, registered, unregistered, el: (id) => document.getElementById(id), setFailRemove: (value) => { failRemove = value; } };
 }
 
@@ -279,13 +283,47 @@ test("rejects spoofed localStorage token from a non-canvas origin and never uplo
     });
     state.setMeRespond(() => ({ status: 200, ok: true, body: { code: 0, data: { id: "guest", role: "guest" } } }));
     assert.match(await state.send("https://huaban.com/discovery"), /请先.*登录画布/);
-    assert.equal(state.meCalls.length, 1);
-    assert.equal(state.meCalls[0].url, "https://other-site.example/api/auth/me");
+    // 公网来源连校验请求都不发
+    assert.equal(state.meCalls.length, 0);
     assert.equal(state.uploads.length, 0);
     assert.equal(state.local.canvasAuth, undefined);
     // 伪造来源发消息也不会被缓存
     await state.postAuth("https://other-site.example", "spoofed-token");
     assert.equal(state.local.canvasAuth, undefined);
+});
+
+test("rejects a public website that fakes a valid /api/auth/me response", async () => {
+    const state = setup({
+        tabs: [{ id: 2, url: "https://evil.example/" }],
+        tabTokens: { 2: "fake-token" },
+    });
+    state.setMeRespond(() => ({ status: 200, ok: true, body: { code: 0, data: { id: "u1", role: "user" } } }));
+    assert.match(await state.send("https://huaban.com/discovery"), /请先.*登录画布/);
+    assert.equal(state.meCalls.length, 0);
+    assert.equal(state.uploads.length, 0);
+    assert.equal(state.local.canvasAuth, undefined);
+});
+
+test("allows a domain canvas origin configured in options", async () => {
+    const state = setup({
+        tabs: [{ id: 2, url: "https://huabu.example.com/canvas/1" }],
+        tabTokens: { 2: "tok" },
+    });
+    state.local.canvasOrigin = "https://huabu.example.com";
+    assert.equal(await state.send("https://huaban.com/discovery"), "已采集到画布灵感");
+    assert.equal(state.local.canvasAuth.origin, "https://huabu.example.com");
+});
+
+test("options page normalizes the configured canvas origin and rejects invalid input", async () => {
+    const { api, storage, el } = setupOptions();
+    await api.saveCanvas("https://Huabu.Example.com/canvas/1?x=1");
+    assert.equal(storage.canvasOrigin, "https://huabu.example.com");
+    assert.match(el("msg").textContent, /已保存画布地址/);
+    await api.saveCanvas("not a url");
+    assert.equal(storage.canvasOrigin, "https://huabu.example.com");
+    assert.match(el("msg").textContent, /请输入正确的画布地址/);
+    await api.saveCanvas("");
+    assert.equal(storage.canvasOrigin, undefined);
 });
 
 test("401 clears the rejected token and asks for fresh login", async () => {

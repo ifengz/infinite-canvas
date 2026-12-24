@@ -56,8 +56,28 @@ async function readTabToken(tabId) {
     }
 }
 
+// 只信任本机/内网地址或选项页指定的画布地址，避免任意网站伪造 /api/auth/me 把上传目标劫走
+function localHost(hostname) {
+    const host = hostname.replace(/^\[|\]$/g, "");
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
+    const parts = host.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+    return parts[0] === 10 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 192 && parts[1] === 168);
+}
+
+async function allowedCanvasOrigin(origin) {
+    const { canvasOrigin } = await chrome.storage.local.get("canvasOrigin");
+    if (canvasOrigin && canvasOrigin === origin) return true;
+    try {
+        return localHost(new URL(origin).hostname);
+    } catch {
+        return false;
+    }
+}
+
 // 校验目标确实是画布后端且 token 有效（/api/auth/me 对无效 token 也返回 200，但 role 为 guest）
 async function verifyAuth(origin, token) {
+    if (!(await allowedCanvasOrigin(origin))) return null;
     try {
         const response = await fetch(`${origin}/api/auth/me`, {
             headers: { Authorization: `Bearer ${token}` },
@@ -72,9 +92,11 @@ async function verifyAuth(origin, token) {
 }
 
 async function syncFromTabs(preferOrigin = "") {
+    const { canvasAuth } = await chrome.storage.local.get("canvasAuth");
+    const lock = canvasAuth?.origin || "";
     const tabs = (await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] }))
         .map((tab) => ({ tab, origin: tab.url ? tabOrigin(tab.url) : "" }))
-        .filter((entry) => entry.tab.id && entry.origin)
+        .filter((entry) => entry.tab.id && entry.origin && (!lock || entry.origin === lock))
         .sort((a, b) => Number(b.origin === preferOrigin) - Number(a.origin === preferOrigin));
     for (const { tab, origin } of tabs) {
         const token = await readTabToken(tab.id);
@@ -88,9 +110,13 @@ async function syncFromTabs(preferOrigin = "") {
     return null;
 }
 
-async function currentAuth() {
+async function currentAuth(refresh = false) {
     const { canvasAuth } = await chrome.storage.local.get("canvasAuth");
     if (!canvasAuth?.origin || !canvasAuth?.token) return syncFromTabs();
+    if (refresh) {
+        const synced = await syncFromTabs(canvasAuth.origin);
+        if (synced) return synced;
+    }
     const tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] });
     const tab = tabs.find((item) => item.id && item.url && tabOrigin(item.url) === canvasAuth.origin);
     // 没有打开该来源的标签页时才使用缓存 token
@@ -198,12 +224,7 @@ function capture(image, link, page) {
 chrome.runtime.onMessage.addListener((request, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return;
     if (request?.type === "status") {
-        const check = async () => {
-            if (request.refresh) await syncFromTabs();
-            const auth = await currentAuth();
-            return auth ? { origin: auth.origin } : null;
-        };
-        check().then(respond, () => respond(null));
+        currentAuth(request.refresh).then((auth) => respond(auth ? { origin: auth.origin } : null), () => respond(null));
         return true;
     }
     if (sender.frameId !== 0) return;
