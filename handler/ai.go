@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
@@ -146,6 +147,12 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 		Fail(w, "AI 接口请求失败")
 		return
 	}
+	proxyParsedAIRequest(w, r, path, startedAt, body, contentType, modelName)
+}
+
+func proxyParsedAIRequest(w http.ResponseWriter, r *http.Request, path string, startedAt time.Time, body []byte, contentType, modelName string) {
+	recorder, _ := w.(*canvasTaskRecorder)
+	imageTask := recorder != nil && recorder.image != nil
 	user, ok := service.UserFromContext(r.Context())
 	if !ok {
 		Fail(w, "未登录或权限不足")
@@ -171,7 +178,11 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 			Fail(w, "AI 接口请求失败")
 			return
 		}
-		credits *= float64(readAIRequestCount(body, contentType, false))
+		if imageTask {
+			credits *= float64(recorder.image.count)
+		} else {
+			credits *= float64(readAIRequestCount(body, contentType, false))
+		}
 	}
 	if serveParameterTranslation(w, r, body, path, channel, user, credits, startedAt) {
 		return
@@ -233,6 +244,23 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 	}
+	refund := sync.OnceFunc(func() {
+		if credits > 0 && ctx.Err() == nil {
+			if err := service.RefundUserCredits(user.ID, modelName, credits, upstreamPath); err != nil {
+				log.Printf("AI proxy refund credits failed: user=%s model=%s credits=%g err=%v", user.ID, modelName, credits, err)
+			} else if imageTask {
+				recorder.charged = false
+			}
+		}
+	})
+	var summary string
+	if imageTask {
+		summary = recorder.image.summary
+		recorder.charged = credits > 0
+		recorder.refund = refund
+	} else {
+		summary = summarizeAIRequest(body, contentType, redactVideoFrames)
+	}
 	copyAIResponse(w, request, channel, aiLogContext{
 		StartedAt:       startedAt,
 		Endpoint:        path,
@@ -243,14 +271,8 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 		UserID:          user.ID,
 		UserDisplayName: firstNonEmpty(user.DisplayName, user.Username),
 		Credits:         credits,
-		RequestBody:     summarizeAIRequest(body, contentType, redactVideoFrames),
-	}, func() {
-		if credits > 0 && ctx.Err() == nil {
-			if err := service.RefundUserCredits(user.ID, modelName, credits, upstreamPath); err != nil {
-				log.Printf("AI proxy refund credits failed: user=%s model=%s credits=%g err=%v", user.ID, modelName, credits, err)
-			}
-		}
-	})
+		RequestBody:     summary,
+	}, refund)
 }
 
 func geminiStreamRequested(body []byte) bool {
@@ -564,6 +586,10 @@ func summarizeMultipartAIRequest(body []byte, contentType string) string {
 		return "multipart/form-data"
 	}
 	defer form.RemoveAll()
+	return summarizeMultipartForm(form)
+}
+
+func summarizeMultipartForm(form *multipart.Form) string {
 	summary := map[string]any{"fields": form.Value}
 	files := []map[string]any{}
 	for field, headers := range form.File {
@@ -682,6 +708,14 @@ func readMultipartModel(body []byte, contentType string) string {
 	return ""
 }
 
+func multipartImageCount(form *multipart.Form) int {
+	count := 1
+	if values := form.Value["n"]; len(values) > 0 {
+		_, _ = fmt.Sscan(values[0], &count)
+	}
+	return max(1, count)
+}
+
 func readAIRequestCount(body []byte, contentType string, video bool) int {
 	count := 1
 	var videoPayload map[string]any
@@ -704,8 +738,8 @@ func readAIRequestCount(body []byte, contentType string, video bool) int {
 					}
 				}
 			}
-		} else if values := form.Value["n"]; len(values) > 0 {
-			_, _ = fmt.Sscan(values[0], &count)
+		} else {
+			return multipartImageCount(form)
 		}
 	} else if video {
 		count = 0

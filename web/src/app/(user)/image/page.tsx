@@ -51,8 +51,9 @@ import { WorkbenchFrame, type WorkbenchPicker } from "@/components/layout/workbe
 import { ModelPicker } from "@/components/model-picker";
 import type { InsertAssetPayload } from "@/app/(user)/canvas/components/asset-picker-modal";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "@/app/(user)/canvas/components/canvas-node-mask-edit-dialog";
+import { ProductImageAction } from "@/app/(user)/canvas/components/product-image-action";
 import { formatImageCost, resolveImageCost } from "@/lib/model-cost";
-import { IMAGE_MASK_EDIT_PROMPT_PREFIX, imageReferenceLabel } from "@/lib/image-reference-prompt";
+import { IMAGE_MASK_EDIT_PROMPT_PREFIX, imageReferenceLabel, imageToolSuggestion } from "@/lib/image-reference-prompt";
 import {
     CreativeWorkflowWorkspace,
     type WorkflowExternalTaskFailure,
@@ -203,7 +204,7 @@ export default function ImagePage() {
     const theme = useCreationTheme();
     const mentionImages = useMemo(() => promptReferences(references), [references]);
     const [picker, setPicker] = useState<WorkbenchPicker>(null);
-    const [maskEditTarget, setMaskEditTarget] = useState<{ image: GeneratedImage; model: string; channelId: string; quality: string; size: string; open: boolean } | null>(null);
+    const [maskEditTarget, setMaskEditTarget] = useState<{ image: { dataUrl: string }; initialPrompt?: string; model: string; channelId: string; quality: string; size: string; open: boolean } | null>(null);
     const [workflowDrawerOpen, setWorkflowDrawerOpen] = useState(false);
     const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
     const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
@@ -219,6 +220,8 @@ export default function ImagePage() {
     const model = effectiveConfig.imageModel || effectiveConfig.model;
     const canGenerate = !uploadingCount && Boolean(prompt.trim() || config.imageWorkflowRef);
     const generationCount = Math.max(1, Math.min(10, Number(config.count) || 1));
+    const editSuggestion = canGenerate && !config.imageWorkflowRef && generationCount === 1 && references.length === 1 && references[0].dataUrl
+        ? imageToolSuggestion(prompt, mentionImages[0].label) : undefined;
     const pendingCount = results.filter((item) => item.status === "pending").length;
     const pendingLogCount = logs.filter((log) => log.status === "生成中" && log.task && !log.images.length).length;
     const usesBackendImageTasks = (value: AiConfig) => value.channelMode === "remote" || (value.channelMode === "local" && Boolean(token));
@@ -480,16 +483,16 @@ export default function ImagePage() {
         }
     };
 
-    const submitPersistentGenerationBatch = async (snapshot: RequestSnapshot) => {
+    const submitPersistentGenerationBatch = async (snapshot: RequestSnapshot, prompts?: string[]) => {
         const workflowToken = snapshot.workflowRef ? useUserStore.getState().token : "";
         const active = () => !snapshot.workflowRef || useUserStore.getState().token === workflowToken;
-        const taskCount = Math.max(1, Number(snapshot.displayConfig.count) || 1);
-        const pendingLogs = batchTaskIds(taskCount).map((id) => {
+        const taskCount = prompts?.length ?? Math.max(1, Number(snapshot.displayConfig.count) || 1);
+        const pendingLogs = batchTaskIds(taskCount).map((id, index) => {
             const clientTaskId = `client_image_task_${id}`;
             const task: CanvasImageTask = { id: clientTaskId, status: "queued", progress: 0, createdAt: Date.now().toString(), created_at: Date.now().toString() };
             return buildLog({
                 id,
-                prompt: snapshot.text,
+                prompt: prompts?.[index] ?? snapshot.text,
                 model: snapshot.displayConfig.imageModel || snapshot.displayConfig.model,
                 config: snapshot.displayConfig,
                 references: snapshot.references,
@@ -510,7 +513,7 @@ export default function ImagePage() {
         setResults((value) => mergePendingLogResults(value, pendingLogs));
         setNow(Date.now());
 
-        const settled = await Promise.allSettled(pendingLogs.map((log, index) => createPersistentImageTask(log, snapshot, index, taskCount, workflowToken)));
+        const settled = await Promise.allSettled(pendingLogs.map((log, index) => createPersistentImageTask(log, { ...snapshot, text: log.prompt }, index, taskCount, workflowToken)));
         if (!active()) return;
         const createdCount = settled.filter((item) => item.status === "fulfilled").length;
         if (createdCount) message.success(`已创建 ${createdCount} 个图片任务`);
@@ -564,15 +567,11 @@ export default function ImagePage() {
     };
     // 半秒内的重复触发（双击“生成”“重试”）直接忽略，避免同一批任务提交两次。
     const lastSubmitAtRef = useRef(0);
-    const submitGenerationBatch = async (snapshot: RequestSnapshot) => {
+    const submitGenerationBatch = async (snapshot: RequestSnapshot, prompts?: string[]) => {
         if (Date.now() - lastSubmitAtRef.current < 500) return;
         lastSubmitAtRef.current = Date.now();
-        if (snapshot.workflowRef) {
-            await submitPersistentGenerationBatch(snapshot);
-            return;
-        }
-        if (usesBackendImageTasks(snapshot.requestConfig)) {
-            await submitPersistentGenerationBatch(snapshot);
+        if (snapshot.workflowRef || usesBackendImageTasks(snapshot.requestConfig)) {
+            await submitPersistentGenerationBatch(snapshot, prompts);
             return;
         }
         const taskCount = Math.max(1, Number(snapshot.displayConfig.count) || 1);
@@ -1342,6 +1341,14 @@ export default function ImagePage() {
                         {side && <div className="thin-scrollbar order-first min-h-0 overflow-y-auto">{settings}</div>}
                         {side && <div className="min-h-24 flex-1 [&>div]:h-full">{!expanded && editor}</div>}
                         <div className={side ? "shrink-0" : "ml-auto"}>
+                            {editSuggestion && <ProductImageAction key={references[0].id} suggestion={editSuggestion} onMaskEdit={text => setMaskEditTarget({
+                                image: references[0], initialPrompt: text, model, open: true,
+                                channelId: effectiveConfig.imageChannelId || effectiveConfig.activeChannelId,
+                                quality: effectiveConfig.quality, size: effectiveConfig.size,
+                            })} onGenerate={prompts => {
+                                const snapshot = buildRequestSnapshot({ promptText: prompts[0], taskCount: 1 });
+                                if (snapshot) void submitGenerationBatch(snapshot, prompts);
+                            }} />}
                             <Button type="primary" block icon={<Sparkles size={16} />} disabled={!canGenerate} onClick={() => void generate()}>生成</Button>
                         </div>
                     </div>
@@ -1379,6 +1386,7 @@ export default function ImagePage() {
             {maskEditTarget ? (
                 <CanvasNodeMaskEditDialog
                     dataUrl={maskEditTarget.image.dataUrl}
+                    initialPrompt={maskEditTarget.initialPrompt}
                     open={maskEditTarget.open}
                     config={effectiveConfig}
                     model={maskEditTarget.model}

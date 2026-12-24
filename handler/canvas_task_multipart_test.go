@@ -26,9 +26,16 @@ func TestStripCanvasTaskMultipartFieldsNormalizesImages(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			raw, contentType := canvasTaskMultipartBody(t, test.filename, test.data)
-			body, cleanedContentType, meta, err := stripCanvasTaskMultipartFields(raw, contentType, test.normalizeImages)
+			var info *imageRequestInfo
+			if test.normalizeImages {
+				info = &imageRequestInfo{}
+			}
+			body, cleanedContentType, meta, err := stripCanvasTaskMultipartFields(bytes.NewReader(raw), contentType, info)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if info != nil && (info.model != "test-model" || info.count != 2 || info.size != "1024x1024" || info.quality != "high" || info.summary != summarizeMultipartAIRequest(body, cleanedContentType)) {
+				t.Fatalf("parsed metadata does not match outgoing request: %+v", info)
 			}
 			if meta["_canvas_prompt"] != "prompt" {
 				t.Fatalf("meta prompt = %q", meta["_canvas_prompt"])
@@ -80,6 +87,11 @@ func canvasTaskMultipartBody(t *testing.T, filename string, data []byte) ([]byte
 	}
 	if err := writer.WriteField("model", "test-model"); err != nil {
 		t.Fatal(err)
+	}
+	for key, value := range map[string]string{"n": "2", "resolution": "1024x1024", "quality": "high"} {
+		if err := writer.WriteField(key, value); err != nil {
+			t.Fatal(err)
+		}
 	}
 	part, err := writer.CreateFormFile("image", filename)
 	if err != nil {

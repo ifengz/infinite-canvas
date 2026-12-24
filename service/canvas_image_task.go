@@ -30,7 +30,7 @@ type imageRoute struct{ channel, model string }
 
 type imageHealth struct {
 	failures int
-	first    time.Time
+	recent   [2]time.Time
 	retryAt  time.Time
 	probing  bool
 }
@@ -77,6 +77,11 @@ func RouteImageChannel(preferred model.ModelChannel, modelName string) (model.Mo
 		if candidate.ID == preferred.ID || candidate.Protocol != preferred.Protocol || candidate.ParameterTranslation != "" || candidate.ModelCapabilities[modelName] != preferred.ModelCapabilities[modelName] {
 			continue
 		}
+		// 同一 minimax 协议下，官方与 Metaso 的尺寸字段和返回格式不同。
+		if IsMiniMaxOfficialImageChannel(candidate, modelName) != IsMiniMaxOfficialImageChannel(preferred, modelName) ||
+			IsMiniMaxMetasoImageChannel(candidate, modelName) != IsMiniMaxMetasoImageChannel(preferred, modelName) {
+			continue
+		}
 		if attempt := reserveImageChannel(candidate.ID, modelName); attempt != nil {
 			log.Printf("image route switched: model=%q from=%q to=%q", modelName, preferred.ID, candidate.ID)
 			return candidate, attempt, nil
@@ -108,12 +113,15 @@ func (attempt *ImageChannelAttempt) Finish(success, upstreamFailure bool) {
 		return
 	}
 	now := time.Now()
-	if !attempt.probe && now.Sub(state.first) > 10*time.Minute {
-		state.first, state.failures = now, 0
-	}
-	state.failures++
-	if state.failures < 3 {
-		return
+	if attempt.probe {
+		state.failures++
+	} else {
+		oldest := state.recent[0]
+		state.recent = [2]time.Time{state.recent[1], now}
+		if oldest.IsZero() || now.Sub(oldest) > 10*time.Minute {
+			return
+		}
+		state.failures = 3
 	}
 	delays := [...]time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
 	delay := delays[min(state.failures-3, len(delays)-1)]

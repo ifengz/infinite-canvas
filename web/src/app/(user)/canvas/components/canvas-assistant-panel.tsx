@@ -67,7 +67,9 @@ import {
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
 import { visibleCanvasImage } from "../utils/canvas-image-data";
 import { isReviewImage, wantsSkillReview } from "../utils/canvas-skill-review";
-import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
+import { imageToolSuggestion } from "@/lib/image-reference-prompt";
+import { ProductImageAction } from "./product-image-action";
+import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, remapPromptReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
 import { assistantToPromptReference, CanvasAssistantComposer } from "./canvas-assistant-composer";
 import { CanvasCodexConnectView } from "./canvas-codex-connect-view";
 import { CanvasPromptChipInput } from "./canvas-prompt-chip-input";
@@ -104,6 +106,8 @@ type CanvasAssistantPanelProps = {
     width: number;
     onWidthChange: (width: number) => void;
     onFocusNode: (nodeId: string) => void;
+    onMaskEdit: (node: CanvasNodeData, prompt: string) => void;
+    onProductImages: (node: CanvasNodeData, prompts: string[]) => void;
     onSessionsChange: (sessions: CanvasAssistantSession[], activeSessionId: string | null) => void;
     onAgentConfigChange: (patch: Partial<CanvasAgentConfig>) => void;
     onPasteImage: (file: File) => Promise<string | undefined>;
@@ -138,6 +142,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     width,
     onWidthChange,
     onFocusNode,
+    onMaskEdit,
+    onProductImages,
     onSessionsChange,
     onAgentConfigChange,
     onPasteImage,
@@ -212,6 +218,15 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
 
     const resourceReferences = useMemo(() => buildAllCanvasResourceReferences(nodes), [nodes]);
     const resourceReferenceById = useMemo(() => new Map(resourceReferences.map((reference) => [reference.nodeId, reference])), [resourceReferences]);
+    // 同批图片可能乱序完成。已选引用按节点 ID 重新编号，避免输入中的图片指向另一张成图。
+    const previousResources = useRef(resourceReferenceById);
+    useLayoutEffect(() => {
+        const before = previousResources.current;
+        previousResources.current = resourceReferenceById;
+        if (!composerReferenceIds.some(id => before.get(id)?.label !== resourceReferenceById.get(id)?.label)) return;
+        const bound = composerReferenceIds.flatMap(id => before.get(id) || []);
+        setPrompt(value => remapPromptReferences(value, bound, resourceReferences));
+    }, [composerReferenceIds, resourceReferenceById, resourceReferences]);
     const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
     const videoNodesRef = useRef(nodeById);
     useLayoutEffect(() => { videoNodesRef.current = nodeById; }, [nodeById]);
@@ -227,6 +242,13 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const draftImage = outputNodes.find(node => node?.type === CanvasNodeType.Image && !node.metadata?.content && (!node.metadata?.status || node.metadata.status === "idle"));
     const selectedImages = Array.from(selectedNodeIds, (id) => nodeById.get(id)).filter(isReviewImage);
     const reviewTargets = selectedImages.length ? selectedImages : finishedImages;
+    const previousImage = finishedImages.length === 1 && outputNodes.length === 1 ? finishedImages[0] : undefined;
+    const selectedImage = selectedNodeIds.size === 1 ? selectedImages[0] : undefined;
+    const followImage = selectedImage || (!selectedNodeIds.size ? previousImage : undefined);
+    const editTarget = composerReferenceIds.length === 1 ? nodeById.get(composerReferenceIds[0])
+        : !composerReferenceIds.length && followImage && !removedReferenceIds.has(followImage.id) ? followImage : undefined;
+    const editSuggestion = editTarget?.type === CanvasNodeType.Image && isReviewImage(editTarget)
+        ? imageToolSuggestion(prompt, resourceReferenceById.get(editTarget.id)?.label || "图片1") : undefined;
     const inspectionIds = Array.from(selectedNodeIds).filter(id => {
         const node = nodeById.get(id);
         return node?.type === CanvasNodeType.Video ? node.metadata?.content && (!node.metadata.status || ["success", "idle"].includes(node.metadata.status)) : isReviewImage(node);
@@ -702,7 +724,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const submit = async (nextPrompt = prompt, referenceIds = composerReferenceIds) => {
         const text = nextPrompt.trim();
         if ((!text && !selectedSkills.length) || isRunning || pasting) return;
-        await sendMessage(text, resolveReferences(referenceIds));
+        const followUp = !referenceIds.length && editTarget === previousImage && previousImage && /^(继续|接着|再把|再将|再改|上一张|刚才那张)/.test(text);
+        await sendMessage(text, resolveReferences(followUp ? [previousImage.id] : referenceIds));
     };
 
     const retryMessage = (message: CanvasAssistantMessage) => {
@@ -849,8 +872,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         {mode === "codex" ? codexConfirmations.map((confirmation) => <AssistantPanelCard key={confirmation.id} title={confirmation.title} actions={confirmation.actions}>{confirmation.content}</AssistantPanelCard>) : null}
                     </div>
                 ) : null}
-                {view === "chat" && !showCodexConnection && !isRunning && (draftImage || reviewTargets.length > 0 || inspectionIds.length > 0) && (
+                {view === "chat" && !showCodexConnection && !isRunning && (editSuggestion || draftImage || reviewTargets.length > 0 || inspectionIds.length > 0) && (
                     <div className="thin-scrollbar mx-3 flex gap-2 overflow-x-auto py-1">
+                        {editSuggestion && editTarget && <ProductImageAction key={editTarget.id} suggestion={editSuggestion}
+                            onMaskEdit={text => onMaskEdit(editTarget, text)} onGenerate={prompts => onProductImages(editTarget, prompts)} />}
                         {draftImage && <Button type="link" size="small" onClick={() => onFocusNode(draftImage.id)}>图片待生成，定位节点</Button>}
                         {reviewTargets.length === 1 && !composerReferenceIds.includes(reviewTargets[0].id) && (
                             <Button type="link" size="small" className="self-center" onClick={() => {

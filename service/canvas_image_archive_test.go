@@ -21,17 +21,21 @@ func TestImageChannelRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reserve := func() *ImageChannelAttempt { return reserveImageChannel("primary", "image-test") }
 		reserve().Finish(false, true)
+		time.Sleep(9 * time.Minute)
 		reserve().Finish(false, true)
-		time.Sleep(11 * time.Minute)
+		time.Sleep(2 * time.Minute)
 		reserve().Finish(false, true)
 		reserve().Finish(false, false)
 		late := reserve()
 		if late == nil {
 			t.Fatal("stale or neutral failures opened circuit")
 		}
-		reserve().Finish(false, true)
+		time.Sleep(time.Minute)
 		reserve().Finish(false, true)
 		late.Finish(true, false)
+		if reserve() != nil {
+			t.Fatal("failures at minutes 9, 11 and 12 must open the circuit")
+		}
 		if reserveImageChannel("primary", "other") == nil || reserveImageChannel("secondary", "image-test") == nil {
 			t.Fatal("unrelated channel or model blocked")
 		}

@@ -231,6 +231,8 @@ func TestImageArchive(t *testing.T) {
 				writer.WriteHeader(http.StatusRequestEntityTooLarge)
 			case "空响应 @图片1":
 				writer.WriteHeader(http.StatusOK)
+			case "坏响应 @图片1":
+				io.WriteString(writer, "{")
 			default:
 				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/slow.png"}]}`, request.Host)
 			}
@@ -812,6 +814,19 @@ func TestImageArchive(t *testing.T) {
 	}
 	t.Log("expired source recovered from owned result; valid WebP decoded and truncated WebP rejected")
 	t.Run("workbench reliability", func(t *testing.T) {
+		paid := settings
+		paid.Public.ModelChannel.ModelCosts = []model.ModelCost{{Model: "gpt-image-2.6", Credits: 2}}
+		if _, err := repository.SaveSettings(paid, time.Now().Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
+		balance := func() float64 {
+			account, found, err := repository.GetUserByID(user.User.ID)
+			if err != nil || !found {
+				t.Fatal("test account missing", err)
+			}
+			return account.Credits
+		}
+		wantBalance := balance()
 		request := httptest.NewRequest("POST", "/api/v1/canvas/image-tasks", nil)
 		request.Header.Set("Content-Type", "multipart/form-data; boundary=large")
 		request.Header.Set("Authorization", "Bearer "+user.Token)
@@ -847,12 +862,25 @@ func TestImageArchive(t *testing.T) {
 			{"断开 @图片1", "", "EOF"},
 			{"过大 @图片1", "", "HTTP 413"},
 			{"空响应 @图片1", "", "JSON"},
+			{"冷却中 @图片1", "冷却", ""},
+			{"坏响应 @图片1", "", "JSON"},
 		} {
 			before := edits.Load()
 			var body bytes.Buffer
 			form := multipart.NewWriter(&body)
+			channelID := "fixture"
+			if test.prompt == "坏响应 @图片1" {
+				// 独立验证 HTTP 200 完整传输但 JSON 损坏的响应。
+				broken := paid.Private.Channels[0]
+				broken.ID = rand.Text()
+				paid.Private.Channels = []model.ModelChannel{broken}
+				if _, err := repository.SaveSettings(paid, time.Now().Format(time.RFC3339)); err != nil {
+					t.Fatal(err)
+				}
+				channelID = broken.ID
+			}
 			for key, value := range map[string]string{
-				"_canvas_source": "image-workbench", "_canvas_endpoint": "/images/edits", "_canvas_channel_id": "fixture",
+				"_canvas_source": "image-workbench", "_canvas_endpoint": "/images/edits", "_canvas_channel_id": channelID,
 				"model": "gpt-image-2.6", "prompt": test.prompt, "_canvas_prompt": test.prompt,
 			} {
 				if err := form.WriteField(key, value); err != nil {
@@ -924,7 +952,16 @@ func TestImageArchive(t *testing.T) {
 			if edits.Load() != before+1 || (test.failure == "") != (result.Data.Status == "completed") || !strings.Contains(result.Data.Error.Message, test.failure) {
 				t.Fatal(test.prompt, result, edits.Load()-before)
 			}
-			t.Log(test.prompt, result.Data.Status, result.Data.Error.Message, "upstream=1")
+			var wantCost float64
+			if test.failure == "" {
+				wantCost = 2
+				wantBalance -= wantCost
+			}
+			task, found, err := repository.GetUserCanvasImageTask(user.User.ID, result.Data.ID)
+			if err != nil || !found || task.Credits != wantCost || balance() != wantBalance {
+				t.Fatal("task cost or balance mismatch", test.prompt, task.Credits, balance(), wantBalance, err)
+			}
+			t.Log(test.prompt, result.Data.Status, result.Data.Error.Message, "upstream=1", "balance", balance())
 			if test.failure == "" {
 				if attempts.Load() != 2 {
 					t.Fatal("dial attempts", attempts.Load())
@@ -1023,8 +1060,34 @@ func TestImageArchive(t *testing.T) {
 			t.Fatal("expected fast refusal without compatible route", err, rejection)
 		}
 		t.Logf("all compatible routes cooling down: zero upstream calls, returned in %v", time.Since(started))
+		official := model.ModelChannel{ID: rand.Text(), Protocol: "minimax", Enabled: true, Models: []string{"MiniMax-H3-Image"}, BaseURL: "https://api.minimax.cn", APIKey: rand.Text()}
+		metaso := official
+		metaso.ID, metaso.BaseURL = rand.Text(), "https://metaso.cn/api/minimax"
+		other := official
+		other.ID, other.BaseURL = rand.Text(), "https://api.minimax.io"
+		routes.Private.Channels = []model.ModelChannel{official, metaso, other}
+		save(routes)
+		for range 3 {
+			_, attempt, err := service.RouteImageChannel(official, official.Models[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempt.Finish(false, true)
+		}
+		selected, attempt, err := service.RouteImageChannel(official, official.Models[0])
+		if err != nil || selected.ID != other.ID {
+			t.Fatal("MiniMax request routed to incompatible endpoint", selected.ID, err)
+		}
+		attempt.Finish(true, false)
+		t.Log("MiniMax official skipped Metaso and selected compatible official channel")
 	})
 	if os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {
+		backup := settings.Private.Channels[0]
+		backup.ID, backup.Name = "fixture-backup", "E2E 备用"
+		settings.Private.Channels = append(settings.Private.Channels, backup)
+		if _, err := repository.SaveSettings(settings, time.Now().Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
 		frontend, err := url.Parse("http://127.0.0.1:2325")
 		if err != nil {
 			t.Fatal(err)

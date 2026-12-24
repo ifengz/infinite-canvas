@@ -24,6 +24,9 @@ import { CanvasPromptLibrary } from "./canvas-prompt-library";
 import { CanvasAudioSettingsPopover, type CanvasAudioSettingKey } from "./canvas-audio-settings-popover";
 import { CanvasPromptChipInput } from "./canvas-prompt-chip-input";
 import { CanvasNodeReferenceBar } from "./canvas-node-reference-bar";
+import { imageToolSuggestion } from "@/lib/image-reference-prompt";
+import { ProductImageAction } from "./product-image-action";
+import { isReviewImage } from "../utils/canvas-skill-review";
 import { CanvasVideoSettingsPopover, type CanvasVideoFrameOption, type CanvasVideoResourceOption } from "./canvas-video-settings-popover";
 import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData, type CanvasNodeMetadata } from "../types";
 import { PANORAMA_IMAGE_SIZE, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
@@ -40,6 +43,8 @@ type CanvasNodePromptPanelProps = {
     onPromptChange: (nodeId: string, prompt: string) => void;
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => void;
     onGenerate: (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => void;
+    onMaskEdit: (node: CanvasNodeData, prompt: string) => void;
+    onProductImages: (node: CanvasNodeData, prompts: string[]) => void;
     onStop: (nodeId: string) => void;
     mentionReferences?: CanvasResourceReference[];
     canvasPicker?: ComponentProps<typeof CanvasPromptChipInput>["canvasPicker"];
@@ -57,7 +62,7 @@ function validSize(value: unknown): value is EditorSize {
     return !!value && typeof value === "object" && "width" in value && "height" in value && Number.isFinite(value.width) && Number.isFinite(value.height);
 }
 
-export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptChange, onConfigChange, onGenerate, onStop, mentionReferences = [], canvasPicker, connectedNodes = [], videoFrameOptions = [], videoResourceOptions = [], onDisconnectReference, movableReferenceIds, onMoveReference, onStartReferenceSelection }: CanvasNodePromptPanelProps) {
+export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptChange, onConfigChange, onGenerate, onMaskEdit, onProductImages, onStop, mentionReferences = [], canvasPicker, connectedNodes = [], videoFrameOptions = [], videoResourceOptions = [], onDisconnectReference, movableReferenceIds, onMoveReference, onStartReferenceSelection }: CanvasNodePromptPanelProps) {
     const globalConfig = useEffectiveConfig();
     const modelCosts = useConfigStore((state) => state.publicSettings?.modelChannel.modelCosts);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -92,6 +97,14 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
         setEditorHeight(Math.min(maxPromptHeight, Math.max(76, input.scrollHeight)));
     }, [prompt, maxPromptHeight, node.id, size.width]);
     const workflowRef = node.metadata?.workflowRef;
+    const editSuggestion = node.type === CanvasNodeType.Image && isReviewImage(node) && !generating && !workflowRef
+        && config.count === "1" && !connectedNodes.length && mentionReferences.every(ref => ref.nodeId === node.id)
+        ? imageToolSuggestion(prompt, mentionReferences[0]?.label || "图片1") : undefined;
+    const editAction = editSuggestion && (
+        <ProductImageAction key={node.id} suggestion={editSuggestion}
+            onMaskEdit={text => { setExpanded(false); onMaskEdit(node, text); }}
+            onGenerate={prompts => { setExpanded(false); onProductImages(node, prompts); }} />
+    );
     const billingModel = workflowRef
         ? `workflow:${workflowRef.scope}:${workflowRef.channelId}:${workflowRef.kind}:${workflowRef.workflowId}`
         : config.model;
@@ -168,6 +181,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                 placeholder={isPanorama ? "想象你站在场景正中央，上传的东西围绕在你四周。写下：什么场景 + 东西摆在哪。例：厨房，咖啡机在桌上，沥水架在水槽旁。" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
             />
 
+            {!expanded && editAction}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2" style={{ borderColor: theme.toolbar.border }}>
                 <div className="flex min-w-0 flex-wrap items-center gap-0.5 [&>.ant-btn-icon-only]:!w-7">
                     {!connectedNodes.length && onStartReferenceSelection && <Tooltip title="从画布添加参考"><Button type="text" icon={<ImagePlus size={16} />} aria-label="添加参考" onClick={() => onStartReferenceSelection(node.id)} /></Tooltip>}
@@ -254,6 +268,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                         style={{ background: "transparent", borderColor: theme.toolbar.border, color: theme.node.text }}
                         placeholder={isPanorama ? "想象你站在场景正中央，上传的图片就是摆在你四周的东西。告诉 AI 两件事：这是什么场景（厨房、客厅、草地、球场都行），这些东西分别摆在哪个方向。比如：厨房里，咖啡机在餐桌上，沥水架在水槽旁，餐桌在水槽正前方。" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
                     />
+                    {editAction}
                 </div>
             </Modal>
         </div>

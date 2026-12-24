@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultConfig } from "@/stores/use-config-store";
+import { imageToolSuggestion, productImageDraft } from "@/lib/image-reference-prompt";
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
 import { buildCanvasAgentSkillPrompt } from "../agent/canvas-agent-skills";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { availableCanvasReferences, buildAllCanvasResourceReferences, remapPromptReferences } from "./canvas-resource-references";
 import { mediaPromptReferences, preservePromptReferences, promptIssue, togglePromptLine, visualPresets } from "./canvas-visual-prompt";
+
+test("single product shortcuts exclude other references, global edits and negation", () => {
+    const suggest = (text: string) => imageToolSuggestion(text, "图片6");
+    for (const text of ["@图片60 改成蓝色", "不要改成蓝色", "把画面整体改成暖色调", "把图一换成图二", "如何去掉背景？"]) {
+        assert.equal(suggest(text), undefined);
+    }
+    assert.deepEqual(suggest("图片6 把杯身换成红色，Logo不要改"), { tool: "涂选区域修改", text: "把杯身换成红色，Logo不要改" });
+    assert.equal(suggest("@图片6 做一套商品图")?.tool, "商品套图");
+    assert.equal(suggest("图片6 把机身换成黑色和绿色")?.tool, "SKU 批量替换");
+    assert.deepEqual(productImageDraft("把红色机身换成黑色和绿色"), { common: "把红色机身换成指定颜色", items: "黑色\n绿色" });
+});
 
 const nodes: CanvasNodeData[] = ["front", "side", "target", "child", "leaf"].map(id => ({
     id, title: id, type: CanvasNodeType.Image, position: { x: 0, y: 0 }, width: 80, height: 80, metadata: { content: id },

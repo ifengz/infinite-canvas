@@ -22,8 +22,10 @@ const defaultBrushSize = 100;
 const maskFillColor = "rgba(37, 99, 235, .38)";
 const maskBorderColor = "rgba(255, 255, 255, .72)";
 
+
 export function CanvasNodeMaskEditDialog({
     dataUrl,
+    initialPrompt = "",
     open,
     config,
     model,
@@ -34,6 +36,7 @@ export function CanvasNodeMaskEditDialog({
     onConfirm,
 }: {
     dataUrl: string;
+    initialPrompt?: string;
     open: boolean;
     config: AiConfig;
     model: string;
@@ -55,13 +58,13 @@ export function CanvasNodeMaskEditDialog({
 
     useEffect(() => {
         if (!open) return;
-        setPrompt("");
+        setPrompt(initialPrompt);
         setBrushSize(defaultBrushSize);
         setMode("paint");
         setError("");
         setSubmitting(false);
         void readImageMeta(dataUrl).then(setImage);
-    }, [dataUrl, open]);
+    }, [dataUrl, open, initialPrompt]);
 
     useEffect(() => {
         clearCanvas(maskCanvasRef.current);

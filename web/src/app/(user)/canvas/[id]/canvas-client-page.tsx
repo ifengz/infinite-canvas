@@ -542,6 +542,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [trimmingAudio, setTrimmingAudio] = useState(false);
     const audioTrimRef = useRef<HTMLAudioElement | null>(null);
     const [maskEditNodeId, setMaskEditNodeId] = useState<string | null>(null);
+    const [maskEditPrompt, setMaskEditPrompt] = useState("");
     const [maskEditModel, setMaskEditModel] = useState("");
     const [maskEditChannelId, setMaskEditChannelId] = useState("");
     const [localWorkflowRun, setLocalWorkflowRun] = useState<{ nodeId: string; workflow: WorkflowRef; summary: WorkflowSummary } | null>(null);
@@ -3445,6 +3446,14 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [message],
     );
 
+    const openMaskEdit = useCallback((node: CanvasNodeData, prompt = "") => {
+        const nodeConfig = buildGenerationConfig(effectiveConfig, node, "image");
+        setMaskEditModel(nodeConfig.model);
+        setMaskEditChannelId(nodeConfig.imageChannelId || nodeConfig.activeChannelId || "");
+        setMaskEditPrompt(prompt);
+        setMaskEditNodeId(node.id);
+    }, [effectiveConfig]);
+
     const maskEditImageNode = useCallback(
         async (node: CanvasNodeData, payload: CanvasImageMaskEditPayload) => {
             if (!node.metadata?.content) return;
@@ -4625,6 +4634,49 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             }),
         [agentEffectiveConfig, projectId, projectTitle, resolvedAgentConfig.autoGenerateMedia],
     );
+
+    const generateProductImages = useCallback(async (source: CanvasNodeData, prompts: string[]) => {
+        const current = nodesRef.current.find(node => node.id === source.id);
+        if (!isReviewImage(current) || current.metadata?.content !== source.metadata?.content) {
+            message.warning("商品参考图已变更，请重新选择");
+            return;
+        }
+        const config = buildGenerationConfig(effectiveConfig, current, "image");
+        if (!config.activeChannelId || !isAiConfigReady(config, config.model) || isKIESeedreamLayerDecompositionModel(config.model)) {
+            message.warning("请先选择可用的商品生图模型和渠道");
+            return;
+        }
+        const drafts = prompts.map(prompt => {
+            const draft = createCanvasNode(CanvasNodeType.Image, current.position, {
+                prompt, model: config.model, channelId: config.activeChannelId, count: 1, status: "idle",
+                workflowRef: undefined, quality: config.quality, size: config.size, excludeUpstreamText: true,
+            });
+            draft.title = prompt.slice(0, 32);
+            return draft;
+        });
+        const placed = placeImageResults(nodesRef.current, source.id, undefined, drafts);
+        const links = placed.map(node => ({ id: nanoid(), fromNodeId: source.id, toNodeId: node.id }));
+        nodesRef.current = [...nodesRef.current, ...placed];
+        connectionsRef.current = [...connectionsRef.current, ...links];
+        setNodes(nodesRef.current);
+        setConnections(connectionsRef.current);
+        for (const draft of placed) {
+            const node = nodesRef.current.find(item => item.id === draft.id);
+            if (!node || node.metadata?.status !== "idle") continue;
+            const inputs = connectionsRef.current.filter(link => link.toNodeId === node.id);
+            const latestSource = nodesRef.current.find(item => item.id === source.id);
+            if (inputs.length !== 1 || inputs[0].fromNodeId !== source.id || latestSource?.metadata?.content !== source.metadata?.content
+                || node.metadata.count !== 1 || node.metadata.prompt !== draft.metadata?.prompt) {
+                message.warning("参考图或待生成内容已变化，后续图片已保留为草稿");
+                break;
+            }
+            const failure = await handleGenerateNode(node.id, "image", node.metadata.prompt || "");
+            if (failure) {
+                message.warning("生成已中断，后续图片已保留为草稿");
+                break;
+            }
+        }
+    }, [effectiveConfig, handleGenerateNode, message]);
 
     const executeCanvasAgentAction = useCallback(
         async (action: CanvasAgentAction, messageReferenceNodeIds: string[]): Promise<CanvasAgentToolResult> => {
@@ -5814,6 +5866,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             videoFrameOptions={videoFrameOptionsByNodeId.get(panelNode.id) || []}
             videoResourceOptions={videoResourceOptionsByNodeId.get(panelNode.id) || []}
             onPromptChange={handleNodePromptChange}
+            onMaskEdit={openMaskEdit}
+            onProductImages={generateProductImages}
             onConfigChange={handleConfigNodeChange}
             onGenerate={(nodeId, mode, prompt) => {
                 if (panelNode.metadata?.status === "stopped" && !prompt.trim()) void retryNode(panelNode);
@@ -6130,12 +6184,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onSaveAsset={(node) => void saveNodeAsset(node)}
                     onUploadMediaToCloud={(node) => void uploadNodeMediaToCloud(node)}
                     onUploadImageToCloud={(node) => void uploadNodeImageToCloud(node)}
-                    onMaskEdit={(node) => {
-                        const nodeConfig = buildGenerationConfig(effectiveConfig, node, "image");
-                        setMaskEditModel(nodeConfig.model);
-                        setMaskEditChannelId(nodeConfig.imageChannelId || nodeConfig.activeChannelId || "");
-                        setMaskEditNodeId(node.id);
-                    }}
+                    onMaskEdit={openMaskEdit}
                     onCrop={(node) => setCropNodeId(node.id)}
                     onSplit={(node) => setSplitNodeId(node.id)}
                     onUpscale={(node) => setUpscaleNodeId(node.id)}
@@ -6364,6 +6413,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 {maskEditNode?.metadata?.content && maskEditConfig ? (
                     <CanvasNodeMaskEditDialog
                         dataUrl={maskEditNode.metadata.content}
+                        initialPrompt={maskEditPrompt}
                         open={Boolean(maskEditNode)}
                         config={{ ...maskEditConfig, model: currentMaskEditModel, imageChannelId: currentMaskEditChannelId }}
                         model={currentMaskEditModel}
@@ -6466,6 +6516,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     width={agentPanel.width}
                     onWidthChange={resizeAgentPanel}
                     onFocusNode={focusNode}
+                    onMaskEdit={openMaskEdit}
+                    onProductImages={generateProductImages}
                     onSessionsChange={handleAssistantSessionsChange}
                     onAgentConfigChange={handleAgentConfigChange}
                     onPasteImage={pasteAssistantImage}
@@ -7285,6 +7337,7 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
         const metadata: CanvasNodeMetadata = {
             ...node.metadata,
             status: failed ? NODE_STATUS_ERROR : completed ? NODE_STATUS_SUCCESS : NODE_STATUS_LOADING,
+            channelId: task.userChannelId || task.channelId || node.metadata?.channelId,
             errorDetails: failed ? task.error?.message || "图片生成失败" : undefined,
             startedAt: taskStartedAt,
             durationMs: Date.now() - taskStartedAt,
