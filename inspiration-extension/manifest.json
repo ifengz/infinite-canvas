@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "minimum_chrome_version": "106",
   "name": "采集素材",
-  "description": "自动复用画布登录状态，从花瓣、Pinterest、站酷和 Behance 采集图片到「我的灵感」，可在选项页手动添加更多站点。",
-  "version": "1.0.7",
+  "description": "自动复用画布登录状态，从精选的设计、家居与素材网站采集图片到「我的灵感」，可在选项页手动添加更多站点。",
+  "version": "1.1.0",
   "icons": {
     "16": "icon16.png",
     "32": "icon32.png",
@@ -12,11 +12,23 @@
     "96": "icon96.png"
   },
   "permissions": ["activeTab", "scripting", "storage", "contextMenus"],
-  "host_permissions": ["https://*.huaban.com/*", "https://*.pinimg.com/*", "https://*.zcool.cn/*", "https://*.zcool.com.cn/*", "https://*.behance.net/*", "http://*/*", "https://*/*"],
+  "host_permissions": [
+    "https://*.huaban.com/*",
+    "https://*.pinimg.com/*",
+    "https://*.zcool.cn/*",
+    "https://*.zcool.com.cn/*",
+    "https://*.behance.net/*",
+    "https://*.unsplash.com/*",
+    "https://*.pexels.com/*",
+    "https://*.yidoutang.com/*",
+    "http://*/*",
+    "https://*/*"
+  ],
   "optional_host_permissions": ["https://*/*"],
   "options_ui": { "page": "options.html", "open_in_tab": true },
   "action": {
-    "default_title": "采集素材 · 自动使用画布登录",
+    "default_title": "采集素材 · 站点面板",
+    "default_popup": "popup.html",
     "default_icon": {
       "16": "icon16.png",
       "24": "icon24.png",
@@ -26,7 +38,15 @@
   },
   "background": { "service_worker": "worker.js" },
   "content_scripts": [{
-    "matches": ["https://*.huaban.com/*", "https://*.pinterest.com/*", "https://*.zcool.com.cn/*", "https://*.behance.net/*"],
+    "matches": [
+      "https://*.huaban.com/*",
+      "https://*.pinterest.com/*",
+      "https://*.zcool.com.cn/*",
+      "https://*.behance.net/*",
+      "https://*.unsplash.com/*",
+      "https://*.pexels.com/*",
+      "https://*.yidoutang.com/*"
+    ],
     "js": ["collector.js"]
   }, {
     "matches": ["http://*/*", "https://*/*"],

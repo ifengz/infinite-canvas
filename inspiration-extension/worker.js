@@ -128,12 +128,6 @@ async function badge(tabId, text, title) {
     await chrome.action.setTitle({ tabId, title });
 }
 
-chrome.action.onClicked.addListener(async (tab) => {
-    const auth = await currentAuth();
-    if (!auth?.token) return badge(tab.id, "!", needLogin);
-    await badge(tab.id, "OK", `已自动使用画布登录：${auth.origin}`);
-});
-
 async function readImage(url) {
     const response = await fetch(url, { credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) });
     if (!response.ok || !response.body) throw new Error("读取失败");
@@ -202,7 +196,17 @@ function capture(image, link, page) {
 }
 
 chrome.runtime.onMessage.addListener((request, sender, respond) => {
-    if (sender.id !== chrome.runtime.id || sender.frameId !== 0) return;
+    if (sender.id !== chrome.runtime.id) return;
+    if (request?.type === "status") {
+        const check = async () => {
+            if (request.refresh) await syncFromTabs();
+            const auth = await currentAuth();
+            return auth ? { origin: auth.origin } : null;
+        };
+        check().then(respond, () => respond(null));
+        return true;
+    }
+    if (sender.frameId !== 0) return;
     if (request?.type === "collect") {
         capture(request.image, request.link, sender.url).then(respond);
         return true;

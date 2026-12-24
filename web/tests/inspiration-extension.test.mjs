@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
@@ -88,12 +88,43 @@ function setup({ auth, tabs = [], tabTokens = {} } = {}) {
         events.message({ type: "collect", image, link }, { id: "test", frameId: 0, url: page }, resolve));
     const postAuth = (origin, token) => new Promise((resolve) =>
         events.message({ type: "canvasAuth", token }, { id: "test", frameId: 0, url: `${origin}/` }, resolve));
+    const status = (refresh = true) => new Promise((resolve) =>
+        events.message({ type: "status", refresh }, { id: "test" }, resolve));
     return {
-        context, chrome, local, uploads, meCalls, tabTokens, menus, registered, send, postAuth,
+        context, chrome, local, uploads, meCalls, tabTokens, menus, registered, send, postAuth, status,
         setRespond: (fn) => { respond = fn; },
         setMeRespond: (fn) => { meRespond = fn; },
         install: () => events.install(),
     };
+}
+
+const sitesSource = readFileSync(new URL("sites.js", extension), "utf8");
+
+function loadSites() {
+    const context = {};
+    runInNewContext(`${sitesSource}\n;globalThis.SITES = SITES;`, context);
+    return context.SITES;
+}
+
+function setupPopup({ customSites = [], status = null } = {}) {
+    const popup = readFileSync(new URL("popup.js", extension), "utf8");
+    const elements = new Map();
+    const listeners = {};
+    const makeElement = () => ({
+        textContent: "", innerHTML: "",
+        addEventListener(type, callback) { listeners[type] = callback; },
+        classList: { toggle() {} },
+    });
+    const document = { getElementById(id) { if (!elements.has(id)) elements.set(id, makeElement()); return elements.get(id); } };
+    let optionsOpened = false;
+    let closed = false;
+    const chrome = {
+        runtime: { sendMessage: async () => status, openOptionsPage: () => { optionsOpened = true; } },
+        storage: { local: { get: async () => ({ customSites }) } },
+    };
+    const context = { chrome, document, window: { close() { closed = true; } }, URL };
+    runInNewContext(`${sitesSource}\n${popup}`, context);
+    return { el: (id) => document.getElementById(id), listeners, opened: () => optionsOpened, closed: () => closed };
 }
 
 function setupOptions(customSites = []) {
@@ -282,4 +313,71 @@ test("burst collects upload one at a time", async () => {
     const results = await Promise.all(Array.from({ length: 5 }, () => state.send("https://huaban.com/discovery", "https://gd-hbimg-edge.huaban.com/image")));
     assert.deepEqual(results, Array(5).fill("已采集到画布灵感"));
     assert.equal(peak, 1);
+});
+
+test("popup status message works without a frame id and refreshes from tabs", async () => {
+    const state = setup({
+        tabs: [{ id: 7, url: "http://192.168.1.243:9000/canvas/abc" }],
+        tabTokens: { 7: "tab-token" },
+    });
+    const result = await state.status();
+    assert.equal(result.origin, "http://192.168.1.243:9000");
+    assert.equal(state.local.canvasAuth.token, "tab-token");
+});
+
+test("popup site list matches manifest collection and image patterns", () => {
+    const sites = loadSites();
+    const matches = manifest.content_scripts[0].matches;
+    assert.deepEqual(Array.from(sites.filter((site) => site.page), (site) => site.page).sort(), [...matches].sort());
+    for (const site of sites) {
+        assert.ok(site.category && site.name && site.desc, `${site.name} 缺少展示信息`);
+        assert.match(site.url, /^https:\/\//);
+        assert.match(site.icon, /^site-icons\/[a-z0-9-]+\.png$/);
+        assert.ok(existsSync(new URL(site.icon, extension)), `${site.name} 缺少本地图标 ${site.icon}`);
+        if (!site.page) {
+            assert.equal(site.images, undefined, `${site.name} 仅浏览站点不应有图片权限`);
+            continue;
+        }
+        assert.ok(site.images.length > 0, `${site.name} 缺少图片权限`);
+        for (const image of site.images) assert.ok(manifest.host_permissions.includes(image), `${site.name} 缺少图片权限 ${image}`);
+    }
+});
+
+test("popup lists built-in sites by category, custom sites and login status", async () => {
+    const popup = setupPopup({
+        customSites: [{ id: "custom-1", host: "example.com", imageHost: "cdn.example.com", page: "https://*.example.com/*", image: "https://*.cdn.example.com/*" }],
+        status: { origin: "http://192.168.1.243:8080" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const html = popup.el("sites").innerHTML;
+    assert.match(html, /设计社区/);
+    assert.match(html, /家居与素材/);
+    assert.doesNotMatch(html, /包装与工业|营销与广告|工具与资源/);
+    for (const site of loadSites()) assert.ok(html.includes(`<b>${site.name.replace(/&/g, "&amp;")}</b>`), `缺少 ${site.name}`);
+    assert.match(html, /src="site-icons\/yidoutang\.png"/);
+    assert.doesNotMatch(html, /仅浏览/);
+    assert.match(html, /我的站点/);
+    assert.match(html, /example\.com/);
+    assert.doesNotMatch(html.split('href="https://example.com/"')[1].split("</a>")[0], /仅浏览/);
+    assert.match(popup.el("status").textContent, /已登录画布：http:\/\/192\.168\.1\.243:8080/);
+    popup.listeners.click();
+    assert.equal(popup.opened(), true);
+    assert.equal(popup.closed(), true);
+});
+
+test("popup reports missing canvas login", async () => {
+    const popup = setupPopup({ status: null });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.match(popup.el("status").textContent, /未检测到画布登录/);
+});
+
+test("built-in sites allow images from their own CDN", async () => {
+    const state = setup({ auth: { origin: "http://localhost:3000", token: "tok" } });
+    assert.equal(await state.send("https://huaban.com/discovery", "https://gd-hbimg-edge.huaban.com/image"), "已采集到画布灵感");
+    assert.equal(await state.send("https://www.pinterest.com/pin/1/", "https://i.pinimg.com/736x/a.jpg"), "已采集到画布灵感");
+    assert.equal(await state.send("https://www.zcool.com.cn/work/1.html", "https://img.zcool.cn/community/a.jpg"), "已采集到画布灵感");
+    assert.equal(await state.send("https://www.behance.net/gallery/1/a", "https://mir-s3-cdn-cf.behance.net/a.jpg"), "已采集到画布灵感");
+    assert.equal(await state.send("https://www.yidoutang.com/guide/1.html", "https://fcimgfast.yidoutang.com/a.jpg"), "已采集到画布灵感");
+    assert.equal(await state.send("https://unsplash.com/photos/1", "https://images.unsplash.com/photo-1.jpg"), "已采集到画布灵感");
+    assert.equal(await state.send("https://www.pexels.com/photo/1/", "https://images.pexels.com/photos/1/a.jpeg"), "已采集到画布灵感");
 });
