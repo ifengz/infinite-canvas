@@ -23,6 +23,21 @@ export function wheelDeltaPixels(deltaY: number, deltaMode: number) {
     return deltaY * (deltaMode === 1 ? 40 : deltaMode === 2 ? 800 : 1);
 }
 
+// shortcut: 触控板双指斜滑（带横向分量）或非整数像素步长判为平移；纯垂直整数小步长的顺滑鼠标仍按滚轮缩放，误判多时再提供模式开关。
+export function isTrackpadPanWheel(event: { deltaX: number; deltaY: number; deltaMode: number; ctrlKey: boolean }) {
+    return !event.ctrlKey && event.deltaMode === 0 && (event.deltaX !== 0 || (event.deltaY !== 0 && !Number.isInteger(event.deltaY)));
+}
+
+/** 缩放平滑插值的一步：未收敛返回下一帧视口，收敛后返回 null（调用方直接落到 target 并停循环）。 */
+export function stepViewportZoom(current: ViewportTransform, target: ViewportTransform, factor = 0.24): ViewportTransform | null {
+    if (Math.abs(target.k - current.k) < target.k * 0.001 && Math.abs(target.x - current.x) < 0.5 && Math.abs(target.y - current.y) < 0.5) return null;
+    return {
+        x: current.x + (target.x - current.x) * factor,
+        y: current.y + (target.y - current.y) * factor,
+        k: current.k + (target.k - current.k) * factor,
+    };
+}
+
 const visibleCache = new WeakMap<object, { deps: unknown[]; ids: string[]; rect: ReturnType<typeof canvasViewRect>; scale: number }>();
 
 /**

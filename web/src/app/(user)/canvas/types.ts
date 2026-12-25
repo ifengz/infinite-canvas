@@ -323,6 +323,11 @@ export type CanvasAssistantMessage = {
 export type CanvasAgentJsonFallbackMode = "structured-json" | "prompt-json";
 export type CanvasAgentToolMode = "native" | CanvasAgentJsonFallbackMode;
 
+/** 原生工具调用不可用时的下一档兼容协议：native → structured-json → prompt-json。 */
+export function nextCanvasAgentToolFallbackMode(mode: CanvasAgentToolMode): CanvasAgentToolMode | null {
+    return mode === "native" ? "structured-json" : mode === "structured-json" ? "prompt-json" : null;
+}
+
 export type CanvasAgentContextUsage = { tokens: number; contextWindow?: number | null; threadId?: string };
 
 export type CanvasAssistantSession = {

@@ -6,7 +6,7 @@ import { theme as antdTheme } from "antd";
 import { canvasThemes, DEFAULT_CANVAS_BACKGROUND, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
-import { wheelDeltaPixels } from "../utils/canvas-viewport";
+import { isTrackpadPanWheel, stepViewportZoom, wheelDeltaPixels } from "../utils/canvas-viewport";
 import type { ViewportTransform } from "../types";
 
 type InfiniteCanvasProps = {
@@ -38,7 +38,18 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CA
     });
     const frameRef = useRef<number | null>(null);
     const nextViewportRef = useRef<ViewportTransform | null>(null);
+    const zoomTargetRef = useRef<ViewportTransform | null>(null);
+    const zoomFrameRef = useRef<number | null>(null);
+    const lastZoomViewportRef = useRef<ViewportTransform | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
+
+    const cancelZoomAnimation = useCallback(() => {
+        zoomTargetRef.current = null;
+        if (zoomFrameRef.current !== null) {
+            cancelAnimationFrame(zoomFrameRef.current);
+            zoomFrameRef.current = null;
+        }
+    }, []);
     // 平移、拖动、框选、调整大小期间用一层透明遮罩接住指针：指针下面换一个节点不该触发悬停（每次都整页重渲染）。
     const gesture = useCanvasStageStore((state) => state.panning || state.selectionBox !== null || state.resizePreview !== null || Object.keys(state.dragPositions).length > 0);
 
@@ -56,17 +67,21 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CA
     useLayoutEffect(() => {
         syncScroll(useCanvasStageStore.getState().viewport);
         return useCanvasStageStore.subscribe((state, previous) => {
-            if (state.viewport !== previous.viewport) syncScroll(state.viewport);
+            if (state.viewport === previous.viewport) return;
+            syncScroll(state.viewport);
+            // 重置视图、聚焦补间、拖拽平移等外部写入直接生效，不被未播完的缩放动画拉回去。
+            if (state.viewport !== lastZoomViewportRef.current) cancelZoomAnimation();
         });
-    }, [syncScroll]);
+    }, [syncScroll, cancelZoomAnimation]);
     const [isSpacePressed, setIsSpacePressed] = useState(false);
     const isPanning = useCanvasStageStore((state) => state.panning);
 
     useEffect(
         () => () => {
             if (frameRef.current) cancelAnimationFrame(frameRef.current);
+            cancelZoomAnimation();
         },
-        [],
+        [cancelZoomAnimation],
     );
 
     useEffect(() => {
@@ -112,23 +127,47 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CA
                 event.stopPropagation();
             } else if (target?.closest("[data-canvas-no-zoom],.ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown")) return;
 
-            const viewport = useCanvasStageStore.getState().viewport;
-            const newScale = Math.min(Math.max(viewport.k * Math.pow(1.1, -wheelDeltaPixels(event.deltaY, event.deltaMode) / 100), 0.05), 5);
+            const stage = useCanvasStageStore.getState();
+            const viewport = stage.viewport;
             const rect = containerRef.current?.getBoundingClientRect();
             if (!rect) return;
 
+            if (isTrackpadPanWheel(event)) {
+                cancelZoomAnimation();
+                stage.setViewport({ ...viewport, x: viewport.x - event.deltaX, y: viewport.y - event.deltaY });
+                return;
+            }
+
+            // 滚轮连滚时累乘到目标倍率，屏幕上的倍率由 rAF 逐帧逼近，鼠标下的世界坐标保持不动。
+            const base = zoomTargetRef.current ?? viewport;
+            const delta = wheelDeltaPixels(event.deltaY, event.deltaMode);
+            const newScale = Math.min(Math.max(base.k * (event.ctrlKey ? Math.exp(-delta * 0.0018) : Math.pow(1.1, -delta / 100)), 0.05), 5);
             const mouseX = event.clientX - rect.left;
             const mouseY = event.clientY - rect.top;
-            const worldX = (mouseX - viewport.x) / viewport.k;
-            const worldY = (mouseY - viewport.y) / viewport.k;
+            const worldX = (mouseX - base.x) / base.k;
+            const worldY = (mouseY - base.y) / base.k;
+            zoomTargetRef.current = { x: mouseX - worldX * newScale, y: mouseY - worldY * newScale, k: newScale };
+            if (zoomFrameRef.current !== null) return;
 
-            useCanvasStageStore.getState().setViewport({
-                x: mouseX - worldX * newScale,
-                y: mouseY - worldY * newScale,
-                k: newScale,
-            });
+            const step = () => {
+                const target = zoomTargetRef.current;
+                if (!target) {
+                    zoomFrameRef.current = null;
+                    return;
+                }
+                const next = stepViewportZoom(useCanvasStageStore.getState().viewport, target);
+                lastZoomViewportRef.current = next ?? target;
+                useCanvasStageStore.getState().setViewport(lastZoomViewportRef.current);
+                if (!next) {
+                    zoomTargetRef.current = null;
+                    zoomFrameRef.current = null;
+                } else {
+                    zoomFrameRef.current = requestAnimationFrame(step);
+                }
+            };
+            zoomFrameRef.current = requestAnimationFrame(step);
         },
-        [containerRef],
+        [containerRef, cancelZoomAnimation],
     );
 
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -143,6 +182,7 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CA
         if (event.button === 0 && isBackgroundClick && document.activeElement instanceof HTMLElement && (document.activeElement.isContentEditable || document.activeElement instanceof HTMLMediaElement)) document.activeElement.blur();
 
         if (shouldPan) {
+            cancelZoomAnimation();
             event.preventDefault();
             if (activeTool === "pan") event.stopPropagation();
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -209,7 +249,7 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CA
             if (!scroller) return;
             const x = WORLD_ORIGIN - scroller.scrollLeft;
             const y = WORLD_ORIGIN - scroller.scrollTop;
-            if (Math.abs(x - viewport.x) > 0.5 || Math.abs(y - viewport.y) > 0.5) useCanvasStageStore.getState().setViewport({ x, y, k: viewport.k });
+            if (Math.abs(x - viewport.x) > 1 || Math.abs(y - viewport.y) > 1) useCanvasStageStore.getState().setViewport({ x, y, k: viewport.k });
         };
 
         const handlePointerUp = () => {

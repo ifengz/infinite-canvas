@@ -7,6 +7,7 @@ import {
     requestCanvasAgentTurn,
 } from "@/services/api/canvas-agent";
 import type { AiConfig } from "@/stores/use-config-store";
+import { nextCanvasAgentToolFallbackMode } from "../types";
 import type {
     CanvasAgentContent,
     CanvasAgentContextUsage,
@@ -297,6 +298,13 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
         if (!actions.length) {
             const reply = (parsedJson.parsed ? parsedJson.reply : turn.content).trim();
             if (!hasExecutedActions && !reply && userLikelyRequestedCanvasAction(input.userText)) {
+                const fallbackMode = nextCanvasAgentToolFallbackMode(toolMode);
+                if (fallbackMode) {
+                    // 中转渠道吞掉 tools 时返回 200 空内容，不会抛协议错误或吐回退暗号：主动降到下一档 JSON 模式重试。
+                    toolMode = fallbackMode;
+                    step -= 1;
+                    continue;
+                }
                 const unsupported = "当前模型没有返回可执行的画布工具指令。请换用支持工具调用的模型，或更换文本渠道后重试。";
                 protocolMessages = [...protocolMessages, { role: "assistant" as const, content: unsupported }];
                 return { reply: unsupported, state, protocolMessages: persistCanvasAgentProtocolMessages(protocolMessages), contextCheckpoint, jsonFallbackMode: usedJsonFallbackMode };

@@ -90,6 +90,31 @@ export type WorkflowChannelData = {
     workflows: WorkflowEntry[];
 };
 
+/** 个人工作流只持久化了 fields，这里按字段映射推出画布快捷运行所需的输入摘要（scale/toggle 开关沿用工作流内默认值）。 */
+export function workflowSummaryFromEntry(entry: WorkflowEntry): WorkflowSummary {
+    const inputs: WorkflowInputs = {};
+    let hasPromptDefault = false;
+    for (const field of entry.fields || []) {
+        if (field.enabled === false) continue;
+        const source = String(field.source || "").trim() || (field.bindPrompt ? "prompt" : "");
+        if (source === "prompt") {
+            inputs.prompt = true;
+            if (field.required) inputs.promptRequired = true;
+            if ([field.fieldValue, field.defaultValue, field.default].some((value) => value !== undefined && value !== null && String(value).trim() !== "")) hasPromptDefault = true;
+        } else if (source === "mask") {
+            inputs.mask = true;
+            if (field.required) inputs.maskRequired = true;
+        } else if (source === "aspectRatio") {
+            inputs.aspectRatio = true;
+        } else if (source === "referenceImage") {
+            const order = Number(field.imageOrder) > 0 ? Number(field.imageOrder) : Number(field.sourceIndex || 0) + 1;
+            inputs.imageSlots = Math.max(inputs.imageSlots || 0, order);
+        }
+    }
+    if (inputs.prompt && !hasPromptDefault) inputs.promptRequired = true;
+    return { provider: entry.provider, kind: entry.kind, workflowId: entry.workflowId, title: entry.title, shortName: entry.shortName, sortOrder: entry.sortOrder, capability: entry.capability, enabled: entry.enabled, inputs };
+}
+
 function workflowFieldSource(field: WorkflowFieldMapping) {
     return String(field.source || "").trim().replace(/[\s_-]/g, "").toLowerCase();
 }

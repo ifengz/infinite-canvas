@@ -2,7 +2,9 @@
 
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { App, Dropdown, Modal, Segmented, Tooltip } from "antd";
-import { Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, Sparkles, Trash2, Upload, Video } from "lucide-react";
+import { Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, LayoutTemplate, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, Sparkles, Trash2, Upload, Video } from "lucide-react";
+
+import { isWorkflowProtocol } from "@/lib/model-channel";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { formatBytes, getDataUrlByteSize, webSource } from "@/lib/image-utils";
@@ -43,6 +45,7 @@ type CanvasNodeHoverToolbarProps = {
     onSuperResolve: (node: CanvasNodeData) => void;
     onDecomposeLayers: (node: CanvasNodeData) => void;
     onAngle: (node: CanvasNodeData) => void;
+    onLayout: (node: CanvasNodeData) => void;
     onViewImage: (node: CanvasNodeData) => void;
     onReversePrompt: (node: CanvasNodeData) => void;
     onRetry: (node: CanvasNodeData) => void;
@@ -86,6 +89,7 @@ export function CanvasNodeHoverToolbar({
     onSuperResolve,
     onDecomposeLayers,
     onAngle,
+    onLayout,
     onViewImage,
     onReversePrompt,
     onRetry,
@@ -107,6 +111,26 @@ export function CanvasNodeHoverToolbar({
     const localWorkflows = useMemo(() => (comfyChannel?.workflows || [])
         .filter((entry) => entry.enabled && entry.provider === "comfyui" && entry.capability === "image")
         .sort((first, second) => (first.sortOrder || 0) - (second.sortOrder || 0) || (first.shortName || first.title || first.workflowId).localeCompare(second.shortName || second.title || second.workflowId, "zh")), [comfyChannel]);
+    const personalWorkflowChannels = useConfigStore((state) => state.config.localChannels);
+    const workflowItems = useMemo(() => {
+        const systemItems = localWorkflows.map((entry) => ({
+            key: `system:${comfyChannel?.id}:${entry.kind}:${entry.workflowId}`,
+            label: entry.shortName || entry.title || entry.workflowId,
+            title: entry.title || entry.workflowId,
+            workflow: { scope: "system" as const, channelId: comfyChannel?.id || "comfyui", kind: entry.kind || "workflow", workflowId: entry.workflowId },
+        }));
+        const personalItems = personalWorkflowChannels
+            .filter((channel) => isWorkflowProtocol(channel.protocol))
+            .flatMap((channel) => (channel.workflowSummaries || [])
+                .filter((entry) => entry.enabled && entry.capability === "image" && entry.provider === channel.protocol)
+                .map((entry) => ({
+                    key: `${channel.id}:${entry.kind}:${entry.workflowId}`,
+                    label: entry.shortName || entry.title || entry.workflowId,
+                    title: `个人工作流 · ${channel.name || channel.protocol} · ${entry.title || entry.workflowId}`,
+                    workflow: { scope: "personal" as const, channelId: channel.id, kind: entry.kind, workflowId: entry.workflowId },
+                })));
+        return [...systemItems, ...personalItems];
+    }, [localWorkflows, comfyChannel, personalWorkflowChannels]);
     const node = useCanvasStageStore((state) => state.draggingNode) ? null : targetNode;
     const copyText = useCopyText();
     const isPanorama = isPanoramaNodeType(node?.type);
@@ -208,15 +232,13 @@ export function CanvasNodeHoverToolbar({
     const { toolbarTools, moreTools } = hasImage
         ? layoutImageTools(tools, quickImageToolIds, showImageToolLabels, viewportSize.width)
         : { toolbarTools: tools, moreTools: [] };
-    const localWorkflowLabel = (entry: (typeof localWorkflows)[number]) => entry.shortName || entry.title || entry.workflowId;
-    const runLocalWorkflow = (entry: (typeof localWorkflows)[number]) => onRunLocalWorkflow?.(node, { scope: "system", channelId: comfyChannel?.id || "comfyui", kind: entry.kind || "workflow", workflowId: entry.workflowId });
-    // 第三行：工作流按钮按宽度依次平铺，放不下的收进末尾「…」下拉。
+    // 第三行：本地排版按钮常驻，工作流按钮按宽度依次平铺，放不下的收进末尾「…」下拉。
     const localLabelWidth = viewportSize.width >= 260 ? 100 : 0;
-    let localRemaining = Math.min(520, viewportSize.width - 16) - localLabelWidth;
-    const visibleLocalWorkflows: typeof localWorkflows = [];
-    const overflowLocalWorkflows: typeof localWorkflows = [];
-    for (const entry of localWorkflows) {
-        const width = 36 + localWorkflowLabel(entry).length * 12;
+    let localRemaining = Math.min(520, viewportSize.width - 16) - localLabelWidth - (isPanorama ? 0 : 76);
+    const visibleLocalWorkflows: typeof workflowItems = [];
+    const overflowLocalWorkflows: typeof workflowItems = [];
+    for (const entry of workflowItems) {
+        const width = 36 + entry.label.length * 12;
         if (width <= localRemaining) {
             visibleLocalWorkflows.push(entry);
             localRemaining -= width;
@@ -224,26 +246,31 @@ export function CanvasNodeHoverToolbar({
             overflowLocalWorkflows.push(entry);
         }
     }
-    const localWorkflowButton = (entry: (typeof localWorkflows)[number]) => (
-        <button key={`${entry.kind}:${entry.workflowId}`} type="button" title={entry.title || entry.workflowId} aria-label={entry.title || entry.workflowId} className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 transition-colors hover:bg-current/5" style={{ color: toolbarTheme.localAccent }} onClick={() => runLocalWorkflow(entry)}>
-            <Sparkles className="size-4" />{localWorkflowLabel(entry)}
+    const localWorkflowButton = (entry: (typeof workflowItems)[number]) => (
+        <button key={entry.key} type="button" title={entry.title} aria-label={entry.title} className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 transition-colors hover:bg-current/5" style={{ color: toolbarTheme.localAccent }} onClick={() => onRunLocalWorkflow?.(node, entry.workflow)}>
+            <Sparkles className="size-4" />{entry.label}
         </button>
     );
-    const localWorkflowRow = hasImage && localWorkflowToken && onRunLocalWorkflow && localWorkflows.length > 0 ? (
+    const localWorkflowRow = hasImage && (!isPanorama || Boolean(localWorkflowToken && workflowItems.length > 0)) ? (
         <>
-            {visibleLocalWorkflows.map(localWorkflowButton)}
-            {overflowLocalWorkflows.length > 0 ? (
+            {!isPanorama ? (
+                <button type="button" title="本地加底板、调比例与柔影（免费，不调模型）" aria-label="本地排版加底板" className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 transition-colors hover:bg-current/5" style={{ color: toolbarTheme.localAccent }} onClick={() => onLayout(node)}>
+                    <LayoutTemplate className="size-4" />加底板
+                </button>
+            ) : null}
+            {localWorkflowToken && onRunLocalWorkflow ? visibleLocalWorkflows.map(localWorkflowButton) : null}
+            {localWorkflowToken && onRunLocalWorkflow && overflowLocalWorkflows.length > 0 ? (
                 <Dropdown
                     trigger={["click"]}
                     placement="bottomRight"
                     menu={{
                         style: { maxHeight: "min(440px, 60dvh)", overflowY: "auto" },
                         items: overflowLocalWorkflows.map((entry) => ({
-                            key: `${entry.kind}:${entry.workflowId}`,
-                            label: localWorkflowLabel(entry),
-                            title: entry.title || entry.workflowId,
+                            key: entry.key,
+                            label: entry.label,
+                            title: entry.title,
                             icon: <Sparkles className="size-4" style={{ color: toolbarTheme.localAccent }} />,
-                            onClick: () => runLocalWorkflow(entry),
+                            onClick: () => onRunLocalWorkflow(node, entry.workflow),
                         })),
                     }}
                 >

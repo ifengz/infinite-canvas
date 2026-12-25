@@ -115,3 +115,29 @@ test("fractional edge nodes stay visible on pan reversal and release", () => {
         }
     }
 });
+
+test("trackpad two-finger gestures pan while mouse notches and pinch-to-zoom still zoom", async () => {
+    const { isTrackpadPanWheel } = await import(new URL("./canvas-viewport.ts", import.meta.url).href);
+    assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: -100, deltaMode: 0, ctrlKey: false }), false);
+    assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: 24, deltaMode: 0, ctrlKey: false }), false);
+    assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: -3, deltaMode: 1, ctrlKey: false }), false);
+    assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: 8, deltaMode: 0, ctrlKey: true }), false);
+    assert.equal(isTrackpadPanWheel({ deltaX: 12, deltaY: 3, deltaMode: 0, ctrlKey: false }), true);
+    assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: -2.5, deltaMode: 0, ctrlKey: false }), true);
+});
+
+test("zoom interpolation keeps the cursor anchor fixed and terminates exactly on target", async () => {
+    const { stepViewportZoom } = await import(new URL("./canvas-viewport.ts", import.meta.url).href);
+    const worldX = 420, worldY = -180, anchorX = 640, anchorY = 360;
+    let current = { x: anchorX - worldX * 0.8, y: anchorY - worldY * 0.8, k: 0.8 };
+    const target = { x: anchorX - worldX * 1.9, y: anchorY - worldY * 1.9, k: 1.9 };
+    for (let frame = 0; frame < 200; frame += 1) {
+        const next = stepViewportZoom(current, target);
+        if (!next) break;
+        assert.ok(Math.abs(next.x + worldX * next.k - anchorX) < 1e-9);
+        assert.ok(Math.abs(next.y + worldY * next.k - anchorY) < 1e-9);
+        current = next;
+    }
+    assert.equal(stepViewportZoom({ ...target, k: target.k * 1.0005 }, target), null);
+    assert.notEqual(stepViewportZoom({ ...target, k: target.k * 1.01 }, target), null);
+});

@@ -15,6 +15,9 @@ import { createVideoGenerationTask, pollVideoGenerationTaskStatus, VIDEO_POLL_IN
 import { isUCloudAudioConfig } from "@/services/api/ucloud";
 import { comfyOutputStorageKey, getWorkflowTask, submitWorkflowTask, workflowMediaSource, type WorkflowGenerationTask } from "@/services/api/workflow-generation";
 import type { WorkflowRef, WorkflowSummary } from "@/lib/workflow-channel";
+import { workflowSummaryFromEntry } from "@/lib/workflow-channel";
+import { isWorkflowProtocol } from "@/lib/model-channel";
+import { readWorkflowChannel } from "@/services/workflow-channel-storage";
 import { channelProtocolForConfig, defaultConfig, type AiConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { canvasModelConfig, toolbarModelTarget } from "../utils/canvas-model-selection";
 import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, getProxyUrl, preloadImagePreviews, preloadLocalImages, resolveImageUrl, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
@@ -68,6 +71,7 @@ import { CanvasNodeCropDialog, type CanvasImageCropRect } from "../components/ca
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "../components/canvas-node-mask-edit-dialog";
 import { CanvasPixelEditorDialog, type PixelEditorConfirmPayload } from "../components/canvas-pixel-editor-dialog";
 import { CanvasLocalWorkflowDialog } from "../components/canvas-local-workflow-dialog";
+import { CanvasNodeLayoutDialog, type CanvasLayoutParams } from "../components/canvas-layout-dialog";
 import { CanvasNodeSplitDialog, type CanvasImageSplitParams } from "../components/canvas-node-split-dialog";
 import { CanvasNodeUpscaleDialog, type CanvasImageUpscaleParams } from "../components/canvas-node-upscale-dialog";
 import { buildNodeChatMessages, buildNodeGenerationContext, hydrateNodeGenerationContext, resourceNodesToGenerationInputs, type NodeGenerationContext, type NodeGenerationInput } from "../components/canvas-node-generation";
@@ -291,6 +295,22 @@ function CanvasRefreshShell() {
             </div>
         </main>
     );
+}
+
+async function resolveCanvasWorkflowSummary(workflow: WorkflowRef): Promise<{ summary?: WorkflowSummary; protocol?: string }> {
+    if (workflow.scope === "system") {
+        const channel = (useConfigStore.getState().publicSettings?.modelChannel.channels || []).find((item) => item.id === workflow.channelId);
+        const summary = channel?.workflows?.find((item) => item.workflowId === workflow.workflowId && (item.kind || "workflow") === workflow.kind);
+        return { summary, protocol: channel?.protocol };
+    }
+    const channel = useConfigStore.getState().config.localChannels.find((item) => item.id === workflow.channelId && isWorkflowProtocol(item.protocol));
+    if (!channel || !isWorkflowProtocol(channel.protocol)) return {};
+    const accountId = useUserStore.getState().user?.id || "guest";
+    const entries = await readWorkflowChannel(accountId, channel.protocol, channel.id).catch(() => []);
+    const entry = entries.find((item) => item.workflowId === workflow.workflowId && item.kind === workflow.kind);
+    // 本地 IndexedDB 被清空或尚未同步时退回账号里的摘要直接跑，服务端仍按 workflowRef 解析完整配置，不误报已停用。
+    const fallback = channel.workflowSummaries?.find((item) => item.workflowId === workflow.workflowId && item.kind === workflow.kind);
+    return { summary: entry ? workflowSummaryFromEntry(entry) : fallback, protocol: channel.protocol };
 }
 
 function ConnectionCreateMenu({ pending, sourceNode, onCreate, onRunLocalWorkflow, onClose }: { pending: PendingConnectionCreate; sourceNode: CanvasNodeData | null; onCreate: (type: CanvasNodeType) => void; onRunLocalWorkflow: (workflow: WorkflowRef) => void; onClose: () => void }) {
@@ -548,6 +568,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [localWorkflowRun, setLocalWorkflowRun] = useState<{ nodeId: string; workflow: WorkflowRef; summary: WorkflowSummary } | null>(null);
     const [splitNodeId, setSplitNodeId] = useState<string | null>(null);
     const [upscaleNodeId, setUpscaleNodeId] = useState<string | null>(null);
+    const [layoutNodeId, setLayoutNodeId] = useState<string | null>(null);
     const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
     const [pickAngleSource, setPickAngleSource] = useState(false);
     const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
@@ -563,7 +584,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
     // 弹窗打开时不响应画布快捷键：否则在弹窗里按 Ctrl+Z / Delete 会撤掉或删掉背后的节点。
-    const canvasModalOpen = Boolean(previewNodeId || infoNodeId || cropNodeId || maskEditNodeId || splitNodeId || upscaleNodeId || angleNodeId || pickAngleSource || audioTrimNodeId || localWorkflowRun || historyOpen || clearConfirmOpen || assetPickerOpen);
+    const canvasModalOpen = Boolean(previewNodeId || infoNodeId || cropNodeId || maskEditNodeId || splitNodeId || upscaleNodeId || layoutNodeId || angleNodeId || pickAngleSource || audioTrimNodeId || localWorkflowRun || historyOpen || clearConfirmOpen || assetPickerOpen);
     const resolvedAgentConfig = useMemo<CanvasAgentConfig>(
         () => {
             const defaults = { textApiMode: "chat" as const, autoGenerateMedia: false };
@@ -1389,6 +1410,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const currentMaskEditChannelId = maskEditChannelId || maskEditConfig?.imageChannelId || "";
     const splitNode = splitNodeId ? nodeById.get(splitNodeId) || null : null;
     const upscaleNode = upscaleNodeId ? nodeById.get(upscaleNodeId) || null : null;
+    const layoutNode = layoutNodeId ? nodeById.get(layoutNodeId) || null : null;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
     const contextMenuNode = contextMenu?.type === "node" ? nodeById.get(contextMenu.nodeId) || null : null;
     const previewNode = previewNodeId ? nodeById.get(previewNodeId) || null : null;
@@ -3537,6 +3559,47 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         }
     }, [message]);
 
+    const layoutImageNode = useCallback(async (node: CanvasNodeData, params: CanvasLayoutParams) => {
+        if (!node.metadata?.content) return;
+        setLayoutNodeId(null);
+        const hideLoading = message.loading("正在本地排版...", 0);
+        try {
+            const input = node.metadata.layers?.length ? await visibleCanvasImage(node) : node.metadata.content;
+            const layout = await layoutImage(input, { background: params.background, width: params.width, height: params.height, scale: params.scale, shadowOpacity: params.shadowOpacity });
+            const [layerImages, image] = await Promise.all([
+                Promise.all(layout.layers.map(async (layer) => {
+                    const uploaded = await uploadImage(layer.dataUrl);
+                    return { ...uploaded, content: uploaded.url };
+                })),
+                uploadImage(layout.dataUrl),
+            ]);
+            const layers = buildCanvasNodeLayers(layerImages, layout.layers.map((layer) => layer.title));
+            const size = fitNodeSize(layout.width, layout.height, 640, 640);
+            const childId = nanoid();
+            const child: CanvasNodeData = {
+                id: childId,
+                type: CanvasNodeType.Image,
+                title: "分层排版",
+                position: { x: node.position.x + node.width + 96, y: node.position.y },
+                width: size.width,
+                height: size.height,
+                metadata: {
+                    ...imageMetadata(image),
+                    prompt: layout.prompt,
+                    layers,
+                },
+            };
+            setNodes((prev) => [...prev, child]);
+            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+            setSelectedNodeIds(new Set([childId]));
+            setDialogNodeId(childId);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "本地排版失败");
+        } finally {
+            hideLoading();
+        }
+    }, [message]);
+
     const superResolveImageNode = useCallback(
         async (node: CanvasNodeData) => {
             if (!node.metadata?.content) return;
@@ -4077,13 +4140,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             }
             if (draftTaskId) Object.assign(generationConfig, { videoMode: "normal", vquality: "1080p" });
             const workflowRef = mode === "text" ? undefined : workflowOverride ?? sourceNode?.metadata?.workflowRef;
-            const isComfyLocalWorkflow = workflowRef?.scope === "system" && workflowRef.channelId === "comfyui";
-            const workflowSummary = isComfyLocalWorkflow ? (() => {
-                const channels = useConfigStore.getState().publicSettings?.modelChannel.channels || [];
-                const channel = channels.find((item) => item.id === workflowRef.channelId);
-                return channel?.workflows?.find((item) => item.workflowId === workflowRef.workflowId && (item.kind || "workflow") === workflowRef.kind);
-            })() : undefined;
-            const workflowImageSlots = Math.max(1, workflowSummary?.inputs?.imageSlots || 1);
+            const resolvedWorkflow = workflowRef ? await resolveCanvasWorkflowSummary(workflowRef) : undefined;
+            const isComfyLocalWorkflow = resolvedWorkflow?.protocol === "comfyui";
+            const workflowImageSlots = Math.max(1, resolvedWorkflow?.summary?.inputs?.imageSlots || 1);
             if (workflowRef && !useUserStore.getState().token) {
                 message.error("工作流生成需要先登录");
                 return;
@@ -5524,10 +5583,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [effectiveConfig, message, openConfigDialog, projectId, isNodeTaskActive, submitNodeTask, handleGenerateNode],
     );
 
-    const runLocalWorkflow = useCallback((node: CanvasNodeData, workflow: WorkflowRef) => {
-        const channels = useConfigStore.getState().publicSettings?.modelChannel.channels || [];
-        const channel = channels.find((item) => item.id === workflow.channelId);
-        const summary = channel?.workflows?.find((item) => item.workflowId === workflow.workflowId && (item.kind || "workflow") === workflow.kind);
+    const runLocalWorkflow = useCallback(async (node: CanvasNodeData, workflow: WorkflowRef) => {
+        const { summary } = await resolveCanvasWorkflowSummary(workflow);
         if (!summary) {
             message.warning("本地工作流不可用或已停用");
             return;
@@ -6104,7 +6161,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                 onRunLocalWorkflow={(workflow) => {
                                     if (!localSource) return;
                                     cancelPendingConnectionCreate();
-                                    runLocalWorkflow(localSource, workflow);
+                                    void runLocalWorkflow(localSource, workflow);
                                 }}
                                 onClose={cancelPendingConnectionCreate}
                             />
@@ -6193,6 +6250,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onSuperResolve={(node) => void superResolveImageNode(node)}
                     onDecomposeLayers={(node) => void decomposeImageNodeLayers(node)}
                     onAngle={(node) => setAngleNodeId(node.id)}
+                    onLayout={(node) => setLayoutNodeId(node.id)}
                     onViewImage={viewNodeImage}
                     onReversePrompt={createImageReversePromptNodes}
                     onRetry={retryNode}
@@ -6457,6 +6515,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 {splitNode?.metadata?.content ? <CanvasNodeSplitDialog dataUrl={splitNode.metadata.content} open={Boolean(splitNode)} onClose={() => setSplitNodeId(null)} onConfirm={(params) => splitImageNode(splitNode!, params)} /> : null}
 
                 {upscaleNode?.metadata?.content ? <CanvasNodeUpscaleDialog dataUrl={upscaleNode.metadata.content} open={Boolean(upscaleNode)} onClose={() => setUpscaleNodeId(null)} onConfirm={(params) => void upscaleImageNode(upscaleNode!, params)} /> : null}
+
+                {layoutNode?.metadata?.content ? <CanvasNodeLayoutDialog dataUrl={layoutNode.metadata.content} open={Boolean(layoutNode)} onClose={() => setLayoutNodeId(null)} onConfirm={(params) => layoutImageNode(layoutNode, params)} /> : null}
 
                 {previewNode?.metadata?.content ? (() => {
                     const group = getBatchGroupNodes(previewNode);
