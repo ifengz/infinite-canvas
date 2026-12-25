@@ -45,6 +45,7 @@ web/public/InfiniteCanvas-ComfyBridge*
 .workbuddy-ai/
 .ego-tmp/
 .claude/
+AGENTS.md
 
 /web/public/prompt-thumbs/
 
