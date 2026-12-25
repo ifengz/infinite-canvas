@@ -129,10 +129,11 @@ func (attempt *ImageChannelAttempt) Finish(success, upstreamFailure bool) {
 	log.Printf("image route paused: model=%q channel=%q failures=%d delay=%s", key.model, key.channel, state.failures, delay)
 }
 
-var imageChannelFailureText = regexp.MustCompile(`(?i)excessive system load|generate failed|insufficient credits`)
+var imageChannelFailureText = regexp.MustCompile(`(?i)excessive system load|insufficient credits`)
 
-// IsImageChannelFailure 判断失败是否算渠道故障：5xx、408、429，以及中转在 200/4xx 响应体里带出的负载和余额类故障。
-// shortcut: 响应体只认线上出现过的三种文案，图片记录里出现新的渠道故障文案时再加。
+// IsImageChannelFailure 判断失败是否算渠道故障：5xx、408、429，以及中转在 200/4xx 响应体里带出的余额和负载类故障。
+// 「generate failed」同一时段同渠道别的提示词能成功，属于输入问题，不计入。
+// shortcut: 响应体只认余额和负载两种文案，图片记录里出现新的渠道故障文案时再加。
 func IsImageChannelFailure(status int, message string) bool {
 	return status >= http.StatusInternalServerError || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
 		imageChannelFailureText.MatchString(message)

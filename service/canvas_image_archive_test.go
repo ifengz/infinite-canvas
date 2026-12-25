@@ -75,9 +75,10 @@ func TestImageChannelFailure(t *testing.T) {
 		{408, "", true},
 		{400, "excessive system load", true},
 		{200, "insufficient credits", true},
-		{200, "generate failed", true},
 		{200, "excessive system load", true},
 		{200, "content policy violation", false},
+		// 线上同一条提示词连续三次 generate failed，同时段同渠道别的提示词成功，属于输入问题。
+		{200, "generate failed", false},
 		{200, "图片接口没有返回图片", false},
 		{400, "model not register: nano-banana-2", false},
 		{400, "reference image upload failed, please check the reference image", false},
