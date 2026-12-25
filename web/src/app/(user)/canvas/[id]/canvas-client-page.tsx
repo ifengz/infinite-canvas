@@ -4149,11 +4149,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             }
             if (!workflowRef && generationConfig.model && !generationConfig.activeChannelId) {
                 message.warning("请在模型菜单中选择可用渠道");
-                return;
+                return { ok: false, code: "channel_not_selected", message: "请在模型菜单中选择可用渠道", nodeId } as const;
             }
             if (!workflowRef && !isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
-                return;
+                return { ok: false, code: "model_config_not_ready", message: "当前模型尚未配置可用接口或密钥，请先完成模型设置", nodeId } as const;
             }
 
             const overwriteExisting = (retry || effectiveConfig.nodeRegenerateBehavior === "overwrite") && sourceNode?.type === mode && !sourceNode.metadata?.isBatchRoot
@@ -4393,7 +4393,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const rootNode: Omit<CanvasNodeData, "position"> = {
                         id: rootId,
                         type: CanvasNodeType.Image,
-                        title: effectivePrompt.slice(0, 32) || "Generated Image",
+                        title: (sourceNode?.title && sourceNode.title !== prompt.slice(0, 32) ? sourceNode.title : effectivePrompt.slice(0, 32)) || "Generated Image",
                         width: imageSize.width,
                         height: imageSize.height,
                         metadata: {
@@ -5054,7 +5054,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         }
                         const mode: CanvasNodeGenerationMode = node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image";
                         const failure = await handleGenerateNode(nodeId, mode, node.metadata?.prompt || "");
-                        if (failure) return { ...failure, executed, order };
+                        if (failure) return { ...(typeof failure === "object" ? failure : { message: "生成任务未提交" }), ok: false, executed, order };
                         if (!waitForCompletion) {
                             executed.push({ nodeId, status: "submitted" });
                             continue;
@@ -5388,9 +5388,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     }
 
                     const failure = await handleGenerateNode(node.id, mode, prompt);
-                    if (failure) return { ...failure, createdNodeIds: [node.id], submitted: false };
+                    if (failure) {
+                        const detail = typeof failure === "object" ? failure : { message: "生成任务未提交" };
+                        return { ...detail, ok: false, message: detail.message || "生成任务未提交", createdNodeIds: [node.id], submitted: false };
+                    }
                     await new Promise<void>((resolve) => setTimeout(resolve, 0));
                     const generatedNode = getNode(node.id) || node;
+                    if (generatedNode.metadata?.status === "idle" && !generatedNode.metadata?.content) {
+                        return { ok: false, code: "generation_not_submitted", message: "生成任务未提交，节点仍处于待生成状态。请检查生图模型渠道是否已正确选择。", nodeId: node.id, createdNodeIds: [node.id], submitted: false };
+                    }
                     const createdNodeIds = [
                         node.id,
                         ...connectionsRef.current.filter((connection) => connection.fromNodeId === node.id).map((connection) => connection.toNodeId),
@@ -5410,6 +5416,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     return {
                         ok: true,
                         submitted: true,
+                        message: "生成任务已提交、仍在处理中，尚未返回成品。请如实告知用户已提交生成，不要声称已完成；若用户要求确认进度，先调用 get_generation_task 查询最新状态再回答。",
                         nodeId: node.id,
                         createdNodeIds,
                         connectionIds: createdConnections.map((connection) => connection.id),

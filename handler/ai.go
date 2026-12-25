@@ -202,7 +202,9 @@ func proxyParsedAIRequest(w http.ResponseWriter, r *http.Request, path string, s
 		return
 	}
 	ctx := context.Background()
-	if r.Header.Get("X-Canvas-Node-Request") == "true" {
+	// 文本对话跟随客户端断开/停止取消上游，避免中转挂起时后台 goroutine 空等满渠道超时（默认 10 分钟）；
+	// 图片等计费媒体任务仍保持后台跑完，避免关闭页面后丢结果。
+	if r.Header.Get("X-Canvas-Node-Request") == "true" || ((path == "/chat/completions" || path == "/responses") && !imageTask) {
 		ctx = r.Context()
 	}
 	if ctx.Err() != nil {

@@ -5,6 +5,13 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 图片改图降级、Agent 标题与状态汇报、文本代理取消
+
+- 后端 `/images/edits` 若返回模型未注册类错误（`model not register` / `model not found`），自动把 multipart 里的 `image` 参考图与 `model`/`prompt`/`size`/`quality`/`n` 组装成 JSON `/images/generations` 重试一次；原请求失败算力点先退还再重试扣费，局部编辑遮罩合成逻辑不变。已在 Grsai 直连验证 `nano-banana-2` 用参考图走 `/images/generations` 改图成功，单测在 `handler/canvas_task_edit_fallback_test.go`（本机无 Go 工具链未执行）。需部署后端后实测右侧 Agent `edit_image` 选 `nano-banana-2`（Grsai）自动重试成功并归档。
+- 前端画布生成根图片节点保留非默认标题（`sourceNode.title` 不同于 prompt 前 32 字时沿用），批量生成的子节点仍用 prompt 前缀；Agent 生成工具提交后返回值带 `message` 明确提示「已提交、仍在处理中、未返回成品」，并要求用户追问进度时先调 `get_generation_task`。
+- Agent 降级补充（本地 dev 接线上后端已实测）：`structured-json` 下工具参数解析失败（`actionError`）或批次校验失败（`batchError`）会自动降到 `prompt-json` 重试；`native` 空回复降级不再受 `hasExecutedActions` 限制（部分工具已执行后又遇空回复会继续降级完成剩余要求）并立即记忆 `jsonFallbackMode`，下一轮直接走记忆模式（实测 Grsai `gemini-3-flash` 一轮内 native 空 → json_schema 参数错 → prompt-json 成功执行，约 20 秒；下一轮直接走 prompt-json）。注意 Grsai 原生 tools 仍会偶发返回纯文本 JSON，若发生在 native 模式会先作为文本展示再继续降级。生图工具修复了 `handleGenerateNode` 提前返回 `undefined`/`false` 被误判为 `submitted: true` 的问题（模型渠道未选中、配置未就绪或节点仍 `idle` 时返回明确失败原因）。开启 Agent「流式响应」「自动生成」并确认模型渠道已选好后，本地实测 `generate_image` 标题「E2E橘猫2」保留、`gpt-image-2.6` 出图成功并归档。
+- 后端 `/chat/completions` 与 `/responses` 非媒体任务代理上下文改用 `r.Context()`：浏览器点击停止、刷新或断开会立即取消上游请求（图片等媒体计费任务仍保持后台跑完）。需实测停止 Tokenfree 这类慢上游请求后后端日志不再继续等待。注意 Tokenfree 下 `gemini-nano-banana-*` 属于图片模型，不适合作为 Agent 文本模型；Opencode 月度额度耗尽、Grsai `gemini-3.1-pro` 维护属于上游账号/服务状态，非代码可修复项。
+
 ## 画布滚轮手感、Agent 空回复降级与本地工具入口
 
 - 滚轮缩放改为按目标倍率做 rAF 插值（每帧追 24%），鼠标下锚点不动；连滚滚轮从目标倍率继续累乘；点「重置视图」、聚焦补间或拖动平移会立即取消未播完的缩放动画。需实测：滚轮快速连滚是否顺滑不回弹、鼠标锚点是否跑偏、大节点画布下缩放帧率。保留原生滚动容器平移（scrollLeft 取整回写容差放宽到 1px）。

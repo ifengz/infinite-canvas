@@ -314,14 +314,30 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 	task, _ = service.SaveCanvasImageTask(task)
 
 	recorder := &canvasTaskRecorder{image: &info}
-	payload, status, responseContentType, err := executeCanvasAIRequest(ctx, user, task.Endpoint, body, task.ContentType, task.ChannelID, task.UserChannelID, recorder, func(progress int) {
+	onProgress := func(progress int) {
 		if progress > task.Progress {
 			task.Progress = min(progress, 99)
 			task, _ = service.SaveCanvasImageTask(task)
 		}
-	})
+	}
+	payload, status, responseContentType, err := executeCanvasAIRequest(ctx, user, task.Endpoint, body, task.ContentType, task.ChannelID, task.UserChannelID, recorder, onProgress)
 	if ctx.Err() != nil {
 		return
+	}
+	// 部分中转（如 Grsai nano-banana）只注册了文生图端点，/images/edits 报模型未注册但支持参考图生图：
+	// 自动改用 /images/generations 携带原参考图重试一次，局部编辑仍走原有遮罩合成。
+	if task.Endpoint == "/images/edits" && info.edit == nil && isImageEditModelUnregistered(status, err, payload) {
+		if fallbackBody, buildErr := imageGenerationFallbackFromEditBody(body, task.ContentType); buildErr == nil {
+			log.Printf("image edit fallback to generations: task=%q model=%q channel=%q", task.ID, task.Model, task.ChannelID)
+			recorder.refundImageFailure()
+			recorder.charged = false
+			task.Endpoint = "/images/generations"
+			task.ContentType = "application/json"
+			payload, status, responseContentType, err = executeCanvasAIRequest(ctx, user, task.Endpoint, fallbackBody, "application/json", task.ChannelID, task.UserChannelID, recorder, onProgress)
+			if ctx.Err() != nil {
+				return
+			}
+		}
 	}
 	upstreamFailure = err != nil || status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 	if err != nil || status >= http.StatusBadRequest {
@@ -395,6 +411,86 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 	if err := service.CompleteCanvasImageTask(ctx, task); err != nil {
 		log.Printf("save completed image task failed: task=%q error=%T", task.ID, err)
 	}
+}
+
+func isImageEditModelUnregistered(status int, _ error, payload []byte) bool {
+	if status < http.StatusBadRequest || status >= http.StatusInternalServerError || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests {
+		return false
+	}
+	msg := strings.ToLower(readUpstreamAIErrorMessage(payload, status))
+	return strings.Contains(msg, "model not register") || strings.Contains(msg, "model_not_found") || strings.Contains(msg, "model not found")
+}
+
+func imageGenerationFallbackFromEditBody(body []byte, contentType string) ([]byte, error) {
+	out := map[string]any{}
+	images := []string{}
+	if strings.HasPrefix(strings.ToLower(contentType), "multipart/form-data") {
+		_, params, err := mime.ParseMediaType(contentType)
+		if err != nil {
+			return nil, err
+		}
+		form, err := multipart.NewReader(bytes.NewReader(body), params["boundary"]).ReadForm(32 << 20)
+		if err != nil {
+			return nil, err
+		}
+		defer form.RemoveAll()
+		for _, key := range []string{"model", "prompt", "size", "quality"} {
+			if values := form.Value[key]; len(values) > 0 && strings.TrimSpace(values[0]) != "" {
+				out[key] = values[0]
+			}
+		}
+		if values := form.Value["n"]; len(values) > 0 {
+			if n, err := strconv.Atoi(strings.TrimSpace(values[0])); err == nil && n > 0 {
+				out["n"] = n
+			}
+		}
+		for _, header := range form.File["image"] {
+			if header.Size > 32<<20 {
+				return nil, errors.New("参考图过大")
+			}
+			file, err := header.Open()
+			if err != nil {
+				return nil, err
+			}
+			raw, err := io.ReadAll(io.LimitReader(file, (32<<20)+1))
+			file.Close()
+			if err != nil || len(raw) == 0 {
+				return nil, errors.New("参考图读取失败")
+			}
+			mimeType := strings.TrimSpace(header.Header.Get("Content-Type"))
+			if mimeType == "" || mimeType == "application/octet-stream" {
+				mimeType = http.DetectContentType(raw)
+			}
+			images = append(images, "data:"+mimeType+";base64,"+base64.StdEncoding.EncodeToString(raw))
+		}
+	} else {
+		var in map[string]any
+		if err := json.Unmarshal(body, &in); err != nil {
+			return nil, err
+		}
+		for _, key := range []string{"model", "prompt", "size", "quality", "n"} {
+			if v, ok := in[key]; ok {
+				out[key] = v
+			}
+		}
+		switch v := in["image"].(type) {
+		case string:
+			if strings.TrimSpace(v) != "" {
+				images = append(images, v)
+			}
+		case []any:
+			for _, item := range v {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					images = append(images, s)
+				}
+			}
+		}
+	}
+	if len(images) == 0 || strings.TrimSpace(fmt.Sprint(out["model"])) == "" {
+		return nil, errors.New("缺少参考图或模型参数")
+	}
+	out["image"] = images
+	return json.Marshal(out)
 }
 
 func runCanvasAudioTask(task model.CanvasAudioTask, user model.AuthUser, body []byte, contentType string, channelID string, userChannelID string, billing *model.ModelChannelBilling) {

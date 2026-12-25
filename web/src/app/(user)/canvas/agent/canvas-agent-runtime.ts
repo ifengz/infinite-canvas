@@ -233,7 +233,14 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
         }
         if (actionError) {
             input.onText?.("");
-            if (protocolError) throw new Error("工具指令仍无效，本批操作未执行：" + actionError);
+            // structured-json 的 json_schema 无法表达开放的 arguments 字段，部分模型会输出空 arguments 或缺必填项：
+            // 降到纯 prompt-json（完整工具参数写在提示词里）重试，而不是拿坏 schema 原地重试。
+            if (toolMode === "structured-json") {
+                toolMode = "prompt-json";
+                protocolError = undefined;
+            } else if (protocolError) {
+                throw new Error("工具指令仍无效，本批操作未执行：" + actionError);
+            }
             protocolError = actionError;
             const feedback = JSON.stringify({
                 ok: false,
@@ -265,8 +272,13 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
         if (actions.length) {
             const batchError = validateCanvasAgentActionBatch(actions, context);
             if (batchError) {
-                if (batchErrorRetried) throw new Error("画布操作仍不合法，本批未执行：" + batchError);
-                batchErrorRetried = true;
+                if (toolMode === "structured-json") {
+                    toolMode = "prompt-json";
+                    batchErrorRetried = false;
+                } else {
+                    if (batchErrorRetried) throw new Error("画布操作仍不合法，本批未执行：" + batchError);
+                    batchErrorRetried = true;
+                }
                 protocolMessages = [
                     ...protocolMessages,
                     ...(assistantToolMessage.content || assistantToolMessage.reasoningContent || assistantToolMessage.responseItems?.length || assistantToolMessage.toolCalls?.length ? [assistantToolMessage] : []),
@@ -297,11 +309,17 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
 
         if (!actions.length) {
             const reply = (parsedJson.parsed ? parsedJson.reply : turn.content).trim();
-            if (!hasExecutedActions && !reply && userLikelyRequestedCanvasAction(input.userText)) {
+            if (!reply && userLikelyRequestedCanvasAction(input.userText)) {
                 const fallbackMode = nextCanvasAgentToolFallbackMode(toolMode);
                 if (fallbackMode) {
-                    // 中转渠道吞掉 tools 时返回 200 空内容，不会抛协议错误或吐回退暗号：主动降到下一档 JSON 模式重试。
+                    // 中转渠道吞掉 tools 时返回 200 空内容（即使本轮前面已执行过部分工具），主动降到下一档 JSON 模式继续剩余要求。
                     toolMode = fallbackMode;
+                    usedJsonFallbackMode = fallbackMode;
+                    protocolError = undefined;
+                    protocolMessages = [
+                        ...protocolMessages,
+                        ...(hasExecutedActions ? [{ role: "user" as const, content: "上一轮模型返回了空内容。请根据当前画布最新状态继续完成用户尚未完成的操作；若已全部完成，请直接给出最终回复。" }] : []),
+                    ];
                     step -= 1;
                     continue;
                 }
