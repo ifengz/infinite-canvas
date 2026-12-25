@@ -23,9 +23,9 @@ export function wheelDeltaPixels(deltaY: number, deltaMode: number) {
     return deltaY * (deltaMode === 1 ? 40 : deltaMode === 2 ? 800 : 1);
 }
 
-// shortcut: 触控板双指斜滑（带横向分量）或非整数像素步长判为平移；纯垂直整数小步长的顺滑鼠标仍按滚轮缩放，误判多时再提供模式开关。
+// shortcut: 仅带横向分量判为触控板双指平移；Chrome 平滑滚轮/滚轮预测会把鼠标刻度拆成非整数 deltaY，不能用整数性区分，纯垂直双指滑动暂走缩放。
 export function isTrackpadPanWheel(event: { deltaX: number; deltaY: number; deltaMode: number; ctrlKey: boolean }) {
-    return !event.ctrlKey && event.deltaMode === 0 && (event.deltaX !== 0 || (event.deltaY !== 0 && !Number.isInteger(event.deltaY)));
+    return !event.ctrlKey && event.deltaMode === 0 && event.deltaX !== 0;
 }
 
 /** 缩放平滑插值的一步：未收敛返回下一帧视口，收敛后返回 null（调用方直接落到 target 并停循环）。 */

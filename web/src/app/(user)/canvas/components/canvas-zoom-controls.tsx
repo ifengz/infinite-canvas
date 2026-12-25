@@ -137,7 +137,7 @@ export function CanvasZoomControls({ onScaleChange, onReset, isMiniMapOpen, onTo
                     { key: "lessons", label: "功能演示", children: <CanvasGuide /> },
                     { key: "keys", label: "快捷键", children: <div className="space-y-3 text-sm">
                     <Shortcut label="Space + 拖动" value="临时反转选择/移动工具" />
-                    <Shortcut label="滚轮 / 触控板" value="滚轮缩放；触控板双指滑动平移、捏合缩放" />
+                    <Shortcut label="滚轮 / 触控板" value="滚轮缩放；触控板双指横滑平移、捏合缩放" />
                     <Shortcut label="拖动" value="使用当前工具操作画布" />
                     <Shortcut label="Shift / Ctrl / Cmd + 点击" value="追加选择节点" />
                     <Shortcut label="Ctrl / Cmd + G" value="创建组" />

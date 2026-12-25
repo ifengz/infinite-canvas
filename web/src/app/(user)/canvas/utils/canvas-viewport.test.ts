@@ -123,7 +123,9 @@ test("trackpad two-finger gestures pan while mouse notches and pinch-to-zoom sti
     assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: -3, deltaMode: 1, ctrlKey: false }), false);
     assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: 8, deltaMode: 0, ctrlKey: true }), false);
     assert.equal(isTrackpadPanWheel({ deltaX: 12, deltaY: 3, deltaMode: 0, ctrlKey: false }), true);
-    assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: -2.5, deltaMode: 0, ctrlKey: false }), true);
+    // 真实回归：鼠标滚轮被平滑拆成非整数 deltaY（如 -200 拆成 -51.85/-96.29/-51.85）仍必须走缩放，不能判为平移。
+    assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: -51.851851851687995, deltaMode: 0, ctrlKey: false }), false);
+    assert.equal(isTrackpadPanWheel({ deltaX: 0, deltaY: -2.5, deltaMode: 0, ctrlKey: false }), false);
 });
 
 test("zoom interpolation keeps the cursor anchor fixed and terminates exactly on target", async () => {
