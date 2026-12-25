@@ -8,6 +8,15 @@ import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { availableCanvasReferences, buildAllCanvasResourceReferences, remapPromptReferences } from "./canvas-resource-references";
 import { mediaPromptReferences, preservePromptReferences, promptIssue, togglePromptLine, visualPresets } from "./canvas-visual-prompt";
 
+test("localized color edits can omit the target color and preserve the full instruction", () => {
+    for (const text of ["只修改婴儿衣服的颜色，其他不变", "修改衣服颜色", "把衣服的颜色调整一下", "仅调整袖口，保留其他细节"]) {
+        assert.deepEqual(imageToolSuggestion(text, "图片1"), { tool: "涂选区域修改", text });
+    }
+    for (const text of ["不要修改衣服颜色", "不修改衣服的颜色", "修改整张图的颜色", "只调整全图亮度", "如何修改衣服的颜色？", "衣服颜色不变"]) {
+        assert.equal(imageToolSuggestion(text, "图片1"), undefined);
+    }
+});
+
 test("single product shortcuts exclude other references, global edits and negation", () => {
     const suggest = (text: string) => imageToolSuggestion(text, "图片6");
     for (const text of ["@图片60 改成蓝色", "不要改成蓝色", "把画面整体改成暖色调", "把图一换成图二", "如何去掉背景？"]) {
