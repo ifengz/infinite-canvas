@@ -888,6 +888,7 @@ func TestImageArchive(t *testing.T) {
 			{"缺图 @图片3", "实际有 1 张", ""},
 			{"空图 @图片1", "参考图 1 为空", ""},
 			{"坏图 @图片1", "图片头无效", ""},
+			{"AVIF @图片1", "格式不受支持", ""},
 			{"正常 @图片11", "", ""},
 			{"截断 @图片1", "", "未接收完整"},
 			{"断开 @图片1", "", "EOF"},
@@ -923,7 +924,10 @@ func TestImageArchive(t *testing.T) {
 			case "空图 @图片1":
 				data = nil
 			case "坏图 @图片1":
-				data = []byte("invalid")
+				data = original.Bytes()[:16]
+			case "AVIF @图片1":
+				// 线上被上游拒收的参考图：AVIF 文件头，文件名仍是 .png、类型是 octet-stream。
+				data = []byte("\x00\x00\x00\x20ftypavif\x00\x00\x00\x00avifmif1miafMA1B")
 			case "正常 @图片11":
 				count = 11
 			}
@@ -1015,11 +1019,21 @@ func TestImageArchive(t *testing.T) {
 	t.Run("image channel failover", func(t *testing.T) {
 		var primary, backup atomic.Int32
 		bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if primary.Add(1) <= 3 {
+			switch n := primary.Add(1); {
+			case n <= 3:
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
-				return
+			case n == 5:
+				// 线上 Grsai 的负载故障是 HTTP 400，必须和 503 一样计入渠道故障。
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"error":{"message":"excessive system load"}}`)
+			case n == 6:
+				// 线上更多的余额、负载故障是 HTTP 200 包着错误体，同样计入渠道故障。
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `{"code":1,"msg":"insufficient credits"}`)
+			default:
+				w.WriteHeader(http.StatusServiceUnavailable)
 			}
-			w.WriteHeader(http.StatusServiceUnavailable)
 		}))
 		defer bad.Close()
 		good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1064,17 +1078,22 @@ func TestImageArchive(t *testing.T) {
 			}
 			if i <= 6 {
 				status := "HTTP 413"
-				if i > 3 {
+				if i == 5 {
+					status = "HTTP 400"
+				} else if i == 6 {
+					// HTTP 200 的错误体没有状态码可记，这条按上游已扣费处理。
+					status = "响应大小"
+				} else if i > 3 {
 					status = "HTTP 503"
 				}
-				if result.Status != "failed" || result.ChannelID != primaryID || task.Credits != 0 || !strings.Contains(result.Detail, status) {
+				if result.Status != "failed" || result.ChannelID != primaryID || i < 6 && task.Credits != 0 || !strings.Contains(result.Detail, status) {
 					t.Fatal(i, result, task.Credits)
 				}
 			} else if result.Status != "completed" || result.ChannelID != channel.ID || task.AmountCNY != 0.25 || primary.Load() != 6 || backup.Load() != 1 {
 				t.Fatal(result, task.AmountCNY, primary.Load(), backup.Load())
 			}
 		}
-		t.Log("3x413 ignored; 3x503 paused primary; next task used compatible backup once, cost 0.25")
+		t.Log("3x413 ignored; 503+400(load)+200(credits) paused primary; next task used compatible backup once, cost 0.25")
 		routes.Private.Channels = routes.Private.Channels[:2]
 		save(routes)
 		request := httptest.NewRequest("POST", "/api/v1/canvas/image-tasks", strings.NewReader(body))

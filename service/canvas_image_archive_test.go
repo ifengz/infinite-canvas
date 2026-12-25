@@ -63,6 +63,33 @@ func TestImageEditMask(t *testing.T) {
 	}
 }
 
+func TestImageChannelFailure(t *testing.T) {
+	// 状态码和文案取自线上图片记录：Grsai 的负载、余额类故障多数是 HTTP 200 包着错误体，少数是 HTTP 400。
+	for _, test := range []struct {
+		status  int
+		message string
+		want    bool
+	}{
+		{503, "", true},
+		{429, "", true},
+		{408, "", true},
+		{400, "excessive system load", true},
+		{200, "insufficient credits", true},
+		{200, "generate failed", true},
+		{200, "excessive system load", true},
+		{200, "content policy violation", false},
+		{200, "图片接口没有返回图片", false},
+		{400, "model not register: nano-banana-2", false},
+		{400, "reference image upload failed, please check the reference image", false},
+		{413, "生图渠道拒绝过大的请求", false},
+		{404, "Not Found", false},
+	} {
+		if got := IsImageChannelFailure(test.status, test.message); got != test.want {
+			t.Errorf("status=%d message=%q: got %v", test.status, test.message, got)
+		}
+	}
+}
+
 func TestImageChannelRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reserve := func() *ImageChannelAttempt { return reserveImageChannel("primary", "image-test") }

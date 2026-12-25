@@ -339,7 +339,11 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 			}
 		}
 	}
-	upstreamFailure = err != nil || status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
+	failureMessage := ""
+	if status >= http.StatusBadRequest {
+		failureMessage = readUpstreamAIErrorMessage(payload, status)
+	}
+	upstreamFailure = err != nil || service.IsImageChannelFailure(status, failureMessage)
 	if err != nil || status >= http.StatusBadRequest {
 		log.Printf("image task transport: task=%q model=%q channel=%q status=%d interrupted=%t", task.ID, task.Model, task.ChannelID, status, err != nil)
 	}
@@ -350,11 +354,12 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 	}
 	responseDetail := fmt.Sprintf("响应大小：%d bytes；Content-Type：%s", len(payload), responseContentType)
 	if status >= http.StatusBadRequest {
-		message := readUpstreamAIErrorMessage(payload, status)
-		saveFailedCanvasImageTask(task, message, fmt.Sprintf("HTTP %d；%s", status, responseDetail), recorder.charged)
+		saveFailedCanvasImageTask(task, failureMessage, fmt.Sprintf("HTTP %d；%s", status, responseDetail), recorder.charged)
 		return
 	}
+	// 部分中转的负载、余额类故障是 HTTP 200 包着错误体，同样计入渠道故障。
 	if message := readWrappedTaskError(payload); message != "" {
+		upstreamFailure = service.IsImageChannelFailure(status, message)
 		saveFailedCanvasImageTask(task, message, responseDetail, true)
 		return
 	}
@@ -831,16 +836,17 @@ func readAIModelFromBody(body []byte, contentType string) string {
 
 func readWrappedTaskError(payload []byte) string {
 	var root struct {
-		Code  *int   `json:"code"`
-		Msg   string `json:"msg"`
-		Error any    `json:"error"`
-		Data  any    `json:"data"`
+		Code    *int   `json:"code"`
+		Msg     string `json:"msg"`
+		Message string `json:"message"`
+		Error   any    `json:"error"`
+		Data    any    `json:"data"`
 	}
 	if len(payload) == 0 || json.Unmarshal(payload, &root) != nil {
 		return ""
 	}
 	if root.Code != nil && *root.Code != 0 {
-		return firstNonEmpty(root.Msg, "AI 接口请求失败")
+		return firstNonEmpty(root.Msg, root.Message, "AI 接口请求失败")
 	}
 	if root.Error != nil {
 		if errMap, ok := root.Error.(map[string]any); ok {

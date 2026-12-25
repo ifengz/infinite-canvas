@@ -31,6 +31,16 @@ func TestIsImageEditModelUnregistered(t *testing.T) {
 	}
 }
 
+func TestReadWrappedTaskErrorMessageField(t *testing.T) {
+	// 部分中转的错误体字段是 message 而不是 msg，熔断要拿到原文才能识别渠道故障。
+	if got := readWrappedTaskError([]byte(`{"code":1,"message":"insufficient credits"}`)); got != "insufficient credits" {
+		t.Fatalf("got %q", got)
+	}
+	if got := readWrappedTaskError([]byte(`{"code":0,"message":"ok","data":[]}`)); got != "" {
+		t.Fatalf("code 0 must not be an error, got %q", got)
+	}
+}
+
 func TestImageGenerationFallbackFromEditMultipartBody(t *testing.T) {
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)

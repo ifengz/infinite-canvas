@@ -5,6 +5,21 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 生图渠道熔断补齐包装错误、参考图按内容识别
+
+线上依据（生产 2422 条图片记录）：旧判定下熔断按历史回放只触发过 1 次，没有任务因此改道。Grsai 的负载、余额类故障共 67 个失败任务，只有 3 个是 HTTP 400，其余 64 个是 HTTP 200 包着错误体（`insufficient credits` 45、`generate failed` 12、`excessive system load` 10），两种都不计入渠道故障。类型为 `application/octet-stream` 的参考图涉及 13 个任务（一张 `.avif`、一张扩展名 `.png`），全部在 `/images/edits` 上以上游「reference image upload failed」失败。
+
+- 熔断判定：新增 `IsImageChannelFailure`，5xx、408、429 不变，文案命中 `excessive system load`、`generate failed`、`insufficient credits` 的失败也计入渠道故障；HTTP 200 包着错误体的分支接同一个判定，错误体的 `msg` 和 `message` 字段都能取到原文。模型未注册、内容违规、413、404 仍不计入，仍是 10 分钟内连续 3 次才冷却。按线上历史回放：两个 Grsai 模型分别冷却 4 次、3 次，67 个失败里 35 个在创建时就改道到同模型的其他渠道或直接提示冷却，同一时段有 43 个本来成功的任务改走其他渠道。需实测：同一渠道连续 3 次返回 HTTP 200 + `{"code":1,"msg":"insufficient credits"}` 后，下一个任务改用备用渠道；单个孤立失败不触发冷却。
+- 参考图预检：`ValidateImageReferences` 改为读文件头识别格式，PNG/JPEG/GIF/WebP 放行，其余提交时直接报「参考图 N 的格式不受支持，请换成 PNG 或 JPG 后重试」，文件头损坏报「图片头无效或已损坏」，都不再发往上游。线上 26256 条参考图文件记录只有 PNG 22740、JPEG 3464、octet-stream 52，正常请求不受影响。需实测：用 AVIF 做参考图改图，提交时立即提示且后台没有新增任务；PNG、JPG 改图不受影响。
+- 新增测试：`go test ./service -run TestImageChannelFailure -count=1`；`go test ./router/imagemedia -run TestImageArchive -count=1`（新增 AVIF 参考图被拦、HTTP 400 负载故障和 HTTP 200 余额故障触发换渠道三处断言）；`go test ./handler -run TestReadWrappedTaskErrorMessageField -count=1`（错误体字段是 `message` 时取到原文）。本机无 Go 工具链，均未执行。
+
+## 线上后台配置调整
+
+以下是直接在生产后台 API 设置里改的配置，不随代码发版，和上一节的代码改动无关。
+
+- KIE 渠道地址改为 `https://api.kie.ai/api/v1`。此前 AI 超分 6 次全部 404，原因是地址少了 `/api/v1`。KIE 未充值，超分需充值后实测。
+- Relaycore 去掉 `gpt-image-2.5-flare`、Chatgpt订阅 去掉 `gpt-image-2.5-sunburst`。这两个组合线上从未成功（11 次、8 次全部失败），两个模型在其他渠道仍可用。需实测：这两个模型在其他渠道能正常出图。
+
 ## 图片改图降级、Agent 标题与状态汇报、文本代理取消
 
 - 后端 `/images/edits` 若返回模型未注册类错误（`model not register` / `model not found`），自动把 multipart 里的 `image` 参考图与 `model`/`prompt`/`size`/`quality`/`n` 组装成 JSON `/images/generations` 重试一次；原请求失败算力点先退还再重试扣费，局部编辑遮罩合成逻辑不变。已在 Grsai 直连验证 `nano-banana-2` 用参考图走 `/images/generations` 改图成功，单测在 `handler/canvas_task_edit_fallback_test.go`（本机无 Go 工具链未执行）。需部署后端后实测右侧 Agent `edit_image` 选 `nano-banana-2`（Grsai）自动重试成功并归档。

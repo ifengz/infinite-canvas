@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -129,6 +129,15 @@ func (attempt *ImageChannelAttempt) Finish(success, upstreamFailure bool) {
 	log.Printf("image route paused: model=%q channel=%q failures=%d delay=%s", key.model, key.channel, state.failures, delay)
 }
 
+var imageChannelFailureText = regexp.MustCompile(`(?i)excessive system load|generate failed|insufficient credits`)
+
+// IsImageChannelFailure 判断失败是否算渠道故障：5xx、408、429，以及中转在 200/4xx 响应体里带出的负载和余额类故障。
+// shortcut: 响应体只认线上出现过的三种文案，图片记录里出现新的渠道故障文案时再加。
+func IsImageChannelFailure(status int, message string) bool {
+	return status >= http.StatusInternalServerError || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
+		imageChannelFailureText.MatchString(message)
+}
+
 func ValidateImageReferences(prompts []string, images []*multipart.FileHeader) error {
 	for _, prompt := range prompts {
 		for _, match := range imageMention.FindAllStringSubmatch(prompt, -1) {
@@ -142,18 +151,21 @@ func ValidateImageReferences(prompts []string, images []*multipart.FileHeader) e
 		if header.Size == 0 {
 			return fmt.Errorf("参考图 %d 为空，请重新上传", i+1)
 		}
-		// 只检查服务端已有解码器支持的格式，避免整图解码。
-		switch strings.ToLower(filepath.Ext(header.Filename)) {
-		case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-			file, err := header.Open()
-			if err != nil {
-				return fmt.Errorf("参考图 %d 无法读取，请重新上传", i+1)
-			}
-			_, _, err = image.DecodeConfig(file)
-			file.Close()
-			if err != nil {
-				return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", i+1)
-			}
+		file, err := header.Open()
+		if err != nil {
+			return fmt.Errorf("参考图 %d 无法读取，请重新上传", i+1)
+		}
+		// 按文件内容识别格式而不看扩展名：上游会拒收 AVIF 等格式，只解码图片头避免整图解码。
+		// shortcut: 只拦截不转换，用户常遇到「格式不受支持」时再在前端上传处转成 PNG。
+		head := make([]byte, 512)
+		n, _ := io.ReadFull(file, head)
+		_, _, err = image.DecodeConfig(io.MultiReader(bytes.NewReader(head[:n]), file))
+		file.Close()
+		if kind := http.DetectContentType(head[:n]); kind != "image/png" && kind != "image/jpeg" && kind != "image/gif" && kind != "image/webp" {
+			return fmt.Errorf("参考图 %d 的格式不受支持，请换成 PNG 或 JPG 后重试", i+1)
+		}
+		if err != nil {
+			return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", i+1)
 		}
 	}
 	return nil
