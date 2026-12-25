@@ -212,7 +212,12 @@ func TestImageArchive(t *testing.T) {
 				id, _, _ := strings.Cut(ref, "（")
 				sources = append(sources, id)
 			}
-			args, err := json.Marshal(map[string]any{"prompt": "测试商品图", "sourceNodeIds": sources})
+			params := map[string]any{"prompt": "测试商品图", "sourceNodeIds": sources}
+			if len(sources) > 0 && bytes.Contains(last.Content, []byte("校验中心区域")) {
+				tool = "edit_image_region"
+				params = map[string]any{"nodeId": sources[0], "prompt": "测试中心区域", "regions": []map[string]float64{{"x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2}}}
+			}
+			args, err := json.Marshal(params)
 			if err != nil {
 				t.Error(err)
 				return
@@ -221,6 +226,21 @@ func TestImageArchive(t *testing.T) {
 			fmt.Fprintf(writer, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call_%d","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, len(chat.Messages), tool, args)
 		case "/v1/images/edits":
 			edits.Add(1)
+			if strings.HasPrefix(request.Header.Get("Content-Type"), "application/json") {
+				var body map[string]any
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil || body["localEdit"] != nil || body["prompt"] != "mask-test" {
+					t.Error("incorrect JSON edit body", err)
+				}
+				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/stored.png"}]}`, request.Host)
+				return
+			}
+			if strings.Contains(request.FormValue("prompt"), "蓝色高亮覆盖区域") {
+				if request.MultipartForm == nil || len(request.MultipartForm.File) != 1 || len(request.MultipartForm.File["image"]) != 1 {
+					t.Error("private mask or original leaked to upstream")
+				}
+				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/stored.png"}]}`, request.Host)
+				return
+			}
 			switch request.FormValue("prompt") {
 			case "截断 @图片1":
 				writer.Header().Set("Content-Length", "100")
@@ -423,6 +443,7 @@ func TestImageArchive(t *testing.T) {
 	ready := await(task.ID, "ready", 1, 2)[0]
 	// 归档就绪后，用户侧任务接口直接给归档地址并带回上游原链接：画布据此把还指着临时链接的节点换过来。
 	type served struct {
+		ID         string
 		URL        string   `json:"url"`
 		ImageURL   string   `json:"image_url"`
 		ImageURLs  []string `json:"image_urls"`
@@ -804,6 +825,16 @@ func TestImageArchive(t *testing.T) {
 	}
 	check(late, "image", 640, 400)
 	t.Log("legacy failure recovered at attempt 6, owner readback 640x400, zero regeneration")
+	expired.Store(false)
+	previewFirst := newResult(upstream.URL + "/result.png")
+	reads := downloads.Load()
+	check(previewFirst, "image", 640, 400)
+	expired.Store(true)
+	if job := runAttempt(previewFirst, "ready", 1); job.ObjectID != shared.ID || downloads.Load() != reads+1 {
+		t.Fatal("preview did not preserve the only readable copy", job)
+	}
+	check(previewFirst, "image", 640, 400)
+	t.Log("preview before worker: source expired, one download, original recovered byte for byte")
 	webp := "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
 	valid := newResult(webp)
 	runAttempt(valid, "ready", 1)
@@ -1081,13 +1112,56 @@ func TestImageArchive(t *testing.T) {
 		attempt.Finish(true, false)
 		t.Log("MiniMax official skipped Metaso and selected compatible official channel")
 	})
-	if os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {
-		backup := settings.Private.Channels[0]
-		backup.ID, backup.Name = "fixture-backup", "E2E 备用"
-		settings.Private.Channels = append(settings.Private.Channels, backup)
-		if _, err := repository.SaveSettings(settings, time.Now().Format(time.RFC3339)); err != nil {
+	backup := settings.Private.Channels[0]
+	backup.ID, backup.Name = "fixture-backup", "E2E 备用"
+	settings.Private.Channels = append(settings.Private.Channels, backup)
+	if _, err := repository.SaveSettings(settings, time.Now().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("protected edit", func(t *testing.T) {
+		base := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+		var raw, mask bytes.Buffer
+		if err := png.Encode(&raw, base); err != nil {
 			t.Fatal(err)
 		}
+		base.Pix[3] = 255
+		if err := png.Encode(&mask, base); err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf(`{"source":"canvas","feature":"局部编辑","endpoint":"/images/edits","channelId":"fixture","prompt":"mask-test","localEdit":{"original":%q,"mask":%q},"request":{"model":"gpt-image-2.6","prompt":"mask-test"}}`, base64.StdEncoding.EncodeToString(raw.Bytes()), base64.StdEncoding.EncodeToString(mask.Bytes()))
+		var result served
+		call("POST", "/api/v1/canvas/image-tasks", body, user.Token, &result)
+		deadline := time.Now().Add(5 * time.Second)
+		for result.ImageURL == "" && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+			call("GET", "/api/v1/canvas/image-tasks/"+result.ID, "", user.Token, &result)
+		}
+		payload, ok := strings.CutPrefix(result.ImageURL, "data:image/png;base64,")
+		if !ok {
+			t.Fatal("missing protected result")
+		}
+		data, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil || img.Bounds() != base.Bounds() {
+			t.Fatal("wrong edit dimensions", err)
+		}
+		for i := range 64 {
+			if _, _, _, alpha := img.At(i%8, i/8).RGBA(); (alpha != 0) != (i == 0) {
+				t.Fatal("mask mismatch at pixel", i)
+			}
+		}
+		if job := runAttempt(result.ID, "ready", 1); job.ObjectID == "" {
+			t.Fatal("missing protected archive")
+		}
+		archived, _, err := service.AdminCanvasImageFile(result.ID, 0)
+		if err != nil || !bytes.Equal(archived, data) {
+			t.Fatal("archived bytes differ from displayed result", err)
+		}
+	})
+	if os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {
 		frontend, err := url.Parse("http://127.0.0.1:2325")
 		if err != nil {
 			t.Fatal(err)

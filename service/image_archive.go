@@ -30,6 +30,7 @@ var imageLocks [1024]sync.Mutex
 var imageSeed = maphash.MakeSeed()
 var spoolLock sync.Mutex
 var archiveReads singleflight.Group
+var archiveWake = make(chan struct{}, 2)
 
 const archiveRetention = 24 * time.Hour
 
@@ -63,6 +64,7 @@ func StartImageArchives(ctx context.Context) func() {
 				select {
 				case <-ctx.Done():
 					return
+				case <-archiveWake:
 				case <-time.After(time.Second):
 				}
 			}
@@ -114,7 +116,24 @@ func stageArchive(name string, data []byte) error {
 func archiveSource(job model.ImageArchive, wait time.Duration) ([]byte, error) {
 	// 预览可以提前停止等待，后台归档继续复用同一次下载。
 	result := archiveReads.DoChan(archivePath(job), func() (any, error) {
-		return loadArchiveSource(job)
+		data, err := loadArchiveSource(job)
+		// 预览先读完（包括前台等待超时）时，保留这次下载，供稍后的归档复用。
+		if err == nil && wait > 0 && job.Status == "pending" {
+			name := archivePath(job)
+			if stageErr := stageArchive(name, data); stageErr != nil {
+				log.Printf("image preview staging failed: task=%q position=%d error=%T", job.TaskID, job.Position, stageErr)
+			} else if jobs, lookupErr := repository.ImageArchives([]string{job.TaskID}); lookupErr != nil {
+				log.Printf("image preview status lookup failed: task=%q error=%T", job.TaskID, lookupErr)
+			} else {
+				// 等待前取到的任务状态可能已过期。避免在 worker 清理后留下孤儿文件。
+				if job.Position >= len(jobs) || jobs[job.Position].Status != "pending" {
+					if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+						log.Printf("image preview cleanup failed: task=%q error=%T", job.TaskID, err)
+					}
+				}
+			}
+		}
+		return data, err
 	})
 	var read singleflight.Result
 	if wait == 0 {

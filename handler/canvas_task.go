@@ -89,6 +89,12 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 		info.count = readAIRequestCount(body, contentType, false)
 		info.summary = summarizeAIRequest(body, contentType)
 	}
+	if info.edit != nil {
+		if err := info.edit.Validate(); err != nil {
+			Fail(w, err.Error())
+			return
+		}
+	}
 	modelName := info.model
 	if strings.TrimSpace(modelName) == "" {
 		Fail(w, "缺少模型名称")
@@ -351,6 +357,23 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 		saveFailedCanvasImageTask(task, err.Error(), responseDetail, true)
 		return
 	}
+	if info.edit != nil {
+		for i, source := range imageURLs {
+			result, size, err := info.edit.Composite(source)
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				recorder.refundImageFailure()
+				saveFailedCanvasImageTask(task, "局部编辑合成失败："+err.Error(), responseDetail, recorder.charged)
+				return
+			}
+			imageURLs[i] = result
+			if i == 0 {
+				mimeType, imageBytes = "image/png", size
+			}
+		}
+	}
 	success = true
 	if points, amount, label, ok := service.ActualUpstreamCost(billing, payload); ok {
 		task.UpstreamPoints, task.AmountCNY, task.UpstreamBilling, task.CostSource = points, amount, label, service.UpstreamCostSourceActual
@@ -450,6 +473,7 @@ func runCanvasAudioTask(task model.CanvasAudioTask, user model.AuthUser, body []
 type mediaTaskKey struct{}
 
 type imageRequestInfo struct {
+	edit                          *service.ImageEditMask
 	model, size, quality, summary string
 	count                         int
 }
@@ -544,20 +568,24 @@ func readCanvasTaskAIRequest(r *http.Request, fallbackEndpoint string, info *ima
 		return nil, "", "", "", "", "", "", "", "", "", err
 	}
 	var wrapper struct {
-		Endpoint     string          `json:"endpoint"`
-		Source       string          `json:"source"`
-		NodeID       string          `json:"nodeId"`
-		SourceID     string          `json:"sourceId"`
-		ClientTaskID string          `json:"clientTaskId"`
-		TaskID       string          `json:"taskId"`
-		Prompt       string          `json:"prompt"`
-		ChannelID    string          `json:"channelId"`
-		Feature      string          `json:"feature"`
-		RequestBody  json.RawMessage `json:"requestBody"`
-		Request      json.RawMessage `json:"request"`
+		Endpoint     string                 `json:"endpoint"`
+		Source       string                 `json:"source"`
+		NodeID       string                 `json:"nodeId"`
+		SourceID     string                 `json:"sourceId"`
+		ClientTaskID string                 `json:"clientTaskId"`
+		TaskID       string                 `json:"taskId"`
+		Prompt       string                 `json:"prompt"`
+		ChannelID    string                 `json:"channelId"`
+		Feature      string                 `json:"feature"`
+		Edit         *service.ImageEditMask `json:"localEdit"`
+		RequestBody  json.RawMessage        `json:"requestBody"`
+		Request      json.RawMessage        `json:"request"`
 	}
 	if err := json.Unmarshal(raw, &wrapper); err != nil {
 		return nil, "", "", "", "", "", "", "", "", "", err
+	}
+	if info != nil {
+		info.edit = wrapper.Edit
 	}
 	body := wrapper.RequestBody
 	if len(body) == 0 {
@@ -580,6 +608,25 @@ func stripCanvasTaskMultipartFields(raw io.Reader, contentType string, info *ima
 		return nil, "", nil, err
 	}
 	defer form.RemoveAll()
+	if info != nil && (form.File["_canvas_original"] != nil || form.File["_canvas_mask"] != nil) {
+		info.edit = &service.ImageEditMask{}
+		for key, dst := range map[string]*[]byte{"_canvas_original": &info.edit.Original, "_canvas_mask": &info.edit.Mask} {
+			files := form.File[key]
+			if len(files) != 1 || files[0].Size > 32<<20 {
+				return nil, "", nil, errors.New("局部编辑需要一张原图和一张选区，单张上限 32 MiB")
+			}
+			file, err := files[0].Open()
+			if err != nil {
+				return nil, "", nil, err
+			}
+			*dst, err = io.ReadAll(file)
+			file.Close()
+			if err != nil {
+				return nil, "", nil, err
+			}
+			delete(form.File, key)
+		}
+	}
 	if endpoints := form.Value["_canvas_endpoint"]; info != nil && len(endpoints) > 0 && endpoints[0] == "/images/edits" {
 		if err := service.ValidateImageReferences(form.Value["prompt"], form.File["image"]); err != nil {
 			return nil, "", nil, err

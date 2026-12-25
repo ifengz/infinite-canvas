@@ -57,6 +57,7 @@ export type CanvasNodeMetadata = {
     fontSize?: number;
     generationMode?: CanvasGenerationMode;
     generationType?: CanvasImageGenerationType;
+    maskStorageKey?: string;
     feature?: string;
     retryWithCurrentImageInputs?: boolean;
     model?: string;

@@ -29,7 +29,7 @@ import { isKIEKlingV3Config, kieKlingOmniVariant } from "@/components/video-sett
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { buildRegionMarkedDataUrl, canvasImageFile, composeDataUrls, cropDataUrl, layoutImage, splitDataUrl, upscaleDataUrl, visibleCanvasImage, type ImageLayout } from "../utils/canvas-image-data";
+import { buildRegionReference, canvasImageFile, composeDataUrls, cropDataUrl, layoutImage, splitDataUrl, upscaleDataUrl, visibleCanvasImage, type ImageLayout } from "../utils/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { captureVideoFrame, type VideoFramePosition } from "../utils/canvas-video-frame";
 import { PANORAMA_IMAGE_SIZE, PANORAMA_NODE_SIZE, buildPanoramaPrompt, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
@@ -3467,11 +3467,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const prompt = `${IMAGE_MASK_EDIT_PROMPT_PREFIX}${userPrompt}`;
             const childId = nanoid();
             const clientTaskId = `client_image_task_${nanoid()}`;
-            // 先关弹窗再转存标记图，避免转存期间重复点确认；转存要时间，给个提示，否则看起来像没反应。
             setMaskEditNodeId(null);
-            const hideLoading = message.loading("正在准备局部编辑...", 0);
-            const markedReference = await storeDataUrlReference({ id: `${node.id}-marked`, name: `image-${node.id}-marked.png`, type: "image/png", dataUrl: payload.markedDataUrl });
-            hideLoading();
+            const markedReference = payload.reference;
             if (!nodesRef.current.some((item) => item.id === node.id)) return;
             const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [markedReference], "局部编辑");
             const childNode: CanvasNodeData = {
@@ -4311,13 +4308,19 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const workflowPrimaryReference: ReferenceImage[] = isComfyLocalWorkflow && isImageNode && sourceNode?.metadata?.content
                         ? [{ id: sourceNode.id, name: `image-${sourceNode.id}.png`, type: sourceNode.metadata.mimeType || "image/png", dataUrl: sourceNode.metadata.content, storageKey: sourceNode.metadata.storageKey }]
                         : [];
-                    const referenceImages = isComfyLocalWorkflow
+                    const localEdit = effectivePrompt.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX);
+                    if (localEdit && workflowRef) throw new Error("局部编辑需要选择图片模型渠道");
+                    const referenceImages: ReferenceImage[] | null = localEdit && sourceNode?.metadata?.maskStorageKey
+                        ? await resolveMetadataReferences(sourceNode.metadata)
+                        : isComfyLocalWorkflow
                         ? [...workflowPrimaryReference, ...generationContext.referenceImages.filter((image) => image.id !== sourceNode?.id)].slice(0, workflowImageSlots)
                         : [...generationContext.referenceImages, ...sourceReference];
+                    if (!referenceImages || (localEdit && !referenceImages[0]?.maskStorageKey)) throw new Error("缺少局部编辑选区，请从原图重新涂选");
                     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
+                    const feature = localEdit ? "局部编辑" : "图片生成";
                     const generationMetadata = {
-                        ...buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages, "图片生成"),
-                        retryWithCurrentImageInputs: true,
+                        ...buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages, feature),
+                        retryWithCurrentImageInputs: !localEdit,
                     };
                     const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
                     const imageSize = nodeSizeFromRatio(generationConfig.size, imageConfig.width, imageConfig.width) || imageConfig;
@@ -4424,7 +4427,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             try {
                                 const task = await submitNodeTask(targetId, targetTaskIds[targetId], async (signal, onServerTask) => workflowRef
                                     ? await workflowImageTask(await submitCanvasWorkflowTask(workflowRef, generationConfig, "image", requestPrompt, referenceImages, [], [], targetId, projectId, targetTaskIds[targetId], () => onServerTask("workflow"), signal, workflowInputs?.mask, workflowInputs?.fieldValues))
-                                    : await createCanvasImageTask({ ...generationConfig, count: "1" }, requestPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId], feature: "图片生成" }), overwriteExisting && targetId === nodeId ? runningRequest : undefined);
+                                    : await createCanvasImageTask({ ...generationConfig, count: "1" }, requestPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId], feature }), overwriteExisting && targetId === nodeId ? runningRequest : undefined);
                                 if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return true;
                                 if (sourceNode?.metadata?.cameraControl?.enabled && !canvasTaskFailed(task.status)) markGuideStep("used:camera");
                                 if (task.image_url || task.url) {
@@ -5135,10 +5138,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     } else {
                         const userPrompt = stringValue("prompt");
                         const regions = (args.regions as Array<{ x: number; y: number; width: number; height: number }>) || [];
-                        const markedDataUrl = await buildRegionMarkedDataUrl(source.metadata.content, regions);
+                        referenceImages = [await buildRegionReference(source.metadata.content, regions)];
                         prompt = `${IMAGE_MASK_EDIT_PROMPT_PREFIX}${userPrompt}`;
                         nodeTitle = stringValue("title") || userPrompt.slice(0, 32) || "局部编辑结果";
-                        referenceImages = [await storeDataUrlReference({ id: `${source.id}-marked`, name: `image-${source.id}-marked.png`, type: "image/png", dataUrl: markedDataUrl })];
                     }
 
                     const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages, feature);
@@ -7013,6 +7015,7 @@ function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: A
     return {
         ...clearedImageOrigin,
         generationType: type,
+        maskStorageKey: feature === "局部编辑" ? references[0]?.maskStorageKey : undefined,
         ...(feature ? { feature } : {}),
         model: config.model,
         channelId: config.imageChannelId || config.activeChannelId,
@@ -7116,7 +7119,7 @@ async function resolveMetadataReferences(metadata: CanvasNodeMetadata) {
         metadata.references.map(async (url, index) => {
             const storageKey = url.startsWith("image:") || url.startsWith("server:") ? url : undefined;
             const dataUrl = storageKey ? await resolveImageUrl(storageKey) : url;
-            return dataUrl ? { id: `${index}`, name: `reference-${index}.png`, type: "image/png", dataUrl, storageKey } : null;
+            return dataUrl ? { id: String(index), name: "reference-" + index + ".png", type: "image/png", dataUrl, storageKey, maskStorageKey: metadata.maskStorageKey } : null;
         }),
     );
     return references.every(Boolean) ? (references as ReferenceImage[]) : null;

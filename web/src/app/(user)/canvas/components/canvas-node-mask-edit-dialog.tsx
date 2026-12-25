@@ -6,12 +6,13 @@ import { Brush, Eraser, RotateCcw, WandSparkles, X } from "lucide-react";
 
 import { ModelPicker } from "@/components/model-picker";
 import { readImageMeta } from "@/lib/image-utils";
-import { downloadRemoteMedia } from "@/services/file-storage";
+import { storeMaskReference } from "../utils/canvas-image-data";
+import type { ReferenceImage } from "@/types/image";
 import type { AiConfig } from "@/stores/use-config-store";
 
 export type CanvasImageMaskEditPayload = {
     prompt: string;
-    markedDataUrl: string;
+    reference: ReferenceImage;
     model: string;
     channelId?: string;
 };
@@ -129,9 +130,10 @@ export function CanvasNodeMaskEditDialog({
         if (!canvasHasPaint(canvas)) return setError("请先涂抹局部区域");
         setSubmitting(true);
         try {
-            onConfirm({ prompt: nextPrompt, markedDataUrl: await buildMarkedReference(dataUrl, canvas), model, channelId });
-        } catch {
-            setError("生成标记参考图失败");
+            const reference = await storeMaskReference(dataUrl, canvas);
+            onConfirm({ prompt: nextPrompt, reference, model, channelId });
+        } catch (error) {
+            setError(error instanceof Error ? error.message : "保存局部编辑选区失败");
         } finally {
             setSubmitting(false);
         }
@@ -299,42 +301,4 @@ function drawDashedMaskBorder(context: CanvasRenderingContext2D, maskCanvas: HTM
 
 function isMaskEdge(data: Uint8ClampedArray, width: number, x: number, y: number, step: number) {
     return data[((y - step) * width + x) * 4 + 3] === 0 || data[((y + step) * width + x) * 4 + 3] === 0 || data[(y * width + x - step) * 4 + 3] === 0 || data[(y * width + x + step) * 4 + 3] === 0;
-}
-
-async function buildMarkedReference(sourceDataUrl: string, selectionCanvas: HTMLCanvasElement) {
-    const canvas = document.createElement("canvas");
-    canvas.width = selectionCanvas.width;
-    canvas.height = selectionCanvas.height;
-    const context = canvas.getContext("2d");
-    if (!context) return selectionCanvas.toDataURL("image/png");
-    const image = await loadCanvasImage(await toDrawableDataUrl(sourceDataUrl));
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    context.fillStyle = maskFillColor;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.globalCompositeOperation = "destination-in";
-    context.drawImage(selectionCanvas, 0, 0);
-    context.globalCompositeOperation = "destination-over";
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    context.globalCompositeOperation = "source-over";
-    return canvas.toDataURL("image/png");
-}
-
-async function toDrawableDataUrl(src: string) {
-    if (/^(data|blob):/i.test(src)) return src;
-    const blob = await downloadRemoteMedia(src);
-    return new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(new Error("读取图片失败"));
-        reader.readAsDataURL(blob);
-    });
-}
-
-function loadCanvasImage(src: string) {
-    return new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error("读取图片失败"));
-        image.src = src;
-    });
 }

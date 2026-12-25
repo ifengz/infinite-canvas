@@ -404,6 +404,14 @@ func CompleteCanvasImageTask(ctx context.Context, task model.CanvasImageTask) er
 		return ctx.Err()
 	}
 	_, err := SaveCanvasImageTask(task)
+	if err == nil && task.Status == "completed" {
+		for range min(2, max(1, len(task.ImageURLs))) {
+			select {
+			case archiveWake <- struct{}{}:
+			default:
+			}
+		}
+	}
 	return err
 }
 

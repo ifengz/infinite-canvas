@@ -1,6 +1,7 @@
 "use client";
 
-import { getProxyUrl, imageToDataUrl } from "@/services/image-storage";
+import { getProxyUrl, imageToDataUrl, uploadImage } from "@/services/image-storage";
+import type { ReferenceImage } from "@/types/image";
 import type { CanvasNodeData } from "../types";
 
 export type ImageCropRect = {
@@ -111,17 +112,31 @@ export async function transformAngleDataUrl(dataUrl: string, params: ImageAngleT
     return canvas.toDataURL("image/png");
 }
 
-export async function buildRegionMarkedDataUrl(dataUrl: string, regions: ImageCropRect[]) {
+export async function storeMaskReference(source: string, mask: HTMLCanvasElement): Promise<ReferenceImage> {
+    if (mask.width * mask.height > 24_000_000) throw new Error("局部编辑原图超过 2400 万像素，请先缩小图片");
+    const maskUrl = mask.toDataURL("image/png");
+    const image = await loadImage(source);
+    if (image.naturalWidth !== mask.width || image.naturalHeight !== mask.height) throw new Error("选区与原图尺寸不一致，请重新打开图片");
+    const canvas = document.createElement("canvas");
+    canvas.width = mask.width;
+    canvas.height = mask.height;
+    // 导出 PNG 时走 CPU 读回，避免 GPU 预乘透明度换算改变边缘色值。
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("无法读取原图");
+    context.drawImage(image, 0, 0);
+    const [original, selection] = await Promise.all([uploadImage(canvas.toDataURL("image/png")), uploadImage(maskUrl)]);
+    return { id: selection.storageKey, name: "mask-edit.png", type: "image/png", dataUrl: original.url, storageKey: original.storageKey, maskStorageKey: selection.storageKey };
+}
+
+export async function buildRegionReference(dataUrl: string, regions: ImageCropRect[]) {
     const image = await loadImage(dataUrl);
     const canvas = document.createElement("canvas");
-    canvas.width = image.width;
-    canvas.height = image.height;
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
     const context = canvas.getContext("2d");
-    if (!context) return dataUrl;
-    context.drawImage(image, 0, 0);
-    context.fillStyle = "rgba(37, 99, 235, .38)";
+    if (!context) throw new Error("无法创建选区");
     regions.forEach((region) => context.fillRect(Math.round(region.x * canvas.width), Math.round(region.y * canvas.height), Math.round(region.width * canvas.width), Math.round(region.height * canvas.height)));
-    return canvas.toDataURL("image/png");
+    return storeMaskReference(dataUrl, canvas);
 }
 
 export async function upscaleDataUrl(dataUrl: string, params: ImageUpscaleParams) {

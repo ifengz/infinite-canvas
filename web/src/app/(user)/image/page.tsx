@@ -475,9 +475,8 @@ export default function ImagePage() {
             });
             if (!snapshot) return;
             setMaskEditTarget((value) => value ? { ...value, open: false } : value);
-            const stored = await uploadImage(payload.markedDataUrl);
-            const markedReference = { id: nanoid(), name: "mask-edit.png", type: stored.mimeType, dataUrl: stored.url, storageKey: stored.storageKey, temporary: true };
-            await submitGenerationBatch({ ...snapshot, references: [markedReference] });
+            const reference = { ...payload.reference, temporary: true };
+            await submitGenerationBatch({ ...snapshot, references: [reference] });
         } catch (error) {
             message.error(error instanceof Error ? error.message : "局部重绘失败");
         }
@@ -2236,7 +2235,7 @@ function createPendingResult(id: string, snapshot: RequestSnapshot, categoryId: 
 }
 
 function generationLogStorageKeys(log: GenerationLog) {
-    return [...log.images.map((image) => image.storageKey), ...log.references.filter(isDisposableReferenceFile).map((image) => image.storageKey)].filter((key): key is string => Boolean(key));
+    return [...log.images.map((image) => image.storageKey), ...log.references.filter(isDisposableReferenceFile).flatMap((image) => [image.storageKey, image.maskStorageKey])].filter((key): key is string => Boolean(key));
 }
 
 function referenceUsedByGeneration(reference: ReferenceImage, logs: GenerationLog[], results: GenerationResult[]) {

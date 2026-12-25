@@ -4,6 +4,7 @@ import { executeParameterTranslation, findParameterTranslation, normalizeTransla
 import { isMiniMaxChannel, miniMaxModels } from "@/lib/minimax-video";
 import { dataUrlToFile, detectedImageMime, imageMime, readImageMeta } from "@/lib/image-utils";
 import { hasTransparentPixels } from "@/app/(user)/canvas/utils/canvas-pixel-geometry";
+import { IMAGE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
 import { objectId, repairedImageURLs, taskImageURLs } from "@/app/(user)/canvas/utils/canvas-archive-repair";
 import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
 import { isMimoChannel, mimoModels } from "@/lib/mimo-tts";
@@ -1149,11 +1150,54 @@ export async function requestGeneration(config: AiConfig & { seedIndex?: number;
     }
 }
 
+async function prepareImageEdit(prompt: string, references: ReferenceImage[]) {
+    if (!prompt.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX)) {
+        return { references: await Promise.all(references.map(flattenReferenceOnWhite)) };
+    }
+    const ref = references[0];
+    if (references.length !== 1 || !ref?.maskStorageKey) throw new ImageRequestError("缺少局部编辑选区，请从原图重新涂选");
+    const [original, mask] = await Promise.all([imageToDataUrl(ref), imageToDataUrl({ storageKey: ref.maskStorageKey })]);
+    const base = new Image();
+    const selection = new Image();
+    base.src = original;
+    selection.src = mask;
+    await Promise.all([base.decode(), selection.decode()]);
+    if (base.naturalWidth !== selection.naturalWidth || base.naturalHeight !== selection.naturalHeight) throw new ImageRequestError("选区与原图尺寸不一致，请重新涂选");
+    const canvas = document.createElement("canvas");
+    canvas.width = base.naturalWidth;
+    canvas.height = base.naturalHeight;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new ImageRequestError("无法创建局部编辑选区");
+    ctx.drawImage(selection, 0, 0);
+    ctx.globalCompositeOperation = "source-in";
+    ctx.fillStyle = "rgba(37, 99, 235, .38)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.globalCompositeOperation = "destination-over";
+    ctx.drawImage(base, 0, 0);
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const marked = { id: ref.id, name: "marked.png", type: "image/png", dataUrl: canvas.toDataURL() };
+    const compose = async (image: GeneratedImage): Promise<GeneratedImage> => {
+        const result = new Image();
+        result.src = await imageToDataUrl(image);
+        await result.decode();
+        ctx.globalCompositeOperation = "copy";
+        ctx.drawImage(result, 0, 0, canvas.width, canvas.height);
+        ctx.globalCompositeOperation = "destination-in";
+        ctx.drawImage(selection, 0, 0);
+        ctx.globalCompositeOperation = "destination-over";
+        ctx.drawImage(base, 0, 0);
+        return { id: image.id, seed: image.seed, dataUrl: canvas.toDataURL(), mimeType: "image/png", width: canvas.width, height: canvas.height };
+    };
+    return { references: [marked], edit: { original, mask, compose } };
+}
+
 export async function requestEdit(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[]) {
     try {
-        const images = await requestImages(config, prompt, await Promise.all(references.map(flattenReferenceOnWhite)));
+        const prepared = await prepareImageEdit(prompt, references);
+        const images = await requestImages(config, prompt, prepared.references);
         refreshRemoteUser(config);
-        return syncGeneratedImages(images);
+        return syncGeneratedImages(prepared.edit ? await Promise.all(images.map(prepared.edit.compose)) : images);
     } catch (error) {
         if (error instanceof ImageRequestError) throw error;
         throw new Error(error instanceof Error ? error.message : "请求失败");
@@ -1201,11 +1245,13 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
         }
     }
     // 仅展平含透明的参考图；不透明图原样传，零改动零重编码。
-    references = await Promise.all(references.map(flattenReferenceOnWhite));
+    const prepared = await prepareImageEdit(prompt, references);
+    references = prepared.references;
 	const translation = await findParameterTranslation(config);
 	const layerDecomposition = Boolean(options.layerDecomposition) || isKIESeedreamLayerDecompositionModel(config.model);
 	if (!usesAccountProxy(config)) {
-		const images = await requestImages({ ...config, count: "1", layerDecomposition }, prompt, references, options.signal);
+		let images = await requestImages({ ...config, count: "1", layerDecomposition }, prompt, references, options.signal);
+		if (prepared.edit) images = await Promise.all(images.map(prepared.edit.compose));
 		options.signal?.throwIfAborted();
 		const [image] = images;
 		if (!image) throw new Error("接口没有返回图片");
@@ -1226,6 +1272,16 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
     if (!translation && (config.imageOutputFormat === "gif" || config.imageOutputFormat === "svg")) config = { ...config, streamImages: "" };
     const params = createImageRequestParams({ ...config, count: "1" });
     const request: RequestInit = translation ? {method:"POST",headers:translationHeaders(config,translation),body:JSON.stringify({endpoint:references.length ? "/images/edits" : "/images/generations",nodeId:options.nodeId || "",source:options.source || "canvas",sourceId:options.sourceId || "",clientTaskId:options.clientTaskId || "",feature:options.feature || "",prompt,request:translationBody(config,await imageTranslationInput(config,prompt,references,params))})} : await createCanvasImageTaskRequest({ ...config, count: "1", layerDecomposition }, prompt, references, params, options);
+    if (prepared.edit) {
+        const { original, mask } = prepared.edit;
+        if (request.body instanceof FormData) {
+            request.body.set("_canvas_original", dataUrlToFile({ ...references[0], dataUrl: original }));
+            request.body.set("_canvas_mask", dataUrlToFile({ ...references[0], dataUrl: mask }));
+        } else {
+            const localEdit = { original: original.split(",")[1], mask: mask.split(",")[1] };
+            request.body = JSON.stringify({ ...JSON.parse(String(request.body)), localEdit });
+        }
+    }
     options.signal?.throwIfAborted();
     options.onServerTask?.();
     const response = await fetch("/api/v1/canvas/image-tasks", request);

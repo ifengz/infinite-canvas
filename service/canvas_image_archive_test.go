@@ -3,8 +3,10 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"net/url"
@@ -16,6 +18,50 @@ import (
 
 	"github.com/tigerowo/infinite-canvas/model"
 )
+
+func TestImageEditMask(t *testing.T) {
+	encode := func(img image.Image) []byte {
+		var buffer bytes.Buffer
+		if err := png.Encode(&buffer, img); err != nil {
+			t.Fatal(err)
+		}
+		return buffer.Bytes()
+	}
+	base := image.NewNRGBA(image.Rect(0, 0, 4, 1))
+	base.SetNRGBA(0, 0, color.NRGBA{10, 20, 30, 0})
+	base.SetNRGBA(1, 0, color.NRGBA{37, 45, 90, 2})
+	mask := image.NewAlpha(base.Bounds())
+	generated := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	generated.SetNRGBA(0, 0, color.NRGBA{0, 255, 0, 255})
+	for _, invalid := range [][]byte{encode(mask), encode(generated), []byte("truncated")} {
+		if err := (&ImageEditMask{Original: encode(base), Mask: invalid}).Validate(); err == nil {
+			t.Fatal("invalid mask accepted")
+		}
+	}
+	mask.SetAlpha(2, 0, color.Alpha{128})
+	mask.SetAlpha(3, 0, color.Alpha{255})
+	edit := ImageEditMask{Original: encode(base), Mask: encode(mask)}
+	if err := edit.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	url, size, err := edit.Composite("data:image/png;base64," + base64.StdEncoding.EncodeToString(encode(generated)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fetchImageSource(url, time.Second)
+	if err != nil || int64(len(data)) != size {
+		t.Fatal(size, err)
+	}
+	got, err := png.Decode(bytes.NewReader(data))
+	if err != nil || got.Bounds() != base.Bounds() {
+		t.Fatal("incorrect output size", err)
+	}
+	for x, want := range []color.NRGBA{base.NRGBAAt(0, 0), base.NRGBAAt(1, 0), {0, 255, 0, 128}, {0, 255, 0, 255}} {
+		if pixel := got.At(x, 0); pixel != want {
+			t.Errorf("x=%d: got %v want %v", x, pixel, want)
+		}
+	}
+}
 
 func TestImageChannelRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

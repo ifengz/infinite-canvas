@@ -10,7 +10,7 @@ import (
 	"image/color"
 	_ "image/gif"
 	"image/jpeg"
-	_ "image/png"
+	"image/png"
 	"io"
 	"log"
 	"net"
@@ -23,6 +23,7 @@ import (
 
 	"github.com/tigerowo/infinite-canvas/model"
 	"github.com/tigerowo/infinite-canvas/repository"
+	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 	"golang.org/x/sync/singleflight"
 )
@@ -279,12 +280,24 @@ func readImageBytes(reader io.Reader) ([]byte, error) {
 }
 
 func fetchImageSource(source string, timeout time.Duration) ([]byte, error) {
+	data, err := readImageSource(source, timeout)
+	if err != nil {
+		return nil, err
+	}
+	_, err = decodeImage(data)
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func readImageSource(source string, timeout time.Duration) ([]byte, error) {
 	if strings.HasPrefix(source, "data:image/") {
 		_, payload, ok := strings.Cut(source, ";base64,")
 		if !ok {
 			return nil, errors.New("图片数据无效")
 		}
-		return validatedImage(base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload)))
+		return readImageBytes(base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload)))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -300,7 +313,86 @@ func fetchImageSource(source string, timeout time.Duration) ([]byte, error) {
 	if response.StatusCode != http.StatusOK {
 		return nil, errors.New("读取图片失败：" + http.StatusText(response.StatusCode))
 	}
-	return validatedImage(response.Body)
+	return readImageBytes(response.Body)
+}
+
+// ImageEditMask 只用于本次合成，原图和选区均不发给渠道。
+type ImageEditMask struct {
+	Original []byte `json:"original"`
+	Mask     []byte `json:"mask"`
+}
+
+// 限制大图并发解码。等待渠道期间只持有压缩后的 PNG。
+var editImageSlot = make(chan struct{}, 1)
+
+func (edit *ImageEditMask) Validate() error {
+	editImageSlot <- struct{}{}
+	defer func() { <-editImageSlot }()
+	var bounds image.Rectangle
+	for index, data := range [][]byte{edit.Original, edit.Mask} {
+		cfg, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil || len(data) > adminImageMaxBytes || cfg.Height <= 0 || cfg.Width > adminImageMaxPixels/cfg.Height {
+			return errors.New("局部编辑需要有效的 PNG，单张上限 32 MiB、2400 万像素")
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			return errors.New("局部编辑图片不完整")
+		}
+		if index == 0 {
+			bounds = img.Bounds()
+			continue
+		}
+		if img.Bounds() != bounds {
+			return errors.New("局部编辑选区与原图尺寸不一致")
+		}
+		for y := range cfg.Height {
+			for x := range cfg.Width {
+				if _, _, _, a := img.At(x, y).RGBA(); a != 0 {
+					return nil
+				}
+			}
+		}
+	}
+	return errors.New("局部编辑选区为空")
+}
+
+func (edit *ImageEditMask) Composite(source string) (string, int64, error) {
+	data, err := readImageSource(source, 45*time.Second)
+	if err != nil {
+		return "", 0, err
+	}
+	editImageSlot <- struct{}{}
+	defer func() { <-editImageSlot }()
+	original, err := png.Decode(bytes.NewReader(edit.Original))
+	if err != nil {
+		return "", 0, err
+	}
+	mask, err := png.Decode(bytes.NewReader(edit.Mask))
+	if err != nil {
+		return "", 0, err
+	}
+	generated, err := decodeImage(data)
+	if err != nil {
+		return "", 0, err
+	}
+	bounds := original.Bounds()
+	out := image.NewNRGBA(bounds)
+	draw.Draw(out, bounds, original, image.Point{}, draw.Src)
+	if generated.Bounds() != bounds {
+		scaled := image.NewRGBA(bounds)
+		draw.ApproxBiLinear.Scale(scaled, bounds, generated, generated.Bounds(), draw.Src, nil)
+		generated = scaled
+	}
+	// DrawMask 会跳过透明选区。直接带 DstMask 缩放会重写选区外的半透明像素。
+	draw.DrawMask(out, bounds, generated, image.Point{}, mask, image.Point{}, draw.Over)
+	var result bytes.Buffer
+	if err := png.Encode(&result, out); err != nil {
+		return "", 0, err
+	}
+	if result.Len() > adminImageMaxBytes {
+		return "", 0, errors.New("局部编辑结果超过 32 MiB")
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(result.Bytes()), int64(result.Len()), nil
 }
 
 func validatedImage(reader io.Reader) ([]byte, error) {
@@ -308,14 +400,22 @@ func validatedImage(reader io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := decodeImage(data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func decodeImage(data []byte) (image.Image, error) {
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > adminImageMaxPixels/config.Height {
 		return nil, errors.New("图片格式无效或超过解码上限")
 	}
-	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
 		return nil, errors.New("图片内容不完整")
 	}
-	return data, nil
+	return img, nil
 }
 
 // scaleAdminImage 按最长边等比缩放成 JPEG；格式不支持或没有变小时返回 nil。
