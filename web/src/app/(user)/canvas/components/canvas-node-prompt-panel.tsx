@@ -25,7 +25,7 @@ import { CanvasPromptLibrary } from "./canvas-prompt-library";
 import { CanvasAudioSettingsPopover, type CanvasAudioSettingKey } from "./canvas-audio-settings-popover";
 import { CanvasPromptChipInput } from "./canvas-prompt-chip-input";
 import { CanvasNodeReferenceBar } from "./canvas-node-reference-bar";
-import { imageToolSuggestion } from "@/lib/image-reference-prompt";
+import { IMAGE_MASK_EDIT_PROMPT_PREFIX, imageToolSuggestion } from "@/lib/image-reference-prompt";
 import { ProductImageAction } from "./product-image-action";
 import { isReviewImage } from "../utils/canvas-skill-review";
 import { CanvasVideoSettingsPopover, type CanvasVideoFrameOption, type CanvasVideoResourceOption } from "./canvas-video-settings-popover";
@@ -82,7 +82,9 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
     const showStop = canStop || isStopping;
     const hasTextContent = node.type === CanvasNodeType.Text && Boolean(node.metadata?.content?.trim());
     const hasImageContent = isCanvasImageNodeType(node.type) && Boolean(node.metadata?.content);
-    const sourcePrompt = isPanorama ? node.metadata?.panoramaSourcePrompt || "" : node.metadata?.prompt || "";
+    const storedPrompt = isPanorama ? node.metadata?.panoramaSourcePrompt || "" : node.metadata?.prompt || "";
+    const sourcePrompt = !hasImageContent && node.metadata?.maskStorageKey && storedPrompt.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX)
+        ? storedPrompt.slice(IMAGE_MASK_EDIT_PROMPT_PREFIX.length) : storedPrompt;
     const [prompt, setPrompt] = useState(sourcePrompt);
     const [expanded, setExpanded] = useState(false);
     const [confirmation, setConfirmation] = useState<{ nodeId: string; prompt: string; maskEdit?: boolean } | null>(null);

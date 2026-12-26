@@ -671,7 +671,7 @@ export function deduplicateCanvasImageCalls(execute: (action: CanvasAgentAction,
     const calls = new Map<string, Promise<CanvasAgentToolResult>>();
     return (action: CanvasAgentAction, signal: AbortSignal) => {
         if (action.name !== "edit_image_region" && action.name !== "edit_image" && action.name !== "generate_image") return execute(action, signal);
-        const key = JSON.stringify([action.name, action.arguments]);
+        const key = JSON.stringify([action.name, { ...action.arguments, title: undefined, fromVision: undefined }]);
         const existing = calls.get(key);
         if (existing) return existing;
         const result = execute(action, signal);

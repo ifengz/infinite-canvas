@@ -1,6 +1,7 @@
 "use client";
 
-import { getProxyUrl, imageToDataUrl, uploadImage } from "@/services/image-storage";
+import { deleteStoredImages, getProxyUrl, imageToDataUrl, uploadImage } from "@/services/image-storage";
+import { useUserStore } from "@/stores/use-user-store";
 import type { ReferenceImage } from "@/types/image";
 import type { CanvasNodeData } from "../types";
 
@@ -112,7 +113,8 @@ export async function transformAngleDataUrl(dataUrl: string, params: ImageAngleT
     return canvas.toDataURL("image/png");
 }
 
-export async function storeMaskReference(source: string, mask: HTMLCanvasElement): Promise<ReferenceImage> {
+export async function storeMaskReference(source: string, mask: HTMLCanvasElement, isCurrent: () => boolean): Promise<ReferenceImage | null> {
+    const token = useUserStore.getState().token;
     if (mask.width * mask.height > 24_000_000) throw new Error("局部编辑原图超过 2400 万像素，请先缩小图片");
     const maskUrl = mask.toDataURL("image/png");
     const image = await loadImage(source);
@@ -124,11 +126,23 @@ export async function storeMaskReference(source: string, mask: HTMLCanvasElement
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("无法读取原图");
     context.drawImage(image, 0, 0);
-    const [original, selection] = await Promise.all([uploadImage(canvas.toDataURL("image/png")), uploadImage(maskUrl)]);
+    if (!isCurrent() || token !== useUserStore.getState().token) return null;
+    const uploads = await Promise.allSettled([uploadImage(canvas.toDataURL("image/png"), { token }), uploadImage(maskUrl, { token })]);
+    const [imageUpload, maskUpload] = uploads;
+    if (imageUpload.status === "rejected" || maskUpload.status === "rejected" || !isCurrent() || token !== useUserStore.getState().token) {
+        const keys = uploads.flatMap(result => result.status === "fulfilled" ? [result.value.storageKey] : []);
+        await deleteStoredImages(keys, token);
+        if (imageUpload.status === "rejected") throw imageUpload.reason;
+        if (maskUpload.status === "rejected") throw maskUpload.reason;
+        return null;
+    }
+    const original = imageUpload.value;
+    const selection = maskUpload.value;
     return { id: selection.storageKey, name: "mask-edit.png", type: "image/png", dataUrl: original.url, storageKey: original.storageKey, maskStorageKey: selection.storageKey };
 }
 
-export async function buildRegionReference(dataUrl: string, regions: ImageCropRect[]) {
+export async function buildRegionReference(dataUrl: string, regions: ImageCropRect[], isCurrent: () => boolean) {
+    if (!isCurrent()) return null;
     const image = await loadImage(dataUrl);
     const canvas = document.createElement("canvas");
     canvas.width = image.naturalWidth;
@@ -143,7 +157,7 @@ export async function buildRegionReference(dataUrl: string, regions: ImageCropRe
         if (right <= left || bottom <= top) throw new Error("选区在原图上不足一个像素，请重新定位");
         context.fillRect(left, top, right - left, bottom - top);
     }
-    return storeMaskReference(dataUrl, canvas);
+    return storeMaskReference(dataUrl, canvas, isCurrent);
 }
 
 export async function upscaleDataUrl(dataUrl: string, params: ImageUpscaleParams) {

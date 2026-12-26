@@ -4189,6 +4189,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             }
             if (draftTaskId) Object.assign(generationConfig, { videoMode: "normal", vquality: "1080p" });
             const workflowRef = mode === "text" ? undefined : workflowOverride ?? sourceNode?.metadata?.workflowRef;
+            if (mode === "video" && !workflowRef && incompatibleVideoFrames(generationConfig, sourceNode?.metadata)) {
+                const reason = "当前视频模型不支持绑定的首尾帧，请切换模型";
+                message.warning(reason);
+                return { ok: false, code: "unsupported_video_frames", message: reason, nodeId } as const;
+            }
             const resolvedWorkflow = workflowRef ? await resolveCanvasWorkflowSummary(workflowRef) : undefined;
             const isComfyLocalWorkflow = resolvedWorkflow?.protocol === "comfyui";
             const workflowImageSlots = Math.max(1, resolvedWorkflow?.summary?.inputs?.imageSlots || 1);
@@ -4221,7 +4226,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const generationContext = draftTaskId ? buildNodeGenerationContext(nodeId, [], [], prompt) : await hydrateNodeGenerationContext(
                 buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? `请根据要求修改以下文本。\n\n原文：\n${sourceTextContent}\n\n修改要求：\n${prompt}` : prompt),
             );
-            const effectivePrompt = generationContext.prompt.trim();
+            const userPrompt = generationContext.prompt.trim();
+            const maskDraft = mode === "image" && !sourceNode?.metadata?.content && sourceNode?.metadata?.feature === "局部编辑";
+            const effectivePrompt = maskDraft && userPrompt && !userPrompt.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX)
+                ? IMAGE_MASK_EDIT_PROMPT_PREFIX + userPrompt : userPrompt;
             const requestPrompt =
                 mode === "video" || (mode === "image" && !isPanoramaNodeType(sourceNode?.type))
                     ? applyCameraPrompt(effectivePrompt, sourceNode?.metadata?.cameraControl)
@@ -5254,12 +5262,16 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     } else {
                         const userPrompt = stringValue("prompt");
                         const regions = (args.regions as Array<{ x: number; y: number; width: number; height: number }>) || [];
-                        const original = source.metadata.layers?.length ? await visibleCanvasImage(source) : source.metadata.content;
-                        referenceImages = [await buildRegionReference(original, regions)];
-                        const latest = getNode(nodeId)?.metadata;
-                        if (!latest || latest.content !== source.metadata.content || latest.layers !== source.metadata.layers) {
+                        const token = useUserStore.getState().token;
+                        const original = source.metadata.layers?.length && !source.metadata.pixelEditComposite ? await visibleCanvasImage(source) : source.metadata.content;
+                        const reference = await buildRegionReference(original, regions, () => {
+                            const latest = getNode(nodeId)?.metadata;
+                            return Boolean(containerRef.current && latest && latest.content === source.metadata?.content && latest.layers === source.metadata?.layers && token === useUserStore.getState().token);
+                        });
+                        if (!reference) {
                             return { ok: false, code: "image_changed", message: "原图已变化，请重新定位选区" };
                         }
+                        referenceImages = [reference];
                         prompt = `${IMAGE_MASK_EDIT_PROMPT_PREFIX}${userPrompt}`;
                         nodeTitle = stringValue("title") || userPrompt.slice(0, 32) || "局部编辑结果";
                     }
@@ -5522,7 +5534,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 }
                 if (prior && !canvasTaskFailed(prior.status)) {
                     const task = rememberNodeTask(node.id, current.clientTaskId, prior);
-                    setNodes(prev => applyCanvasImageTaskUpdate(prev, node.id, task, current.startedAt || Date.now(), node, current.clientTaskId));
+                    const startedAt = current.startedAt || Date.now();
+                    setNodes(prev => {
+                        const next = applyCanvasImageTaskUpdate(prev, node.id, task, startedAt, node, current.clientTaskId);
+                        return retryMirrorsRoot && retryBatchRootId ? applyCanvasImageTaskUpdate(next, retryBatchRootId, task, startedAt, node) : next;
+                    });
                     setConnections(prev => applyCanvasImageTaskConnections(prev, node.id, task, retryBatchRootId));
                     return;
                 }
@@ -5541,6 +5557,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     : { ...buildGenerationConfig(effectiveConfig, sourceNode, node.type === CanvasNodeType.Text ? "text" : node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image"), count: "1" };
             if (retryWorkflowRef && !useUserStore.getState().token) {
                 message.error("工作流生成需要先登录");
+                return;
+            }
+            if (node.type === CanvasNodeType.Video && !retryWorkflowRef && incompatibleVideoFrames(generationConfig, sourceNode.metadata)) {
+                message.warning("当前视频模型不支持绑定的首尾帧，请切换模型");
                 return;
             }
             if (!retryWorkflowRef && (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model))) {
@@ -5966,6 +5986,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         if (stage.hoveredNodeId === nodeId) stage.setHoveredNodeId(null);
     }, []);
     const retryNode = useCallback(async (node: CanvasNodeData) => {
+        // 批次封面和主图共用同一个任务和重试锁。
+        if (node.metadata?.isBatchRoot && node.metadata.status === NODE_STATUS_ERROR && !node.metadata.workflowRef && isCanvasImageNodeType(node.type)) {
+            const primary = nodesRef.current.find(item => item.id === node.metadata?.primaryImageId && item.metadata?.batchRootId === node.id);
+            if (!primary || !node.metadata.imageTaskId || primary.metadata?.imageTaskId !== node.metadata.imageTaskId || primary.metadata.status !== NODE_STATUS_ERROR) {
+                message.warning("批次主图已变化，请在对应图片上重试");
+                return;
+            }
+            node = primary;
+        }
         const retrying = retryingNodeIdsRef.current;
         if (retrying.has(node.id)) return;
         retrying.add(node.id);
@@ -6482,9 +6511,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             setContextMenu(null);
                             void layoutImageNode(menuSelection);
                         } : undefined}
-                        onCompare={selectedNodeIds.size === 2 && menuSelection.length === 2 && menuSelection.every(isReviewImage) ? () => {
-                            setCompareImages([menuSelection[0].metadata!.content!, menuSelection[1].metadata!.content!]);
+                        onCompare={selectedNodeIds.size === 2 && menuSelection.length === 2 && menuSelection.every(isReviewImage) ? async () => {
                             setContextMenu(null);
+                            try {
+                                const [first, second] = await Promise.all(menuSelection.map(node => node.metadata?.layers?.length && !node.metadata.pixelEditComposite
+                                    ? visibleCanvasImage(node) : node.metadata!.content!));
+                                setCompareImages([first, second]);
+                            } catch (error) {
+                                message.error(error instanceof Error ? error.message : "无法读取对比图片");
+                            }
                         } : undefined}
                         menu={contextMenu}
                         layerCount={contextMenuNode?.metadata?.layers?.length}
@@ -7974,7 +8009,14 @@ function isCanvasAgentKlingV26(key: string) {
 }
 
 function usesKlingFrameList(config: AiConfig) {
+    const omni = kieKlingOmniVariant(config, config.model);
+    if (omni) return omni === "image-to-video";
     return isAPIMartKlingV3Config(config, config.model) || isKIEKlingV3Config(config, config.model);
+}
+
+function incompatibleVideoFrames(config: AiConfig, metadata?: CanvasNodeMetadata) {
+    return Boolean(metadata?.firstFrameNodeId || metadata?.lastFrameNodeId || metadata?.klingImageNodeIds?.length)
+        && !usesKlingFrameList(config) && !supportsVideoFrameReferences(config.model, channelProtocolForConfig(config));
 }
 
 function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasNodeGenerationMode): AiConfig {

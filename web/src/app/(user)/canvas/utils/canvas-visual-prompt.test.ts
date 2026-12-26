@@ -162,6 +162,8 @@ test("单轮并发、协议重试和等价视觉框只提交一次，新消息�
     const [first, second] = await Promise.all([execute(qwen, signal), execute(gemini, signal)]);
     assert.equal(first, second);
     assert.equal(await execute(qwen, signal), first);
+    assert.equal(await execute(box({ regions: [{ x: 0.1, y: 0.2, width: 0.4, height: 0.6 }] }), signal), first);
+    assert.equal(await execute(box({ title: "换个标题", box_2d: [200, 100, 800, 500] }), signal), first);
     await execute(box({ bbox_2d: [110, 200, 500, 800] }), signal);
     await deduplicateCanvasImageCalls(run)(qwen, signal);
     assert.equal(calls, 3);

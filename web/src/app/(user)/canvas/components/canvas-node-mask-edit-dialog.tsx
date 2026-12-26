@@ -150,8 +150,8 @@ export function CanvasNodeMaskEditDialog({
                 return;
             }
             setSubmitting(true);
-            const reference = await storeMaskReference(dataUrl, canvas);
-            if (session !== sessionRef.current) return;
+            const reference = await storeMaskReference(dataUrl, canvas, () => session === sessionRef.current);
+            if (!reference) return;
             onConfirm({ prompt: nextPrompt, reference, model, channelId });
             confirmed = true;
         } catch (error) {
