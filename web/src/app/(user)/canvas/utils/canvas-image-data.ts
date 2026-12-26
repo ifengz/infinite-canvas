@@ -221,6 +221,54 @@ export type CanvasExportFormat = "png" | "jpeg" | "webp" | "psd";
 
 export type ImageLayout = { width?: number; height?: number; background: string; scale: number; shadowOpacity: number };
 
+const maxLayerPixels = 64_000_000;
+
+function layoutBackground(width: number, height: number, background: string) {
+    const merged = surface(width, height);
+    merged.fillStyle = background;
+    merged.fillRect(0, 0, width, height);
+    const layers = [{ title: "底色", dataUrl: merged.canvas.toDataURL() }];
+    return { merged, layers };
+}
+
+const collageSide = 2000;
+
+export function collageImageRect(total: number, index: number, imageWidth: number, imageHeight: number) {
+    const columns = Math.ceil(Math.sqrt(total));
+    const rows = Math.ceil(total / columns);
+    const row = Math.floor(index / columns);
+    const count = Math.min(columns, total - row * columns);
+    const column = index % columns + (columns - count) / 2;
+    // 相邻格子共用同一条取整后的边界，三列时避免重叠一像素。
+    const left = Math.round(column * collageSide / columns);
+    const top = Math.round(row * collageSide / rows);
+    const cellWidth = Math.round((column + 1) * collageSide / columns) - left;
+    const cellHeight = Math.round((row + 1) * collageSide / rows) - top;
+    const ratio = Math.min(cellWidth / imageWidth, cellHeight / imageHeight);
+    const width = Math.max(1, Math.round(imageWidth * ratio));
+    const height = Math.max(1, Math.round(imageHeight * ratio));
+    return { x: left + Math.floor((cellWidth - width) / 2), y: top + Math.floor((cellHeight - height) / 2), width, height };
+}
+
+export async function layoutCollage(nodes: CanvasNodeData[]) {
+    const side = collageSide;
+    if ((nodes.length + 1) * side * side > maxLayerPixels) throw new Error("为支持 PSD 导出，一次最多拼接 15 张图片");
+    const { merged, layers } = layoutBackground(side, side, "#ffffff");
+    const foreground = surface(side, side);
+    foreground.imageSmoothingQuality = "high";
+    for (const [index, node] of nodes.entries()) {
+        const source = await visibleCanvasImage(node);
+        if (!source) throw new Error(`无法读取图片：${node.title}`);
+        const image = await loadImage(source);
+        const { x, y, width, height } = collageImageRect(nodes.length, index, image.naturalWidth, image.naturalHeight);
+        foreground.clearRect(0, 0, side, side);
+        foreground.drawImage(image, x, y, width, height);
+        layers.push({ title: node.title, dataUrl: foreground.canvas.toDataURL() });
+        merged.drawImage(foreground.canvas, 0, 0);
+    }
+    return { width: side, height: side, dataUrl: merged.canvas.toDataURL(), layers, prompt: `多图拼接：${nodes.length} 张，${side}×${side}，白底等比居中` };
+}
+
 export async function layoutImage(dataUrl: string, options: ImageLayout) {
     const image = await loadImage(dataUrl);
     const { width = image.naturalWidth, height = image.naturalHeight, background, scale, shadowOpacity } = options;
@@ -230,10 +278,7 @@ export async function layoutImage(dataUrl: string, options: ImageLayout) {
     const placedHeight = Math.max(1, Math.round(image.naturalHeight * ratio));
     const left = Math.floor((width - placedWidth) / 2);
     const top = Math.floor((height - placedHeight) / 2);
-    const merged = surface(width, height);
-    merged.fillStyle = background;
-    merged.fillRect(0, 0, width, height);
-    const layers = [{ title: "底色", dataUrl: merged.canvas.toDataURL() }];
+    const { merged, layers } = layoutBackground(width, height, background);
     const foreground = surface(width, height);
     if (shadowOpacity > 0) {
         foreground.save();
@@ -272,7 +317,7 @@ async function renderCanvasImage(node: CanvasNodeData, format: CanvasExportForma
         width = Math.max(width, image.naturalWidth);
         height = Math.max(height, image.naturalHeight);
         pixels += image.naturalWidth * image.naturalHeight;
-        if (pixels > 64000000 || width * height > 32000000 || Math.max(width, height) > 16384) throw new Error("图片或图层总尺寸过大，请缩小后导出");
+        if (pixels > maxLayerPixels || width * height > 32000000 || Math.max(width, height) > 16384) throw new Error("图片或图层总尺寸过大，请缩小后导出");
         const context = surface(image.naturalWidth, image.naturalHeight);
         context.drawImage(image, 0, 0);
         children.push({ name: layer.title, hidden: !layer.visible, canvas: context.canvas });

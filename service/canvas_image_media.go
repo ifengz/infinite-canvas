@@ -384,7 +384,8 @@ func (edit *ImageEditMask) Composite(source string) (string, int64, error) {
 		generated = scaled
 	}
 	// DrawMask 会跳过透明选区。直接带 DstMask 缩放会重写选区外的半透明像素。
-	draw.DrawMask(out, bounds, generated, image.Point{}, mask, image.Point{}, draw.Over)
+	// 蒙版边缘固定羽化几像素，避免模型重绘结果在原图接缝处出现硬边。
+	draw.DrawMask(out, bounds, generated, image.Point{}, featherMask(mask, bounds), image.Point{}, draw.Over)
 	var result bytes.Buffer
 	if err := png.Encode(&result, out); err != nil {
 		return "", 0, err
@@ -393,6 +394,45 @@ func (edit *ImageEditMask) Composite(source string) (string, int64, error) {
 		return "", 0, errors.New("局部编辑结果超过 32 MiB")
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(result.Bytes()), int64(result.Len()), nil
+}
+
+// 两次半径 2 的盒式模糊只向选区内羽化 4px，保留原有透明区和更淡的笔触。
+func featherMask(mask image.Image, bounds image.Rectangle) image.Image {
+	const radius = 2
+	width, height := bounds.Dx(), bounds.Dy()
+	if min(width, height) < 2*radius+1 {
+		return mask
+	}
+	alpha := image.NewAlpha(bounds)
+	draw.Draw(alpha, bounds, mask, bounds.Min, draw.Src)
+	original := bytes.Clone(alpha.Pix)
+	boxBlurAlpha(alpha, radius)
+	boxBlurAlpha(alpha, radius)
+	for i, a := range original {
+		alpha.Pix[i] = min(a, alpha.Pix[i])
+	}
+	return alpha
+}
+
+// 每行或列先求前缀和，再原地写入均值。
+func boxBlurAlpha(img *image.Alpha, radius int) {
+	width, height := img.Rect.Dx(), img.Rect.Dy()
+	prefix := make([]int, max(width, height)+1)
+	blurLine := func(start, length, stride int) {
+		for i := range length {
+			prefix[i+1] = prefix[i] + int(img.Pix[start+i*stride])
+		}
+		for i := range length {
+			left, right := max(0, i-radius), min(length, i+radius+1)
+			img.Pix[start+i*stride] = uint8((prefix[right] - prefix[left]) / (right - left))
+		}
+	}
+	for y := range height {
+		blurLine(y*img.Stride, width, 1)
+	}
+	for x := range width {
+		blurLine(x, height, img.Stride)
+	}
 }
 
 func validatedImage(reader io.Reader) ([]byte, error) {

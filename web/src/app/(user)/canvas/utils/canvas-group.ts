@@ -58,6 +58,58 @@ export function getNodeBounds(nodes: CanvasNodeData[]) {
     );
 }
 
+export function arrangeCanvasNodes(nodes: CanvasNodeData[], selected: Set<string>, mode: "row" | "grid") {
+    // 组和批次按整体占位。组内的批次还要带上它的子图。
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    const owner = (node: CanvasNodeData) => {
+        const group = node.metadata?.groupId;
+        if (group && selected.has(group)) return group;
+        const root = node.metadata?.batchRootId;
+        const rootGroup = root && byId.get(root)?.metadata?.groupId;
+        if (rootGroup && selected.has(rootGroup)) return rootGroup;
+        return root && selected.has(root) ? root : node.id;
+    };
+    const blocks = new Map<string, CanvasNodeData[]>();
+    for (const node of nodes) {
+        if (selected.has(node.id) && owner(node) === node.id) blocks.set(node.id, []);
+    }
+    if (blocks.size < 2) return nodes;
+    for (const node of nodes) blocks.get(owner(node))?.push(node);
+    const items = Array.from(blocks, ([id, members]) => ({ id, ...getNodeBounds(members) }));
+    const columns = mode === "row" ? items.length : Math.ceil(Math.sqrt(items.length));
+    const widths = Array<number>(columns).fill(0);
+    let left = Infinity, top = Infinity;
+    items.forEach((item, index) => {
+        const column = index % columns;
+        widths[column] = Math.max(widths[column], item.right - item.left);
+        left = Math.min(left, item.left);
+        top = Math.min(top, item.top);
+    });
+    const offsets = new Map<string, { x: number; y: number }>();
+    let x = left, y = top, rowHeight = 0;
+    items.forEach((item, index) => {
+        const column = index % columns;
+        if (index && column === 0) {
+            x = left;
+            y += rowHeight + 48;
+            rowHeight = 0;
+        }
+        offsets.set(item.id, { x: x - item.left, y: y - item.top });
+        rowHeight = Math.max(rowHeight, item.bottom - item.top);
+        x += widths[column] + 48;
+    });
+    return nodes.map((node) => {
+        const delta = offsets.get(owner(node));
+        if (!delta || (!delta.x && !delta.y)) return node;
+        const moved = { ...node, position: { x: node.position.x + delta.x, y: node.position.y + delta.y } };
+        const group = node.metadata?.groupId && byId.get(node.metadata.groupId);
+        if (group && !selected.has(group.id) && !findContainingGroupId(moved, [group])) {
+            moved.metadata = { ...node.metadata, groupId: undefined };
+        }
+        return moved;
+    });
+}
+
 export function findGroupDropTarget(movedIds: Set<string>, nodes: CanvasNodeData[]) {
     if (nodes.some((node) => movedIds.has(node.id) && node.type === CanvasNodeType.Group)) return null;
 

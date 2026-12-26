@@ -63,6 +63,28 @@ func TestImageEditMask(t *testing.T) {
 	}
 }
 
+func TestImageEditMaskFeathersInsideSelection(t *testing.T) {
+	mask := image.NewAlpha(image.Rect(0, 0, 24, 24))
+	for y := 5; y < 19; y++ {
+		for x := 5; x < 19; x++ {
+			mask.SetAlpha(x, y, color.Alpha{255})
+		}
+	}
+	mask.SetAlpha(15, 15, color.Alpha{64})
+	got := featherMask(mask, mask.Bounds())
+	for i, want := range []uint32{0, 153, 193, 224, 244, 255} {
+		for _, p := range []image.Point{{4 + i, 10}, {10, 4 + i}} {
+			_, _, _, a := got.At(p.X, p.Y).RGBA()
+			if a>>8 != want {
+				t.Errorf("%v: alpha %d, want %d", p, a>>8, want)
+			}
+		}
+	}
+	if _, _, _, a := got.At(15, 15).RGBA(); a>>8 != 64 {
+		t.Errorf("partial mask alpha changed to %d", a>>8)
+	}
+}
+
 func TestImageChannelFailure(t *testing.T) {
 	// 状态码和文案取自线上图片记录：Grsai 的负载、余额类故障多数是 HTTP 200 包着错误体，少数是 HTTP 400。
 	for _, test := range []struct {

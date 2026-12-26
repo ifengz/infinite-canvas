@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, type CSSProperties, type ReactNode } from "react";
-import { BetweenHorizontalStart, GalleryHorizontal, GalleryHorizontalEnd, ClipboardCopy, Copy, Download, FolderPlus, Layers, MessageSquare, Settings2, Sparkles, Trash2 } from "lucide-react";
+import { BetweenHorizontalStart, GalleryHorizontal, GalleryHorizontalEnd, ClipboardCopy, ClipboardPaste, Copy, Download, FolderPlus, Grid2X2, Images, Layers, Maximize, MessageSquare, Plus, RotateCcw, Scan, Settings2, Sparkles, Trash2, Upload } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -12,8 +12,14 @@ import type { VideoFramePosition } from "../utils/canvas-video-frame";
 
 export type ImageMenuAction = CanvasExportFormat | "copy" | "save" | "asset" | "designer";
 
-export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onCaptureVideoFrame, onDuplicate, onCopyGenerationConfig, onReviewSkill, onDelete, onImageAction, layerCount }: {
+export type CanvasMenuAction = "create" | "upload" | "library" | "paste" | "pasteNodes" | "selectAll" | "fit" | "reset";
+
+export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onCaptureVideoFrame, onDuplicate, onCopyGenerationConfig, onReviewSkill, onDelete, onImageAction, layerCount, onCanvasAction, hasCopiedNodes, onArrange, onCollage }: {
     menu: ContextMenuState;
+    onCanvasAction: (action: CanvasMenuAction) => void;
+    hasCopiedNodes: boolean;
+    onArrange?: (mode: "row" | "grid") => void;
+    onCollage?: () => void;
     canCaptureVideoFrame: boolean;
     onClose: () => void;
     onCaptureVideoFrame: (position: VideoFramePosition) => void;
@@ -54,6 +60,24 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onC
             style={{ left: clampOverlayStart(menu.x, menuSize.width || 192, window.innerWidth), top: clampOverlayStart(menu.y, menuSize.height || 160, window.innerHeight), background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, "--menu-hover": theme.toolbar.itemHover } as CSSProperties}
             onPointerDown={(event) => event.stopPropagation()}
         >
+            {menu.type === "canvas" ? <>
+                <MenuButton icon={<Plus />} label="添加节点" onClick={() => onCanvasAction("create")} />
+                <MenuButton icon={<Upload />} label="上传" onClick={() => onCanvasAction("upload")} />
+                <MenuButton icon={<Images />} label="从素材库选择" onClick={() => onCanvasAction("library")} />
+                {divider}
+                {hasCopiedNodes && <MenuButton icon={<Copy />} label="粘贴画布节点" onClick={() => onCanvasAction("pasteNodes")} />}
+                <MenuButton icon={<ClipboardPaste />} label="粘贴" hint="Ctrl+V" onClick={() => onCanvasAction("paste")} />
+                <MenuButton icon={<Scan />} label="全选" hint="Ctrl+A" onClick={() => onCanvasAction("selectAll")} />
+                {divider}
+                <MenuButton icon={<Maximize />} label="查看全部节点" onClick={() => onCanvasAction("fit")} />
+                <MenuButton icon={<RotateCcw />} label="重置视图" hint="100%" onClick={() => onCanvasAction("reset")} />
+            </> : onArrange ? <>
+                <MenuButton icon={<GalleryHorizontal />} label="排成一行" onClick={() => onArrange("row")} />
+                <MenuButton icon={<Grid2X2 />} label="网格排列" onClick={() => onArrange("grid")} />
+                {onCollage && <MenuButton icon={<Images />} label="多图拼接" hint="2000 × 2000" onClick={onCollage} />}
+                {divider}
+                <MenuButton icon={<Trash2 />} label="删除所选节点" onClick={onDelete} danger />
+            </> : <>
             {onImageAction && <>
                 <MenuButton icon={<ClipboardCopy />} label="复制图片" onClick={() => onImageAction("copy")} />
                 <MenuButton icon={<Download />} label="保存图片" onClick={() => onImageAction("save")} />
@@ -82,6 +106,7 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onC
             {menu.type === "node" ? <MenuButton icon={<Copy />} label="创建副本" onClick={onDuplicate} /> : null}
             {onCopyGenerationConfig ? <MenuButton icon={<Settings2 />} label="复制生成配置" onClick={onCopyGenerationConfig} /> : null}
             <MenuButton icon={<Trash2 className="size-4" />} label="删除" onClick={onDelete} danger />
+            </>}
         </div>
     );
 }

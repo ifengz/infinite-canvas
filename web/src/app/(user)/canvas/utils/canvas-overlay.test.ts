@@ -3,11 +3,48 @@ import test from "node:test";
 
 const { canvasDockSpace, clampOverlayCenter, clampOverlayStart, controlPanelPosition, editorMaxHeight, layoutImageTools } = await import(new URL("./canvas-overlay.ts", import.meta.url).href);
 const { alignResize, calculateCanvasAlignment, createCanvasAlignmentContext } = await import(new URL("./canvas-alignment.ts", import.meta.url).href);
-const { placeImageResults } = await import(new URL("./canvas-group.ts", import.meta.url).href);
+const { arrangeCanvasNodes, placeImageResults } = await import(new URL("./canvas-group.ts", import.meta.url).href);
 
 function rectangle(id: string, left: number, top: number, width = 300, height = 200) {
     return { id, position: { x: left, y: top }, width, height };
 }
+
+test("arrangement respects mixed sizes, group offsets and unselected nodes", () => {
+    const nodes = [rectangle("a", 30, 50, 100), rectangle("group", -10, 20, 400, 250),
+        { ...rectangle("child", 0, 60), metadata: { groupId: "group" } }, rectangle("b", 0, -40), rectangle("other", 900, 300)];
+    const ids = new Set(["a", "group", "child", "b"]);
+    const grid = arrangeCanvasNodes(nodes, ids, "grid");
+    assert.deepEqual(grid.slice(0, 4).map((node: typeof nodes[number]) => node.position), [
+        { x: -10, y: -40 }, { x: 338, y: -40 }, { x: 348, y: 0 }, { x: -10, y: 258 },
+    ]);
+    assert.equal(grid[4], nodes[4]);
+    assert.deepEqual(arrangeCanvasNodes(nodes, ids, "row")[3].position, { x: 586, y: -40 });
+    assert.deepEqual(nodes[3].position, { x: 0, y: -40 });
+});
+
+test("arrangement reserves the whole batch even when its root is inside a selected group", () => {
+    const root = { ...rectangle("root", 30, 25), metadata: { groupId: "group" } };
+    const child = { ...rectangle("child", 450, 25), metadata: { batchRootId: "root" } };
+    const nodes = [rectangle("before", 0, 0), rectangle("group", 0, 0, 360, 250), root, child, rectangle("after", 0, 0)];
+    for (const ids of [["before", "root", "after"], ["before", "group", "after"], nodes.map((node) => node.id)]) {
+        const [, , moved, result, after] = arrangeCanvasNodes(nodes, new Set(ids), "row");
+        assert.equal(result.position.x - moved.position.x, 420);
+        assert.equal(result.position.y, moved.position.y);
+        assert.equal(after.position.x, result.position.x + result.width + 48);
+    }
+});
+
+test("collage tiles share boundaries and thin images remain visible", async () => {
+    const { collageImageRect } = await import(new URL("./canvas-image-data.ts", import.meta.url).href);
+    const first = collageImageRect(6, 0, 800, 600);
+    const middle = collageImageRect(6, 1, 800, 600);
+    const last = collageImageRect(6, 2, 800, 600);
+    assert.equal(first.x + first.width, middle.x);
+    assert.equal(middle.x + middle.width, last.x);
+    assert.equal(last.x + last.width, 2000);
+    assert.equal(collageImageRect(15, 0, 1, 4096).width, 1);
+    assert.equal(collageImageRect(15, 14, 4096, 1).height, 1);
+});
 
 test("image placement uses the current source bounds and the nearest free vertical interval", () => {
     const source = rectangle("source", -800, -100, 704, 400);
@@ -111,9 +148,17 @@ test("image toolbar and settings use the same priority, width and overflow", () 
 test("image editing and AI actions have independent width budgets", () => {
     const ids = ["crop", "split", "maskEdit", "angle"];
     const tools = ids.map(id => ({ id, label: "工具" }));
-    const layout = layoutImageTools(tools, ids, true, 260);
-    assert.deepEqual(layout.toolbarTools, tools);
-    assert.deepEqual(layout.moreTools, []);
+    // 260px 起显示 100px 行标签。编辑行放下两个 60px 工具至少需要 16 + 46 + 100 + 120 px。
+    for (const width of [260, 281]) {
+        const layout = layoutImageTools(tools, ids, true, width);
+        assert.deepEqual(layout.toolbarTools, [tools[0], tools[2], tools[3]]);
+        assert.deepEqual(layout.moreTools, [tools[1]]);
+    }
+    for (const width of [259, 282, 283]) {
+        const layout = layoutImageTools(tools, ids, true, width);
+        assert.deepEqual(layout.toolbarTools, tools);
+        assert.deepEqual(layout.moreTools, []);
+    }
 });
 
 test("center clamp keeps a layer inside the visible area", () => {

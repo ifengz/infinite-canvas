@@ -32,6 +32,13 @@ type EditorSnapshot = {
     history: HistoryEntry[];
 };
 
+const colorPresets: Record<string, PixelColorAdjust> = {
+    原色: defaultColorAdjust,
+    明亮: { brightness: 112, contrast: 104, saturate: 103, temperature: 0 },
+    暖调: { brightness: 104, contrast: 105, saturate: 108, temperature: 32 },
+    黑白: { brightness: 100, contrast: 112, saturate: 0, temperature: 0 },
+};
+
 const iconButton = "grid size-7 shrink-0 place-items-center rounded-lg transition hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-25";
 
 const hexToRgb = (hex: string) => {
@@ -1592,6 +1599,11 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
                         {/* 区域4：调色 + 选中图层控制（紧凑） */}
                         <div className="rounded-lg border border-black/10 p-2.5 dark:border-white/10">
                             <div className="mb-1.5 text-xs font-semibold">调色（整图）</div>
+                            <div className="mb-2 grid grid-cols-4 gap-1">
+                                {Object.entries(colorPresets).map(([label, preset]) => (
+                                    <Button key={label} size="small" onClick={() => { pushHistory(); setAdjust(preset); }}>{label}</Button>
+                                ))}
+                            </div>
                             <div className="space-y-1">
                                 {(["brightness", "contrast", "saturate", "temperature"] as const).map((key) => (
                                     <div key={key} className="flex items-center gap-2">

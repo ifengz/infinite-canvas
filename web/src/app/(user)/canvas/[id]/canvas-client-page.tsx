@@ -32,12 +32,12 @@ import { isKIEKlingV3Config, kieKlingOmniVariant } from "@/components/video-sett
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { buildRegionReference, canvasImageFile, composeDataUrls, cropDataUrl, layoutImage, splitDataUrl, upscaleDataUrl, visibleCanvasImage, type ImageLayout } from "../utils/canvas-image-data";
+import { buildRegionReference, canvasImageFile, composeDataUrls, cropDataUrl, layoutCollage, layoutImage, splitDataUrl, upscaleDataUrl, visibleCanvasImage, type ImageLayout } from "../utils/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { captureVideoFrame, type VideoFramePosition } from "../utils/canvas-video-frame";
 import { PANORAMA_IMAGE_SIZE, PANORAMA_NODE_SIZE, buildPanoramaPrompt, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
 import { applyCameraPrompt } from "../utils/canvas-camera";
-import { GROUP_PADDING, findContainingGroupId, findGroupDropTarget, getNodeBounds, placeImageResults, snapNodesIntoGroup } from "../utils/canvas-group";
+import { GROUP_PADDING, arrangeCanvasNodes, findContainingGroupId, findGroupDropTarget, getNodeBounds, placeImageResults, snapNodesIntoGroup } from "../utils/canvas-group";
 import { canvasVisibleNodeIds, wheelDeltaPixels } from "../utils/canvas-viewport";
 import { isProgressOnlyUpdate } from "../utils/canvas-history";
 import { needsArchiveRepair, replaceArchivedImages } from "../utils/canvas-archive-repair";
@@ -65,7 +65,8 @@ import { CanvasDirector } from "../components/canvas-director";
 import { CanvasImageSettingsPopover } from "../components/canvas-image-settings-popover";
 import { CanvasDirectorNodePanel } from "../components/canvas-director-node-panel";
 import { CanvasAssistantPanel } from "../components/canvas-assistant-panel";
-import { CanvasNodeContextMenu, type ImageMenuAction } from "../components/canvas-context-menu";
+import { clampOverlayStart, useOverlaySize } from "../utils/canvas-overlay";
+import { CanvasNodeContextMenu, type CanvasMenuAction, type ImageMenuAction } from "../components/canvas-context-menu";
 import type { CanvasImageAngleParams, ProductShot } from "../components/canvas-node-angle-dialog";
 import { CanvasNodeCropDialog, type CanvasImageCropRect } from "../components/canvas-node-crop-dialog";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "../components/canvas-node-mask-edit-dialog";
@@ -388,21 +389,25 @@ function ConnectionCreateOption({ theme, icon, title, description, onClick }: { 
 
 function NodeCreateMenu({
     position,
+    canvasSize,
     onCreate,
     onUpload,
     onOpenAssetLibrary,
     onClose,
 }: {
     position: Position;
+    canvasSize: { width: number; height: number };
     onCreate: (type: CanvasNodeType) => void;
     onUpload: () => void;
     onOpenAssetLibrary: () => void;
     onClose: () => void;
 }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const menuRef = useRef<HTMLDivElement>(null);
-    // 菜单在世界层里，要反向缩放回屏幕大小；只在这个菜单上算，不用会继承给全部节点的自定义属性
-    const menuScale = 0.9 / useCanvasStageStore((state) => state.viewport.k);
+    const { ref: menuRef, size } = useOverlaySize<HTMLDivElement>();
+    const k = useCanvasStageStore((state) => state.viewport.k);
+    const { x, y } = useCanvasStageStore.getState().viewport;
+    const left = (clampOverlayStart(position.x * k + x, size.width * 0.9, canvasSize.width) - x) / k;
+    const top = (clampOverlayStart(position.y * k + y, size.height * 0.9, canvasSize.height) - y) / k;
 
     useEffect(() => {
         const handlePointerDown = (event: PointerEvent) => {
@@ -413,7 +418,7 @@ function NodeCreateMenu({
     }, [onClose]);
 
     return (
-        <div ref={menuRef} className="absolute z-[120] w-[300px] rounded-[18px] border p-3 shadow-2xl backdrop-blur" data-canvas-no-zoom style={{ left: position.x, top: position.y, transform: `scale(${menuScale})`, transformOrigin: "top left", background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()}>
+        <div ref={menuRef} className="absolute z-[120] max-h-[100dvh] w-[300px] overflow-y-auto rounded-[18px] border p-3 shadow-2xl backdrop-blur" data-canvas-no-zoom style={{ left, top, transform: `scale(${0.9 / k})`, transformOrigin: "top left", background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()}>
             <div className="mb-2 flex items-center justify-between px-1">
                 <span className="text-sm font-medium" style={{ color: theme.node.muted }}>添加节点</span>
                 <button type="button" className="grid size-7 place-items-center rounded-lg opacity-55 transition hover:opacity-100" onClick={onClose} aria-label="关闭">×</button>
@@ -1413,6 +1418,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const layoutNode = layoutNodeId ? nodeById.get(layoutNodeId) || null : null;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
     const contextMenuNode = contextMenu?.type === "node" ? nodeById.get(contextMenu.nodeId) || null : null;
+    const menuSelection = contextMenuNode && selectedNodeIds.size > 1 && selectedNodeIds.has(contextMenuNode.id)
+        ? nodes.filter((node) => selectedNodeIds.has(node.id) && !hiddenBatchChildIdSet.has(node.id)) : [];
     const previewNode = previewNodeId ? nodeById.get(previewNodeId) || null : null;
     const openDirectorNode = openDirectorNodeId ? nodeById.get(openDirectorNodeId) || null : null;
     const studioNode = openDirectorNode?.type === CanvasNodeType.Director ? openDirectorNode : angleNode?.metadata?.content ? angleNode : null;
@@ -1870,20 +1877,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         };
     }, []);
 
-    const pasteCopiedNodes = useCallback(() => {
+    const pasteCopiedNodes = useCallback((position?: Position) => {
         const clipboard = clipboardRef.current;
         if (!clipboard?.nodes.length) return false;
 
-        const center = getCanvasCenter();
-        const bounds = clipboard.nodes.reduce(
-            (acc, node) => ({
-                left: Math.min(acc.left, node.position.x),
-                top: Math.min(acc.top, node.position.y),
-                right: Math.max(acc.right, node.position.x + node.width),
-                bottom: Math.max(acc.bottom, node.position.y + node.height),
-            }),
-            { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
-        );
+        const center = position ?? getCanvasCenter();
+        const bounds = getNodeBounds(clipboard.nodes);
         const dx = center.x - (bounds.left + bounds.right) / 2;
         const dy = center.y - (bounds.top + bounds.bottom) / 2;
         const idMap = new Map<string, string>();
@@ -1981,6 +1980,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [getCanvasCenter]);
 
     const resetViewport = useCallback(() => {
+        if (focusAnimationRef.current) cancelAnimationFrame(focusAnimationRef.current);
         setViewport({ x: size.width / 2, y: size.height / 2, k: 1 });
         setContextMenu(null);
     }, [setViewport, size.height, size.width]);
@@ -2642,7 +2642,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         }
     }, [createNode, importReferenceImage, message]);
 
-    const pasteSystemClipboard = useCallback(async (data: DataTransfer) => {
+    const pasteSystemClipboard = useCallback(async (data: DataTransfer, target?: Position) => {
         let files = Array.from(data.files);
         const input = readWebTransfer(data, false);
         if (data.types.some((type) => type.startsWith("image/")) && navigator.clipboard?.read) {
@@ -2665,7 +2665,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const mediaFiles = files.filter((file) => file.size > 0 && (file.type.startsWith("image/") || file.type.startsWith("video/")));
         if (mediaFiles.length !== files.length) message.warning("仅支持粘贴非空的图片和视频文件");
         if (mediaFiles.length) {
-            const center = getCanvasCenter();
+            const center = target ?? getCanvasCenter();
             mediaFiles.forEach((file, index) => {
                 const position = { x: center.x + index * 48, y: center.y + index * 48 };
                 if (file.type.startsWith("video/")) void createVideoFileNode(file, position);
@@ -2674,9 +2674,16 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             return;
         }
 
-        if (!input || input.content) importWebContent(input);
+        if (!input || input.content) importWebContent(input, target);
         else if (!files.length) message.warning("剪贴板中没有可粘贴的文本、图片或视频");
     }, [createImageFileNode, importWebContent, createVideoFileNode, getCanvasCenter, message]);
+
+    const selectAllNodes = useCallback(() => {
+        setSelectedNodeIds(new Set(nodesRef.current.map((node) => node.id)));
+        setSelectedConnectionId(null);
+        setContextMenu(null);
+        setSelectionBox(null);
+    }, []);
 
     useEffect(() => {
         const handleShortcut = (event: KeyboardEvent | ClipboardEvent) => {
@@ -2723,10 +2730,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
             if (isModifierShortcut && !event.altKey && key === "a") {
                 event.preventDefault();
-                setSelectedNodeIds(new Set(nodesRef.current.map((node) => node.id)));
-                setSelectedConnectionId(null);
-                setContextMenu(null);
-                setSelectionBox(null);
+                selectAllNodes();
                 return;
             }
 
@@ -2761,7 +2765,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const shortcutEvents = ["keydown", "copy", "paste"] as const;
         shortcutEvents.forEach((type) => window.addEventListener(type, handleShortcut));
         return () => shortcutEvents.forEach((type) => window.removeEventListener(type, handleShortcut));
-    }, [canvasModalOpen, copySelectedNodes, createGroupFromSelection, deleteConnection, deleteNodes, inspirationOpen, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, skillReview, undoCanvas]);
+    }, [canvasModalOpen, copySelectedNodes, createGroupFromSelection, deleteConnection, deleteNodes, inspirationOpen, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectAllNodes, selectedConnectionId, setConnecting, skillReview, undoCanvas]);
 
     const handleConnectStart = useCallback(
         (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {
@@ -3559,13 +3563,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         }
     }, [message]);
 
-    const layoutImageNode = useCallback(async (node: CanvasNodeData, params: CanvasLayoutParams) => {
-        if (!node.metadata?.content) return;
+    const layoutImageNode = useCallback(async (sources: CanvasNodeData[], params?: CanvasLayoutParams) => {
+        const node = sources[0];
+        if (!node?.metadata?.content) return;
         setLayoutNodeId(null);
         const hideLoading = message.loading("正在本地排版...", 0);
         try {
-            const input = node.metadata.layers?.length ? await visibleCanvasImage(node) : node.metadata.content;
-            const layout = await layoutImage(input, { background: params.background, width: params.width, height: params.height, scale: params.scale, shadowOpacity: params.shadowOpacity });
+            const layout = params
+                ? await layoutImage(node.metadata.layers?.length ? await visibleCanvasImage(node) : node.metadata.content, params)
+                : await layoutCollage(sources);
             const [layerImages, image] = await Promise.all([
                 Promise.all(layout.layers.map(async (layer) => {
                     const uploaded = await uploadImage(layer.dataUrl);
@@ -3576,11 +3582,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const layers = buildCanvasNodeLayers(layerImages, layout.layers.map((layer) => layer.title));
             const size = fitNodeSize(layout.width, layout.height, 640, 640);
             const childId = nanoid();
-            const child: CanvasNodeData = {
+            const child = {
                 id: childId,
                 type: CanvasNodeType.Image,
-                title: "分层排版",
-                position: { x: node.position.x + node.width + 96, y: node.position.y },
+                title: params ? "分层排版" : "多图拼接",
                 width: size.width,
                 height: size.height,
                 metadata: {
@@ -3589,8 +3594,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     layers,
                 },
             };
-            setNodes((prev) => [...prev, child]);
-            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+            const sourceIds = new Set(sources.map((source) => source.id));
+            const current = nodesRef.current.filter((item) => sourceIds.has(item.id));
+            if (current.length !== sources.length) throw new Error("原节点已删除");
+            const rightmost = current.reduce((a, b) => a.position.x + a.width >= b.position.x + b.width ? a : b);
+            setNodes((prev) => [...prev, ...placeImageResults(prev, rightmost.id, child)]);
+            const links = sources.map((source) => ({ id: nanoid(), fromNodeId: source.id, toNodeId: childId }));
+            setConnections((prev) => [...prev, ...links]);
             setSelectedNodeIds(new Set([childId]));
             setDialogNodeId(childId);
         } catch (error) {
@@ -4119,11 +4129,51 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         setTitleEditing(false);
     }, [projectId, renameProject, titleDraft]);
 
-    const preventCanvasContextMenu = useCallback((event: ReactMouseEvent) => {
-        if ((event.target as HTMLElement).closest("[data-node-id]")) return;
+    const openCanvasContextMenu = useCallback((event: ReactMouseEvent) => {
+        if ((event.target as Element).closest("[data-node-id],[data-connection-id],[data-canvas-no-zoom],[data-connection-create-menu]")) return;
         event.preventDefault();
+        if (referencePickerNodeId) return;
+        setNodeCreatePosition(null);
+        setContextMenu({ type: "canvas", x: event.clientX, y: event.clientY });
+    }, [referencePickerNodeId]);
+
+    const handleCanvasMenu = async (action: CanvasMenuAction) => {
+        if (contextMenu?.type !== "canvas") return;
+        const position = screenToCanvas(contextMenu.x, contextMenu.y);
         setContextMenu(null);
-    }, []);
+        switch (action) {
+            case "create": return setNodeCreatePosition(position);
+            case "upload": return handleUploadRequest(undefined, position);
+            case "library":
+                assetInsertPositionRef.current = position;
+                setAssetPickerTab("library");
+                return setAssetPickerOpen(true);
+            case "selectAll": return selectAllNodes();
+            case "reset": return resetViewport();
+            case "fit": {
+                const visible = nodes.filter((node) => !hiddenBatchChildIdSet.has(node.id));
+                if (!visible.length) return resetViewport();
+                const { left, top, right, bottom } = getNodeBounds(visible);
+                const k = Math.min(1, (size.width * 0.8) / (right - left), (size.height * 0.75) / (bottom - top));
+                if (focusAnimationRef.current) cancelAnimationFrame(focusAnimationRef.current);
+                return setViewport({ x: (size.width - (left + right) * k) / 2, y: (size.height - (top + bottom) * k) / 2, k });
+            }
+            case "pasteNodes": return pasteCopiedNodes(position);
+            case "paste": {
+                try {
+                    const data = new DataTransfer();
+                    for (const item of await navigator.clipboard.read()) {
+                        const type = item.types.find((type) => type.startsWith("image/"));
+                        if (type) data.items.add(new File([await item.getType(type)], "clipboard.png", { type }));
+                        else if (item.types.includes("text/plain")) data.setData("text/plain", await (await item.getType("text/plain")).text());
+                    }
+                    await pasteSystemClipboard(data, position);
+                } catch {
+                    message.warning("无法读取剪贴板，请用 Ctrl+V 粘贴");
+                }
+            }
+        }
+    };
 
     const handleGenerateNode = useCallback(
         async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false, workflowOverride?: WorkflowRef, workflowInputs?: { mask?: string; size?: string; fieldValues?: Record<string, unknown> }) => {
@@ -6151,7 +6201,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         setContextMenu(null);
                         setNodeCreatePosition(screenToCanvas(event.clientX, event.clientY));
                     }}
-                    onContextMenu={preventCanvasContextMenu}
+                    onContextMenu={openCanvasContextMenu}
                     onDrop={handleDrop}
                 >
                     <CanvasStageContent select={selectVisibleNodeIds} render={renderStageContent} />
@@ -6177,6 +6227,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     {nodeCreatePosition ? (
                         <NodeCreateMenu
                             position={nodeCreatePosition}
+                            canvasSize={size}
                             onCreate={(type) => {
                                 createNode(type, nodeCreatePosition);
                                 setNodeCreatePosition(null);
@@ -6320,7 +6371,20 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {contextMenu ? (
                     <CanvasNodeContextMenu
-                        key={contextMenu.type === "node" ? contextMenu.nodeId : contextMenu.connectionId}
+                        key={contextMenu.type}
+                        onCanvasAction={handleCanvasMenu}
+                        hasCopiedNodes={Boolean(clipboardRef.current?.nodes.length)}
+                        onArrange={menuSelection.length > 1 ? (mode) => {
+                            setContextMenu(null);
+                            commitHistory();
+                            nodesRef.current = arrangeCanvasNodes(nodesRef.current, selectedNodeIds, mode);
+                            setNodes(nodesRef.current);
+                            commitHistory();
+                        } : undefined}
+                        onCollage={menuSelection.length > 1 && menuSelection.every(isReviewImage) ? () => {
+                            setContextMenu(null);
+                            void layoutImageNode(menuSelection);
+                        } : undefined}
                         menu={contextMenu}
                         layerCount={contextMenuNode?.metadata?.layers?.length}
                         onImageAction={isReviewImage(contextMenuNode ?? undefined) ? handleImageMenu : undefined}
@@ -6346,8 +6410,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         }}
                         onDelete={() => {
                             if (contextMenu.type === "node") {
-                                deleteNodes(new Set([contextMenu.nodeId]));
-                            } else {
+                                deleteNodes(menuSelection.length > 1 ? new Set(selectedNodeIds) : new Set([contextMenu.nodeId]));
+                            } else if (contextMenu.type === "connection") {
                                 deleteConnection(contextMenu.connectionId);
                             }
                             setContextMenu(null);
@@ -6523,7 +6587,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {upscaleNode?.metadata?.content ? <CanvasNodeUpscaleDialog dataUrl={upscaleNode.metadata.content} open={Boolean(upscaleNode)} onClose={() => setUpscaleNodeId(null)} onConfirm={(params) => void upscaleImageNode(upscaleNode!, params)} /> : null}
 
-                {layoutNode?.metadata?.content ? <CanvasNodeLayoutDialog dataUrl={layoutNode.metadata.content} open={Boolean(layoutNode)} onClose={() => setLayoutNodeId(null)} onConfirm={(params) => layoutImageNode(layoutNode, params)} /> : null}
+                {layoutNode?.metadata?.content ? <CanvasNodeLayoutDialog dataUrl={layoutNode.metadata.content} open={Boolean(layoutNode)} onClose={() => setLayoutNodeId(null)} onConfirm={(params) => layoutImageNode([layoutNode], params)} /> : null}
 
                 {previewNode?.metadata?.content ? (() => {
                     const group = getBatchGroupNodes(previewNode);
