@@ -5510,7 +5510,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const handleRetryNode = useCallback(
         async (node: CanvasNodeData) => {
             if (node.type === CanvasNodeType.Video && !node.metadata?.videoDraft && node.metadata?.videoDraftTaskId) return handleGenerateNode(node.id, "video", node.metadata.prompt || "", node.metadata.videoDraftTaskId, true);
-            const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
+            const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
+            const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || batchRoot || node;
             const retryWorkflowRef = node.metadata?.workflowRef;
             const batchPrimaryId = retryWorkflowRef && isCanvasImageNodeType(node.type) && node.metadata?.isBatchRoot ? node.metadata.primaryImageId : undefined;
             const retryTargetId = batchPrimaryId && nodesRef.current.some((item) => item.id === batchPrimaryId) ? batchPrimaryId : node.id;
@@ -5518,7 +5519,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const retryBatchRoot = retryBatchRootId ? nodesRef.current.find((item) => item.id === retryBatchRootId) : null;
             const retryMirrorsRoot = retryBatchRoot?.metadata?.primaryImageId === retryTargetId;
             const isPanorama = isPanoramaNodeType(node.type);
-            const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
             const savedImageMetadata = isCanvasImageNodeType(node.type) ? { ...batchRoot?.metadata, ...node.metadata } : undefined;
             const useCurrentImageInputs = node.type === CanvasNodeType.Image && node.metadata?.retryWithCurrentImageInputs === true;
             const generationType = useCurrentImageInputs ? undefined : savedImageMetadata?.generationType;
@@ -5584,7 +5584,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const retryReferenceImages =
                 useSavedImageMetadata && savedImageMetadata ? await resolveMetadataReferences(savedImageMetadata) : useReferenceImages ? (context?.referenceImages.length ? context.referenceImages : sourceNodeReferenceImages(batchRoot || sourceNode)) : [];
             if (useSavedImageMetadata && !nodesRef.current.some((item) => item.id === node.id && item.metadata?.clientTaskId === node.metadata?.clientTaskId && item.metadata?.status === node.metadata?.status)) return;
-            if ((useCurrentImageInputs && !context) || (useReferenceImages && !retryReferenceImages)) {
+            const missingBatchInput = batchRoot && useCurrentImageInputs && savedImageMetadata?.generationType === "edit" && !useReferenceImages;
+            if (missingBatchInput || (useCurrentImageInputs && !context) || (useReferenceImages && !retryReferenceImages)) {
                 message.error("参考图片已丢失，无法继续重试");
                 setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: "参考图片已丢失，无法继续重试" } } : item)));
                 return;
