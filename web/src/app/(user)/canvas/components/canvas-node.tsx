@@ -216,7 +216,6 @@ function InteractiveNode({
     const promptPanel = (!data.metadata?.layers?.length || Boolean(data.metadata?.pixelEditComposite)) && data.type !== CanvasNodeType.Config;
     const panelBottom = panelViewport ? panelViewport.y + (position.y + nodeHeight) * panelViewport.k : 0;
     const panelOffset = promptPanel && panelViewport ? editorOffset(panelBottom, viewportSize) : "0px";
-    const [hovered, setHovered] = useState(() => useCanvasStageStore.getState().hoveredNodeId === data.id);
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title || "");
@@ -227,14 +226,14 @@ function InteractiveNode({
     const isBatchRoot = isCanvasImageNodeType(data.type) && Boolean(data.metadata?.isBatchRoot) && batchCount > 1;
     const isBatchChild = isCanvasImageNodeType(data.type) && Boolean(data.metadata?.batchRootId);
     // 悬停高亮在节点内部订阅舞台 store：悬停换节点时只有相关的几个节点重渲染，页面不跟着重渲染。
-    const isHoverFocus = useNodeStage((state) => state.hoveredNodeId === data.id);
+    const hovered = useNodeStage((state) => state.hoveredNodeId === data.id);
     const isHoverRelated = useNodeStage((state) => relatedIdsByNodeId.get(state.hoveredNodeId ?? "")?.has(data.id) === true);
     const isRelated = isSelectionRelated || isHoverRelated;
-    const isActive = isConnectionTarget || isSelected || isFocusRelated || isHoverFocus;
+    const isActive = isConnectionTarget || isSelected || isFocusRelated || hovered;
     // 缩得很小时节点上的文字和手柄都看不清：没被悬停或选中的节点只保留内容本身，上千个节点同屏时轻得多。
     const shortText = canInlineText(data);
     const plainImage = data.type === CanvasNodeType.Image && hasImageContent && !isBatchRoot && !isBatchChild && !data.metadata?.layers?.length;
-    const idle = !hovered && !isActive && !isConnecting && !isEditingContent && !isEditingTitle && !referenceSelectionState && !showPanel && !resizeSize;
+    const idle = !isActive && !isConnecting && !isEditingContent && !isEditingTitle && !referenceSelectionState && !showPanel && !resizeSize;
     const idlePreview = idle && !isRelated && (shortText || plainImage);
     const compactViewport = useCompactViewport(!idlePreview);
     const compact = idlePreview || (compactViewport && idle);
@@ -442,8 +441,8 @@ function InteractiveNode({
                     background: theme.node.fill, borderColor: theme.node.stroke,
                     color: data.metadata?.content ? theme.node.text : theme.node.placeholder,
                 }}
-                onMouseEnter={() => { setHovered(true); onHoverStart(data.id); }}
-                onMouseLeave={() => { setHovered(false); onHoverEnd(data.id); }}
+                onMouseEnter={() => onHoverStart(data.id)}
+                onMouseLeave={() => onHoverEnd(data.id)}
                 onMouseDown={(event) => onMouseDown(event, data.id)}
                 onDoubleClick={(event) => { event.stopPropagation(); setIsEditingContent(true); }}
                 onContextMenu={(event) => onContextMenu(event, data.id)}
@@ -466,12 +465,8 @@ function InteractiveNode({
                 transition: "box-shadow 200ms ease",
                 contain: "layout style",
             }}
-            onMouseEnter={() => {
-                setHovered(true);
-                onHoverStart(data.id);
-            }}
+            onMouseEnter={() => onHoverStart(data.id)}
             onMouseLeave={() => {
-                setHovered(false);
                 if (!isEditingContent && !isEditingTitle && !resizeRef.current.isResizing) setInteractive(false);
                 onHoverEnd(data.id);
             }}

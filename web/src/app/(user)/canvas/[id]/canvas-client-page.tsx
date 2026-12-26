@@ -28,11 +28,11 @@ import { nanoid } from "nanoid";
 import { clearedImageOrigin, clipboardSourceUrl, getDataUrlByteSize, matchesImageImport, MAX_IMPORTED_IMAGE_BYTES, readImageMeta, safeWebUrl, webSource } from "@/lib/image-utils";
 import { canvasThemes, DEFAULT_CANVAS_BACKGROUND, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
-import { isKIEKlingV3Config, kieKlingOmniVariant } from "@/components/video-settings-panel";
+import { isAPIMartKlingV3Config, isKIEKlingV3Config, kieKlingOmniVariant } from "@/components/video-settings-panel";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { buildRegionReference, canvasImageFile, composeDataUrls, cropDataUrl, layoutCollage, layoutImage, splitDataUrl, upscaleDataUrl, visibleCanvasImage, type ImageLayout } from "../utils/canvas-image-data";
+import { buildRegionReference, canvasImageFile, composeDataUrls, cropDataUrl, layoutCollage, layoutImage, maxCollageImages, splitDataUrl, upscaleDataUrl, visibleCanvasImage, type ImageLayout } from "../utils/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { captureVideoFrame, type VideoFramePosition } from "../utils/canvas-video-frame";
 import { PANORAMA_IMAGE_SIZE, PANORAMA_NODE_SIZE, buildPanoramaPrompt, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
@@ -2885,10 +2885,22 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const handleConfigNodeChange = useCallback((nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {
         const node = nodesRef.current.find((item) => item.id === nodeId);
         const type = node?.type;
-        if ((node?.type === CanvasNodeType.Video || (node?.type === CanvasNodeType.Config && node.metadata?.generationMode === "video"))
-            && patch && ("firstFrameNodeId" in patch || "lastFrameNodeId" in patch || "klingImageNodeIds" in patch)) {
+        const isVideo = node?.type === CanvasNodeType.Video || (node?.type === CanvasNodeType.Config && node.metadata?.generationMode === "video");
+        if (isVideo && patch && ("model" in patch || "channelId" in patch || "workflowRef" in patch)) {
+            const meta = { ...node.metadata, ...patch };
+            const config = canvasModelConfig(effectiveConfig, "video", meta);
+            if (!meta.workflowRef && usesKlingFrameList(config)) {
+                if (meta.firstFrameNodeId || meta.lastFrameNodeId) {
+                    patch = { ...patch, klingImageNodeIds: [meta.firstFrameNodeId, meta.lastFrameNodeId].filter((id): id is string => Boolean(id)), firstFrameNodeId: undefined, lastFrameNodeId: undefined };
+                }
+            } else if (meta.klingImageNodeIds?.length && (meta.workflowRef || supportsVideoFrameReferences(config.model, channelProtocolForConfig(config)))) {
+                const [firstFrameNodeId, lastFrameNodeId] = meta.klingImageNodeIds;
+                patch = { ...patch, firstFrameNodeId, lastFrameNodeId, klingImageNodeIds: undefined };
+            }
+        }
+        if (isVideo && patch && ("firstFrameNodeId" in patch || "lastFrameNodeId" in patch || "klingImageNodeIds" in patch)) {
             const metadata = { ...node.metadata, ...patch };
-            const frames = "klingImageNodeIds" in patch ? metadata.klingImageNodeIds ?? [] : [metadata.firstFrameNodeId, metadata.lastFrameNodeId];
+            const frames = metadata.klingImageNodeIds ?? [metadata.firstFrameNodeId, metadata.lastFrameNodeId];
             const links = connectionsRef.current;
             const ids = getContextResourceNodes(nodeId, nodesRef.current, links).map(item => item.id);
             const pinned = new Set(frames.filter((id): id is string => Boolean(id && ids.includes(id))));
@@ -2901,7 +2913,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 value !== undefined && (key === "size" || key === (type === CanvasNodeType.Image ? "quality" : "vquality"))));
             if (Object.keys(settings).length) updateGenerationDefaults(type, settings);
         }
-    }, [applyPanelConnections]);
+    }, [applyPanelConnections, effectiveConfig]);
 
     const handleDirectorProjectChange = useCallback(
         (project: unknown) => {
@@ -3541,17 +3553,32 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         if (!node?.metadata?.content) return;
         setLayoutNodeId(null);
         const hideLoading = message.loading("正在本地排版...", 0);
+        const token = useUserStore.getState().token;
+        const uploadedKeys: string[] = [];
+        const currentSources = () => {
+            if (!containerRef.current || token !== useUserStore.getState().token) throw new Error("画布或账号已切换");
+            const byId = new Map(nodesRef.current.map(item => [item.id, item]));
+            return sources.map(source => {
+                const current = byId.get(source.id);
+                if (!current || current.metadata?.content !== source.metadata?.content) throw new Error("原图片已删除或替换");
+                return current;
+            });
+        };
         try {
             const layout = params
                 ? await layoutImage(node.metadata.layers?.length ? await visibleCanvasImage(node) : node.metadata.content, params)
                 : await layoutCollage(sources);
-            const [layerImages, image] = await Promise.all([
-                Promise.all(layout.layers.map(async (layer) => {
-                    const uploaded = await uploadImage(layer.dataUrl);
-                    return { ...uploaded, content: uploaded.url };
-                })),
-                uploadImage(layout.dataUrl),
-            ]);
+            currentSources();
+            // 一次上传失败时等其余上传结束，再回收本次已写入的所有文件。
+            const uploads = await Promise.allSettled([layout, ...layout.layers].map(async ({ dataUrl }) => {
+                const uploaded = await uploadImage(dataUrl, { token });
+                uploadedKeys.push(uploaded.storageKey);
+                return { ...uploaded, content: uploaded.url };
+            }));
+            const [image, ...layerImages] = uploads.map(result => {
+                if (result.status === "rejected") throw result.reason;
+                return result.value;
+            });
             const layers = buildCanvasNodeLayers(layerImages, layout.layers.map((layer) => layer.title));
             const size = fitNodeSize(layout.width, layout.height, 640, 640);
             const childId = nanoid();
@@ -3567,9 +3594,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     layers,
                 },
             };
-            const sourceIds = new Set(sources.map((source) => source.id));
-            const current = nodesRef.current.filter((item) => sourceIds.has(item.id));
-            if (current.length !== sources.length) throw new Error("原节点已删除");
+            const current = currentSources();
             const rightmost = current.reduce((a, b) => a.position.x + a.width >= b.position.x + b.width ? a : b);
             setNodes((prev) => [...prev, ...placeImageResults(prev, rightmost.id, child)]);
             const links = sources.map((source) => ({ id: nanoid(), fromNodeId: source.id, toNodeId: childId }));
@@ -3578,6 +3603,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setDialogNodeId(childId);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "本地排版失败");
+            if (uploadedKeys.length) await deleteStoredImages(uploadedKeys, token).catch(() => message.error("排版未完成，临时图片回收失败"));
         } finally {
             hideLoading();
         }
@@ -4136,8 +4162,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 try {
                     const data = new DataTransfer();
                     for (const item of await navigator.clipboard.read()) {
-                        const type = item.types.find((type) => type.startsWith("image/"));
-                        if (type) data.items.add(new File([await item.getType(type)], "clipboard.png", { type }));
+                        const type = item.types.find(type => type.startsWith("video/")) ?? item.types.find(type => type.startsWith("image/"));
+                        if (type) data.items.add(new File([await item.getType(type)], "clipboard." + type.split("/")[1], { type }));
                         else if (item.types.includes("text/plain")) data.setData("text/plain", await (await item.getType("text/plain")).text());
                     }
                     await pasteSystemClipboard(data, position);
@@ -5817,18 +5843,28 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         const video = containerRef.current?.querySelector<HTMLVideoElement>(`[data-node-id="${CSS.escape(nodeId)}"] video`);
         if (source?.type !== CanvasNodeType.Video || !source.metadata?.content || !video) return message.error("无法截取该画面，请重试");
         const draft = continueVideo ? createCanvasNode(CanvasNodeType.Video, source.position, { model: source.metadata.model, channelId: source.metadata.channelId, workflowRef: source.metadata.workflowRef }) : null;
+        let klingFrames = false;
         if (draft) {
             const generationConfig = buildGenerationConfig(effectiveConfig, draft, "video");
-            if (!draft.metadata?.workflowRef && !supportsVideoFrameReferences(generationConfig.model, channelProtocolForConfig(generationConfig))) return message.error("当前视频模型不支持首帧，请先切换模型");
+            klingFrames = !draft.metadata?.workflowRef && usesKlingFrameList(generationConfig);
+            if (!draft.metadata?.workflowRef && !klingFrames && !supportsVideoFrameReferences(generationConfig.model, channelProtocolForConfig(generationConfig))) return message.error("当前视频模型不支持首帧，请先切换模型");
         }
         const request = Symbol();
         videoFrameRequestsRef.current.set(nodeId, request);
         const sourceContent = source.metadata.content;
         const currentTime = video.currentTime;
+        const token = useUserStore.getState().token;
+        const currentSource = () => {
+            if (videoFrameRequestsRef.current.get(nodeId) !== request || !containerRef.current || token !== useUserStore.getState().token) return;
+            return nodesRef.current.find(item => item.id === nodeId && item.type === CanvasNodeType.Video && item.metadata?.content === sourceContent);
+        };
+        let pendingKey: string | undefined;
         try {
-            const image = await uploadImage(await captureVideoFrame(sourceContent, position, currentTime));
-            if (videoFrameRequestsRef.current.get(nodeId) !== request || !containerRef.current) return;
-            const current = nodesRef.current.find((item) => item.id === nodeId && item.type === CanvasNodeType.Video && item.metadata?.content === sourceContent);
+            const blob = await captureVideoFrame(sourceContent, position, currentTime);
+            if (!currentSource()) return;
+            const image = await uploadImage(blob, { token });
+            pendingKey = image.storageKey;
+            const current = currentSource();
             if (!current) return;
             const size = fitNodeSize(image.width, image.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
             const x = current.position.x + current.width + 96;
@@ -5843,7 +5879,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const addedConnections = [{ id: nanoid(), fromNodeId: nodeId, toNodeId: frame.id }];
             if (draft) {
                 draft.position = { x: x + size.width + 96, y };
-                draft.metadata = { ...draft.metadata, firstFrameNodeId: frame.id, klingImageNodeIds: [frame.id] };
+                draft.metadata = { ...draft.metadata, ...(klingFrames ? { klingImageNodeIds: [frame.id] } : { firstFrameNodeId: frame.id }) };
                 addedNodes.push(draft);
                 addedConnections.push({ id: nanoid(), fromNodeId: frame.id, toNodeId: draft.id });
             }
@@ -5856,12 +5892,14 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 setSelectedConnectionId(null);
                 setDialogNodeId(selectedId);
             });
+            pendingKey = undefined;
             if (draft) focusNode(draft.id);
             message.success(draft ? "已创建续拍节点，请输入提示词" : "已生成图片节点");
         } catch {
             if (videoFrameRequestsRef.current.get(nodeId) === request) message.error("无法截取该画面，请重试");
         } finally {
             if (videoFrameRequestsRef.current.get(nodeId) === request) videoFrameRequestsRef.current.delete(nodeId);
+            if (pendingKey) await deleteStoredImages([pendingKey], token).catch(() => message.error("截帧未完成，临时图片回收失败"));
         }
     }, [commitHistory, effectiveConfig, focusNode, message]);
 
@@ -6406,11 +6444,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         onArrange={menuSelection.length > 1 ? (mode) => {
                             setContextMenu(null);
                             commitHistory();
-                            nodesRef.current = arrangeCanvasNodes(nodesRef.current, selectedNodeIds, mode);
-                            setNodes(nodesRef.current);
-                            commitHistory();
+                            setNodes(previous => arrangeCanvasNodes(previous, selectedNodeIds, mode));
                         } : undefined}
-                        onCollage={menuSelection.length > 1 && menuSelection.every(isReviewImage) ? () => {
+                        onCollage={menuSelection.length > 1 && menuSelection.length <= maxCollageImages && menuSelection.every(isReviewImage) ? () => {
                             setContextMenu(null);
                             void layoutImageNode(menuSelection);
                         } : undefined}
@@ -7902,6 +7938,10 @@ function isCanvasAgentKlingV3(key: string) {
 
 function isCanvasAgentKlingV26(key: string) {
     return key.includes("kling-v2-6") || key.includes("kling-2-6");
+}
+
+function usesKlingFrameList(config: AiConfig) {
+    return isAPIMartKlingV3Config(config, config.model) || isKIEKlingV3Config(config, config.model);
 }
 
 function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasNodeGenerationMode): AiConfig {

@@ -108,11 +108,11 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
         ? imageToolSuggestion(prompt, mentionReferences[0]?.label || "图片1") : undefined;
     const editAction = editSuggestion && (
         <ProductImageAction key={`action-${node.id}`} suggestion={editSuggestion}
-            onMaskEdit={() => {
+            onMaskEdit={text => {
                 if (confirmationRef.current) return;
                 confirmationRef.current = true;
                 setExpanded(false);
-                setConfirmation({ nodeId: node.id, prompt: prompt.trim(), maskEdit: true });
+                setConfirmation({ nodeId: node.id, prompt: text, maskEdit: true });
             }}
             onGenerate={prompts => { setExpanded(false); onProductImages(node, prompts); }} />
     );

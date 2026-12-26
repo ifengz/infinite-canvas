@@ -85,6 +85,55 @@ func TestImageEditMaskFeathersInsideSelection(t *testing.T) {
 	}
 }
 
+func TestImageEditMaskCompositeFeathersIrregularSelection(t *testing.T) {
+	encode := func(img image.Image) []byte {
+		var buffer bytes.Buffer
+		if err := png.Encode(&buffer, img); err != nil {
+			t.Fatal(err)
+		}
+		return buffer.Bytes()
+	}
+	bounds := image.Rect(0, 0, 32, 32)
+	original := image.NewNRGBA(bounds)
+	generated := image.NewNRGBA(bounds)
+	mask := image.NewAlpha(bounds)
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			original.SetNRGBA(x, y, color.NRGBA{R: 255, A: 255})
+			generated.SetNRGBA(x, y, color.NRGBA{B: 255, A: 255})
+			if x >= 5 && x < 27 && y >= 5 && y < 27 && (x < 20 || y < 20) {
+				mask.SetAlpha(x, y, color.Alpha{A: 255})
+			}
+		}
+	}
+	result, _, err := (&ImageEditMask{Original: encode(original), Mask: encode(mask)}).Composite("data:image/png;base64," + base64.StdEncoding.EncodeToString(encode(generated)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fetchImageSource(result, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		point     image.Point
+		red, blue uint32
+	}{
+		{image.Pt(4, 12), 255, 0},
+		{image.Pt(5, 12), 102, 153},
+		{image.Pt(10, 12), 0, 255},
+		{image.Pt(24, 24), 255, 0},
+	} {
+		r, _, b, a := output.At(tc.point.X, tc.point.Y).RGBA()
+		if r>>8 != tc.red || b>>8 != tc.blue || a>>8 != 255 {
+			t.Errorf("%v: got (%d,%d,%d), want (%d,%d,255)", tc.point, r>>8, b>>8, a>>8, tc.red, tc.blue)
+		}
+	}
+}
+
 func TestImageChannelFailure(t *testing.T) {
 	// 状态码和文案取自线上图片记录：Grsai 的负载、余额类故障多数是 HTTP 200 包着错误体，少数是 HTTP 400。
 	for _, test := range []struct {

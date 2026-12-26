@@ -5,6 +5,7 @@ import { imageToolSuggestion, productImageDraft } from "@/lib/image-reference-pr
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
 import { buildCanvasAgentSkillPrompt } from "../agent/canvas-agent-skills";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
+import { buildNodeGenerationContext } from "../components/canvas-node-generation";
 import { availableCanvasReferences, buildAllCanvasResourceReferences, remapPromptReferences } from "./canvas-resource-references";
 import { mediaPromptReferences, preservePromptReferences, promptIssue, togglePromptLine, visualPresets } from "./canvas-visual-prompt";
 
@@ -46,6 +47,21 @@ test("reorder follows node identity, disconnect cannot silently reuse a number",
     const broken = remapPromptReferences(prompt, before, after.slice(0, 1));
     assert.match(promptIssue(broken, after), /断开/);
     assert.match(promptIssue(prompt, before), /图片12/);
+});
+
+test("old continuation drafts never repeat the same frame as a reference, while Kling keeps its ordered list", () => {
+    const links = ["front", "side"].map(id => ({ id, fromNodeId: id, toNodeId: "target" }));
+    const video = { ...nodes[2], type: CanvasNodeType.Video, metadata: { klingImageNodeIds: ["front", "side"] } };
+    const kling = buildNodeGenerationContext("target", [nodes[0], nodes[1], video], links, "");
+    assert.deepEqual(kling.referenceImages.map(image => image.id), ["front", "side"]);
+    assert.equal(kling.firstFrame, null);
+    const metadata = { ...video.metadata, firstFrameNodeId: "front", lastFrameNodeId: "side" };
+    for (const target of [{ ...video, metadata }, { ...video, type: CanvasNodeType.Config, metadata: { ...metadata, generationMode: "video" as const, composerContent: "描述" } }]) {
+        const context = buildNodeGenerationContext("target", [nodes[0], nodes[1], target], links, "描述");
+        assert.deepEqual(context.referenceImages, []);
+        assert.equal(context.firstFrame?.id, "front");
+        assert.equal(context.lastFrame?.id, "side");
+    }
 });
 
 test("adding a numbered image keeps the pinned first frame in the product role", () => {

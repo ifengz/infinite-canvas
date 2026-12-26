@@ -72,6 +72,8 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
     const savedRef = useRef(new Set<string>());
     const [savedVersion, setSavedVersion] = useState(0); // 触发保存状态 UI 刷新
     const activeImage = images[activeIndex] || images[0] || null;
+    const activeImageIdRef = useRef(activeImage?.id);
+    activeImageIdRef.current = activeImage?.id;
 
     const [size, setSize] = useState({ width: 0, height: 0 }); // 工作画布 = 编辑区容器尺寸
     const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
@@ -448,19 +450,25 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         for (const { img, snapshot } of snapshots) {
             if (firstImage && img === currentImages[0]) continue;
             const base = snapshot.layers[0];
-            void readImageMeta(img.dataUrl).then(({ width, height }) => {
+            void loadImage(img.dataUrl).then(({ naturalWidth: width, naturalHeight: height }) => {
                 if (usePixelEditorStore.getState().images !== currentImages) return;
                 const fit = fitToStage(width, height, snapshot.size);
                 if (Math.abs(base.width - fit.width) <= 1 && Math.abs(base.height - fit.height) <= 1) return;
                 const corrected = { ...base, ...fit };
-                const correct = (layers: PixelEditLayer[]) => layers[0] === base ? [corrected, ...layers.slice(1)] : layers;
+                const correct = (layers: PixelEditLayer[]) => {
+                    const layer = layers[0];
+                    if (!layer || layer.id !== base.id || layer.dataUrl !== base.dataUrl || layer.width !== base.width || layer.height !== base.height || layer.canvas) return layers;
+                    return [{ ...layer, width: fit.width, height: fit.height, x: layer.x === base.x ? fit.x : layer.x, y: layer.y === base.y ? fit.y : layer.y }, ...layers.slice(1)];
+                };
                 const saved = statesRef.current.get(img.id);
                 if (saved) saved.layers = correct(saved.layers);
                 initialStatesRef.current.set(img.id, fingerprint({ ...snapshot, layers: [corrected] }));
-                setLayers(correct);
+                if (activeImageIdRef.current === img.id) setLayers(correct);
+            }).catch(() => {
+                if (usePixelEditorStore.getState().images === currentImages) setError(`${img.title || "图片"}读取失败，请关闭后重试`);
             });
         }
-    }, [images, stageSize]);
+    }, [images, loadImage, stageSize]);
     // 有可用尺寸时在预热阶段准备图层，直接点击时复用同一初始化流程。
     useLayoutEffect(() => {
         usePixelEditorStore.getState().setInitHook(doInit);

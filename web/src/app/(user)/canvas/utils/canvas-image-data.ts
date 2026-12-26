@@ -232,6 +232,7 @@ function layoutBackground(width: number, height: number, background: string) {
 }
 
 const collageSide = 2000;
+export const maxCollageImages = Math.floor(maxLayerPixels / (collageSide * collageSide)) - 1;
 
 export function collageImageRect(total: number, index: number, imageWidth: number, imageHeight: number) {
     const columns = Math.ceil(Math.sqrt(total));
@@ -252,7 +253,7 @@ export function collageImageRect(total: number, index: number, imageWidth: numbe
 
 export async function layoutCollage(nodes: CanvasNodeData[]) {
     const side = collageSide;
-    if ((nodes.length + 1) * side * side > maxLayerPixels) throw new Error("为支持 PSD 导出，一次最多拼接 15 张图片");
+    if (nodes.length > maxCollageImages) throw new Error(`为支持 PSD 导出，一次最多拼接 ${maxCollageImages} 张图片`);
     const { merged, layers } = layoutBackground(side, side, "#ffffff");
     const foreground = surface(side, side);
     foreground.imageSmoothingQuality = "high";

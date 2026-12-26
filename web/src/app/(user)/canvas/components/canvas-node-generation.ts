@@ -158,6 +158,8 @@ function buildCanvasVideoAdvancedContext(sourceNode: CanvasNodeData | undefined,
     const textNodeIds = new Set<string>();
     const referenceNodeIds = new Set<string>();
     const klingImageReferences = (sourceNode?.metadata?.klingImageNodeIds || [])
+        // 旧续拍草稿可能同时记录同一帧。普通首尾帧由 readFrameReferences 单独传递。
+        .filter(id => id !== sourceNode?.metadata?.firstFrameNodeId && id !== sourceNode?.metadata?.lastFrameNodeId)
         .map((nodeId) => {
             referenceNodeIds.add(nodeId);
             return inputByNodeId.get(nodeId)?.image || null;
