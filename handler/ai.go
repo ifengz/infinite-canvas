@@ -241,14 +241,14 @@ func proxyParsedAIRequest(w http.ResponseWriter, r *http.Request, path string, s
 		}
 	}
 	if credits > 0 {
-		if err := service.ConsumeUserCredits(user.ID, modelName, credits, upstreamPath); err != nil {
+		if err := service.ConsumeRequestCredits(user.ID, modelName, credits, upstreamPath, canvasImageTaskID(w)); err != nil {
 			FailError(w, err)
 			return
 		}
 	}
 	refund := sync.OnceFunc(func() {
 		if credits > 0 && ctx.Err() == nil {
-			if err := service.RefundUserCredits(user.ID, modelName, credits, upstreamPath); err != nil {
+			if err := service.RefundUserCredits(user.ID, modelName, credits, upstreamPath, canvasImageTaskID(w)); err != nil {
 				log.Printf("AI proxy refund credits failed: user=%s model=%s credits=%g err=%v", user.ID, modelName, credits, err)
 			} else if imageTask {
 				recorder.charged = false

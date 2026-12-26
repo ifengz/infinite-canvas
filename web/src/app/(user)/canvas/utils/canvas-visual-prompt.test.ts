@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultConfig } from "@/stores/use-config-store";
 import { imageToolSuggestion, productImageDraft } from "@/lib/image-reference-prompt";
-import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
-import { buildCanvasAgentSkillPrompt } from "../agent/canvas-agent-skills";
+import { buildCanvasAgentContext, canvasAgentView, canvasAgentWindow, canvasCornerImage } from "../agent/canvas-agent-context";
+import { buildCanvasAgentSkillPrompt, referenceStyleIntent } from "../agent/canvas-agent-skills";
+import { deduplicateCanvasImageCalls, normalizeCanvasAgentAction } from "../agent/canvas-agent-tools";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { buildNodeGenerationContext } from "../components/canvas-node-generation";
 import { availableCanvasReferences, buildAllCanvasResourceReferences, remapPromptReferences } from "./canvas-resource-references";
@@ -109,4 +110,82 @@ test("director and inspection prompts respect the selected skill", () => {
     assert.match(buildCanvasAgentSkillPrompt("video", "品牌宣传片", context), /【导演调度】/);
     assert.match(buildCanvasAgentSkillPrompt("review", "成品验收", context), /【成品验收】只读检查/);
     assert.doesNotMatch(buildCanvasAgentSkillPrompt("video", "品牌宣传片", context, "自选规则"), /【导演调度】/);
+});
+
+test("视野按缩放和平移剔除屏外、边缘和折叠子图，重复读取不会改变顺序", () => {
+    const layout = [99, 100, 440, 500, 900].map((x, i) => ({ ...nodes[i], position: { x, y: 80 }, width: 1 }));
+    const read = () => canvasAgentView(layout, new Set(["side"]), { x: -200, y: -100, k: 2 }, { width: 800, height: 600 });
+    assert.deepEqual(read(), { x: 100, y: 50, width: 400, height: 300, zoom: 2, visibleNodeIds: ["target"], visibleCount: 1 });
+    assert.deepEqual(read(), read());
+    const many = Array.from({ length: 160 }, (_, index) => ({ ...nodes[0], id: String(index) }));
+    const result = canvasAgentWindow([...many, ...layout], ["leaf", "leaf"], read());
+    assert.deepEqual(result.orderedNodes.slice(0, 2).map(n => n.id), ["leaf", "target"]);
+    assert.equal(result.includedIds.size, 120);
+});
+
+test("只有明确且唯一的画布方位才自动附图，截断或多解时拒绝猜图", () => {
+    const view = canvasAgentView(nodes, new Set(), { x: 0, y: 0, k: 1 }, { width: 400, height: 300 });
+    const context = buildCanvasAgentContext({ projectId: "project", projectTitle: "test", nodes, selectedNodeIds: [], connections: [], view, config: defaultConfig, autoGenerateMedia: false,
+        agentState: { phase: "intake", approvedNodeIds: [], referenceNodeIds: [], pendingTaskIds: [], completedTaskIds: [] } });
+    context.nodes[0].bounds.x = 250;
+    assert.equal(canvasCornerImage("分析画布右上角的商品图", context), "front");
+    assert.equal(canvasCornerImage("分析商品右上角的标识", context), undefined);
+    assert.equal(canvasCornerImage("画布右上角和左下角", context), undefined);
+    assert.equal(canvasCornerImage("画布右上角", { ...context, view: { ...view, visibleCount: 121 } }), undefined);
+    context.nodes[1].bounds.x = 230;
+    assert.equal(canvasCornerImage("画布右上角", context), undefined);
+});
+
+test("两种视觉框与手绘矩形归一化结果一致，拒绝越界、空框、混用坐标", () => {
+    const parse = (box: object) => normalizeCanvasAgentAction("edit_image_region", { nodeId: "target", prompt: "绿色", ...box }).arguments;
+    const regions = [{ x: 0.1, y: 0.2, width: 0.4, height: 0.6 }];
+    const qwen = { bbox_2d: [100, 200, 500, 800] };
+    const gemini = { box_2d: [200, 100, 800, 500] };
+    assert.deepEqual(parse(qwen), parse(gemini));
+    assert.deepEqual(parse(qwen).regions, regions);
+    assert.equal(parse(qwen).fromVision, true);
+    assert.deepEqual(parse({ regions }).regions, regions);
+    for (const invalid of [{}, { ...qwen, ...gemini }, { ...qwen, regions }, { regions: [] }, { box_2d: [0, 10, 0, 30] },
+        { bbox_2d: [-1, 1, 2, 3] }, { box_2d: [4, 6, 5, 2] }, { bbox_2d: [0, 0, 1001, 30] }, { bbox_2d: [1, 2, 3] }, { box_2d: [1, 2, "42", 50] }]) {
+        assert.throws(() => parse(invalid));
+    }
+});
+
+test("单轮并发、协议重试和等价视觉框只提交一次，新消息、不同选区及不同参考顺序独立执行", async () => {
+    const signal = new AbortController().signal;
+    let calls = 0;
+    const run = async () => ({ ok: true, nodeId: String(++calls) });
+    const execute = deduplicateCanvasImageCalls(run);
+    const box = (region: object) => normalizeCanvasAgentAction("edit_image_region", { nodeId: "front", prompt: "换色", ...region });
+    const qwen = box({ bbox_2d: [100, 200, 500, 800] });
+    const gemini = box({ box_2d: [200, 100, 800, 500] });
+    const [first, second] = await Promise.all([execute(qwen, signal), execute(gemini, signal)]);
+    assert.equal(first, second);
+    assert.equal(await execute(qwen, signal), first);
+    await execute(box({ bbox_2d: [110, 200, 500, 800] }), signal);
+    await deduplicateCanvasImageCalls(run)(qwen, signal);
+    assert.equal(calls, 3);
+    const transfer = (sourceNodeIds: string[]) => normalizeCanvasAgentAction("edit_image", { sourceNodeIds, prompt: "迁移光线" });
+    await Promise.all([execute(transfer(["front", "side"]), signal), execute(transfer(["front", "side"]), signal)]);
+    await execute(transfer(["side", "front"]), signal);
+    assert.equal(calls, 5);
+    const read = normalizeCanvasAgentAction("get_canvas_summary", {});
+    await execute(read, signal);
+    await execute(read, signal);
+    assert.equal(calls, 7);
+});
+
+test("按需提取和迁移风格，普通对话和用户指定的 Skill 优先", () => {
+    for (const text of ["只提取参考图风格，不要生成", "分析参考图的风格", "对照参考图做风格纠偏", "如何借用图片风格"]) {
+        assert.equal(referenceStyleIntent(text), "inspect");
+    }
+    assert.equal(referenceStyleIntent("把第二张的风格用到第一张"), "apply");
+    assert.equal(referenceStyleIntent("提取参考图风格并生成一张，别修改商品"), "apply");
+    for (const text of ["风格不变只改颜色", "不要分析配色", "分析视频风格", "修改标题", "画布整理"]) assert.equal(referenceStyleIntent(text), undefined);
+    const context = buildCanvasAgentContext({ projectId: "p", projectTitle: "test", nodes, selectedNodeIds: ["front"], connections: [], config: defaultConfig, autoGenerateMedia: false,
+        agentState: { phase: "intake", approvedNodeIds: [], referenceNodeIds: [], pendingTaskIds: [], completedTaskIds: [] } });
+    const prompt = () => buildCanvasAgentSkillPrompt("intake", "提取风格", context);
+    assert.equal(prompt().split("【参考图风格提取】").length, 2);
+    assert.equal(prompt(), prompt());
+    assert.doesNotMatch(buildCanvasAgentSkillPrompt("intake", "提取风格", context, "自选"), /【参考图风格提取】/);
 });

@@ -27,7 +27,7 @@ export const IMAGE_SKILL = String.raw`
 - upscale_image：按长边像素放大，targetLongEdge 不超过 4096，algorithm 默认 high。
 - split_image：按归一化切分线切成多张，自动生成子节点和来源连线。
 - angle_image：基于已有图片重新生成新视角；prompt 描述机位变化，角度参数与画布界面一致。
-- edit_image_region：局部改图，传入一个或多个 0-1 归一化矩形框住要改的位置，prompt 只描述区域里的变化。
+- edit_image_region：只修改图片内一个物体时，先在本轮附图上定位目标，按原图完整画幅传 Qwen3-VL bbox_2d 或 Gemini box_2d。用户指定的选区或多个区域可用 0-1 的 regions。目标不唯一、看不到原图或无法可靠框选时，请用户点选、涂选或补图，禁止猜坐标。prompt 只描述区域里的变化。
 
 crop_image / layout_image / upscale_image / split_image 是本地处理，不消耗生成任务；angle_image / edit_image_region 与 edit_image 一样按 Agent 自动生成设置决定是否提交。
 

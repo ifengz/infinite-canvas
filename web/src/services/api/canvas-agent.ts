@@ -10,6 +10,7 @@ import type { CanvasAgentToolDefinition } from "@/app/(user)/canvas/agent/canvas
 import { CANVAS_AGENT_COMPACTION_PREFIX, calibrateCanvasAgentTokenEstimate, estimateCanvasAgentInputTokens } from "@/app/(user)/canvas/agent/canvas-agent-memory";
 
 export type CanvasAgentModelTurn = {
+    imageInputOmitted?: boolean;
     content: string;
     reasoningContent?: string;
     responseItems?: unknown[];
@@ -140,6 +141,7 @@ export async function requestCanvasAgentTurn(input: RequestCanvasAgentTurnInput)
         };
     });
     let toolMode = input.toolMode;
+    let imageInputOmitted = false;
     let requestError: unknown;
 
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -183,11 +185,12 @@ export async function requestCanvasAgentTurn(input: RequestCanvasAgentTurnInput)
             try {
                 input.onContextUsage?.({ tokens: estimateCanvasAgentInputTokens({ systemPrompt, messages: [...messages, { role: "assistant", ...message }], tools }, canvasAgentTokenCalibrationKey(requestConfig)) });
             } catch { /* 用量展示不影响返回 */ }
-            return { ...message, toolMode };
+            return { ...message, toolMode, imageInputOmitted };
         } catch (error) {
             requestError = error;
             if (isCanvasAgentContextLimitError(error)) throw error;
             if (hasImageContent(messages) && isImageCompatibilityError(error)) {
+                imageInputOmitted = true;
                 messages = stripImageContent(messages);
                 continue;
             }

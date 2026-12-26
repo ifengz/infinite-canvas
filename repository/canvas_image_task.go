@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/tigerowo/infinite-canvas/model"
 	"gorm.io/gorm"
 )
@@ -349,11 +350,39 @@ func FailInterruptedCanvasTasks(now string) error {
 	if err != nil {
 		return err
 	}
-	for _, task := range []any{&model.CanvasImageTask{}, &model.CanvasAudioTask{}} {
-		if err := db.Model(task).
-			Where("status IN ?", []string{"queued", "processing", "running", "in_progress"}).
-			Where("workflow_ref = '' OR workflow_ref IS NULL").
-			Updates(map[string]any{"status": "failed", "error": "服务重启，任务中断", "completed_at": now, "updated_at": now}).Error; err != nil {
+	interrupted := func(tx *gorm.DB) *gorm.DB {
+		return tx.Where("status IN ?", []string{"queued", "processing", "running", "in_progress"}).
+			Where("workflow_ref = '' OR workflow_ref IS NULL")
+	}
+	updates := map[string]any{"status": "failed", "error": "服务重启，任务中断", "completed_at": now, "updated_at": now}
+	if err := db.Model(&model.CanvasAudioTask{}).Scopes(interrupted).Updates(updates).Error; err != nil {
+		return err
+	}
+	var tasks []model.CanvasImageTask
+	if err := db.Scopes(interrupted).Select("id", "user_id", "model").Find(&tasks).Error; err != nil {
+		return err
+	}
+	updates["credits"] = 0
+	for _, task := range tasks {
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			claim := tx.Model(&task).Scopes(interrupted).Updates(updates)
+			if claim.Error != nil || claim.RowsAffected == 0 {
+				return claim.Error
+			}
+			// 排队时的报价可能还没扣款，上游失败也可能已退款。只退这笔任务的净扣款。
+			var amount float64
+			err := tx.Model(&model.CreditLog{}).Select("ROUND(-COALESCE(SUM(amount), 0), 2)").
+				Where("user_id = ? AND related_id = ? AND type IN ?", task.UserID, task.ID, []model.CreditLogType{model.CreditLogTypeAIConsume, model.CreditLogTypeAIRefund}).
+				Scan(&amount).Error
+			if err != nil || amount <= 0 {
+				return err
+			}
+			return refundWithLog(tx, model.CreditLog{
+				ID: "credit-" + uuid.NewString(), UserID: task.UserID, RelatedID: task.ID,
+				Type: model.CreditLogTypeAIRefund, Amount: amount, CreatedAt: now,
+				Remark: "服务重启，图片任务中断返还 " + task.Model,
+			})
+		}); err != nil {
 			return err
 		}
 	}

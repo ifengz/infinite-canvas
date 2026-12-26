@@ -135,7 +135,14 @@ export async function buildRegionReference(dataUrl: string, regions: ImageCropRe
     canvas.height = image.naturalHeight;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("无法创建选区");
-    regions.forEach((region) => context.fillRect(Math.round(region.x * canvas.width), Math.round(region.y * canvas.height), Math.round(region.width * canvas.width), Math.round(region.height * canvas.height)));
+    for (const region of regions) {
+        const left = Math.round(region.x * canvas.width);
+        const top = Math.round(region.y * canvas.height);
+        const right = Math.round((region.x + region.width) * canvas.width);
+        const bottom = Math.round((region.y + region.height) * canvas.height);
+        if (right <= left || bottom <= top) throw new Error("选区在原图上不足一个像素，请重新定位");
+        context.fillRect(left, top, right - left, bottom - top);
+    }
     return storeMaskReference(dataUrl, canvas);
 }
 

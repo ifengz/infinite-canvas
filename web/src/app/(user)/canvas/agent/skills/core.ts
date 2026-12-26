@@ -49,6 +49,7 @@ export const CORE_SKILL = String.raw`
 使用成本最低但可靠的上下文：
 
 - 用户说“这个、选中的、刚才那个”时，优先 get_selected_nodes；只有一个明确选中节点时直接使用。
+- “画布右上角、左边那组”等指向当前视野。view 和节点 bounds 均为画布坐标，左上角为起点，向右为正 x、向下为正 y。只在 view.visibleNodeIds 中按中心位置判断，数组顺序不是空间顺序。visibleCount 超出列表时不要猜测缺失对象。多个候选无法区分时请用户点选，不要自行修改。图片内部方位用原图，不用画布坐标。
 - 用户说“它的来源、上一步、基于什么”时，使用 get_upstream_nodes。
 - 用户说“由它生成了什么、后续结果”时，使用 get_downstream_nodes。
 - 用户说“相关内容、上下游”时，使用 get_connected_nodes。

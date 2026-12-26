@@ -9,7 +9,7 @@ import { ChevronLeft, ChevronRight, Download, Globe2, History, Home, ImageIcon, 
 import { saveAs } from "file-saver";
 
 import { stopCanvasTask } from "@/services/api/canvas-tasks";
-import { buildLayerDecompositionPrompt, createCanvasImageTask, pollCanvasImageTaskStatus, requestImageQuestion, type CanvasImageTask } from "@/services/api/image";
+import { batchCanvasImageTaskStatus, buildLayerDecompositionPrompt, createCanvasImageTask, pollCanvasImageTaskStatus, requestImageQuestion, type CanvasImageTask } from "@/services/api/image";
 import { createCanvasAudioTask, pollCanvasAudioTaskStatus, type CanvasAudioTask } from "@/services/api/audio";
 import { createVideoGenerationTask, pollVideoGenerationTaskStatus, VIDEO_POLL_INTERVAL_MS, type VideoResponse } from "@/services/api/video";
 import { isUCloudAudioConfig } from "@/services/api/ucloud";
@@ -101,7 +101,7 @@ import { markGuideStep, useCanvasGuide, useCanvasPreference } from "../stores/us
 import { assistantReferenceContentFromNode, availableCanvasReferences, buildAllCanvasResourceReferences, buildInputResourceNodesByNodeId, getConnectedConfigResourceNodes, getContextResourceNodes, isCanvasReferenceNode, setNodeReferenceOrder } from "../utils/canvas-resource-references";
 import { getMediaReferencePanel, mediaPromptReferences, preservePromptReferences, promptIssue } from "../utils/canvas-visual-prompt";
 import { buildCanvasNodeLayers, canvasLayerPreviewKey, moveCanvasNodeLayer, toggleCanvasNodeLayer } from "../utils/canvas-layers";
-import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
+import { buildCanvasAgentContext, canvasAgentBounds, canvasAgentView, canvasAgentWindow } from "../agent/canvas-agent-context";
 import { canvasConnectionCreatesCycle, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import { agentActionToLog } from "../utils/canvas-action-log";
 import { isReviewImage, traceCanvasSkill } from "../utils/canvas-skill-review";
@@ -819,7 +819,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             void deleteUnusedImagePreviews(`canvas-node:${projectId}:`, previewKeys);
             // base64 图转存本地要逐张写库：放到首屏之后再做，结果不回写页面状态，也不进撤销历史。
             const deferredStores: Array<() => Promise<void>> = [];
-            const restoredNodes = await hydrateCanvasImages(resetNodes, (nodeId, content, start) => {
+            const restoredNodes = await hydrateCanvasImages(resetNodes, (nodeId, content, _hydrated, start) => {
                 deferredStores.push(() =>
                     start().then((image) => {
                         storedNodeImagesRef.current.set(nodeId, { content, metadata: imageMetadata(image) });
@@ -4731,6 +4731,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [effectiveConfig, openConfigDialog, isNodeTaskActive, submitNodeTask, handleStopNode],
     );
 
+    const getAgentView = useCallback(() => {
+        const current = nodesRef.current;
+        return canvasAgentView(current, hiddenBatchChildIds(current), useCanvasStageStore.getState().viewport, containerRef.current?.getBoundingClientRect() ?? size);
+    }, [size]);
+
     const getCanvasAgentContext = useCallback(
         (agentState: CanvasAgentState) =>
             buildCanvasAgentContext({
@@ -4739,11 +4744,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 nodes: nodesRef.current,
                 connections: connectionsRef.current,
                 selectedNodeIds: selectedNodeIdsRef.current,
+                view: getAgentView(),
                 config: agentEffectiveConfig,
                 autoGenerateMedia: resolvedAgentConfig.autoGenerateMedia,
                 agentState,
             }),
-        [agentEffectiveConfig, projectId, projectTitle, resolvedAgentConfig.autoGenerateMedia],
+        [agentEffectiveConfig, getAgentView, projectId, projectTitle, resolvedAgentConfig.autoGenerateMedia],
     );
 
     const generateProductImages = useCallback(async (source: CanvasNodeData, prompts: string[]) => {
@@ -4875,11 +4881,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 }
 
                 if (action.name === "get_canvas_summary") {
+                    const { orderedNodes, view } = canvasAgentWindow(nodesRef.current, selectedNodeIdsRef.current, getAgentView());
                     return {
                         ok: true,
                         project: { id: projectId, title: projectTitle || "未命名画布" },
                         selectedNodeIds: Array.from(selectedNodeIdsRef.current),
-                        nodes: nodesRef.current.slice(0, 120).map(canvasAgentNodeSummary),
+                        view,
+                        nodes: orderedNodes.map(canvasAgentNodeSummary),
                         connections: connectionsRef.current.slice(0, 240),
                     };
                 }
@@ -5246,7 +5254,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     } else {
                         const userPrompt = stringValue("prompt");
                         const regions = (args.regions as Array<{ x: number; y: number; width: number; height: number }>) || [];
-                        referenceImages = [await buildRegionReference(source.metadata.content, regions)];
+                        const original = source.metadata.layers?.length ? await visibleCanvasImage(source) : source.metadata.content;
+                        referenceImages = [await buildRegionReference(original, regions)];
+                        const latest = getNode(nodeId)?.metadata;
+                        if (!latest || latest.content !== source.metadata.content || latest.layers !== source.metadata.layers) {
+                            return { ok: false, code: "image_changed", message: "原图已变化，请重新定位选区" };
+                        }
                         prompt = `${IMAGE_MASK_EDIT_PROMPT_PREFIX}${userPrompt}`;
                         nodeTitle = stringValue("title") || userPrompt.slice(0, 32) || "局部编辑结果";
                     }
@@ -5254,11 +5267,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, referenceImages, feature);
                     const childId = nanoid();
                     const clientTaskId = `client_image_task_${nanoid()}`;
+                    const center = action.name === "edit_image_region" && nextNodeCenter(CanvasNodeType.Image, [source], { width: source.width, height: source.height });
                     const child: CanvasNodeData = {
                         id: childId,
                         type: CanvasNodeType.Image,
                         title: nodeTitle,
-                        position: { x: source.position.x + source.width + 96, y: source.position.y },
+                        position: center ? { x: center.x - source.width / 2, y: center.y - source.height / 2 } : { x: source.position.x + source.width + 96, y: source.position.y },
                         width: source.width,
                         height: source.height,
                         metadata: { prompt, status: "idle", clientTaskId, imageTaskId: clientTaskId, ...generationMetadata },
@@ -5411,7 +5425,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         }
                     }
 
-                    const layoutSourceNodes = mode === "image" ? [] : mode === "video" ? nodesRef.current.filter((node) => !node.metadata?.groupId && (node.type === CanvasNodeType.Text || isCanvasImageNodeType(node.type) || node.type === CanvasNodeType.Group)) : sourceNodes;
+                    const layoutSourceNodes = action.name === "generate_image" ? [] : mode === "video" ? nodesRef.current.filter((node) => !node.metadata?.groupId && (node.type === CanvasNodeType.Text || isCanvasImageNodeType(node.type) || node.type === CanvasNodeType.Group)) : sourceNodes;
                     const videoSize = mode === "video" && typeof generationConfig.size === "string"
                         ? nodeSizeFromRatio(generationConfig.size, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT) ?? undefined
                         : undefined;
@@ -5478,7 +5492,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 return { ok: false, code: "tool_error", message: error instanceof Error ? error.message : "画布工具执行失败" };
             }
         },
-        [agentEffectiveConfig, applyPanelConnections, createGroupFromSelection, deleteConnection, deleteNodes, getCanvasCenter, handleGenerateNode, isAiConfigReady, isNodeTaskActive, projectId, projectTitle, renameProject, resolvedAgentConfig.autoGenerateMedia, setViewport, submitNodeTask, updateProject],
+        [agentEffectiveConfig, applyPanelConnections, createGroupFromSelection, deleteConnection, deleteNodes, getAgentView, getCanvasCenter, handleGenerateNode, isAiConfigReady, isNodeTaskActive, projectId, projectTitle, renameProject, resolvedAgentConfig.autoGenerateMedia, setViewport, submitNodeTask, updateProject],
     );
 
     const handleRetryNode = useCallback(
@@ -5497,6 +5511,24 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const useCurrentImageInputs = node.type === CanvasNodeType.Image && node.metadata?.retryWithCurrentImageInputs === true;
             const generationType = useCurrentImageInputs ? undefined : savedImageMetadata?.generationType;
             const useSavedImageMetadata = Boolean(generationType);
+            const previousId = node.metadata?.imageTaskId || node.metadata?.clientTaskId;
+            let retryId: string | undefined;
+            if (isCanvasImageNodeType(node.type) && node.metadata?.status === NODE_STATUS_ERROR && previousId && !retryWorkflowRef && !node.metadata.isBatchRoot) {
+                const [prior] = await batchCanvasImageTaskStatus(effectiveConfig, [previousId]);
+                const current = nodesRef.current.find(item => item.id === node.id)?.metadata;
+                if (current?.status !== NODE_STATUS_ERROR || current.clientTaskId !== node.metadata.clientTaskId || current.imageTaskId !== node.metadata.imageTaskId) return;
+                if (prior && (prior.id !== previousId || prior.node_id !== node.id || prior.source_id !== projectId || prior.source !== "canvas" || !prior.status)) {
+                    throw new Error("原任务与当前图片不匹配，请刷新画布后重试");
+                }
+                if (prior && !canvasTaskFailed(prior.status)) {
+                    const task = rememberNodeTask(node.id, current.clientTaskId, prior);
+                    setNodes(prev => applyCanvasImageTaskUpdate(prev, node.id, task, current.startedAt || Date.now(), node, current.clientTaskId));
+                    setConnections(prev => applyCanvasImageTaskConnections(prev, node.id, task, retryBatchRootId));
+                    return;
+                }
+                // 未接单时复用原 ID。确认失败后，同一轮重试在不同标签页使用相同的新 ID。
+                retryId = prior ? previousId.replace(/(?::r([0-9]+))?$/, (_, n) => ":r" + (Number(n || 0) + 1)) : previousId;
+            }
             const generationConfig =
                 useSavedImageMetadata && savedImageMetadata
                     ? {
@@ -5545,7 +5577,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const retryStartedAt = Date.now();
             const retrySuffix = nanoid();
             const retryVideoTaskId = node.type === CanvasNodeType.Video ? `client_video_task_${retrySuffix}` : "";
-            const retryImageTaskId = isCanvasImageNodeType(node.type) ? `client_image_task_${retrySuffix}` : "";
+            const retryImageTaskId = isCanvasImageNodeType(node.type) ? retryId || `client_image_task_${retrySuffix}` : "";
             const retryAudioTaskId = node.type === CanvasNodeType.Audio ? `client_audio_task_${retrySuffix}` : "";
             const retryClientTaskId = retryVideoTaskId || retryImageTaskId || retryAudioTaskId || (node.type === CanvasNodeType.Text ? `client_text_task_${retrySuffix}` : "");
             setNodes((prev) => prev.map((item) => {
@@ -5636,7 +5668,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 if (runningRequestRef.current === runningRequest) setRunningNodeId(null);
             }
         },
-        [effectiveConfig, message, openConfigDialog, projectId, isNodeTaskActive, submitNodeTask, handleGenerateNode],
+        [effectiveConfig, message, openConfigDialog, projectId, isNodeTaskActive, rememberNodeTask, submitNodeTask, handleGenerateNode],
     );
 
     const runLocalWorkflow = useCallback(async (node: CanvasNodeData, workflow: WorkflowRef) => {
@@ -7845,6 +7877,7 @@ function canvasAgentNodeSummary(node: CanvasNodeData) {
         id: node.id,
         type: node.type,
         title: node.title,
+        bounds: canvasAgentBounds(node),
         text: isText ? content.slice(0, 4000) : undefined,
         mediaUrl: !isText && content && !content.startsWith("data:") ? content : undefined,
         hasMedia: !isText ? Boolean(content) : undefined,

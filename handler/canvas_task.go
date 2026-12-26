@@ -120,7 +120,7 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	task, err := service.CreateCanvasImageTask(service.CanvasImageTaskCreateInput{
+	task, created, err := service.CreateCanvasImageTask(service.CanvasImageTaskCreateInput{
 		UserID:          user.ID,
 		UserDisplayName: firstNonEmpty(user.DisplayName, user.Username),
 		Source:          source,
@@ -150,6 +150,10 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	OK(w, service.CanvasImageTaskResponse(task))
+	if !created {
+		attempt.Finish(false, false)
+		return
+	}
 	go runCanvasImageTask(task, user, body, info, channel.Billing, attempt)
 }
 
@@ -313,7 +317,7 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 	task.StartedAt = current
 	task, _ = service.SaveCanvasImageTask(task)
 
-	recorder := &canvasTaskRecorder{image: &info}
+	recorder := &canvasTaskRecorder{image: &info, imageTaskID: task.ID}
 	onProgress := func(progress int) {
 		if progress > task.Progress {
 			task.Progress = min(progress, 99)
@@ -582,9 +586,17 @@ type imageRequestInfo struct {
 type canvasTaskRecorder struct {
 	*httptest.ResponseRecorder
 	image       *imageRequestInfo
+	imageTaskID string
 	charged     bool
 	refund      func()
 	transferErr error
+}
+
+func canvasImageTaskID(w http.ResponseWriter) string {
+	if recorder, ok := w.(*canvasTaskRecorder); ok {
+		return recorder.imageTaskID
+	}
+	return ""
 }
 
 func (r *canvasTaskRecorder) refundImageFailure() {

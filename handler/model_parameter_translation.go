@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -69,7 +70,7 @@ func serveParameterTranslation(w http.ResponseWriter, r *http.Request, body []by
 		return true
 	}
 	if credits > 0 {
-		if err := service.ConsumeUserCredits(user.ID, request.Model, credits, path); err != nil {
+		if err := service.ConsumeRequestCredits(user.ID, request.Model, credits, path, canvasImageTaskID(w)); err != nil {
 			FailError(w, err)
 			return true
 		}
@@ -80,7 +81,9 @@ func serveParameterTranslation(w http.ResponseWriter, r *http.Request, body []by
 	logContext = parameterTranslationLog(logContext, translation)
 	if err != nil {
 		if credits > 0 && (r.Header.Get("X-Canvas-Node-Request") != "true" || r.Context().Err() == nil) {
-			_ = service.RefundUserCredits(user.ID, request.Model, credits, path)
+			if refundErr := service.RefundUserCredits(user.ID, request.Model, credits, path, canvasImageTaskID(w)); refundErr != nil {
+				log.Printf("parameter translation refund failed: user=%s err=%v", user.ID, refundErr)
+			}
 		}
 		saveAIProxyLog(logContext, result.StatusCode, result.ResponseBody, err.Error())
 		Fail(w, err.Error())

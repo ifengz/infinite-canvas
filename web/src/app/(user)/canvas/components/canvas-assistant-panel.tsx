@@ -46,12 +46,13 @@ import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { canvasModelConfig } from "../utils/canvas-model-selection";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { createCanvasAgentState, runCanvasAgent } from "../agent/canvas-agent-runtime";
+import { createCanvasAgentState, runCanvasAgent, supportsCanvasAgentImageInput } from "../agent/canvas-agent-runtime";
+import { referenceStyleIntent } from "../agent/canvas-agent-skills";
 import { useCodexAgent } from "../agent/use-codex-agent";
 import { useCanvasStore } from "../stores/use-canvas-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
-import type { CanvasAgentContext } from "../agent/canvas-agent-context";
-import type { CanvasAgentAction, CanvasAgentToolResult } from "../agent/canvas-agent-tools";
+import { canvasCornerImage, type CanvasAgentContext } from "../agent/canvas-agent-context";
+import { deduplicateCanvasImageCalls, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import {
     MAX_CANVAS_AGENT_SKILLS,
     CanvasNodeType,
@@ -228,8 +229,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         setPrompt(value => remapPromptReferences(value, bound, resourceReferences));
     }, [composerReferenceIds, resourceReferenceById, resourceReferences]);
     const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
-    const videoNodesRef = useRef(nodeById);
-    useLayoutEffect(() => { videoNodesRef.current = nodeById; }, [nodeById]);
+    const currentNodesRef = useRef(nodeById);
+    useLayoutEffect(() => { currentNodesRef.current = nodeById; }, [nodeById]);
     const resolveReferences = useCallback((ids: string[]) => ids.flatMap((id) => {
         const node = nodeById.get(id);
         const resource = resourceReferenceById.get(id);
@@ -397,7 +398,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         canvasId,
         onBootstrap: () => { if (mode === "api") switchMode(); else setView("chat"); },
         readVideo: async (nodeId, signal) => {
-            const node = videoNodesRef.current.get(nodeId);
+            const node = currentNodesRef.current.get(nodeId);
             const metadata = node?.metadata;
             if (node?.type !== CanvasNodeType.Video || (!metadata?.content && !metadata?.storageKey)) {
                 throw new Error("请选择当前画布上已有视频的节点");
@@ -528,6 +529,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             activeSkillContents = latestSkills.map((skill) => ({ id: skill!.id, source: skill!.source, name: skill!.name, content: skill!.content, hasFiles: skill!.hasFiles }));
         }
 
+        if (abortRef.current) return;
         if (!activeSession) commitSessions([session, ...sessionsRef.current], session.id);
         updateSession(session.id, (current) => ({
             ...current,
@@ -589,6 +591,13 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     }
                 }),
             );
+            const styleIntent = activeSkills.length ? undefined : referenceStyleIntent(text);
+            const canSeeImages = mode === "codex" || supportsCanvasAgentImageInput(requestConfig.textModel || requestConfig.model);
+            const visualIds = new Set(modelReferences.filter(ref => canSeeImages && ref.dataUrl && /^(data:image\/|https?:\/\/)/.test(ref.dataUrl)).map(ref => ref.id));
+            if (styleIntent && !visualIds.size && (styleIntent === "inspect" || references.length || /参考图|第.张|图[一二三四五六七八九0-9]/.test(text))) {
+                throw new Error("请引用要分析的图片，并选择支持识图的助手模型");
+            }
+            const execute = deduplicateCanvasImageCalls((action, signal) => executeCanvasTool(action, messageReferenceNodeIds, activeSkills, mode, signal));
             const run = mode === "codex" ? (input: Parameters<typeof runCanvasAgent>[0]) => codex.run({
                 ...input, threadId: session.codexThreadId, serviceId: session.codexServiceId, model: codexModel?.model, effort: codexEffort,
                 skillsSelected: input.skillsSelected || skillOverride !== undefined,
@@ -608,6 +617,9 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 preferredJsonMode: session.jsonToolFallbackKey === jsonToolFallbackKey ? session.jsonToolFallbackMode || "structured-json" : undefined,
                 getContext: getAgentContext,
                 executeAction: async (action, signal = controller.signal) => {
+                    if (styleIntent === "inspect" && !/^(get_|query_|read_|present_choices$)/.test(action.name)) {
+                        return { ok: false, code: "analysis_only", message: "本轮仅提取风格，请直接回复分析结果" };
+                    }
                     if (action.name === "present_choices") {
                         signal.throwIfAborted();
                         const next = action.arguments.questions as CanvasAssistantQuestion[];
@@ -616,7 +628,16 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         return { ok: true };
                     }
                     if (mode !== "api" || action.name !== "analyze_video") {
-                        const result = await executeCanvasTool(action, messageReferenceNodeIds, activeSkills, mode, signal);
+                        const args = action.arguments;
+                        if (action.name === "edit_image_region" && args.fromVision) {
+                            const id = String(args.nodeId);
+                            const source = nodeById.get(id)?.metadata;
+                            const current = currentNodesRef.current.get(id)?.metadata;
+                            if (!visualIds.has(id) || !source || !current || source.content !== current.content || source.layers !== current.layers) {
+                                return { ok: false, code: "vision_reference_required", message: "请重新引用本次要定位的原图，禁止猜测坐标" };
+                            }
+                        }
+                        const result = await execute(action, signal);
                         if (result.ok && Array.isArray(result.createdNodeIds)) {
                             for (const id of result.createdNodeIds) if (typeof id === "string") outputs.add(id);
                         }
@@ -629,7 +650,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     if (!enableVideoAnalysis || (!videoAnalysisSkill && !messageReferenceNodeIds.includes(nodeId))) {
                         return { ok: false, code: "video_reference_required", message: "请引用需要分析的视频" };
                     }
-                    const node = videoNodesRef.current.get(nodeId);
+                    const node = currentNodesRef.current.get(nodeId);
                     const metadata = node?.metadata;
                     if (node?.type !== CanvasNodeType.Video || (!metadata?.content && !metadata?.storageKey)) {
                         return { ok: false, code: "video_required", message: "请选择当前画布上已有视频的节点" };
@@ -724,6 +745,14 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const submit = async (nextPrompt = prompt, referenceIds = composerReferenceIds) => {
         const text = nextPrompt.trim();
         if ((!text && !selectedSkills.length) || isRunning || pasting) return;
+        if (!referenceIds.length && /画布的?[左右][上下]角的?(?:那张|这张|[^，。\s]{0,6}图)/.test(text)) {
+            const id = canvasCornerImage(text, getAgentContext(activeSession?.agentState ?? createCanvasAgentState()));
+            if (!id || removedReferenceIds.has(id)) {
+                appMessage.info({ key: "canvas-corner-image", content: "无法确定是哪张图片，请点选要操作的图片" });
+                return;
+            }
+            referenceIds = [id];
+        }
         const followUp = !referenceIds.length && editTarget === previousImage && previousImage && /^(继续|接着|再把|再将|再改|上一张|刚才那张)/.test(text);
         await sendMessage(text, resolveReferences(followUp ? [previousImage.id] : referenceIds));
     };

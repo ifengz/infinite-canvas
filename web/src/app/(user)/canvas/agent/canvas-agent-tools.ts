@@ -79,6 +79,7 @@ export type ParsedCanvasAgentJson = {
 
 const STRING = { type: "string" };
 const STRING_ARRAY = { type: "array", items: { type: "string" }, maxItems: 50 };
+const VISION_BOX = { type: "array", items: { type: "integer", minimum: 0, maximum: 1000 }, minItems: 4, maxItems: 4 };
 const IMAGE_RECT = {
     type: "object",
     properties: { x: { type: "number", minimum: 0, maximum: 1 }, y: { type: "number", minimum: 0, maximum: 1 }, width: { type: "number", minimum: 0, maximum: 1 }, height: { type: "number", minimum: 0, maximum: 1 } },
@@ -260,9 +261,9 @@ export const CANVAS_AGENT_TOOLS: CanvasAgentToolDefinition[] = [
     ),
     defineTool(
         "edit_image_region",
-        "局部改图：按归一化矩形区域在已有图片上生成标记参考图并重绘，生成一个图片子节点并连线。regions 至少一项，每项 x、y、width、height 均为 0-1；prompt 描述要改成什么。是否真正提交生成受 Agent 自动生成设置控制。",
-        { nodeId: STRING, prompt: STRING, regions: { type: "array", items: IMAGE_RECT, minItems: 1, maxItems: 50 }, title: STRING },
-        ["nodeId", "prompt", "regions"],
+        "局部重绘并创建关联子图。按本轮附图视觉定位，三选一：Qwen3-VL 的 bbox_2d=[左,上,右,下] 或 Gemini 的 box_2d=[上,左,下,右] 均为 0-1000 整数；已知区域用 regions 数组，每项 x、y、width、height 均为 0-1。prompt 描述修改。遵循自动生成设置。",
+        { nodeId: STRING, prompt: STRING, bbox_2d: VISION_BOX, box_2d: VISION_BOX, regions: { type: "array", items: IMAGE_RECT, minItems: 1, maxItems: 50 }, title: STRING },
+        ["nodeId", "prompt"],
     ),
     defineTool(
         "generate_video",
@@ -501,12 +502,11 @@ export function normalizeCanvasAgentAction(name: unknown, args: unknown, id = na
             break;
         }
         case "edit_image_region": {
-            const regions = input.regions;
-            if (!Array.isArray(regions) || regions.length < 1 || regions.length > 50) throw new Error("regions 需要 1 到 50 个区域");
             normalized = {
                 nodeId: requiredString(input.nodeId, "nodeId"),
                 prompt: requiredString(input.prompt, "prompt"),
-                regions: regions.map((region) => imageRect(region, "region")),
+                regions: imageEditRegions(input),
+                ...(input.regions === undefined ? { fromVision: true } : {}),
                 ...(optionalString(input.title) ? { title: optionalString(input.title) } : {}),
             };
             break;
@@ -666,6 +666,20 @@ export function isCanvasAgentMediaAction(action: CanvasAgentAction) {
     return action.name === "generate_image" || action.name === "edit_image" || action.name === "generate_video" || action.name === "generate_audio";
 }
 
+// 每条用户消息独立缓存。工具调用 ID 会随重试变化，使用归一化参数识别同一次生成。
+export function deduplicateCanvasImageCalls(execute: (action: CanvasAgentAction, signal: AbortSignal) => Promise<CanvasAgentToolResult>) {
+    const calls = new Map<string, Promise<CanvasAgentToolResult>>();
+    return (action: CanvasAgentAction, signal: AbortSignal) => {
+        if (action.name !== "edit_image_region" && action.name !== "edit_image" && action.name !== "generate_image") return execute(action, signal);
+        const key = JSON.stringify([action.name, action.arguments]);
+        const existing = calls.get(key);
+        if (existing) return existing;
+        const result = execute(action, signal);
+        calls.set(key, result);
+        return result;
+    };
+}
+
 export function userLikelyRequestedCanvasAction(text: string) {
     return /(?:创建|新增|插入|修改|更新|删除|连接|连线|分组|整理|生成|生图|改图|裁剪|裁切|放大|超分|切图|拆分|拆成|执行|放到画布|开始做|(?:做|制作|添加|补充|移除|去掉).{0,8}(?:视频|音频|配音|旁白))/i.test(text);
 }
@@ -761,6 +775,22 @@ function boundedNumber(value: unknown, min: number, max: number) {
     if (value === undefined) return undefined;
     if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) throw new Error("数值必须在 " + min + " 到 " + max + " 之间");
     return value;
+}
+
+function imageEditRegions(input: Record<string, unknown>) {
+    const { regions, bbox_2d, box_2d } = input;
+    if ([regions, bbox_2d, box_2d].filter(value => value !== undefined).length !== 1) throw new Error("局部修改必须且只能提供一种选区");
+    if (regions !== undefined) {
+        if (!Array.isArray(regions) || regions.length < 1 || regions.length > 50) throw new Error("regions 需要 1 到 50 个区域");
+        return regions.map(region => imageRect(region, "region"));
+    }
+    const box = bbox_2d ?? box_2d;
+    if (!Array.isArray(box) || box.length !== 4 || !box.every(n => Number.isInteger(n) && n >= 0 && n <= 1000)) {
+        throw new Error("视觉定位框需要四个 0 到 1000 的整数");
+    }
+    const [left, top, right, bottom] = bbox_2d ? box : [box[1], box[0], box[3], box[2]];
+    if (right <= left || bottom <= top) throw new Error("视觉定位框宽高必须为正");
+    return [{ x: left / 1000, y: top / 1000, width: (right - left) / 1000, height: (bottom - top) / 1000 }];
 }
 
 function imageRect(value: unknown, key: string) {

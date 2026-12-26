@@ -232,7 +232,8 @@ func TestAdminUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, endpoint := range map[string]string{"media-chat": "/chat/completions", "media-responses": "/responses"} {
-		request("POST", "/api/v1/canvas/image-tasks", fmt.Sprintf(`{"channelId":"usage","endpoint":%q,"clientTaskId":%q,"request":{"model":%q}}`, endpoint, name, name), admin.Token, nil)
+		body := fmt.Sprintf(`{"channelId":"usage","endpoint":%q,"clientTaskId":%q,"request":{"model":%q}}`, endpoint, name, name)
+		request("POST", "/api/v1/canvas/image-tasks", body, admin.Token, nil)
 		deadline := time.Now().Add(5 * time.Second)
 		for {
 			task, found, err := service.GetUserCanvasImageTask(admin.User.ID, name)
@@ -240,6 +241,11 @@ func TestAdminUsage(t *testing.T) {
 				t.Fatalf("%s image status=%s found=%t err=%v", name, task.Status, found, err)
 			}
 			if task.Status == "completed" {
+				var replay struct{ ID, Status string }
+				request("POST", "/api/v1/canvas/image-tasks", body, admin.Token, &replay)
+				if replay.ID != name || replay.Status != task.Status {
+					t.Fatalf("replayed image request returned %+v", replay)
+				}
 				break
 			}
 			time.Sleep(10 * time.Millisecond)

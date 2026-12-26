@@ -2,12 +2,13 @@ import { isGlmTtsModel } from "@/lib/audio-generation";
 import { isGrok2APITtsConfig } from "@/lib/grok-tts";
 import { isGeminiConfig, isGeminiTtsModel } from "@/lib/gemini";
 import { type AiConfig } from "@/stores/use-config-store";
-import { CanvasNodeType, type CanvasAgentState, type CanvasConnection, type CanvasNodeData } from "../types";
+import { CanvasNodeType, type CanvasAgentState, type CanvasConnection, type CanvasNodeData, type ViewportTransform } from "../types";
 
 export type CanvasAgentContextNode = {
     id: string;
     type: CanvasNodeType;
     title: string;
+    bounds: { x: number; y: number; width: number; height: number };
     text?: string;
     mediaUrl?: string;
     hasMedia?: boolean;
@@ -31,6 +32,7 @@ export type CanvasAgentContext = {
     };
     agentState: CanvasAgentState;
     selectedNodeIds: string[];
+    view?: CanvasAgentView;
     nodes: CanvasAgentContextNode[];
     connections: CanvasConnection[];
     generation: {
@@ -67,6 +69,7 @@ type BuildCanvasAgentContextInput = {
     nodes: CanvasNodeData[];
     connections: CanvasConnection[];
     selectedNodeIds: Iterable<string>;
+    view?: CanvasAgentView;
     config: AiConfig;
     autoGenerateMedia: boolean;
     agentState: CanvasAgentState;
@@ -75,13 +78,67 @@ type BuildCanvasAgentContextInput = {
 const MAX_CONTEXT_NODES = 120;
 const MAX_TEXT_LENGTH = 4000;
 
+type CanvasAgentView = {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    zoom: number;
+    visibleNodeIds: string[];
+    visibleCount: number;
+};
+
+// 视野不含舞台为平移预挂载的屏外区域。
+export function canvasAgentView(nodes: CanvasNodeData[], hidden: ReadonlySet<string>, viewport: ViewportTransform, size: { width: number; height: number }): CanvasAgentView {
+    const { k } = viewport;
+    const x = -viewport.x / k;
+    const y = -viewport.y / k;
+    const width = size.width / k;
+    const height = size.height / k;
+    const visible = nodes.filter(node => !hidden.has(node.id)
+        && node.position.x < x + width && node.position.x + node.width > x
+        && node.position.y < y + height && node.position.y + node.height > y);
+    return { x, y, width, height, zoom: k, visibleNodeIds: visible.map(node => node.id), visibleCount: visible.length };
+}
+
+export function canvasAgentBounds(node: CanvasNodeData) {
+    return { x: node.position.x, y: node.position.y, width: node.width, height: node.height };
+}
+
+// 只有明确指向画布且该象限内仅有一张可用图片时，才自动附上原图。
+export function canvasCornerImage(text: string, context: CanvasAgentContext) {
+    const corners = text.match(/[左右][上下]角/g);
+    const view = context.view;
+    if (!view || !text.includes("画布") || corners?.length !== 1 || view.visibleCount !== view.visibleNodeIds.length) return;
+    const [horizontal, vertical] = corners[0];
+    const visible = new Set(view.visibleNodeIds);
+    const candidates = context.nodes.filter(node => {
+        if (!visible.has(node.id) || node.type !== CanvasNodeType.Image || !node.hasMedia) return false;
+        const { x, y, width, height } = node.bounds;
+        const dx = x + width / 2 - (view.x + view.width / 2);
+        const dy = y + height / 2 - (view.y + view.height / 2);
+        return (horizontal === "左" ? dx < 0 : dx > 0) && (vertical === "上" ? dy < 0 : dy > 0);
+    });
+    if (candidates.length === 1 && !["loading", "error"].includes(candidates[0].status || "")) return candidates[0].id;
+}
+
+export function canvasAgentWindow(nodes: CanvasNodeData[], selected: Iterable<string>, view?: CanvasAgentView, priority: Iterable<string> = []) {
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const order = new Set([...selected, ...(view?.visibleNodeIds ?? []), ...priority, ...byId.keys()]);
+    const orderedNodes: CanvasNodeData[] = [];
+    for (const id of order) {
+        const node = byId.get(id);
+        if (node) orderedNodes.push(node);
+        if (orderedNodes.length === MAX_CONTEXT_NODES) break;
+    }
+    const includedIds = new Set(orderedNodes.map(node => node.id));
+    return { orderedNodes, includedIds, view: view && { ...view, visibleNodeIds: view.visibleNodeIds.filter(id => includedIds.has(id)) } };
+}
+
 export function buildCanvasAgentContext(input: BuildCanvasAgentContextInput): CanvasAgentContext {
     const selectedNodeIds = Array.from(input.selectedNodeIds);
-    const prioritizedIds = new Set<string>([
-        ...selectedNodeIds,
-        ...input.agentState.approvedNodeIds,
-        ...input.agentState.referenceNodeIds,
-    ]);
+    const anchors = [...selectedNodeIds, ...input.agentState.approvedNodeIds, ...input.agentState.referenceNodeIds];
+    const prioritizedIds = new Set(anchors);
     input.connections.forEach((connection) => {
         if (prioritizedIds.has(connection.fromNodeId) || prioritizedIds.has(connection.toNodeId)) {
             prioritizedIds.add(connection.fromNodeId);
@@ -92,11 +149,7 @@ export function buildCanvasAgentContext(input: BuildCanvasAgentContextInput): Ca
         if (node.metadata?.status === "loading" || node.metadata?.status === "error") prioritizedIds.add(node.id);
     });
 
-    const orderedNodes = [
-        ...input.nodes.filter((node) => prioritizedIds.has(node.id)),
-        ...input.nodes.filter((node) => !prioritizedIds.has(node.id)),
-    ].slice(0, MAX_CONTEXT_NODES);
-    const includedIds = new Set(orderedNodes.map((node) => node.id));
+    const { orderedNodes, includedIds, view } = canvasAgentWindow(input.nodes, anchors, input.view, prioritizedIds);
     const videoModel = input.config.videoModel || input.config.model;
     const audioModel = input.config.audioModel;
     const audioConfig = { ...input.config, model: audioModel, activeChannelId: input.config.audioChannelId || input.config.activeChannelId };
@@ -111,6 +164,7 @@ export function buildCanvasAgentContext(input: BuildCanvasAgentContextInput): Ca
         },
         agentState: input.agentState,
         selectedNodeIds,
+        view,
         nodes: orderedNodes.map(summarizeNode),
         connections: input.connections.filter((connection) => includedIds.has(connection.fromNodeId) && includedIds.has(connection.toNodeId)),
         generation: {
@@ -160,6 +214,7 @@ function summarizeNode(node: CanvasNodeData): CanvasAgentContextNode {
         id: node.id,
         type: node.type,
         title: node.title,
+        bounds: canvasAgentBounds(node),
         text: isText && content ? content.slice(0, MAX_TEXT_LENGTH) : undefined,
         mediaUrl,
         hasMedia: !isText ? Boolean(content) : undefined,

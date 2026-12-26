@@ -19,7 +19,7 @@ import type {
     CanvasAssistantReference,
 } from "../types";
 import { serializeCanvasAgentContext, type CanvasAgentContext } from "./canvas-agent-context";
-import { buildCanvasAgentSkillPrompt } from "./canvas-agent-skills";
+import { buildCanvasAgentSkillPrompt, referenceStyleIntent } from "./canvas-agent-skills";
 import {
     compactCanvasAgentHistory,
     estimateCanvasAgentInputTokens,
@@ -201,6 +201,9 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
             }
         }
         toolMode = turn.toolMode;
+        if (turn.imageInputOmitted && !activeSkillContents && referenceStyleIntent(input.userText)) {
+            throw new Error("当前渠道拒绝了图片输入，请切换支持识图的助手模型后重试");
+        }
         if (!protocolError && !turn.toolError && toolMode === "native" && !turn.toolCalls.length && turn.content.trim() === CANVAS_AGENT_JSON_FALLBACK_SIGNAL) {
             expectedAction = true;
             toolMode = "structured-json";
@@ -262,6 +265,9 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
         const requestedActions = nativeActions.length ? nativeActions : parsedJson.actions;
         if (requestedActions.length) input.onText?.("");
         const actions = requestedActions.filter((action) => action.name !== "arrange_nodes" || arrangeRequested);
+        if (turn.imageInputOmitted && actions.some(action => action.name === "edit_image_region")) {
+            throw new Error("本轮未能发送原图，已停止局部修改，请更换支持识图的助手模型");
+        }
         const rejectedToolMessages: CanvasAgentProtocolMessage[] = nativeActions.filter((action) => action.name === "arrange_nodes" && !arrangeRequested).map((action) => ({
             role: "tool",
             toolCallId: action.id,
@@ -429,7 +435,7 @@ function buildUserContent(text: string, references: CanvasAssistantReference[], 
     return [{ type: "text", text: text + referenceText + imageOrderText }, ...images];
 }
 
-function supportsCanvasAgentImageInput(modelName: string) {
+export function supportsCanvasAgentImageInput(modelName: string) {
     const model = modelName.trim().toLowerCase();
     return model === "mimo-v2.5" || /gpt-(?:4o|4\.1|5)|(?:^|[\\/_-])o[134](?:[\\/_-]|$)|gemini|claude|qwen.*(?:vl|vision)|glm-4v|pixtral|llava|internvl|deepseek.*vl|vision/.test(model);
 }

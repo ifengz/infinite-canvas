@@ -331,11 +331,19 @@ func AdjustUserCredits(id string, credits float64) (model.User, error) {
 }
 
 func ConsumeUserCredits(userID string, modelName string, credits float64, path string, task ...any) error {
-	credits = normalizeCredits(credits)
 	var workflowTask any
 	if len(task) > 0 {
 		workflowTask = task[0]
 	}
+	return chargeCredits(userID, modelName, credits, path, "", workflowTask)
+}
+
+func ConsumeRequestCredits(userID, modelName string, credits float64, path, taskID string) error {
+	return chargeCredits(userID, modelName, credits, path, taskID, nil)
+}
+
+func chargeCredits(userID, modelName string, credits float64, path, taskID string, workflowTask any) error {
+	credits = normalizeCredits(credits)
 	if credits <= 0 {
 		if workflowTask != nil {
 			return repository.InsertWorkflowTask(workflowTask)
@@ -348,6 +356,7 @@ func ConsumeUserCredits(userID string, modelName string, credits float64, path s
 		ID:        newID("credit"),
 		UserID:    userID,
 		Type:      model.CreditLogTypeAIConsume,
+		RelatedID: taskID,
 		Amount:    -credits,
 		Remark:    "调用模型 " + modelName,
 		Extra:     string(extra),
@@ -362,30 +371,22 @@ func ConsumeUserCredits(userID string, modelName string, credits float64, path s
 	return nil
 }
 
-func RefundUserCredits(userID string, modelName string, credits float64, path string) error {
+func RefundUserCredits(userID string, modelName string, credits float64, path string, taskID ...string) error {
 	credits = normalizeCredits(credits)
 	if credits <= 0 {
 		return nil
 	}
-	user, ok, err := repository.RefundUserCredits(userID, credits, now())
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return safeMessageError{message: "用户不存在"}
-	}
 	extra, _ := json.Marshal(map[string]string{"model": modelName, "path": path})
-	_, err = repository.SaveCreditLog(model.CreditLog{
+	return repository.RefundUserCredits(model.CreditLog{
 		ID:        newID("credit"),
 		UserID:    userID,
 		Type:      model.CreditLogTypeAIRefund,
 		Amount:    credits,
-		Balance:   user.Credits,
+		RelatedID: firstNonEmpty(taskID...),
 		Remark:    "模型调用失败返还 " + modelName,
 		Extra:     string(extra),
 		CreatedAt: now(),
 	})
-	return err
 }
 
 func ListCreditLogs(q model.Query) (model.CreditLogList, error) {

@@ -238,7 +238,8 @@ func FailInterruptedCanvasTasks() {
 	}
 }
 
-func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageTask, error) {
+// 只有成功插入任务的请求可以启动上游生成。
+func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageTask, bool, error) {
 	current := now()
 	units := float64(max(input.Count, 1))
 	points, amount, label := 0.0, 0.0, ""
@@ -291,11 +292,22 @@ func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageT
 		err = ConsumeUserCredits(task.UserID, input.BillingName, task.Credits, input.BillingPath, &task)
 	} else {
 		saved, err = repository.SaveCanvasImageTask(task)
+		if err != nil && input.ClientTaskID != "" {
+			previous, found, lookupErr := GetUserCanvasImageTask(task.UserID, task.ID)
+			if lookupErr != nil {
+				return saved, false, lookupErr
+			}
+			if found && previous.WorkflowRef == "" && previous.Source == task.Source && previous.SourceID == task.SourceID &&
+				previous.NodeID == task.NodeID && previous.Model == task.Model && previous.UserChannelID == task.UserChannelID &&
+				previous.GenerationType == task.GenerationType && previous.Prompt == task.Prompt && previous.RequestBody == task.RequestBody {
+				return previous, false, nil
+			}
+		}
 	}
 	if err == nil {
 		WakeVideoTaskPoller()
 	}
-	return saved, err
+	return saved, err == nil, err
 }
 
 func GetUserCanvasImageTask(userID string, id string) (model.CanvasImageTask, bool, error) {

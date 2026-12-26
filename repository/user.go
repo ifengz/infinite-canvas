@@ -119,12 +119,24 @@ func ConsumeUserCredits(id string, credits float64, now string, log model.Credit
 	return user, consumed, err
 }
 
-func RefundUserCredits(id string, credits float64, now string) (model.User, bool, error) {
+func RefundUserCredits(log model.CreditLog) error {
 	db, err := DB()
 	if err != nil {
-		return model.User{}, false, err
+		return err
 	}
-	return refundUserCredits(db, id, credits, now)
+	return db.Transaction(func(tx *gorm.DB) error { return refundWithLog(tx, log) })
+}
+
+func refundWithLog(tx *gorm.DB, log model.CreditLog) error {
+	user, ok, err := refundUserCredits(tx, log.UserID, log.Amount, log.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return gorm.ErrRecordNotFound
+	}
+	log.Balance = user.Credits
+	return tx.Create(&log).Error
 }
 
 // AdjustUserCredits 原子写入新余额并落调整日志，避免用旧快照整行覆盖并发扣点。

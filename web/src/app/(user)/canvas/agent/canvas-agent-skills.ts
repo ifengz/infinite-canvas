@@ -14,12 +14,32 @@ import { VIDEO_MULTI_SHOT_SKILL } from "./skills/video-multi-shot";
 import { VIDEO_SINGLE_SHOT_SKILL } from "./skills/video-single-shot";
 import { WORKFLOW_SKILL } from "./skills/workflow";
 
+// 精简改编自 Serge Shima 的 Visual Skills，按需加载风格分析部分。
+// https://github.com/smixs/visual-skills/blob/main/image/references/vision-decomposer.md (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)
+const STYLE_SKILL = `【参考图风格提取】
+以本轮真实附图为依据，逐张区分主体、构图与风格来源。缺图或无法看图时说明缺口，不能根据文件名推测。
+观察主色与点缀色占比、明暗对比、光线方向、主体大小与留白、字体层级、材质和边缘。只挑影响最大的特征，不虚构精确色值、品牌或镜头参数。
+提炼可迁移的视觉规则，分清保留项和可替换项。单纯提取时简短给出风格要点和含{主体}占位符的可复用提示词。用户要探索时给出有差异的方向。对照成品纠偏时只改产生差异的描述。
+明确要求出图时沿用已有图片工具，按 sourceNodeIds 顺序绑定每张图的角色。只迁移指定视觉特征，保留目标商品结构和文字。`;
+
+export function referenceStyleIntent(text: string) {
+    if (/(?:不要|无需|别)(?:提取|分析|参考|迁移)|风格不变|分析视频/.test(text)) return;
+    const extract = /(?:提取|提炼|拆解|分析|反推|总结|简述|对比).{0,24}(?:风格|配色|构图|提示词)|风格提取|反推提示词|风格(?:纠偏|偏差)/.test(text);
+    const apply = /(?:参考|借用|沿用|复用|套用|迁移|仿照).{0,24}(?:风格|光影|构图|配色)|(?:风格|光影|构图|配色).{0,12}(?:迁移|用到|套到|应用到)/.test(text);
+    if (!extract && !apply) return;
+    if (/只(?:需|要)?(?:分析|提取|反推|给我提示词)|(?:不(?:要)?|别|无需)(?:出图|生图|生成|改图)|怎么|如何/.test(text)) return "inspect";
+    if (/生图|出图|生成.{0,8}(?:图|张)|做一张|改成|用到|套到|应用到/.test(text)) return "apply";
+    return extract ? "inspect" : "apply";
+}
+
 export function buildCanvasAgentSkillPrompt(phase: CanvasAgentPhase, userText: string, context: CanvasAgentContext, activeSkillContents?: string, contextCheckpoint?: string, skillFileToolAvailable = false, includeCanvasContext = true) {
     const skills = [CORE_SKILL];
 
     if (!activeSkillContents) {
         skills.push(WORKFLOW_SKILL);
         const intent = buildIntentText(userText, context);
+        const style = referenceStyleIntent(userText);
+        if (style) skills.push(STYLE_SKILL, style === "inspect" ? "本轮仅分析，用文字回答，禁止操作画布或提交生成。" : "以用户要求的输出为准。");
         const selectedTypes = new Set<string>(context.nodes.filter((node) => context.selectedNodeIds.includes(node.id)).map((node) => node.type));
 
         const oneOffMedia =
