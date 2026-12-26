@@ -6539,7 +6539,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {cropNode?.metadata?.content ? <CanvasNodeCropDialog dataUrl={cropNode.metadata.content} open={Boolean(cropNode)} onClose={() => setCropNodeId(null)} onConfirm={(crop) => cropImageNode(cropNode!, crop)} /> : null}
 
-                <CanvasPixelEditorDialog onClose={closePixelEditor} onConfirm={confirmPixelEditor} />
+                {nodes.some((node) => node.type === CanvasNodeType.Image && node.metadata?.content) && (
+                    <CanvasPixelEditorDialog onClose={closePixelEditor} onConfirm={confirmPixelEditor} />
+                )}
 
                 {maskEditNode?.metadata?.content && maskEditConfig ? (
                     <CanvasNodeMaskEditDialog

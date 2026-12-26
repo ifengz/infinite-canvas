@@ -103,7 +103,44 @@ type NodeContentRendererProps = {
 
 const skipPanelSubscription = () => () => {};
 
-export const CanvasNode = React.memo(function CanvasNode({
+function canInlineText(data: CanvasNodeData) {
+    if (data.type !== CanvasNodeType.Text || data.metadata?.status || data.metadata?.layers?.length) return false;
+    const label = data.metadata?.content || "双击编辑文字";
+    const fontSize = data.metadata?.fontSize || 14;
+    return label.length * fontSize + 40 <= data.width && 2 * fontSize + 40 <= data.height && !/[\r\n\t]/.test(label);
+}
+
+// 空闲短文本在各档缩放下共用同一个元素，交互时才挂载编辑控件和舞台订阅。
+export const CanvasNode = React.memo(function CanvasNode(props: CanvasNodeProps) {
+    const { data } = props;
+    const [interactive, setInteractive] = useState(false);
+    if (!canInlineText(data) || interactive || props.isSelected || props.isFocusRelated || props.isConnecting ||
+        props.referenceSelectionState || props.showPanel || props.relatedIdsByNodeId.has(data.id) || data.metadata?.groupId) {
+        return <InteractiveNode {...props} setInteractive={setInteractive} />;
+    }
+    const fontSize = data.metadata?.fontSize || 14;
+    return (
+        <div
+            data-node-id={data.id}
+            data-idle-title={data.title || "未命名节点"}
+            data-inline-text=""
+            className="node-element absolute z-10 select-none whitespace-pre-wrap rounded-3xl border-2 p-4 font-mono"
+            style={{
+                left: data.position.x, top: data.position.y, width: data.width, height: data.height,
+                fontSize, lineHeight: Math.round(fontSize * 1.65) + "px",
+                color: data.metadata?.content ? undefined : "var(--canvas-text-placeholder)",
+            }}
+            onMouseEnter={() => { setInteractive(true); props.onHoverStart(data.id); }}
+            onMouseDown={(event) => props.onMouseDown(event, data.id)}
+            onContextMenu={(event) => props.onContextMenu(event, data.id)}
+        >
+            {data.metadata?.content || "双击编辑文字"}
+        </div>
+    );
+});
+
+function InteractiveNode({
+    setInteractive,
     data,
     viewportSize,
     isSelected,
@@ -143,7 +180,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     onViewImage,
     onSelectReference,
     onContextMenu,
-}: CanvasNodeProps) {
+}: CanvasNodeProps & { setInteractive: (active: boolean) => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { ref: panelRef, size: panelSize } = useOverlaySize<HTMLDivElement>(showPanel ? data.id : false);
     // 拖拽和调整大小中的位置来自舞台 store：每帧只有当前节点重渲染，页面不用跟着渲染。
@@ -179,7 +216,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const promptPanel = (!data.metadata?.layers?.length || Boolean(data.metadata?.pixelEditComposite)) && data.type !== CanvasNodeType.Config;
     const panelBottom = panelViewport ? panelViewport.y + (position.y + nodeHeight) * panelViewport.k : 0;
     const panelOffset = promptPanel && panelViewport ? editorOffset(panelBottom, viewportSize) : "0px";
-    const [hovered, setHovered] = useState(false);
+    const [hovered, setHovered] = useState(() => useCanvasStageStore.getState().hoveredNodeId === data.id);
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title || "");
@@ -195,11 +232,14 @@ export const CanvasNode = React.memo(function CanvasNode({
     const isRelated = isSelectionRelated || isHoverRelated;
     const isActive = isConnectionTarget || isSelected || isFocusRelated || isHoverFocus;
     // 缩得很小时节点上的文字和手柄都看不清：没被悬停或选中的节点只保留内容本身，上千个节点同屏时轻得多。
-    const compactViewport = useCompactViewport();
-    const compact = compactViewport && !hovered && !isActive && !isConnecting && !isEditingContent && !isEditingTitle && !referenceSelectionState && !showPanel;
+    const shortText = canInlineText(data);
+    const plainImage = data.type === CanvasNodeType.Image && hasImageContent && !isBatchRoot && !isBatchChild && !data.metadata?.layers?.length;
+    const idle = !hovered && !isActive && !isConnecting && !isEditingContent && !isEditingTitle && !referenceSelectionState && !showPanel && !resizeSize;
+    const idlePreview = idle && !isRelated && (shortText || plainImage);
+    const compactViewport = useCompactViewport(!idlePreview);
+    const compact = idlePreview || (compactViewport && idle);
     const fontSize = data.metadata?.fontSize || 14;
     const label = data.type === CanvasNodeType.Text ? data.metadata?.content || "双击编辑文字" : "";
-    const inlineText = compact && label && !data.metadata?.status && !data.metadata?.layers?.length && label.length * fontSize + 40 <= nodeWidth && 2 * fontSize + 40 <= nodeHeight && !/[\r\n\t]/.test(label);
     const activeBorder = isSelected || isConnectionTarget ? selectionBlue : `${selectionBlue}80`;
     const imageBorderColor = isActive ? activeBorder : isRelated ? theme.node.related : theme.node.faint;
     // 蓝边只出现在少数高亮节点：仅这些节点订阅缩放，用 1/k 补偿边宽；其余节点 selector 恒为 1，缩放时不重渲染。
@@ -389,11 +429,12 @@ export const CanvasNode = React.memo(function CanvasNode({
         if (useCanvasStageStore.getState().resizePreview?.nodeId === data.id) useCanvasStageStore.getState().setResizePreview(null);
     }, [data.id, handleResizeMove, handleResizeUp]);
 
-    if (inlineText && !isRelated) {
+    if (idlePreview && shortText) {
         return (
             <div
                 ref={elementRef}
                 data-node-id={data.id}
+                data-idle-title={data.title || "未命名节点"}
                 className="node-element absolute z-10 select-none whitespace-pre-wrap rounded-3xl border-2 p-4 font-mono"
                 style={{
                     left: position.x, top: position.y,
@@ -416,6 +457,7 @@ export const CanvasNode = React.memo(function CanvasNode({
         <div
             ref={elementRef}
             data-node-id={data.id}
+            data-idle-title={idlePreview ? data.title || "未命名节点" : undefined}
             className={`node-element absolute flex select-none flex-col transition-shadow duration-200 ${isGroup ? "z-[5]" : isSelected ? "z-50" : "z-10"} ${referenceSelectionState === "available" ? "cursor-pointer" : referenceSelectionState ? "cursor-not-allowed" : ""}`}
             style={{
                 transform: `translate(${position.x}px, ${position.y}px)`,
@@ -430,6 +472,7 @@ export const CanvasNode = React.memo(function CanvasNode({
             }}
             onMouseLeave={() => {
                 setHovered(false);
+                if (!isEditingContent && !isEditingTitle && !resizeRef.current.isResizing) setInteractive(false);
                 onHoverEnd(data.id);
             }}
             onMouseDownCapture={(event) => {
@@ -595,7 +638,7 @@ export const CanvasNode = React.memo(function CanvasNode({
             ) : null}
         </div>
     );
-});
+}
 
 function NodeContent(props: NodeContentRendererProps) {
     if (props.node.type === CanvasNodeType.Group) return null;

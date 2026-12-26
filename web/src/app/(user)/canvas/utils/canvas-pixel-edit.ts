@@ -62,10 +62,12 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 
 // 同步取已解码图片；未缓存则发起加载并在解码后回调通知重绘，本次先跳过该图层。
 // 用于高频预览：命中缓存时零 Promise、零 await，每帧纯同步绘制。
-function cachedImage(src: string, onDecoded?: () => void): HTMLImageElement | null {
+export function previewImage(src: string, onDecoded?: () => void): HTMLImageElement | null {
     const cached = decodedImageCache.get(src);
     if (cached) {
         if (cached.complete && cached.naturalWidth > 0) return cached;
+        // 预热时可能还没有绘制回调，首绘需在解码完成后补画。
+        if (onDecoded) cached.onload = onDecoded;
         return null;
     }
     const image = new Image();
@@ -106,7 +108,7 @@ export function paintCompositeSync(
         } else if (layer.canvas) {
             image = layer.canvas;
         } else {
-            image = cachedImage(layer.dataUrl, onDecoded);
+            image = previewImage(layer.dataUrl, onDecoded);
             if (!image) { pending = true; continue; }
         }
         context.save();

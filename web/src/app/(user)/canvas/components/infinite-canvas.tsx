@@ -5,7 +5,7 @@ import { theme as antdTheme } from "antd";
 
 import { canvasThemes, DEFAULT_CANVAS_BACKGROUND, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
+import { useCanvasStageStore, useCompactViewport } from "../stores/use-canvas-stage-store";
 import { isTrackpadPanWheel, stepViewportZoom, wheelDeltaPixels } from "../utils/canvas-viewport";
 import type { ViewportTransform } from "../types";
 
@@ -350,10 +350,31 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CA
 /** 世界层自己订阅视口：平移缩放不经过页面渲染树，节点不参与，只有网格、悬停工具栏、小地图视口框等少数订阅者跟着更新。 */
 function CanvasWorld({ children }: { children: React.ReactNode }) {
     const scale = useCanvasStageStore((state) => state.viewport.k);
+    const compact = useCompactViewport();
+    const { node } = canvasThemes[useThemeStore((state) => state.theme)];
     return (
         // 平移不经过这一层（见 CanvasScroller），它只管缩放。缩放倍数的倒数也不放在这里：自定义属性会继承给全部节点，每缩放一格都要重算整棵子树的样式。
         // 手势期间也不用在这里切换节点的 pointer-events：那会让整棵子树重算样式（开销和节点数成正比），悬停由上面的透明遮罩挡住。
-        <div data-canvas-world="" className="absolute origin-top-left will-change-transform" style={{ left: WORLD_ORIGIN, top: WORLD_ORIGIN, transform: `scale(${scale})` }}>
+        <div data-canvas-world="" data-compact={compact} className="absolute origin-top-left will-change-transform" style={{ left: WORLD_ORIGIN, top: WORLD_ORIGIN, transform: `scale(${scale})` }}>
+            <style>{`[data-canvas-world] > [data-inline-text] {
+                background: ${node.fill};
+                border-color: ${node.stroke};
+                color: ${node.text};
+                --canvas-text-placeholder: ${node.placeholder};
+            }
+            [data-canvas-world][data-compact="false"] > [data-idle-title]::before {
+                content: attr(data-idle-title);
+                color: ${node.text};
+                position: absolute;
+                left: 10px;
+                top: -30px;
+                max-width: calc(100% - 20px);
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                font: 500 12px/22px system-ui, sans-serif;
+                opacity: .75;
+            }`}</style>
             {children}
         </div>
     );

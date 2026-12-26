@@ -127,7 +127,12 @@ export const Minimap = memo(function Minimap({ nodes, viewportSize }: { nodes: C
 
 function MinimapViewportRect({ toMinimap, viewportSize }: { toMinimap: (worldX: number, worldY: number) => { x: number; y: number }; viewportSize: { width: number; height: number } }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const { x, y, k } = useCanvasStageStore((state) => state.viewport);
+    // 拖动画布时保持视口框静止，松手后一次归位。直接操作小地图仍实时更新。
+    const settled = useRef(useCanvasStageStore.getState().viewport);
+    const { x, y, k } = useCanvasStageStore((state) => {
+        if (!state.panning) settled.current = state.viewport;
+        return settled.current;
+    });
     const vx = -x / k;
     const vy = -y / k;
     const p1 = toMinimap(vx, vy);

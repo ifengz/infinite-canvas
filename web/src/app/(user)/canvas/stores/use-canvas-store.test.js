@@ -1,4 +1,5 @@
 import { afterAll, expect, mock, test } from "bun:test";
+import axios from "axios";
 import { createStore } from "zustand/vanilla";
 
 const user = createStore(() => ({ isReady: true, user: null, token: "" }));
@@ -12,7 +13,13 @@ mock.module("@/stores/use-user-store", () => ({ useUserStore: user }));
 mock.module("@/lib/localforage-storage", () => ({ localForageStorage: { getItem: async () => null } }));
 mock.module("@/stores/use-agent-skill-store", () => ({ loadLocalAgentSkills: async () => [], useAgentSkillStore: createStore(() => ({ loadSkills: async () => {}, userSkills: [], systemSkills: [] })) }));
 mock.module("./use-canvas-ui-store", () => ({ useCanvasUiStore: createStore(() => ({})) }));
-mock.module("@/services/api/user-config", () => ({ fetchUserConfig: async () => ({ syncCapabilities: { userData: true } }), fetchUserAssetData: async () => [], syncUserAssetData: async () => {} }));
+// 保留 user-config 的真实导出，避免同进程内的模型选择测试读到残缺模块。
+const adapter = axios.defaults.adapter;
+axios.defaults.adapter = async (config) => {
+    if (config.url !== "/api/v1/user-config" && config.url !== "/api/v1/user-data/assets") throw new Error(config.url);
+    const data = config.url === "/api/v1/user-config" ? { syncCapabilities: { userData: true } } : [];
+    return { status: 200, statusText: "OK", headers: {}, config, data: { code: 0, data } };
+};
 mock.module("localforage", () => ({ default: { createInstance: ({ storeName }) => {
     const entries = storeName === "projects" ? cache : new Map();
     if (storeName !== "projects") files.set(storeName, entries);
@@ -43,7 +50,10 @@ const { useAssetStore } = await import("@/stores/use-asset-store");
 globalThis.window = {};
 const { useCanvasStore } = await import("./use-canvas-store");
 delete globalThis.window;
-afterAll(() => mock.restore());
+afterAll(() => {
+    axios.defaults.adapter = adapter;
+    mock.restore();
+});
 
 const state = useCanvasStore.getState;
 const original = { id: "canvas", title: "original", nodes: [], updatedAt: "2026-01-01T00:00:00.000Z" };

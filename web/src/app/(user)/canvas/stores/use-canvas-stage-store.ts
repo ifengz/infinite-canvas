@@ -104,6 +104,6 @@ export function useNodeStage<Value>(select: (state: NodeStage) => Value) {
     return useStore(nodeStage, select);
 }
 
-export function useCompactViewport() {
-    return useStore(nodeStage, isCompact);
+export function useCompactViewport(enabled = true) {
+    return useStore(nodeStage, (state) => enabled && isCompact(state));
 }

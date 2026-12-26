@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, Dropdown, Input, InputNumber, Modal, Segmented, Slider, Tooltip } from "antd";
 import { ArrowDown, ArrowUp, Circle, Copy, Crop, Download, Eraser, Eye, EyeOff, FlipHorizontal, FlipVertical, ImagePlus, Layers, Lasso, Maximize2, Move, PaintBucket, Pipette, RotateCcw, RotateCw, Scan, Scissors, Sparkles, Square, SquareMinus, SquarePlus, Trash2, Type, Undo2, WandSparkles, ZoomIn, ZoomOut } from "lucide-react";
 
@@ -10,7 +10,7 @@ import { usePixelEditorStore, type PixelEditorImage } from "../stores/use-pixel-
 import type { CanvasNodeLayer } from "../types";
 import { buildCanvasNodeLayers } from "../utils/canvas-layers";
 import { psdFileToDataUrl, splitDataUrl } from "../utils/canvas-image-data";
-import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, findContentBounds, layerHandlePoints, layerToImage, paintCompositeSync, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, zoomPanAt, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
+import { buildPixelLayerSnapshots, compositePixelLayers, createTextLayerDataUrl, defaultCanvasTransform, defaultColorAdjust, findContentBounds, layerHandlePoints, layerToImage, paintCompositeSync, previewImage, previewToSource, resizeLayerFromCorner, sourceToPreview, transformedSize, zoomPanAt, type PixelCanvasTransform, type PixelColorAdjust, type PixelCompositeResult, type PixelCorner, type PixelEditLayer } from "../utils/canvas-pixel-edit";
 import { combineMasks, createMaskTinter, createQuickSelection, maskHasPixels, maskToCanvas, maskVisual, prepareSelectionImage, selectRegionAt, upscaleMask, type MaskBuffer, type MaskVisual, type QuickSelection, type SelectMode } from "../utils/canvas-selection-mask";
 import { wheelDeltaPixels } from "../utils/canvas-viewport";
 
@@ -377,7 +377,7 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         setAdjust(snap.adjust);
         setTransform(snap.transform);
         setHistory(snap.history);
-        setViewScale(1);
+        fitView();
         setCropMode(false);
         setCropRect(null);
     };
@@ -398,15 +398,20 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         return { x: Math.round((stage.width - fw) / 2), y: Math.round((stage.height - fh) / 2), width: fw, height: fh };
     };
 
-    const initializedRef = useRef(false);
-    const doInit = useCallback((force: boolean) => {
+    const initializedRef = useRef<PixelEditorImage[] | null>(null);
+    const initialLayersRef = useRef<PixelEditLayer[] | null>(null);
+    const doInit = useCallback(() => {
         // 同步 initHook 在 set({images}) 后当帧调用，此时 React 尚未重渲染，闭包里的 images
         // 可能是上次 hover 预热的旧值。必须读 store 当前值，否则会用上一张图初始化图层 → 保存错图。
         const currentImages = usePixelEditorStore.getState().images;
-        if (!force && !usePixelEditorStore.getState().open) return;
-        if (force) initializedRef.current = false;
-        if (initializedRef.current || !currentImages.length || stageSize.width <= 1 || stageSize.height <= 1) return;
-        initializedRef.current = true;
+        if (!currentImages.length) {
+            initializedRef.current = null;
+            return;
+        }
+        if (initializedRef.current === currentImages) return;
+        const firstImage = previewImage(currentImages[0].dataUrl);
+        if (stageSize.width <= 1 || stageSize.height <= 1) return;
+        initializedRef.current = currentImages;
         setActiveIndex(0);
         setTool("move");
         setError("");
@@ -415,12 +420,14 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
         quickActiveRef.current = false;
         quickRef.current = null;
         statesRef.current.clear();
+        initialStatesRef.current.clear();
         dirtyRef.current.clear();
         savedRef.current.clear();
         setSavedVersion((v) => v + 1);
         // 同步建立图层：按容器自适应缩放，完整显示；再异步用真实图片尺寸校正。
-        const snapshots = currentImages.map((img) => {
-            const w = img.width || 1024, h = img.height || 1024;
+        const snapshots = currentImages.map((img, index) => {
+            const decoded = index === 0 ? firstImage : null;
+            const w = decoded?.naturalWidth || img.width || 1024, h = decoded?.naturalHeight || img.height || 1024;
             const fit = fitToStage(w, h, stageSize);
             const base: PixelEditLayer = {
                 id: "layer-base", title: "原图", dataUrl: img.dataUrl, visible: true,
@@ -435,43 +442,43 @@ const PixelEditorContent = memo(function PixelEditorContent({ onClose, onConfirm
             statesRef.current.set(img.id, snapshot);
             initialStatesRef.current.set(img.id, fingerprint(snapshot));
         }
+        initialLayersRef.current = snapshots[0].snapshot.layers;
         applySnapshot(snapshots[0].snapshot);
-        // 异步校正真实尺寸（不阻塞显示）
-        void Promise.all(currentImages.map(async (img) => {
-            const meta = await readImageMeta(img.dataUrl);
-            return [img.id, meta] as const;
-        })).then((entries) => {
-            let needRefresh = false;
-            for (const [id, meta] of entries) {
-                const snap = statesRef.current.get(id);
-                if (!snap || !snap.layers.length) continue;
-                const layer = snap.layers[0];
-                const fit = fitToStage(meta.width, meta.height, snap.size);
-                if (Math.abs(layer.width - fit.width) > 1 || Math.abs(layer.height - fit.height) > 1) {
-                    // 只校正基础层尺寸，保留用户在校正窗口内新增的其它图层（原来整体替换会吞掉它们）。
-                    snap.layers = [ { ...layer, ...fit }, ...snap.layers.slice(1) ];
-                    initialStatesRef.current.set(id, fingerprint(snap));
-                    needRefresh = true;
-                }
-            }
-            if (needRefresh && activeImage?.id) {
-                const snap = statesRef.current.get(activeImage.id);
-                if (snap) applySnapshot(snap);
-            }
-        }).catch(() => {});
-    }, [images, stageSize, activeImage?.id]);
-    // 注册同步 init：store.openWith/openIfReady 在点击当帧直接调用，无 useEffect 一帧延迟。
-    useEffect(() => {
-        usePixelEditorStore.getState().setInitHook(() => doInit(true));
-        doInit(false);
+        // 尺寸可能在切图或编辑后才返回。只替换仍指向原始图层的引用，避免恢复整份旧快照。
+        for (const { img, snapshot } of snapshots) {
+            if (firstImage && img === currentImages[0]) continue;
+            const base = snapshot.layers[0];
+            void readImageMeta(img.dataUrl).then(({ width, height }) => {
+                if (usePixelEditorStore.getState().images !== currentImages) return;
+                const fit = fitToStage(width, height, snapshot.size);
+                if (Math.abs(base.width - fit.width) <= 1 && Math.abs(base.height - fit.height) <= 1) return;
+                const corrected = { ...base, ...fit };
+                const correct = (layers: PixelEditLayer[]) => layers[0] === base ? [corrected, ...layers.slice(1)] : layers;
+                const saved = statesRef.current.get(img.id);
+                if (saved) saved.layers = correct(saved.layers);
+                initialStatesRef.current.set(img.id, fingerprint({ ...snapshot, layers: [corrected] }));
+                setLayers(correct);
+            });
+        }
+    }, [images, stageSize]);
+    // 有可用尺寸时在预热阶段准备图层，直接点击时复用同一初始化流程。
+    useLayoutEffect(() => {
+        usePixelEditorStore.getState().setInitHook(doInit);
+        doInit();
         return () => usePixelEditorStore.getState().setInitHook(null);
     }, [doInit]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         cancelAnimationFrame(rafRef.current);
-        rafRef.current = requestAnimationFrame(render);
+        // 首次显示或预热只绘制一次。调整图层、选区等高频更新仍按帧合并。
+        if (initialLayersRef.current === layers) {
+            initialLayersRef.current = null;
+            render();
+        } else {
+            rafRef.current = requestAnimationFrame(render);
+        }
         return () => cancelAnimationFrame(rafRef.current);
-    }, [render]);
+    }, [layers, render]);
 
     // 高频绘制走 rAF，读最新 render，不触发 React 重渲染。
     const scheduleRender = useCallback(() => {
