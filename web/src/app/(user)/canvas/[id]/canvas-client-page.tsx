@@ -132,6 +132,7 @@ import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 
 const CanvasPanoramaViewer = dynamic(() => import("../components/canvas-panorama-viewer"), { ssr: false, loading: () => null });
+const CanvasImageCompareDialog = dynamic(() => import("../components/canvas-image-compare-dialog"), { ssr: false, loading: () => null });
 
 type CanvasClipboard = {
     token: string;
@@ -537,6 +538,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         setIsSelecting(Boolean(box));
     }, []);
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+    const [compareImages, setCompareImages] = useState<[string, string] | null>(null);
+    const videoFrameRequestsRef = useRef(new Map<string, symbol>());
+    useEffect(() => {
+        return () => { videoFrameRequestsRef.current.clear(); };
+    }, [projectId]);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
     const [runningNodeId, setRunningNodeId] = useState<string | null>(null);
     const [isMiniMapOpen, setIsMiniMapOpen] = useState(false);
@@ -589,7 +595,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
     // 弹窗打开时不响应画布快捷键：否则在弹窗里按 Ctrl+Z / Delete 会撤掉或删掉背后的节点。
-    const canvasModalOpen = Boolean(previewNodeId || infoNodeId || cropNodeId || maskEditNodeId || splitNodeId || upscaleNodeId || layoutNodeId || angleNodeId || pickAngleSource || audioTrimNodeId || localWorkflowRun || historyOpen || clearConfirmOpen || assetPickerOpen);
+    const canvasModalOpen = Boolean(compareImages || previewNodeId || infoNodeId || cropNodeId || maskEditNodeId || splitNodeId || upscaleNodeId || layoutNodeId || angleNodeId || pickAngleSource || audioTrimNodeId || localWorkflowRun || historyOpen || clearConfirmOpen || assetPickerOpen);
     const resolvedAgentConfig = useMemo<CanvasAgentConfig>(
         () => {
             const defaults = { textApiMode: "chat" as const, autoGenerateMedia: false };
@@ -1646,6 +1652,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     if (allChildrenDeleted) allIds.add(node.id);
                 }
             });
+            allIds.forEach((id) => videoFrameRequestsRef.current.delete(id));
             const removedNodes = nodesRef.current.filter((node) => allIds.has(node.id));
             const remainingNodes = nodesRef.current.filter((node) => !allIds.has(node.id));
             const removedKeys = collectImageStorageKeys(removedNodes);
@@ -2000,6 +2007,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     );
 
     const applyHistory = useCallback((entry: CanvasHistoryEntry) => {
+        videoFrameRequestsRef.current.clear();
         if (historyCommitTimerRef.current) {
             clearTimeout(historyCommitTimerRef.current);
             historyCommitTimerRef.current = null;
@@ -3064,41 +3072,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         window.addEventListener("keydown", exit, true);
         return () => window.removeEventListener("keydown", exit, true);
     }, [exitNodeReferenceSelection, referencePickerNodeId]);
-
-    const captureVideoNodeFrame = useCallback(
-        async (nodeId: string, position: VideoFramePosition) => {
-            setContextMenu(null);
-            const node = nodesRef.current.find((item) => item.id === nodeId);
-            const video = containerRef.current?.querySelector<HTMLVideoElement>(`[data-node-id="${CSS.escape(nodeId)}"] video`);
-            if (node?.type !== CanvasNodeType.Video || !node.metadata?.content || !video) return message.error("无法截取该画面，请重试");
-            try {
-                const image = await uploadImage(await captureVideoFrame(node.metadata.content, position, video.currentTime));
-                const size = fitNodeSize(image.width, image.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
-                const id = nanoid();
-                const x = node.position.x + node.width + 96;
-                let y = node.position.y + node.height / 2 - size.height / 2;
-                while (nodesRef.current.some((item) => item.id !== node.id && item.position.x < x + size.width && item.position.x + item.width > x && item.position.y < y + size.height && item.position.y + item.height > y)) y += size.height + 24;
-                const frameName = position === "first" ? "首帧" : position === "last" ? "尾帧" : "当前帧";
-                const child: CanvasNodeData = {
-                    id,
-                    type: CanvasNodeType.Image,
-                    title: `${node.title || "视频"} ${frameName}`,
-                    position: { x, y },
-                    ...size,
-                    metadata: imageMetadata(image),
-                };
-                setNodes((prev) => [...prev, child]);
-                setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: id }]);
-                setSelectedNodeIds(new Set([id]));
-                setSelectedConnectionId(null);
-                setDialogNodeId(id);
-                message.success("已生成图片节点");
-            } catch {
-                message.error("无法截取该画面，请重试");
-            }
-        },
-        [message],
-    );
 
     const uploadNodeMediaToCloud = useCallback(async (node: CanvasNodeData) => {
         if ((node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio) || !node.metadata?.content || node.metadata.storageKey?.startsWith("server:") || uploadingMediaNodeIdsRef.current.has(node.id)) return;
@@ -5837,6 +5810,61 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [setViewport, size.height, size.width, toggleBatchExpanded],
     );
 
+    const captureVideoNodeFrame = useCallback(async (nodeId: string, position: VideoFramePosition, continueVideo = false) => {
+        setContextMenu(null);
+        if (videoFrameRequestsRef.current.has(nodeId)) return;
+        const source = nodesRef.current.find((item) => item.id === nodeId);
+        const video = containerRef.current?.querySelector<HTMLVideoElement>(`[data-node-id="${CSS.escape(nodeId)}"] video`);
+        if (source?.type !== CanvasNodeType.Video || !source.metadata?.content || !video) return message.error("无法截取该画面，请重试");
+        const draft = continueVideo ? createCanvasNode(CanvasNodeType.Video, source.position, { model: source.metadata.model, channelId: source.metadata.channelId, workflowRef: source.metadata.workflowRef }) : null;
+        if (draft) {
+            const generationConfig = buildGenerationConfig(effectiveConfig, draft, "video");
+            if (!draft.metadata?.workflowRef && !supportsVideoFrameReferences(generationConfig.model, channelProtocolForConfig(generationConfig))) return message.error("当前视频模型不支持首帧，请先切换模型");
+        }
+        const request = Symbol();
+        videoFrameRequestsRef.current.set(nodeId, request);
+        const sourceContent = source.metadata.content;
+        const currentTime = video.currentTime;
+        try {
+            const image = await uploadImage(await captureVideoFrame(sourceContent, position, currentTime));
+            if (videoFrameRequestsRef.current.get(nodeId) !== request || !containerRef.current) return;
+            const current = nodesRef.current.find((item) => item.id === nodeId && item.type === CanvasNodeType.Video && item.metadata?.content === sourceContent);
+            if (!current) return;
+            const size = fitNodeSize(image.width, image.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+            const x = current.position.x + current.width + 96;
+            let y = draft ? current.position.y : current.position.y + current.height / 2 - size.height / 2;
+            const frameName = position === "first" ? "首帧" : position === "last" ? "尾帧" : "当前帧";
+            const frame: CanvasNodeData = { id: nanoid(), type: CanvasNodeType.Image, title: `${current.title || "视频"} ${frameName}`, position: { x, y }, ...size, metadata: imageMetadata(image) };
+            const width = size.width + (draft ? 96 + draft.width : 0);
+            const height = Math.max(size.height, draft?.height || 0);
+            while (nodesRef.current.some((item) => item.id !== nodeId && item.position.x < x + width && item.position.x + item.width > x && item.position.y < y + height && item.position.y + item.height > y)) y += height + 24;
+            frame.position.y = y;
+            const addedNodes = [frame];
+            const addedConnections = [{ id: nanoid(), fromNodeId: nodeId, toNodeId: frame.id }];
+            if (draft) {
+                draft.position = { x: x + size.width + 96, y };
+                draft.metadata = { ...draft.metadata, firstFrameNodeId: frame.id, klingImageNodeIds: [frame.id] };
+                addedNodes.push(draft);
+                addedConnections.push({ id: nanoid(), fromNodeId: frame.id, toNodeId: draft.id });
+            }
+            commitHistory();
+            const selectedId = draft?.id || frame.id;
+            flushSync(() => {
+                setNodes((previous) => [...previous, ...addedNodes]);
+                setConnections((previous) => [...previous, ...addedConnections]);
+                setSelectedNodeIds(new Set([selectedId]));
+                setSelectedConnectionId(null);
+                setDialogNodeId(selectedId);
+            });
+            if (draft) focusNode(draft.id);
+            message.success(draft ? "已创建续拍节点，请输入提示词" : "已生成图片节点");
+        } catch {
+            if (videoFrameRequestsRef.current.get(nodeId) === request) message.error("无法截取该画面，请重试");
+        } finally {
+            if (videoFrameRequestsRef.current.get(nodeId) === request) videoFrameRequestsRef.current.delete(nodeId);
+        }
+    }, [commitHistory, effectiveConfig, focusNode, message]);
+
     useEffect(() => () => {
         if (focusAnimationRef.current) cancelAnimationFrame(focusAnimationRef.current);
     }, []);
@@ -6366,6 +6394,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 />
 
                 {isMiniMapOpen ? <Minimap nodes={nodes} viewportSize={size} /> : null}
+                {compareImages ? <CanvasImageCompareDialog images={compareImages} onClose={() => setCompareImages(null)} /> : null}
 
                 <CanvasZoomControls onScaleChange={setZoomScale} onReset={resetViewport} isMiniMapOpen={isMiniMapOpen} onToggleMiniMap={() => setIsMiniMapOpen((value) => !value)} />
 
@@ -6385,6 +6414,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             setContextMenu(null);
                             void layoutImageNode(menuSelection);
                         } : undefined}
+                        onCompare={selectedNodeIds.size === 2 && menuSelection.length === 2 && menuSelection.every(isReviewImage) ? () => {
+                            setCompareImages([menuSelection[0].metadata!.content!, menuSelection[1].metadata!.content!]);
+                            setContextMenu(null);
+                        } : undefined}
                         menu={contextMenu}
                         layerCount={contextMenuNode?.metadata?.layers?.length}
                         onImageAction={isReviewImage(contextMenuNode ?? undefined) ? handleImageMenu : undefined}
@@ -6394,6 +6427,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         onCaptureVideoFrame={(position) => {
                             if (contextMenu.type !== "node") return;
                             void captureVideoNodeFrame(contextMenu.nodeId, position);
+                        }}
+                        onContinueVideo={(position) => {
+                            if (contextMenu.type === "node") void captureVideoNodeFrame(contextMenu.nodeId, position, true);
                         }}
                         onCopyGenerationConfig={
                             contextMenuNode?.metadata && contextMenuNode.type !== CanvasNodeType.Group && contextMenuNode.type !== CanvasNodeType.Director

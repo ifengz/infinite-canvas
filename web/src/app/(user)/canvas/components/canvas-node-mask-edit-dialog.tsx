@@ -8,7 +8,8 @@ import { ModelPicker } from "@/components/model-picker";
 import { readImageMeta } from "@/lib/image-utils";
 import { storeMaskReference } from "../utils/canvas-image-data";
 import type { ReferenceImage } from "@/types/image";
-import type { AiConfig } from "@/stores/use-config-store";
+import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
+import { canvasModelConfig } from "../utils/canvas-model-selection";
 
 export type CanvasImageMaskEditPayload = {
     prompt: string;
@@ -50,6 +51,8 @@ export function CanvasNodeMaskEditDialog({
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
     const drawingRef = useRef<{ active: boolean; last: { x: number; y: number } | null }>({ active: false, last: null });
+    const submittingRef = useRef(false);
+    const sessionRef = useRef(0);
     const [image, setImage] = useState<{ width: number; height: number } | null>(null);
     const [prompt, setPrompt] = useState("");
     const [brushSize, setBrushSize] = useState(defaultBrushSize);
@@ -59,12 +62,20 @@ export function CanvasNodeMaskEditDialog({
 
     useEffect(() => {
         if (!open) return;
+        const session = ++sessionRef.current;
+        submittingRef.current = false;
         setPrompt(initialPrompt);
         setBrushSize(defaultBrushSize);
         setMode("paint");
         setError("");
         setSubmitting(false);
-        void readImageMeta(dataUrl).then(setImage);
+        setImage(null);
+        void readImageMeta(dataUrl).then((value) => {
+            if (session === sessionRef.current) setImage(value);
+        }).catch(() => {
+            if (session === sessionRef.current) setError("图片读取失败，请重新打开");
+        });
+        return () => { sessionRef.current += 1; };
     }, [dataUrl, open, initialPrompt]);
 
     useEffect(() => {
@@ -123,19 +134,33 @@ export function CanvasNodeMaskEditDialog({
     };
 
     const submit = async () => {
+        if (submittingRef.current) return;
+        submittingRef.current = true;
+        const session = sessionRef.current;
         const nextPrompt = prompt.trim();
         const canvas = maskCanvasRef.current;
-        if (!nextPrompt) return setError("请输入修改要求");
-        if (!canvas) return;
-        if (!canvasHasPaint(canvas)) return setError("请先涂抹局部区域");
-        setSubmitting(true);
+        let confirmed = false;
         try {
+            if (!nextPrompt) { setError("请输入修改要求"); return; }
+            if (!canvas) { setError("图片尚未加载，请稍后重试"); return; }
+            if (!canvasHasPaint(canvas)) { setError("请先涂抹局部区域"); return; }
+            const generationConfig = canvasModelConfig(config, "image", { model: model || config.model, channelId });
+            if (!generationConfig.activeChannelId || !useConfigStore.getState().isAiConfigReady(generationConfig, generationConfig.model)) {
+                onMissingConfig();
+                return;
+            }
+            setSubmitting(true);
             const reference = await storeMaskReference(dataUrl, canvas);
+            if (session !== sessionRef.current) return;
             onConfirm({ prompt: nextPrompt, reference, model, channelId });
+            confirmed = true;
         } catch (error) {
-            setError(error instanceof Error ? error.message : "保存局部编辑选区失败");
+            if (session === sessionRef.current) setError(error instanceof Error ? error.message : "保存局部编辑选区失败");
         } finally {
-            setSubmitting(false);
+            if (!confirmed && session === sessionRef.current) {
+                submittingRef.current = false;
+                setSubmitting(false);
+            }
         }
     };
 

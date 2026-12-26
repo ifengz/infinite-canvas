@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { memo, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { ArrowUp, Bot, Check, ChevronDown, ChevronRight, ImageIcon, ImagePlus, LoaderCircle, Maximize2, Music2, Palette, Search, SlidersHorizontal, Square, Star, Video } from "lucide-react";
 import { App, Button, Input, Modal, Popover, Segmented, Tooltip } from "antd";
@@ -31,6 +32,8 @@ import { CanvasVideoSettingsPopover, type CanvasVideoFrameOption, type CanvasVid
 import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData, type CanvasNodeMetadata } from "../types";
 import { PANORAMA_IMAGE_SIZE, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
+
+const CanvasPromptConfirm = dynamic(() => import("./canvas-prompt-confirm"), { ssr: false, loading: () => null });
 
 export type { CanvasVideoFrameOption };
 
@@ -82,7 +85,10 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
     const sourcePrompt = isPanorama ? node.metadata?.panoramaSourcePrompt || "" : node.metadata?.prompt || "";
     const [prompt, setPrompt] = useState(sourcePrompt);
     const [expanded, setExpanded] = useState(false);
-    const [size, saveSize] = useCanvasPreference("prompt-size-v2", { width: mode === "text" ? 500 : 600, height: 76 }, validSize);
+    const [confirmation, setConfirmation] = useState<{ nodeId: string; prompt: string; maskEdit?: boolean } | null>(null);
+    const confirmationRef = useRef(false);
+    const optimize = Boolean(prompt.trim()) && !isPanorama && !node.metadata?.workflowRef && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video);
+    const [size, saveSize] = useCanvasPreference("prompt-size-v2", { width: mode === "text" ? 500 : mode === "image" ? 640 : 600, height: mode === "image" ? 84 : 76 }, validSize);
     const maxHeight = editorMaxHeight(viewportSize);
     const maxPromptHeight = Math.max(36, Math.min(maxHeight - 84, viewportSize.height - 376));
     const [editorHeight, setEditorHeight] = useState(size.height);
@@ -102,13 +108,23 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
         ? imageToolSuggestion(prompt, mentionReferences[0]?.label || "图片1") : undefined;
     const editAction = editSuggestion && (
         <ProductImageAction key={`action-${node.id}`} suggestion={editSuggestion}
-            onMaskEdit={text => { setExpanded(false); onMaskEdit(node, text); }}
+            onMaskEdit={() => {
+                if (confirmationRef.current) return;
+                confirmationRef.current = true;
+                setExpanded(false);
+                setConfirmation({ nodeId: node.id, prompt: prompt.trim(), maskEdit: true });
+            }}
             onGenerate={prompts => { setExpanded(false); onProductImages(node, prompts); }} />
     );
     const billingModel = workflowRef
         ? `workflow:${workflowRef.scope}:${workflowRef.channelId}:${workflowRef.kind}:${workflowRef.workflowId}`
         : config.model;
     const credits = requestCreditCost({ channelMode: config.channelMode, modelCosts, model: billingModel, resolution: mode === "video" ? config.vquality : undefined, count: mode === "image" ? config.count : 1, seconds: mode === "video" ? config.videoSeconds : undefined });
+
+    useEffect(() => {
+        confirmationRef.current = false;
+        setConfirmation(null);
+    }, [node.id]);
 
     useEffect(() => {
         setPrompt(sourcePrompt);
@@ -124,6 +140,13 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
     const submit = () => {
         const text = prompt.trim();
         if (!canSubmit || generating || isStopping) return;
+        if (optimize) {
+            if (confirmationRef.current) return;
+            confirmationRef.current = true;
+            setExpanded(false);
+            setConfirmation({ nodeId: node.id, prompt: text });
+            return;
+        }
         onGenerate(node.id, mode, text);
     };
 
@@ -207,11 +230,11 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                     className="!h-10 !min-w-16 shrink-0 !rounded-full !px-3"
                     disabled={(isStopping && !stopFailed) || (!canStop && (generating || !canSubmit))}
                     onClick={canStop ? () => onStop(node.id) : submit}
-                    aria-label={canStop ? stopFailed ? "重试停止" : "停止" : isStopping ? "停止中" : "生成"}
+                    aria-label={canStop ? stopFailed ? "重试停止" : "停止" : isStopping ? "停止中" : optimize ? "优化提示词" : "生成"}
                 >
                     <span className="relative inline-flex">
                         <span className={`flex items-center gap-1.5${showStop ? " invisible" : ""}`}>
-                            <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums"><CreditSymbol />{credits.toLocaleString()}</span>
+                            {optimize && !showStop ? <span className="text-xs font-medium">优化提示词</span> : <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums"><CreditSymbol />{credits.toLocaleString()}</span>}
                             {generating ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
                         </span>
                         {showStop ? <span className="absolute inset-0 flex items-center justify-center">
@@ -252,6 +275,20 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                     drag.current = null;
                 }}
             ><span className="size-2.5 rounded-br-sm border-r-2 border-b-2" /></button>
+            {confirmation && confirmation.nodeId === node.id && <CanvasPromptConfirm
+                original={confirmation.prompt} mode={mode === "video" ? "video" : "image"}
+                config={canvasModelConfig(globalConfig, "text")} references={mentionReferences.map(item => item.label)} credits={credits}
+                canMaskEdit={hasImageContent && node.type === CanvasNodeType.Image}
+                forceMaskEdit={confirmation.maskEdit === true}
+                onCancel={() => { confirmationRef.current = false; setConfirmation(null); }}
+                onConfirm={(text, maskEdit) => {
+                    if (!confirmationRef.current) return;
+                    confirmationRef.current = false;
+                    setConfirmation(null);
+                    if (maskEdit) onMaskEdit(node, text);
+                    else onGenerate(node.id, mode, text);
+                }}
+            />}
             <Modal title={<>编辑提示词 {presets}</>} open={expanded} centered width={760} footer={null} onCancel={() => setExpanded(false)} destroyOnHidden>
                 <div data-canvas-no-zoom className="pt-2" onWheelCapture={(event) => event.stopPropagation()}>
                     <CanvasNodeReferenceBar nodeId={node.id} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} movableIds={movableReferenceIds} onMove={onMoveReference} onStartSelection={(nodeId) => { setExpanded(false); onStartReferenceSelection?.(nodeId); }} />

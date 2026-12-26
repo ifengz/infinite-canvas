@@ -14,12 +14,14 @@ export type ImageMenuAction = CanvasExportFormat | "copy" | "save" | "asset" | "
 
 export type CanvasMenuAction = "create" | "upload" | "library" | "paste" | "pasteNodes" | "selectAll" | "fit" | "reset";
 
-export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onCaptureVideoFrame, onDuplicate, onCopyGenerationConfig, onReviewSkill, onDelete, onImageAction, layerCount, onCanvasAction, hasCopiedNodes, onArrange, onCollage }: {
+export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onCaptureVideoFrame, onContinueVideo, onCompare, onDuplicate, onCopyGenerationConfig, onReviewSkill, onDelete, onImageAction, layerCount, onCanvasAction, hasCopiedNodes, onArrange, onCollage }: {
     menu: ContextMenuState;
     onCanvasAction: (action: CanvasMenuAction) => void;
     hasCopiedNodes: boolean;
     onArrange?: (mode: "row" | "grid") => void;
     onCollage?: () => void;
+    onCompare?: () => void;
+    onContinueVideo: (position: "current" | "last") => void;
     canCaptureVideoFrame: boolean;
     onClose: () => void;
     onCaptureVideoFrame: (position: VideoFramePosition) => void;
@@ -75,6 +77,7 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onC
                 <MenuButton icon={<GalleryHorizontal />} label="排成一行" onClick={() => onArrange("row")} />
                 <MenuButton icon={<Grid2X2 />} label="网格排列" onClick={() => onArrange("grid")} />
                 {onCollage && <MenuButton icon={<Images />} label="多图拼接" hint="2000 × 2000" onClick={onCollage} />}
+                {onCompare && <MenuButton icon={<Images />} label="图片对比" onClick={onCompare} />}
                 {divider}
                 <MenuButton icon={<Trash2 />} label="删除所选节点" onClick={onDelete} danger />
             </> : <>
@@ -98,6 +101,8 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onC
                     <MenuButton icon={<BetweenHorizontalStart className="size-4" />} label="截取首帧" onClick={() => onCaptureVideoFrame("first")} />
                     <MenuButton icon={<GalleryHorizontalEnd className="size-4" />} label="截取尾帧" onClick={() => onCaptureVideoFrame("last")} />
                     <MenuButton icon={<GalleryHorizontal className="size-4" />} label="截取当前帧" onClick={() => onCaptureVideoFrame("current")} />
+                    <MenuButton icon={<GalleryHorizontal className="size-4" />} label="从当前帧续拍" onClick={() => onContinueVideo("current")} />
+                    <MenuButton icon={<GalleryHorizontalEnd className="size-4" />} label="从尾帧续拍" onClick={() => onContinueVideo("last")} />
                     {divider}
                 </>
             ) : null}
