@@ -13,11 +13,11 @@ import { imageToDataUrl } from "@/services/image-storage";
 import { renderDirector, renderSpace } from "@/services/api/director";
 import { useUserStore } from "@/stores/use-user-store";
 import { DirectorAI, TaskElapsed } from "./director-ai";
-import { FilmPreview } from "./film-preview";
 import { MAX_PLAN_BYTES, parsePlan, materials, type Plan } from "./code-film";
 import { backupDraft, lengthOf, MAX_BACKUP_BYTES, motions, parseShots, presets, readDraft, recoverDraft, restoreDraft, sliceShots, spliceShots, type Draft, type Range, type Shot } from "./storyboard";
 
 const ScenePreview = dynamic(() => import("./scene-preview"), { ssr: false });
+const FilmPreview = dynamic(() => import("./film-preview").then((module) => module.FilmPreview), { ssr: false });
 const finishes = ["涂层金属", "不锈钢", "陶瓷", "玻璃", "塑料", "石材", "木材", "墙面", "黄铜", "发光面"];
 const empty: Draft = { versions: [{ images: [], shots: [] }], index: 0, prompt: "", preset: 0, part: null };
 const drafts = localforage.createInstance({ name: "infinite-canvas", storeName: "director_drafts" });

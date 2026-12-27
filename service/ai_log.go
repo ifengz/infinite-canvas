@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/robfig/cron/v3"
 	"github.com/tigerowo/infinite-canvas/config"
 	"github.com/tigerowo/infinite-canvas/model"
 	"github.com/tigerowo/infinite-canvas/repository"
-	"github.com/google/uuid"
-	"github.com/robfig/cron/v3"
 )
 
 const (
@@ -44,24 +44,24 @@ var (
 )
 
 type AICallLogInput struct {
-	UserID          string `json:"userId"`
-	UserDisplayName string `json:"userDisplayName"`
-	Endpoint        string `json:"endpoint"`
-	Method          string `json:"method"`
-	Model           string `json:"model"`
-	ChannelID       string `json:"channelId"`
-	ChannelName     string `json:"channelName"`
-	Status          int    `json:"status"`
-	DurationMs      int64  `json:"durationMs"`
-	Credits         float64 `json:"credits"`
-	RequestBody     string `json:"requestBody"`
-	ResponseBody    string `json:"responseBody"`
-	Error           string `json:"error"`
-	OutcomeKnown    bool   `json:"-"`
-	ClientReported  bool   `json:"-"`
-	MediaTask       bool   `json:"-"`
-	Unsettled       bool   `json:"-"`
-	StreamPoints    *float64 `json:"-"`
+	UserID          string                     `json:"userId"`
+	UserDisplayName string                     `json:"userDisplayName"`
+	Endpoint        string                     `json:"endpoint"`
+	Method          string                     `json:"method"`
+	Model           string                     `json:"model"`
+	ChannelID       string                     `json:"channelId"`
+	ChannelName     string                     `json:"channelName"`
+	Status          int                        `json:"status"`
+	DurationMs      int64                      `json:"durationMs"`
+	Credits         float64                    `json:"credits"`
+	RequestBody     string                     `json:"requestBody"`
+	ResponseBody    string                     `json:"responseBody"`
+	Error           string                     `json:"error"`
+	OutcomeKnown    bool                       `json:"-"`
+	ClientReported  bool                       `json:"-"`
+	MediaTask       bool                       `json:"-"`
+	Unsettled       bool                       `json:"-"`
+	StreamPoints    *float64                   `json:"-"`
 	Billing         *model.ModelChannelBilling `json:"-"`
 }
 
@@ -284,11 +284,12 @@ type aiLogRow struct {
 
 type aiLogIndex struct {
 	info os.FileInfo
+	size int64 // 已索引到的字节偏移，只到完整换行处
 	rows []aiLogRow
 }
 
-// 只常驻最新的少量文件索引；历史文件只在当次请求中读取，避免无限堆积或反复淘汰最新缓存。
-const aiLogIndexCacheLimit = 4
+// 只常驻最新一批文件索引（覆盖默认 14 天保留期）；索引行只存路径、时间和偏移，不存日志正文。
+const aiLogIndexCacheLimit = 32
 
 var aiLogIndexCache = struct {
 	sync.Mutex
@@ -310,7 +311,7 @@ func storeAILogIndex(path string, index aiLogIndex) {
 		for cached := range aiLogIndexCache.items {
 			oldest = min(oldest, cached)
 		}
-		if oldest == path {
+		if path <= oldest {
 			return
 		}
 		delete(aiLogIndexCache.items, oldest)
@@ -335,49 +336,59 @@ func aiLogRows(path, keyword string) ([]aiLogRow, error) {
 		return nil, err
 	}
 	if keyword == "" {
-		if index, ok := loadAILogIndex(path); ok && info.Size() == index.info.Size() && info.ModTime().Equal(index.info.ModTime()) && os.SameFile(info, index.info) {
-			return index.rows, nil
-		}
-	}
-	var rows []aiLogRow
-	var start, offset int64
-	scanner := bufio.NewScanner(io.LimitReader(file, info.Size()))
-	scanner.Buffer(make([]byte, 64*1024), aiLogScannerMax)
-	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
-		advance, line, err := bufio.ScanLines(data, atEOF)
-		start = offset
-		offset += int64(advance)
-		return advance, line, err
-	})
-	invalid := 0
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-		var item model.AICallLog
-		if err := json.Unmarshal(line, &item); err != nil || item.CreatedAt == "" {
-			invalid++
-			continue
-		}
-		if keyword != "" {
-			normalizeLogEntry(&item)
-			if !aiLogMatchesKeyword(item, keyword) {
-				continue
+		if index, ok := loadAILogIndex(path); ok && os.SameFile(info, index.info) {
+			if info.Size() == index.size {
+				return index.rows, nil
+			}
+			if info.Size() > index.size {
+				// 日志按追加写入：只扫上次索引之后的新增字节，避免每次全量重读当天日志
+				newRows, size, err := scanAILogRows(io.NewSectionReader(file, index.size, info.Size()-index.size), path, index.size, "")
+				if err != nil {
+					return nil, err
+				}
+				rows := append(append([]aiLogRow(nil), index.rows...), newRows...)
+				storeAILogIndex(path, aiLogIndex{info, size, rows})
+				return rows, nil
 			}
 		}
-		rows = append(rows, aiLogRow{path, item.CreatedAt, start, len(line)})
 	}
-	if err := scanner.Err(); err != nil {
+	rows, size, err := scanAILogRows(io.NewSectionReader(file, 0, info.Size()), path, 0, keyword)
+	if err != nil {
 		return nil, err
 	}
-	if invalid > 0 {
-		log.Printf("ai log index skipped invalid rows file=%s count=%d", filepath.Base(path), invalid)
-	}
 	if keyword == "" {
-		storeAILogIndex(path, aiLogIndex{info, rows})
+		storeAILogIndex(path, aiLogIndex{info, size, rows})
 	}
 	return rows, nil
+}
+
+func scanAILogRows(r io.Reader, path string, offset int64, keyword string) ([]aiLogRow, int64, error) {
+	reader := bufio.NewReaderSize(r, 256*1024)
+	var rows []aiLogRow
+	invalid := 0
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) == 0 || line[len(line)-1] != '\n' {
+			if err != nil && err != io.EOF {
+				return nil, 0, err
+			}
+			// 文件尾未写完的半行不推进偏移，等下次换行落盘后再索引
+			if invalid > 0 {
+				log.Printf("ai log index skipped invalid rows file=%s count=%d", filepath.Base(path), invalid)
+			}
+			return rows, offset, nil
+		}
+		raw := bytes.TrimRight(line, "\r\n")
+		if len(bytes.TrimSpace(raw)) > 0 {
+			var item model.AICallLog
+			if json.Unmarshal(raw, &item) != nil || item.CreatedAt == "" {
+				invalid++
+			} else if keyword == "" || aiLogMatchesKeyword(item, keyword) {
+				rows = append(rows, aiLogRow{path, item.CreatedAt, offset, len(raw)})
+			}
+		}
+		offset += int64(len(line))
+	}
 }
 
 func parseAICallLog(line []byte) (model.AICallLog, error) {

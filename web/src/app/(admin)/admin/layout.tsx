@@ -1,6 +1,7 @@
 "use client";
 
 import { BarChartOutlined, DollarOutlined, FileTextOutlined, HomeOutlined, LogoutOutlined, PictureOutlined, SettingOutlined, ToolOutlined, TransactionOutlined, UserOutlined, VideoCameraOutlined } from "@ant-design/icons";
+import { ProConfigProvider } from "@ant-design/pro-components";
 import { Button, Flex, Layout, Menu, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -9,6 +10,7 @@ import { useEffect } from "react";
 
 import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { adminLayoutStyle } from "@/lib/app-theme";
+import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 const adminMenus = [
@@ -26,6 +28,7 @@ const adminMenus = [
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
     const { token: antToken } = theme.useToken();
+    const dark = useThemeStore((state) => state.theme) === "dark";
     const router = useRouter();
     const pathname = usePathname();
     const token = useUserStore((state) => state.token);
@@ -100,7 +103,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                         <UserStatusActions showConfig={false} />
                     </Flex>
                 </Layout.Header>
-                <Layout.Content style={{ minHeight: 0, overflow: "auto" }}>{children}</Layout.Content>
+                <Layout.Content style={{ minHeight: 0, overflow: "auto" }}><ProConfigProvider dark={dark}>{children}</ProConfigProvider></Layout.Content>
             </Layout>
         </Layout>
     );
