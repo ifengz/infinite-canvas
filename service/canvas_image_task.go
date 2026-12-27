@@ -173,18 +173,24 @@ func ValidateImageReferences(prompts []string, images []*multipart.FileHeader, v
 			}
 			continue
 		}
+		// 裸 JPEG 的 base64 通常以 /9j/ 开头，不能当成站内路径。
+		if strings.HasPrefix(value, "/api/files/") {
+			u, err := url.ParseRequestURI(value)
+			if err != nil || u.Path == "/api/files/" {
+				return fmt.Errorf("参考图 %d 地址无效，请重新上传", index)
+			}
+			continue
+		}
+		encoded := value
 		if strings.HasPrefix(value, "data:") {
-			_, encoded, ok := strings.Cut(value, ";base64,")
+			_, dataPart, ok := strings.Cut(value, ";base64,")
 			if !ok {
 				return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", index)
 			}
-			value = encoded
+			encoded = dataPart
 		}
-		data, err := base64.StdEncoding.DecodeString(value)
-		if err != nil {
-			return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", index)
-		}
-		if err := validateReferenceHeader(index, bytes.NewReader(data)); err != nil {
+		// 流式解码只为读取图片头，不为校验头部分配整图内存。
+		if err := validateReferenceHeader(index, base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded))); err != nil {
 			return err
 		}
 	}
@@ -195,7 +201,7 @@ func validateReferenceHeader(index int, file io.Reader) error {
 	var head [512]byte
 	n, err := io.ReadFull(file, head[:])
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-		return fmt.Errorf("参考图 %d 无法读取，请重新上传", index)
+		return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", index)
 	}
 	if n == 0 {
 		return fmt.Errorf("参考图 %d 为空，请重新上传", index)

@@ -10,7 +10,7 @@ import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { visibleCanvasImage } from "../utils/canvas-image-data";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
-import { parseCanvasPromptResult, resolvePromptTarget, type CanvasPromptResult as Result } from "../utils/canvas-prompt-optimization";
+import { parseCanvasPromptResult, promptModelSupportsVision, resolvePromptTarget, type CanvasPromptResult as Result } from "../utils/canvas-prompt-optimization";
 import { buildNodeChatMessages } from "./canvas-node-generation";
 
 const imageInstructions = [
@@ -20,7 +20,7 @@ const imageInstructions = [
     "以最新回答为准，删除草稿中与之冲突的限制。简单改图时 intent 一句，preserve 最多两项，prompt 尽量在 80 字内，保留用户细节，其余概括为‘其他保持原样’，不要逐项罗列。",
 ];
 
-type ImageContext = { current: CanvasNodeData; inputs: CanvasNodeData[] };
+type ImageContext = { current: CanvasNodeData; inputs: CanvasNodeData[]; attachCurrentImage: boolean };
 
 export default function CanvasPromptConfirm({ open, original, mode, config, references, credits, image, forceMaskEdit, onCancel, onConfirm }: {
     open: boolean;
@@ -48,6 +48,7 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
         ? [...image.inputs, image.current].filter(node => isCanvasImageNodeType(node.type) && node.metadata?.content)
         : []);
     const attached = useRef<{ dataUrl: string; roleLabel: string }[] | null>(null);
+    const canSeeImages = promptModelSupportsVision(config.model);
     const canMaskEdit = images.length === 1 && images[0].id === image?.current.id;
     const maskEdit = forceMaskEdit || (canMaskEdit && (maskChoice ?? (result?.maskEdit === true)));
     const request = useRef<AbortController | null>(null);
@@ -63,14 +64,14 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
         setError("");
         try {
             if (!attached.current) {
-                const loaded = await Promise.all(images.map(async (node, index) => {
+                const loaded = canSeeImages ? await Promise.all(images.map(async (node, index) => {
                     const dataUrl = await visibleCanvasImage(node);
                     if (!dataUrl.startsWith("data:image/")) throw new Error(`无法读取${imageReferenceLabel(index)}，请重新选择图片`);
                     const label = imageReferenceLabel(index);
                     if (node.id !== image?.current.id) return { dataUrl, roleLabel: label + "（参考图）" };
-                    const observeOnly = config.nodeRegenerateBehavior === "overwrite" && !node.metadata?.isBatchRoot && !forceMaskEdit;
+                    const observeOnly = image.attachCurrentImage === false && !forceMaskEdit;
                     return { dataUrl, roleLabel: observeOnly ? "当前图（仅供观察，生成时不附带，请勿引用）" : label + "（当前图，默认底图）" };
-                }));
+                })) : [];
                 if (controller.signal.aborted) return;
                 attached.current = loaded;
             }
@@ -89,20 +90,20 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
                 "字段为 intent（简短意图）、preserve（必须保留的要求字符串数组）、prompt（可直接用于生成的完整提示词）、question（确实影响结果的歧义问题，没有则为空字符串）、options（该问题的可选答案数组，没有则为空数组）、maskEdit（是否明确要求对现有图片做局部修改的布尔值）。",
                 "忠实保留用户原话中的具体要求、编号、文字、参考图角色及其关系，不补造商品外观、品牌或图像内容。",
                 "商品保真时保留形状、结构、颜色、标识与细节，除非用户明确要求修改。局部修改只改变指定区域，其他部分保持一致。",
-                ...(mode === "image" ? imageInstructions : ["视频重点描述动作和运镜。保留用户已确认的条件，不再就这些条件重复提问。只有真正存在歧义时才提问。"]),
-                ...(image && !answeredQuestion ? ["只有可能改错对象、颠倒素材用途或误写事实时才追问。换色、替换或删除未指定对象且有多个合理对象时必须问改哪里，即使主体很突出。选项用图中真实对象，合并同类项，最多三项。只缺修改对象且各选项共用操作和保留要求时，prompt 用一次 {{target}} 代表待选对象，例如‘仅将{{target}}改为绿色，其他保持原样。’，options 只列能直接填入的对象名称。其他情况直接写完整稿。"] : []),
-                ...(images.length > 1 ? ["每张图前是其编号和角色。按用户指定的方向写清底图与来源图编号，不加 @。匹配参考图颜色或材质时，直接写底图哪个部位匹配来源图哪个部位，不自行命名原色或目标色，保留用户明确给出的颜色。"] : []),
-                ...(!images.length ? ["你没有看到参考图片，不能声称看到图片内容。", "参考标签：" + (references.join("、") || "无")] : []),
+                ...(canSeeImages && mode === "image" ? imageInstructions : canSeeImages ? ["视频重点描述动作和运镜。保留用户已确认的条件，不再就这些条件重复提问。只有真正存在歧义时才提问。"] : ["你未收到图片，只根据用户原文、保留要求和参考标签润色，不描述或臆测图中物体。保留用户已确认的条件。"]),
+                ...(image && !answeredQuestion && canSeeImages ? ["只有可能改错对象、颠倒素材用途或误写事实时才追问。换色、替换或删除未指定对象且有多个合理对象时必须问改哪里，即使主体很突出。选项用图中真实对象，合并同类项，最多三项。只缺修改对象且各选项共用操作和保留要求时，prompt 用一次 {{target}} 代表待选对象，例如‘仅将{{target}}改为绿色，其他保持原样。’，options 只列能直接填入的对象名称。其他情况直接写完整稿。"] : image && !answeredQuestion ? ["仅当关键条件缺失时才追问，选项只取自用户原文或参考标签，不猜测图中物体。"] : []),
+                ...(canSeeImages && images.length > 1 ? ["每张图前是其编号和角色。按用户指定的方向写清底图与来源图编号，不加 @。匹配参考图颜色或材质时，直接写底图哪个部位匹配来源图哪个部位，不自行命名原色或目标色，保留用户明确给出的颜色。"] : []),
+                ...(!canSeeImages || !images.length ? ["你没有看到参考图片，不能声称看到图片内容。", "参考标签：" + (references.join("、") || "无")] : []),
                 ...(image && !canMaskEdit ? ["此次使用普通生成，maskEdit 必须为 false。"] : []),
                 ...(texts.length ? ["随生成请求附带的上游文字（遵守要求，避免重复抄写）：" + texts.join("\n")] : []),
                 "类型：" + (mode === "video" ? "视频" : "图片"),
                 "用户原文：" + original,
-                ...(image && images.length && !base && !extra ? ["先核对原文是否明确指定改哪里。仅说‘换成某颜色’且图中有主体和背景时，严禁默认主体。必须给出 question 和 options，prompt 只写‘仅将{{target}}改为用户指定的颜色，其他保持原样。’并把颜色换成用户原话中的具体色名。"] : []),
+                ...(canSeeImages && image && images.length && !base && !extra ? ["先核对原文是否明确指定改哪里。仅说‘换成某颜色’且图中有主体和背景时，严禁默认主体。必须给出 question 和 options，prompt 只写‘仅将{{target}}改为用户指定的颜色，其他保持原样。’并把颜色换成用户原话中的具体色名。"] : []),
                 ...(confirmed.length ? ["用户已确认的选项和补充要求：" + confirmed.join("；")] : []),
                 ...followUp,
             ].join("\n");
             const messages = buildNodeChatMessages({ prompt: task, referenceImages: attached.current });
-            const answer = await requestImageQuestion(config, messages, () => {}, controller.signal);
+            const answer = await requestImageQuestion({ ...config, systemPrompt: "", systemPrompts: { ...config.systemPrompts, text: "" } }, messages, () => {}, controller.signal);
             if (controller.signal.aborted) return;
             const parsed = parseCanvasPromptResult(answer);
             if (!base) initialResult.current = parsed;

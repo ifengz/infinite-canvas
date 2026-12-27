@@ -394,14 +394,8 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 		// 保留业务错误响应，供画布区分模型不可用、限流和鉴权失败。
 		if logContext.Endpoint == "/chat/completions" && !logContext.MediaTask {
 			w.Header().Set("X-AI-Upstream-Status", fmt.Sprint(response.StatusCode))
-			var upstream struct {
-				Error struct{ Code string } `json:"error"`
-			}
-			if json.Unmarshal(payload, &upstream) == nil {
-				switch upstream.Error.Code {
-				case "insufficient_quota", "model_not_found":
-					w.Header().Set("X-AI-Upstream-Code", upstream.Error.Code)
-				}
+			if code := upstreamAIErrorCode(payload); code != "" {
+				w.Header().Set("X-AI-Upstream-Code", code)
 			}
 		}
 		Fail(w, message)
@@ -442,6 +436,9 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 		}
 	}
 	if err != nil {
+		if logContext.Endpoint == "/images/edits" && !logContext.MediaTask && onFailure != nil {
+			onFailure()
+		}
 		message = "上游响应传输中断"
 		if recorder, ok := w.(*canvasTaskRecorder); ok && imageTask {
 			recorder.transferErr = fmt.Errorf("生图渠道响应未接收完整：%s（已收到 %d 字节）", service.ImageNetworkError(err), recorder.Body.Len())
@@ -652,6 +649,24 @@ func summarizeMultipartForm(form *multipart.Form) string {
 	summary["files"] = files
 	encoded, _ := json.MarshalIndent(summary, "", "  ")
 	return string(encoded)
+}
+
+func upstreamAIErrorCode(payload []byte) string {
+	var upstream struct {
+		Error struct {
+			Code string `json:"code"`
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(payload, &upstream) != nil {
+		return ""
+	}
+	for _, value := range []string{upstream.Error.Code, upstream.Error.Type} {
+		if value == "insufficient_quota" || value == "model_not_found" {
+			return value
+		}
+	}
+	return ""
 }
 
 func readUpstreamAIErrorMessage(body []byte, statusCode int) string {

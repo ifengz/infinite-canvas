@@ -102,7 +102,7 @@ import { assistantReferenceContentFromNode, availableCanvasReferences, buildAllC
 import { getMediaReferencePanel, mediaPromptReferences, preservePromptReferences, promptIssue } from "../utils/canvas-visual-prompt";
 import { buildCanvasNodeLayers, canvasLayerPreviewKey, moveCanvasNodeLayer, toggleCanvasNodeLayer } from "../utils/canvas-layers";
 import { buildCanvasAgentContext, canvasAgentBounds, canvasAgentView, canvasAgentWindow } from "../agent/canvas-agent-context";
-import { canvasConnectionCreatesCycle, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
+import { canvasConnectionCreatesCycle, canvasConnectionTypeError, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import { agentActionToLog } from "../utils/canvas-action-log";
 import { isReviewImage, traceCanvasSkill } from "../utils/canvas-skill-review";
 import { CanvasSkillReview, type SkillReview } from "../components/canvas-skill-review";
@@ -5209,9 +5209,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     if (!fromNode) return missingNodeResult(fromNodeId);
                     if (!toNode) return missingNodeResult(toNodeId);
                     if (fromNodeId === toNodeId) return { ok: false, code: "self_connection", message: "节点不能连接到自身" };
-                    if (fromNode.type === CanvasNodeType.Config && toNode.type === CanvasNodeType.Config) {
-                        return { ok: false, code: "invalid_connection", message: "配置节点之间不能连接" };
-                    }
+                    const typeError = canvasConnectionTypeError(fromNode, toNode);
+                    if (typeError) return { ok: false, code: "invalid_connection", message: typeError };
                     const existing = connectionsRef.current.find((connection) => connection.fromNodeId === fromNodeId && connection.toNodeId === toNodeId);
                     if (existing) return { ok: true, connectionId: existing.id, alreadyExists: true };
                     if (canvasConnectionCreatesCycle(connectionsRef.current, fromNodeId, toNodeId)) return { ok: false, code: "cycle_detected", message: "该连线会让画布形成循环，未执行" };
@@ -7571,13 +7570,11 @@ function normalizeConnection(firstNodeId: string, secondNodeId: string, nodes: C
     const first = nodes.find((node) => node.id === firstNodeId);
     const second = nodes.find((node) => node.id === secondNodeId);
     if (!first || !second || first.id === second.id) return null;
-    if (first.type === CanvasNodeType.Group || second.type === CanvasNodeType.Group) return null;
-    if (second.type === CanvasNodeType.Director && !isCanvasImageNodeType(first.type)) return null;
-    if (first.type === CanvasNodeType.Director && !isCanvasImageNodeType(second.type)) return null;
-    // 配置节点只接收输入，不能作为上游。连线方向始终与起拉端口一致。
+    // 连线方向始终与起拉端口一致，配置节点只接收输入。
     const reverse = firstHandleType === "target";
-    if ((reverse ? second : first).type === CanvasNodeType.Config) return null;
-    return reverse ? { fromNodeId: second.id, toNodeId: first.id } : { fromNodeId: first.id, toNodeId: second.id };
+    const source = reverse ? second : first;
+    const target = reverse ? first : second;
+    return canvasConnectionTypeError(source, target) ? null : { fromNodeId: source.id, toNodeId: target.id };
 }
 
 function getInputSummary(inputs: NodeGenerationInput[]) {

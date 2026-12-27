@@ -736,6 +736,7 @@ func validateEditForm(form *multipart.Form) error {
 func validateEditJSON(payload map[string]any, prompt string) error {
 	prompts := []string{prompt, readStringPath(payload, "prompt"), readStringPath(payload, "_parameterTranslation.variables.prompt")}
 	var refs []string
+	hasReferenceField := false
 	translation, _ := payload["_parameterTranslation"].(map[string]any)
 	variables, _ := translation["variables"].(map[string]any)
 	for _, source := range []map[string]any{payload, variables} {
@@ -744,10 +745,8 @@ func validateEditJSON(payload map[string]any, prompt string) error {
 			if !exists {
 				continue
 			}
+			hasReferenceField = true
 			items, array := value.([]any)
-			if array && len(items) == 0 {
-				return errors.New("请添加参考图")
-			}
 			if !array {
 				items = []any{value}
 			}
@@ -775,6 +774,9 @@ func validateEditJSON(payload map[string]any, prompt string) error {
 		}
 	}
 	// APIMart 支持省略参考图转文生图，局部编辑的原图和选区另由 ImageEditMask 校验。
+	if hasReferenceField && len(refs) == 0 {
+		return errors.New("请添加参考图")
+	}
 	return service.ValidateImageReferences(prompts, nil, refs)
 }
 

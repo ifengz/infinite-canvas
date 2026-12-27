@@ -1,7 +1,32 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { buildNodeChatMessages } from "../components/canvas-node-generation";
-import { parseCanvasPromptResult, resolvePromptTarget } from "./canvas-prompt-optimization";
+import { canPreparePromptDraft, parseCanvasPromptResult, promptModelSupportsVision, resolvePromptTarget, shouldAttachCurrentImageToGeneration } from "./canvas-prompt-optimization";
+
+test("only explicitly free cloud models pre-optimize, with a bounded image count", () => {
+    const base = { isImageNode: true, hasImageContent: true, hasWorkflow: false, generating: false, stopping: false, channelMode: "remote", model: "vision-free", imageCount: 2 };
+    for (const modelCosts of [undefined, [], [{ model: "vision-free", credits: 1 }], [{ model: "other", credits: 0 }]]) {
+        assert.equal(canPreparePromptDraft({ ...base, modelCosts }), false);
+    }
+    assert.equal(canPreparePromptDraft({ ...base, modelCosts: [{ model: "vision-free", credits: 0 }] }), true);
+    assert.equal(canPreparePromptDraft({ ...base, modelCosts: [{ model: "vision-free", credits: 0 }], imageCount: 8 }), true);
+    assert.equal(canPreparePromptDraft({ ...base, modelCosts: [{ model: "vision-free", credits: 0, resolution: "720p" }] }), false);
+    assert.equal(canPreparePromptDraft({ ...base, modelCosts: [{ model: "vision-free", credits: 0 }, { model: "vision-free", credits: 1 }] }), false);
+    assert.equal(canPreparePromptDraft({ ...base, modelCosts: [{ model: "vision-free", credits: 0 }], channelMode: "local" }), false);
+    assert.equal(canPreparePromptDraft({ ...base, modelCosts: [{ model: "vision-free", credits: 0 }], imageCount: 9 }), false);
+});
+
+test("current image attachment and vision checks match generation behavior", () => {
+    const base = { behavior: "overwrite", hasImageInput: true, imageModel: "gpt-image-2" };
+    assert.equal(shouldAttachCurrentImageToGeneration(base), false);
+    assert.equal(shouldAttachCurrentImageToGeneration({ ...base, imageModel: "seedream/5-pro-layer-decomposition" }), true);
+    assert.equal(shouldAttachCurrentImageToGeneration({ ...base, behavior: "new-node" }), true);
+    assert.equal(shouldAttachCurrentImageToGeneration({ ...base, isBatchRoot: true }), true);
+    assert.equal(promptModelSupportsVision("gpt-6.1-terra"), true);
+    assert.equal(promptModelSupportsVision("codex-auto-review"), true);
+    assert.equal(promptModelSupportsVision("gemini-3-flash"), true);
+    assert.equal(promptModelSupportsVision("deepseek-v4.1"), false);
+});
 
 test("uses only a single AI-provided target slot and a listed answer", () => {
     const result = { intent: "换色", preserve: ["光影"], prompt: "待定", question: "改哪里？", options: ["机身", "背景"], maskEdit: true };

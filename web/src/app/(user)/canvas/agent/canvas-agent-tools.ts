@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 
-import type { CanvasAgentPhase } from "../types";
+import { CanvasNodeType, type CanvasAgentPhase, type CanvasNodeData } from "../types";
+import { isCanvasImageNodeType } from "../utils/canvas-panorama";
 import type { DesignerPlan } from "./canvas-agent-skills";
 
 export const CANVAS_AGENT_ACTION_NAMES = [
@@ -604,6 +605,19 @@ export async function parseCanvasAgentJson(content: string, { allowRepair = fals
 function canvasAgentToolDefinition(name: string) {
     if (name === "analyze_video") return CANVAS_AGENT_VIDEO_TOOL;
     return name === "read_skill_file" ? CANVAS_AGENT_SKILL_FILE_TOOL : CANVAS_AGENT_TOOLS.find((tool) => tool.function.name === name)!;
+}
+
+// 手动连线（先按端口定方向）与 Agent create_connection 共用的端点类型规则。
+export function canvasConnectionTypeError(from: CanvasNodeData | undefined, to: CanvasNodeData | undefined) {
+    if (!from || !to) return "找不到节点";
+    if (from.id === to.id) return "节点不能连接到自身";
+    if (from.type === CanvasNodeType.Group || to.type === CanvasNodeType.Group) return "分组节点不能作为连线端点";
+    if (from.type === CanvasNodeType.Config) return "配置节点只能接收输入，不能作为上游";
+    if (from.type === CanvasNodeType.Director || to.type === CanvasNodeType.Director) {
+        const other = from.type === CanvasNodeType.Director ? to.type : from.type;
+        if (!isCanvasImageNodeType(other)) return "3D 导演台只能连接图片节点";
+    }
+    return null;
 }
 
 export function canvasConnectionCreatesCycle(connections: Array<{ fromNodeId: string; toNodeId: string }>, fromNodeId: string, toNodeId: string) {

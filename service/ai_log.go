@@ -174,8 +174,10 @@ func DeleteAICallLogsOlderThan(days int) (int, error) {
 		if err := os.Remove(file); err != nil {
 			return removed, err
 		}
-		aiLogIndexes.Delete(file)
 		removed++
+	}
+	if removed > 0 {
+		clearAILogIndexCache()
 	}
 	return removed, nil
 }
@@ -285,7 +287,42 @@ type aiLogIndex struct {
 	rows []aiLogRow
 }
 
-var aiLogIndexes sync.Map
+// 只常驻最新的少量文件索引；历史文件只在当次请求中读取，避免无限堆积或反复淘汰最新缓存。
+const aiLogIndexCacheLimit = 4
+
+var aiLogIndexCache = struct {
+	sync.Mutex
+	items map[string]aiLogIndex
+}{items: make(map[string]aiLogIndex)}
+
+func loadAILogIndex(path string) (aiLogIndex, bool) {
+	aiLogIndexCache.Lock()
+	defer aiLogIndexCache.Unlock()
+	index, ok := aiLogIndexCache.items[path]
+	return index, ok
+}
+
+func storeAILogIndex(path string, index aiLogIndex) {
+	aiLogIndexCache.Lock()
+	defer aiLogIndexCache.Unlock()
+	if _, exists := aiLogIndexCache.items[path]; !exists && len(aiLogIndexCache.items) >= aiLogIndexCacheLimit {
+		oldest := path
+		for cached := range aiLogIndexCache.items {
+			oldest = min(oldest, cached)
+		}
+		if oldest == path {
+			return
+		}
+		delete(aiLogIndexCache.items, oldest)
+	}
+	aiLogIndexCache.items[path] = index
+}
+
+func clearAILogIndexCache() {
+	aiLogIndexCache.Lock()
+	defer aiLogIndexCache.Unlock()
+	aiLogIndexCache.items = make(map[string]aiLogIndex)
+}
 
 func aiLogRows(path, keyword string) ([]aiLogRow, error) {
 	file, err := os.Open(path)
@@ -297,9 +334,8 @@ func aiLogRows(path, keyword string) ([]aiLogRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cached, ok := aiLogIndexes.Load(path); ok && keyword == "" {
-		index := cached.(aiLogIndex)
-		if info.Size() == index.info.Size() && info.ModTime().Equal(index.info.ModTime()) && os.SameFile(info, index.info) {
+	if keyword == "" {
+		if index, ok := loadAILogIndex(path); ok && info.Size() == index.info.Size() && info.ModTime().Equal(index.info.ModTime()) && os.SameFile(info, index.info) {
 			return index.rows, nil
 		}
 	}
@@ -313,33 +349,33 @@ func aiLogRows(path, keyword string) ([]aiLogRow, error) {
 		offset += int64(advance)
 		return advance, line, err
 	})
+	invalid := 0
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		var header struct{ CreatedAt string }
-		if keyword == "" {
-			if err := json.Unmarshal(line, &header); err != nil {
-				return nil, err
-			}
-		} else {
-			item, err := parseAICallLog(line)
-			if err != nil {
-				return nil, err
-			}
+		var item model.AICallLog
+		if err := json.Unmarshal(line, &item); err != nil || item.CreatedAt == "" {
+			invalid++
+			continue
+		}
+		if keyword != "" {
+			normalizeLogEntry(&item)
 			if !aiLogMatchesKeyword(item, keyword) {
 				continue
 			}
-			header.CreatedAt = item.CreatedAt
 		}
-		rows = append(rows, aiLogRow{path, header.CreatedAt, start, len(line)})
+		rows = append(rows, aiLogRow{path, item.CreatedAt, start, len(line)})
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
+	if invalid > 0 {
+		log.Printf("ai log index skipped invalid rows file=%s count=%d", filepath.Base(path), invalid)
+	}
 	if keyword == "" {
-		aiLogIndexes.Store(path, aiLogIndex{info, rows})
+		storeAILogIndex(path, aiLogIndex{info, rows})
 	}
 	return rows, nil
 }
@@ -349,9 +385,13 @@ func parseAICallLog(line []byte) (model.AICallLog, error) {
 	if err := json.Unmarshal(line, &item); err != nil {
 		return item, err
 	}
+	normalizeLogEntry(&item)
+	return item, nil
+}
+
+func normalizeLogEntry(item *model.AICallLog) {
 	item.ResponseBody = normalizeAICallResponseLog(item.ResponseBody, item.Error)
 	item.Error = normalizeAICallErrorLog(item.Error, item.ResponseBody, nil)
-	return item, nil
 }
 
 func aiLogFiles() ([]string, error) {

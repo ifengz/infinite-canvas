@@ -55,6 +55,20 @@ export function canvasDesignerModels(config: AiConfig): { current: AiConfig; fal
     return { current, notice: "DeepSeek V4.1 暂无可用渠道，使用 " + current.model };
 }
 
+export type DesignerModelCooldown = { key: string; until: number };
+
+// 主模型在冷却期内直接从备用模型起步；渠道或模型配置变化时 primaryKey 不同，自动失效。
+export function designerModelsForTurn(config: AiConfig, sessionId: string, cooldowns: Map<string, DesignerModelCooldown>, now = Date.now()) {
+    const models = canvasDesignerModels(config);
+    const primaryKey = [config.channelMode, models.current.activeChannelId, models.current.model].join("|");
+    const cooldown = cooldowns.get(sessionId);
+    if (cooldown?.key === primaryKey && cooldown.until > now && models.fallback) {
+        return { current: models.fallback, notice: "主模型暂时不可用，使用 " + (models.fallback.textModel || models.fallback.model), primaryKey, cooling: true };
+    }
+    cooldowns.delete(sessionId);
+    return { ...models, primaryKey, cooling: false };
+}
+
 export async function saveCanvasDefault(mode: CanvasGenerationMode, option: { model: string; channelId?: string; workflowRef?: WorkflowRef }) {
     const { token, user } = useUserStore.getState();
     if (!token || !user || !useConfigStore.getState().config.workflowSyncTouched) throw new Error("账号配置未就绪，请稍后重试");

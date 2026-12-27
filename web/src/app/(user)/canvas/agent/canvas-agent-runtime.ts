@@ -145,6 +145,11 @@ export function designerSourceHistory(context: Pick<CanvasAgentContext, "nodes" 
     return history;
 }
 
+// 内部规划与看图回看有自己的严格 JSON 契约，不受用户个人文本人设影响输出格式。
+function structuredTurnConfig(config: AiConfig & { textStreaming?: boolean }): AiConfig & { textStreaming?: boolean } {
+    return { ...config, systemPrompt: "", systemPrompts: { ...config.systemPrompts, text: "" } };
+}
+
 export async function planCanvasTurn(models: DesignerModels, message: CanvasAssistantMessage, context: CanvasAgentContext, recent: CanvasAssistantMessage[], signal: AbortSignal) {
     const { view, nodes, selectedNodeIds, connections } = context;
     const turns = recent.filter(item => item.status !== "error").slice(-8);
@@ -167,7 +172,7 @@ export async function planCanvasTurn(models: DesignerModels, message: CanvasAssi
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const turn = await requestCanvasAgentTurn({
-                config: { ...models.current, textStreaming: false }, signal, tools: [], toolMode: "prompt-json",
+                config: structuredTurnConfig({ ...models.current, textStreaming: false }), signal, tools: [], toolMode: "prompt-json",
                 systemPrompt: DESIGNER_PLAN_PROMPT + (attempt ? "\n上次输出无效，请严格按字段返回 JSON。" : ""),
                 messages: [{ role: "user", content }],
             });
@@ -219,7 +224,7 @@ export async function reviewDesignerImages(input: {
 看见偏差判 revise，关键内容无法辨认判 uncertain，全部关键要求有可见依据才判 match。禁止宣称像素一致。简短中文给出依据和偏差，建议只修受影响部分，保留已经正确的内容，不自行重做。
 仅返回 JSON 对象 {"reviews":[{"index":1,"verdict":"match|revise|uncertain","evidence":"可见证据","suggestion":"修正建议，符合时留空"}]}。按顺序每张成图一项。`;
     const request = () => requestCanvasAgentTurn({
-        config: { ...models.current, textStreaming: false }, signal, tools: [], toolMode: "prompt-json",
+        config: structuredTurnConfig({ ...models.current, textStreaming: false }), signal, tools: [], toolMode: "prompt-json",
         systemPrompt, messages: [{ role: "user", content }],
     });
     const turn = await request().catch(error => {
@@ -251,7 +256,8 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
         ? "\n\n【本条消息引用的 Skill】\n" + selectedSkills
             + "\n用户已通过输入框选择并激活以上 Skill，正文已在系统指令中提供。本条没有具体需求时，只简短确认已加载；有具体需求时，直接按所选 Skill 执行该需求，不额外回复加载确认。无需让用户重新选择这些 Skill。"
         : "");
-    let currentUserMessage: CanvasAgentProtocolMessage = { role: "user", content: await buildUserContent(requestText, input.references) };
+    const includeImages = plan.task === "image" || plan.task === "answer";
+    let currentUserMessage: CanvasAgentProtocolMessage = { role: "user", content: await buildUserContent(requestText, input.references, includeImages, plan.task === "image") };
     let protocolMessages = [...input.protocolMessages, currentUserMessage];
     let contextCheckpoint = input.contextCheckpoint;
     const activeSkillContents = input.activeSkillContents?.map((skill, index) => `【完整 Skill ${index + 1}：${skill.name}（${skill.source === "system" ? `系统 Skill ID：${skill.id}` : "用户 Skill"}）】\n${skill.content}`).join("\n\n");
@@ -652,13 +658,14 @@ async function imageTransparencyHint(url: string) {
     }
 }
 
-async function buildUserContent(text: string, references: CanvasAssistantReference[]): Promise<CanvasAgentContent> {
+async function buildUserContent(text: string, references: CanvasAssistantReference[], includeImages = true, transparencyHints = false): Promise<CanvasAgentContent> {
     const referenceText = references.length
         ? "\n\n本次输入中的节点占位与真实节点一一对应，请按占位分别理解和操作：" + references.map((item) => `${item.label || item.title} → 节点 ${item.id}（${item.title}）`).join("；")
         : "";
-    const imageReferences = references.filter((item) => item.dataUrl && (/^data:image\//.test(item.dataUrl) || /^https?:\/\//.test(item.dataUrl)));
-    const order = await Promise.all(imageReferences.map(async (item, index) =>
-        `第 ${index + 1} 张 = ${item.label || item.title}${await imageTransparencyHint(item.dataUrl!)}`));
+    const imageReferences = includeImages ? references.filter((item) => item.dataUrl && (/^data:image\//.test(item.dataUrl) || /^https?:\/\//.test(item.dataUrl))) : [];
+    const order = transparencyHints
+        ? await Promise.all(imageReferences.map(async (item, index) => `第 ${index + 1} 张 = ${item.label || item.title}${await imageTransparencyHint(item.dataUrl!)}`))
+        : imageReferences.map((item, index) => `第 ${index + 1} 张 = ${item.label || item.title}`);
     const imageOrderText = "\n随消息附带的图片顺序：" + order.join("；");
     const images = imageReferences.map((item) => ({ type: "image_url" as const, image_url: { url: item.dataUrl as string } }));
     if (!images.length) return text + referenceText;

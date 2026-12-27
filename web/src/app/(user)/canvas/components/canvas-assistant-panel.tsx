@@ -43,7 +43,7 @@ import { imageToDataUrl } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useAgentSkillStore } from "@/stores/use-agent-skill-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { canvasDesignerModels, canvasModelConfig } from "../utils/canvas-model-selection";
+import { canvasModelConfig, designerModelsForTurn, type DesignerModelCooldown } from "../utils/canvas-model-selection";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { createCanvasAgentState, planCanvasTurn, reviewDesignerImages, runCanvasAgent } from "../agent/canvas-agent-runtime";
@@ -188,6 +188,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const [selectedSkills, setSelectedSkills] = useState<CanvasAgentSkillSelection[]>([]);
     const [removedReferenceIds, setRemovedReferenceIds] = useState<Set<string>>(new Set());
     const dismissedReferences = useRef(new Set<string>());
+    const modelCooldowns = useRef(new Map<string, DesignerModelCooldown>());
+    const coolPrimary = (sessionId: string, key: string) => {
+        modelCooldowns.current.set(sessionId, { key, until: Date.now() + 5 * 60_000 });
+    };
     const [pendingDelete, setPendingDelete] = useState<PendingDeleteConfirmation | null>(null);
     const [codexConfirmations, setCodexConfirmations] = useState<CodexConfirmation[]>([]);
     const [initialSession] = useState(() => createSession(mode));
@@ -366,7 +370,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         const user = messages[index - 1];
         const { token, user: account } = useUserStore.getState();
         if (!pending || pending.canvasId !== canvasId || !account || pending.userId !== String(account.id) || user?.role !== "user") return;
-        const models = canvasDesignerModels({ ...effectiveConfig, apiMode: agentConfig.textApiMode });
+        const models = designerModelsForTurn({ ...effectiveConfig, apiMode: agentConfig.textApiMode }, activeSession.id, modelCooldowns.current);
         if (!isAiConfigReady(models.current, models.current.model)) return;
         const controller = new AbortController();
         const update = (patch: Partial<CanvasAssistantMessage>) => updateMessage(activeSession.id, message.id, patch);
@@ -387,7 +391,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]);
             signal.throwIfAborted();
             const text = await reviewDesignerImages({ userText: user.text, references, ...pending }, {
-                ...models, onFallback: modelNotice => update({ modelNotice }),
+                ...models, onFallback: modelNotice => {
+                    coolPrimary(activeSession.id, models.primaryKey);
+                    update({ modelNotice });
+                },
             }, images, signal);
             signal.throwIfAborted();
             if (!sameTasks() || !text) throw new Error("未取得原任务的有效检查结果。");
@@ -435,6 +442,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const removeSessions = async (ids: string[]) => {
         const removing = sessionsRef.current.filter((session) => (session.provider || "api") === mode && ids.includes(session.id));
         await Promise.all(removing.filter((session) => session.codexThreadId).map((session) => codex.archive(session.codexThreadId!, session.codexServiceId)));
+        removing.forEach(session => modelCooldowns.current.delete(session.id));
         const next = sessionsRef.current.filter((session) => !removing.some((item) => item.id === session.id));
         let selected = next.find((session) => session.id === activeSessionIdRef.current)
             || next.find((session) => (session.provider || "api") === mode);
@@ -679,9 +687,11 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             textStreaming: agentConfig.textStreaming === true,
             textReasoningEnabled: agentConfig.textReasoningEnabled === true,
         };
+        const chosen = mode === "api" ? designerModelsForTurn(config, session.id, modelCooldowns.current) : undefined;
         const models = {
-            ...(mode === "api" ? canvasDesignerModels(config) : { current: canvasModelConfig(config, "text") }),
+            ...(chosen ?? { current: canvasModelConfig(config, "text") }),
             onFallback: (modelNotice: string) => {
+                if (chosen) coolPrimary(session.id, chosen.primaryKey);
                 reasoning = "";
                 updateMessage(session.id, assistantId, { modelNotice, reasoning });
             },
@@ -752,8 +762,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             const videoAnalysisSkill = activeSkillContents.some(skill => skill.content.includes("analyze_video"));
             const enableVideoAnalysis = mode === "api" && Boolean(initialToken && initialUser && initialUser.role !== "guest") &&
                 (references.some(ref => ref.type === CanvasNodeType.Video) || videoAnalysisSkill);
+            const includeImages = !plan || plan.task === "image" || plan.task === "answer";
             const modelReferences = await Promise.all(
                 references.map(async (reference) => {
+                    if (!includeImages) return { ...reference, dataUrl: undefined };
                     const node = nodeById.get(reference.id);
                     if (node?.metadata?.layers?.length) {
                         return { ...reference, dataUrl: await visibleCanvasImage(node), storageKey: undefined, url: undefined, mimeType: "image/png" };
@@ -768,7 +780,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             );
             const styleIntent = mode === "codex" && !activeSkills.length ? referenceStyleIntent(text) : undefined;
             const visualIds = new Set(modelReferences.filter(ref => ref.dataUrl && /^(data:image\/|https?:\/\/)/.test(ref.dataUrl)).map(ref => ref.id));
-            if (plan && modelReferences.some(ref => ref.type === CanvasNodeType.Image && !visualIds.has(ref.id))) {
+            if (includeImages && plan && modelReferences.some(ref => ref.type === CanvasNodeType.Image && !visualIds.has(ref.id))) {
                 throw new Error("无法读取引用图片，请重新选择已完成的图片");
             }
             if (styleIntent && !visualIds.size && (styleIntent === "inspect" || references.length || /参考图|第.张|图[一二三四五六七八九0-9]/.test(text))) {

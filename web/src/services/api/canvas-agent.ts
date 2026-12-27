@@ -109,7 +109,8 @@ export function canvasAgentModelFailure(error: unknown) {
     if ([401, 402, 403].includes(error.status) || error.code === "insufficient_quota") return;
     if (error.code === "network_error") return "连接失败";
     if (error.code === "image_rejected") return "不支持本次图片输入";
-    if (error.code === "model_not_found" || error.status === 404) return "模型不可用";
+    if (error.code === "model_not_found" || error.status === 404
+        || (error.status === 400 && /model.{0,30}(?:not found|unavailable|does not exist)|模型.{0,8}(?:不存在|不可用)/i.test(error.message))) return "模型不可用";
     if (error.status === 429) return "请求限流";
     if (error.status === 408 || error.status >= 500) return "服务暂不可用";
     if (error.code === "empty_response") return "返回为空";

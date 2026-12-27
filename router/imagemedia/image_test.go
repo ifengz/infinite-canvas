@@ -182,6 +182,7 @@ func TestImageArchive(t *testing.T) {
 	defer storage.Close()
 	var downloads, generations, edits, slowReads atomic.Int32
 	editStarted, editCancelled := make(chan struct{}), make(chan struct{})
+	partialStarted, partialCancelled := make(chan struct{}), make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/slow.png":
@@ -240,6 +241,15 @@ func TestImageArchive(t *testing.T) {
 						close(editCancelled)
 					case <-time.After(3 * time.Second):
 					}
+					return
+				}
+				if body["prompt"] == "partial-edit" {
+					writer.Header().Set("Content-Type", "application/json")
+					io.WriteString(writer, `{"data":[`)
+					writer.(http.Flusher).Flush()
+					close(partialStarted)
+					<-request.Context().Done()
+					close(partialCancelled)
 					return
 				}
 				if body["localEdit"] != nil || body["prompt"] != "mask-test" {
@@ -1096,6 +1106,51 @@ func TestImageArchive(t *testing.T) {
 			t.Fatal("incorrect refund", before, balance())
 		}
 		t.Log("credits", before, before-2, balance())
+		if _, err := repository.SaveSettings(settings, time.Now().Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("direct edit partial body disconnect", func(t *testing.T) {
+		if _, err := repository.SaveSettings(paid, time.Now().Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
+		before := balance()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		body := `{"model":"gpt-image-2.6","prompt":"partial-edit","images":[{"url":"https://media.invalid/ref"}]}`
+		req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/v1/images/edits", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+user.Token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Model-Channel-ID", "fixture")
+		res, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-partialStarted:
+			if balance() != before-2 {
+				t.Fatal("expected two credits reserved before partial body", before, balance())
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("partial body did not start")
+		}
+		started := time.Now()
+		cancel()
+		res.Body.Close()
+		select {
+		case <-partialCancelled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("upstream partial body did not observe cancellation")
+		}
+		for balance() != before && time.Since(started) < 2*time.Second {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if balance() != before {
+			t.Fatal("partial body disconnect not refunded", before, balance())
+		}
 		if _, err := repository.SaveSettings(settings, time.Now().Format(time.RFC3339)); err != nil {
 			t.Fatal(err)
 		}
