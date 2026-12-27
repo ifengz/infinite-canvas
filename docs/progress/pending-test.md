@@ -15,12 +15,24 @@ description: 当前版本已实现但仍需人工验证的变更项
 - 音频节点与助手 TTS 配音在用户未自选音频模型时使用「音频」默认值；留空自动识别语音模型。
 - 后端校验非空默认值是否在已启用普通渠道内、能力类型匹配（手动 `modelCapabilities` 分类优先于名称识别）且在 `availableModels` 内（非空时），不匹配则清空，留空不自动填入；启用渠道列表为空时保留原值防误清。后台 4 个新下拉与画布可选模型同源过滤。
 
-### 待验证
+### 已验证（本地共享库 + 真实持久渠道，测后 4 项默认值均已还原为原空值）
 
-- 后台设置 4 个新项后保存、刷新重进保持选中；选择错误类型（如下拉只出文本模型）以及清空后回退符合上述规则；JSON 模式编辑保存也不丢字段。
-- 配「文本 = gemini-3-flash」、助手主模型留空：AI设计师 直接请求 `gemini-3-flash` 而非 DeepSeek；设「助手主模型 = deepseek-v4.1-flash（或指定模型）」「助手备用模型 = 指定 GPT 模型」后，触发主模型失败确认提示切换的模型与备用一致，冷却 5 分钟内下一轮直接用备用模型。
-- 设「提示词优化 = 某文本模型A」「文本 = 另一模型B」：图片节点下方点「优化提示词」请求模型为 A，文本节点生文仍为 B；清空「提示词优化」后优化请求改回 B。
-- 设「音频 = 某 TTS 模型」后未自选音频的用户音频节点/助手配音使用该模型。
+在固定入口 `http://127.0.0.1:2325` 用当前代码的 standalone 生产构建 + 8082 新编译后端（同共享库 `data/infinite-canvas.db`）以 `admin` 实测：
+
+- UI 下拉与持久化：4 个新下拉均出现并带 `模型 · 渠道名` 标签；`音频` 下拉仅列出 `gpt-4o-audio-preview` 等音频模型；`提示词优化` 设为 `gpt-5.4` 保存刷新后保持选中；JSON ↔ 表单来回切换不丢字段。注：模型能力过滤沿用共享 `isTextModelName` 启发式，未在后台手动分类的 `gpt-4o-audio-preview` 也会出现在文本候选中（与后端 `textOptions` 口径一致，非本功能特有问题）。
+- 后端校验：非法模型名 `nonexistent-xyz` 及把文本模型 `gpt-5.4` 填进 `defaultAudioModel` 均被后端清空为 `""`，合法 `defaultAgentModel: "gpt-5.4"` 保留；留空保持 `""` 不自动填入；合法 `defaultAudioModel: "gpt-4o-audio-preview"` 可保存。`go test ./service -run "Test.*Default|Test.*Settings"` 通过。
+- 提示词优化真实路由（拦截 `fetch` 记录后延迟并取消弹窗，未消耗上游生成额度）：`defaultPromptModel=gpt-5.4` 时点「优化提示词」请求 `/api/v1/chat/completions` 的 `model` 为 `gpt-5.4`；清空 `defaultPromptModel` 后同操作请求模型回退为当前文本模型 `codex-auto-review`。
+- 逻辑与单测：`bun test` 相关 2 个测试文件 36 项全过；`canvasDesignerModels`/`canvasPromptModelConfig` 的 8 条断言（留空跟随文本模型、指定主备模型、备用留空自动挑其他模型、不可用提示、提示词模型路由与回退）通过。
+- AI设计师 真实对话与主备冷却（共享开发库 + 持久渠道 `walker-100`，测试画布 `sF7k3VYb9-yyhEDUmx-xm`，图片任务总数保持 66 未新增）：
+  - `助手主模型` 留空时发纯文字对话：2 次 `/chat/completions` 请求模型均为当前文本模型 `codex-auto-review`（无 DeepSeek），真实回复「测试正常」。
+  - 设「助手主模型 = `gpt-5.6`」「助手备用模型 = `gpt-6`」，在浏览器 `fetch` 层仅对主模型 `gpt-5.6` 注入 HTTP 429（不发上游），备用 `gpt-6` 不拦截走真实上游：请求序列为 `gpt-5.6` → `gpt-6`，气泡显示 `gpt-5.6 请求限流，已切换至 gpt-6`，真实回复「备用成功」。
+  - 同一会话紧接着关闭 429 注入（此时主模型 `gpt-5.6` 实际健康可用）再发下一轮：3 次请求全部直接打向备用 `gpt-6`、`gpt-5.6` 0 次请求，气泡显示 `主模型暂时不可用，使用 gpt-6` 并真实回复「冷却生效」，确认 5 分钟冷却生效。
+  - 渠道备注：`walker-100` 是 ChatGPT Codex 订阅渠道，直连实测 `gpt-5.4`/`gpt-5.3-codex-spark` 被上游拒（提示 Codex 账号不支持该模型），`gpt-5.2` 命中账号池限流，`gpt-5.6`/`gpt-6`/`gpt-6.1-terra` 均返回 200。
+
+### 仍未收口（受限于已配置渠道缺少可用 TTS 端点）
+
+- **音频默认值真实出音频**：已设「音频 = `gpt-4o-audio-preview`」用 `audioModel` 为空的账号在音频节点发真实任务。节点模型框显示 `音频模型：gpt-4o-audio-preview`，`POST /api/v1/canvas/audio-tasks` 请求体 `model` 为 `gpt-4o-audio-preview`（200），后端 AI 日志记录真实上游调用 `path=/audio/speech`、`model=gpt-4o-audio-preview` —— **说明默认值路由已生效到后端上游请求**；但上游返回 `404 page not found`（23ms），任务 `client_audio_task_-E5FMBhnJ4bwq9uLSOwSw` 状态为 `failed`。
+  - 原因：当前启用渠道里唯一命中音频识别的模型 `gpt-4o-audio-preview` 是对话式音频模型，`walker-100` 上游没有 `/audio/speech` 端点（同样因名称含 `audio` 被 `isAudioModelName` 识别进音频下拉）。要拿到成音回执，需要在渠道里配一个上游支持 `/audio/speech` 的真实 TTS 模型（如 `tts-1`/`tts-1-hd` 等）并设为「音频」默认后再测一次。测试后 4 项默认模型均已还原为 `""`。
 
 ## v1.1.17 生产 E2E 幂等验收（生产 v1.1.17 容器）
 
@@ -50,12 +62,11 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 ### 本轮变更
 
-- 提示词优化弹窗首次加载时的标题改为“正在使用AI优化提示词，马上完成...”，空白区域补充旋转光环、呼吸图标、滑动进度条和跳动圆点动效，颜色跟随当前主题 token。已在本地 standalone 生产构建（`127.0.0.1:2326`，连接共享后端 8080）用 `admin` 账号实测：标题与文案正确，7 个 `prompt-opt-*` 动画均为 `running` 且 `currentTime` 与旋转矩阵随时间变化，浅色主题截图见 `.ego-tmp/prompt-opt-loading-t1.png`、`.ego-tmp/prompt-opt-loading-t2.png`。
 - 图片节点只在云端助手的默认价格明确为 0 积分、上下文有 1～8 张图时预优化。默认价格按后端最终生效的无分辨率配置判断。生图模型或引用变化时废弃旧草稿。纯文字助手按原文和标签优化。覆盖生成及 KIE 拆层按实际附图规则标注底图。
 - 侧栏规划、回看和提示词优化各自使用内部指令。排版、画布和媒体操作省去本轮附图读取。主模型故障切换后，同一会话内冷却 5 分钟，按渠道模式、渠道和模型区分。手动连线和助手共用端点校验。
-- 直连改图传输中断时执行一次退款。改图预检区分缺省、空数组和有效兄弟字段，识别站内 `/api/files/` 地址，流式解码图片头。AI 日志索引最多保留最新 32 个文件并按追加字节增量更新（半行不入索引，读老文件不挤新缓存）；关键词检索不再逐行重复格式化 JSON/跑正则（本地 8.8MB/195 条实测 2.0s→80ms，对应生产 `keyword=GENERATIONS` 64.2s）。待发布后在生产复测 `ai-logs` 普通分页与关键词检索耗时。`image-tasks` 最新生产实测已回落到 11.3～16ms，SQL 未改。
-- `ProConfigProvider` 从全局根布局移到后台 `<Layout.Content>` 内部，非后台页面（画布、首页、图片/视频/3D 工作台）不再静态加载 `@ant-design/pro-components`；后台深浅色主题和 5 个 ProTable 页面（用户、算力点日志、提示词、Skill、素材库）需人工核对表格筛选、分页和暗色显示正常。
-- 3D 页的 `FilmPreview`（`@remotion/player` + `remotion`）由静态引入改为 `next/dynamic` 按需加载：无分镜历史的 `/3d` 首屏不再加载 Remotion，进入有分镜的静图分镜视图后能正常渲染、选中和切换分镜。
+- 直连改图传输中断时执行一次退款。改图预检区分缺省、空数组和有效兄弟字段，识别站内 `/api/files/` 地址，流式解码图片头。AI 日志索引最多保留最新 32 个文件并按追加字节增量更新（半行不入索引，读老文件不挤新缓存）；关键词检索不再逐行重复格式化 JSON/跑正则（本地 8.8MB/195 条实测 2.0s→80ms，对应生产 `keyword=GENERATIONS` 64.2s）。`image-tasks` 最新生产实测已回落到 11.3～16ms，SQL 未改。**剩余未收口**：发版上线后在生产复测 `ai-logs` 普通分页与关键词检索耗时（本地 `go test ./router -run TestAdminUsage` 含关键词检索断言已通过）。
+- `ProConfigProvider` 从全局根布局移到后台 `<Layout.Content>` 内部，非后台页面不再静态加载 `@ant-design/pro-components`。**已验证**：生产构建下用户、算力点日志（当前库无数据为空表）、提示词、Skill、素材库 5 个后台页表格均正常渲染，有数据页分页器正常，深浅色切换表格背景 `rgb(37,37,37)` ↔ `rgb(255,255,255)` 正常（筛选项未逐项点测）。
+- 3D 页的 `FilmPreview`（`@remotion/player` + `remotion`）由静态引入改为 `next/dynamic` 按需加载。**已验证**：`/3d` 路由本身在 `layout.tsx` 限定仅开发环境管理员可用，因此在 2327 `next dev` 管理员下用本地已有商品图构造 2 镜头草稿实测：无分镜时首屏 0 个 Remotion chunk；有分镜进入静图分镜视图时懒加载出 Remotion 与 `FilmPreview`，时间轴正确渲染 2 个镜头（初始「全片 · 5 秒」、字幕「镜头一」），点「镜头 2，2 至 5 秒」后切为「选段 2–5 秒」且字幕变为「镜头二」，点「播放选段」正常起播无报错（测试前本地原有异常草稿已由 `:damaged` 备份恢复，临时 2327 dev 已关闭）。
 
 ### 共享开发环境
 
