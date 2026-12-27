@@ -50,6 +50,7 @@ type CanvasNodePromptPanelProps = {
     onProductImages: (node: CanvasNodeData, prompts: string[]) => void;
     onStop: (nodeId: string) => void;
     mentionReferences?: CanvasResourceReference[];
+    inputNodes?: CanvasNodeData[];
     canvasPicker?: ComponentProps<typeof CanvasPromptChipInput>["canvasPicker"];
     connectedNodes?: CanvasNodeData[];
     onDisconnectReference?: (fromNodeId: string, toNodeId: string) => void;
@@ -65,7 +66,7 @@ function validSize(value: unknown): value is EditorSize {
     return !!value && typeof value === "object" && "width" in value && "height" in value && Number.isFinite(value.width) && Number.isFinite(value.height);
 }
 
-export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptChange, onConfigChange, onGenerate, onMaskEdit, onProductImages, onStop, mentionReferences = [], canvasPicker, connectedNodes = [], videoFrameOptions = [], videoResourceOptions = [], onDisconnectReference, movableReferenceIds, onMoveReference, onStartReferenceSelection }: CanvasNodePromptPanelProps) {
+export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptChange, onConfigChange, onGenerate, onMaskEdit, onProductImages, onStop, mentionReferences = [], inputNodes = [], canvasPicker, connectedNodes = [], videoFrameOptions = [], videoResourceOptions = [], onDisconnectReference, movableReferenceIds, onMoveReference, onStartReferenceSelection }: CanvasNodePromptPanelProps) {
     const globalConfig = useEffectiveConfig();
     const modelCosts = useConfigStore((state) => state.publicSettings?.modelChannel.modelCosts);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -280,7 +281,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
             {confirmation && confirmation.nodeId === node.id && <CanvasPromptConfirm
                 original={confirmation.prompt} mode={mode === "video" ? "video" : "image"}
                 config={canvasModelConfig(globalConfig, "text")} references={mentionReferences.map(item => item.label)} credits={credits}
-                canMaskEdit={hasImageContent && node.type === CanvasNodeType.Image}
+                image={mode === "image" ? { current: node, inputs: inputNodes } : undefined}
                 forceMaskEdit={confirmation.maskEdit === true}
                 onCancel={() => { confirmationRef.current = false; setConfirmation(null); }}
                 onConfirm={(text, maskEdit) => {

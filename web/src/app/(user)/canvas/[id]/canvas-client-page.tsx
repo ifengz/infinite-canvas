@@ -6116,6 +6116,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             viewportSize={size}
             isRunning={runningNodeId === panelNode.id}
             mentionReferences={mediaReferencePanel?.mentions ?? mentionReferencesByNodeId.get(panelNode.id) ?? []}
+            inputNodes={inputResourceNodesByNodeId.get(panelNode.id)}
             canvasPicker={panelNode.type === CanvasNodeType.Image || panelNode.type === CanvasNodeType.Video ? canvasPicker : undefined}
             connectedNodes={mediaReferencePanel?.connected ?? connectedNodesByNodeId.get(panelNode.id) ?? []}
             movableReferenceIds={mediaReferencePanel?.movableIds}

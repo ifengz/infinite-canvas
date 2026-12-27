@@ -215,17 +215,17 @@ export function resourceNodesToGenerationInputs(resourceNodes: CanvasNodeData[])
     });
 }
 
-export function buildNodeChatMessages(context: NodeGenerationContext): ChatCompletionMessage[] {
+export function buildNodeChatMessages(context: { prompt: string; referenceImages: { dataUrl: string; roleLabel?: string }[] }): ChatCompletionMessage[] {
     if (!context.referenceImages.length) {
         return [{ role: "user", content: context.prompt }];
     }
 
-    return [
-        {
-            role: "user",
-            content: [{ type: "text" as const, text: context.prompt }, ...context.referenceImages.map((image) => ({ type: "image_url" as const, image_url: { url: image.dataUrl } }))],
-        },
-    ];
+    const content: Exclude<ChatCompletionMessage["content"], string> = [{ type: "text", text: context.prompt }];
+    for (const image of context.referenceImages) {
+        if (image.roleLabel) content.push({ type: "text", text: image.roleLabel });
+        content.push({ type: "image_url", image_url: { url: image.dataUrl } });
+    }
+    return [{ role: "user", content }];
 }
 
 export async function hydrateNodeGenerationContext(context: NodeGenerationContext) {
