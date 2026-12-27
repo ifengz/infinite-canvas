@@ -1,7 +1,7 @@
 import { isWorkflowProtocol } from "@/lib/model-channel";
 import type { WorkflowRef } from "@/lib/workflow-channel";
 import { fetchUserConfig, syncUserModelConfig } from "@/services/api/user-config";
-import { modelMatchesCapability, normalizeLocalChannels, resolveModelForCapability, useConfigStore, type AiConfig } from "@/stores/use-config-store";
+import { modelMatchesCapability, normalizeLocalChannels, resolveModelForCapability, selectableModelsByCapability, useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData, type CanvasNodeMetadata } from "../types";
 import { isCanvasImageNodeType } from "./canvas-panorama";
@@ -25,6 +25,34 @@ export function canvasModelConfig(config: AiConfig, mode: CanvasGenerationMode, 
         && modelMatchesCapability(model, mode, channel.protocol, channel.modelCapabilities));
     const activeChannelId = matches.length === 1 ? matches[0].id || "" : matches.some((channel) => channel.id === preferred) ? preferred : "";
     return { ...config, model, activeChannelId, [channelKey]: activeChannelId };
+}
+
+// 只在画布设计师所用的当前渠道模式内选模型，保留用户在同系列中选定的版本和渠道。
+export function canvasDesignerModels(config: AiConfig): { current: AiConfig; fallback?: AiConfig; notice?: string } {
+    const available = config.channelMode === "remote"
+        ? { ...config, publicChannels: config.publicChannels.filter(channel => channel.enabled !== false) }
+        : config;
+    const selected = canvasModelConfig(available, "text");
+    const models = selectableModelsByCapability(available, "text");
+    const ordered = models.includes(selected.model) ? [selected.model, ...models.filter(model => model !== selected.model)] : models;
+    const { isAiConfigReady } = useConfigStore.getState();
+    const resolve = (matches: (id: string) => boolean) => {
+        for (const model of ordered) {
+            const id = model.toLowerCase().split("/").at(-1)!;
+            if (!matches(id)) continue;
+            const candidate = canvasModelConfig(available, "text", { model });
+            if (!candidate.activeChannelId || !isAiConfigReady(candidate, model)) continue;
+            return { ...candidate, textModel: model };
+        }
+    };
+    const deepseek = resolve(id => id === "deepseek-flash" || id === "deepseek-v4.1" || id.startsWith("deepseek-v4.1-"));
+    const isChat = (id: string) => (id.startsWith("chatgpt-") || id.startsWith("gpt-")) &&
+        !["codex", "image", "audio", "realtime"].some(kind => id.includes(kind));
+    const gpt = resolve(id => isChat(id) && id === selected.model.toLowerCase().split("/").at(-1))
+        ?? resolve(id => id === "gpt-6.1-terra") ?? resolve(isChat);
+    if (deepseek) return { current: { ...deepseek, apiMode: "chat" }, fallback: gpt };
+    const current = gpt ?? { ...selected, textModel: selected.model };
+    return { current, notice: "DeepSeek V4.1 暂无可用渠道，使用 " + current.model };
 }
 
 export async function saveCanvasDefault(mode: CanvasGenerationMode, option: { model: string; channelId?: string; workflowRef?: WorkflowRef }) {

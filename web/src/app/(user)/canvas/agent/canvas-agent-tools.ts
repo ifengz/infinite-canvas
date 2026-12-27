@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 
 import type { CanvasAgentPhase } from "../types";
+import type { DesignerPlan } from "./canvas-agent-skills";
 
 export const CANVAS_AGENT_ACTION_NAMES = [
     "present_choices",
@@ -666,12 +667,50 @@ export function isCanvasAgentMediaAction(action: CanvasAgentAction) {
     return action.name === "generate_image" || action.name === "edit_image" || action.name === "generate_video" || action.name === "generate_audio";
 }
 
+export function isDesignerImageRequest(action: CanvasAgentAction) {
+    return action.name === "edit_image_region" || action.name === "edit_image" || action.name === "generate_image" || action.name === "angle_image";
+}
+
+function imageRequestKey(action: CanvasAgentAction) {
+    return JSON.stringify([action.name, { ...action.arguments, title: undefined, fromVision: undefined, count: action.arguments.count ?? 1 }]);
+}
+
+function designerImageRequests(actions: CanvasAgentAction[]) {
+    const requests = new Map<string, CanvasAgentAction>();
+    for (const action of actions.filter(isDesignerImageRequest)) requests.set(imageRequestKey(action), action);
+    return [...requests.values()];
+}
+
+export function designerImageCount(actions: CanvasAgentAction[]) {
+    return designerImageRequests(actions).reduce((sum, action) => sum + Number(action.arguments.count ?? 1), 0);
+}
+
+export function designerImageBatchError(actions: CanvasAgentAction[], plan: DesignerPlan, nonImages: string[] = []) {
+    const requests = designerImageRequests(actions);
+    const counts = requests.map(action => Number(action.arguments.count ?? 1));
+    if (!counts.length) return;
+    const total = counts.reduce((sum, count) => sum + count, 0);
+    const expected = plan.imageCount ?? 1;
+    if (total !== expected) return "本轮计划生成 " + expected + " 张，工具请求了 " + total + " 张，请按计划一次提交。";
+    const outputs = plan.outputs;
+    if (outputs && (outputs.length !== counts.length || outputs.some((output, index) => output.count !== counts[index]))) {
+        return "请按交付顺序给每种画面各写一条独立指令，只有同一画面的多个候选才合并为 count。";
+    }
+    for (const [index, action] of requests.entries()) {
+        const expectedIds = outputs?.[index].sourceNodeIds ?? plan.sourceNodeIds;
+        const actual = imageSources(action, plan.sourceNodeIds, nonImages);
+        if (actual.length !== expectedIds.length || actual.some((id, i) => id !== expectedIds[i])) {
+            return "第 " + (index + 1) + " 项的直接来源必须按顺序为 " + JSON.stringify(expectedIds) + "，请修正后整批提交。";
+        }
+    }
+}
+
 // 每条用户消息独立缓存。工具调用 ID 会随重试变化，使用归一化参数识别同一次生成。
 export function deduplicateCanvasImageCalls(execute: (action: CanvasAgentAction, signal: AbortSignal) => Promise<CanvasAgentToolResult>) {
     const calls = new Map<string, Promise<CanvasAgentToolResult>>();
     return (action: CanvasAgentAction, signal: AbortSignal) => {
-        if (action.name !== "edit_image_region" && action.name !== "edit_image" && action.name !== "generate_image") return execute(action, signal);
-        const key = JSON.stringify([action.name, { ...action.arguments, title: undefined, fromVision: undefined }]);
+        if (!isDesignerImageRequest(action)) return execute(action, signal);
+        const key = imageRequestKey(action);
         const existing = calls.get(key);
         if (existing) return existing;
         const result = execute(action, signal);
@@ -680,8 +719,43 @@ export function deduplicateCanvasImageCalls(execute: (action: CanvasAgentAction,
     };
 }
 
-export function userLikelyRequestedCanvasAction(text: string) {
-    return /(?:创建|新增|插入|修改|更新|删除|连接|连线|分组|整理|生成|生图|改图|裁剪|裁切|放大|超分|切图|拆分|拆成|执行|放到画布|开始做|(?:做|制作|添加|补充|移除|去掉).{0,8}(?:视频|音频|配音|旁白))/i.test(text);
+const readTools = new Set(["present_choices", "get_canvas_summary", "get_selected_nodes", "get_node", "query_canvas_nodes",
+    "get_upstream_nodes", "get_downstream_nodes", "get_connected_nodes", "get_generation_config", "get_generation_task",
+    "get_media_task_status", "read_skill_file", "analyze_video"]);
+const imageTools = new Set(["edit_image", "generate_image", "edit_image_region", "crop_image", "layout_image", "upscale_image", "split_image", "angle_image"]);
+
+export function designerTools(task: DesignerPlan["task"]) {
+    return CANVAS_AGENT_TOOLS.filter(({ function: tool }) => {
+        if (readTools.has(tool.name)) return true;
+        if (task === "image") return imageTools.has(tool.name);
+        if (task === "arrange") return ["arrange_nodes", "update_node_layout", "create_group", "focus_canvas"].includes(tool.name);
+        if (tool.name === "arrange_nodes") return false;
+        if (task === "canvas") return !imageTools.has(tool.name) && !["generate_video", "generate_audio", "run_canvas_flow"].includes(tool.name);
+        return task === "media";
+    });
+}
+
+export function isDesignerWrite(action: CanvasAgentAction) {
+    return !readTools.has(action.name);
+}
+
+function imageSources(action: CanvasAgentAction, images: string[], nonImages: string[]): string[] {
+    const { nodeId, sourceNodeIds } = action.arguments;
+    return Array.isArray(sourceNodeIds) ? sourceNodeIds.filter(id => !nonImages.includes(id))
+        : nodeId ? [String(nodeId)] : images;
+}
+
+// 工具使用的图片可以是系列中的一部分，但必须与实际发给模型的图片顺序一致。
+export function validateDesignerSources(action: CanvasAgentAction, images: string[], nonImages: string[]) {
+    if (!imageTools.has(action.name)) return;
+    const sources = imageSources(action, images, nonImages);
+    if (!sources.length && (images.length || action.name !== "generate_image")) return "图片操作缺少本轮原图";
+    let previous = -1;
+    for (const id of sources) {
+        const index = images.indexOf(id);
+        if (index <= previous) return "图片来源或顺序与本轮附图不一致，请核对后重新调用";
+        previous = index;
+    }
 }
 
 function extractJsonObject(content: string) {

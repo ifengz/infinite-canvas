@@ -361,6 +361,9 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 			return
 		}
 		saveAIProxyLog(logContext, 0, "", err.Error())
+		if logContext.Endpoint == "/chat/completions" && !logContext.MediaTask {
+			w.Header().Set("X-AI-Upstream-Status", "502")
+		}
 		Fail(w, message)
 		return
 	}
@@ -387,6 +390,19 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 		if imageTask {
 			FailWithStatus(w, response.StatusCode, message)
 			return
+		}
+		// 保留业务错误响应，供画布区分模型不可用、限流和鉴权失败。
+		if logContext.Endpoint == "/chat/completions" && !logContext.MediaTask {
+			w.Header().Set("X-AI-Upstream-Status", fmt.Sprint(response.StatusCode))
+			var upstream struct {
+				Error struct{ Code string } `json:"error"`
+			}
+			if json.Unmarshal(payload, &upstream) == nil {
+				switch upstream.Error.Code {
+				case "insufficient_quota", "model_not_found":
+					w.Header().Set("X-AI-Upstream-Code", upstream.Error.Code)
+				}
+			}
 		}
 		Fail(w, message)
 		return

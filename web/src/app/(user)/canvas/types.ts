@@ -315,6 +315,16 @@ export type CanvasAssistantMessage = {
     activity?: string;
     reasoning?: string;
     references?: CanvasAssistantReference[];
+    outputNodeIds?: string[];
+    pendingImageReview?: {
+        canvasId: string;
+        userId: string;
+        targets: { id: string; taskId: string }[];
+        sources: string[];
+        goal: string;
+        checks: string[];
+    };
+    modelNotice?: string;
     images?: CanvasAssistantImage[];
     skills?: CanvasAgentSkillSelection[];
     skillsSelected?: boolean;

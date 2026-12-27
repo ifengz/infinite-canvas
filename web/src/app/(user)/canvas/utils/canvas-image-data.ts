@@ -117,17 +117,25 @@ export async function storeMaskReference(source: string, mask: HTMLCanvasElement
     const token = useUserStore.getState().token;
     if (mask.width * mask.height > 24_000_000) throw new Error("局部编辑原图超过 2400 万像素，请先缩小图片");
     const maskUrl = mask.toDataURL("image/png");
-    const image = await loadImage(source);
+    const response = await fetch(getProxyUrl(source));
+    if (!response.ok) throw new Error("读取原图失败：" + response.status);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const image = await loadImage(url).finally(() => URL.revokeObjectURL(url));
     if (image.naturalWidth !== mask.width || image.naturalHeight !== mask.height) throw new Error("选区与原图尺寸不一致，请重新打开图片");
-    const canvas = document.createElement("canvas");
-    canvas.width = mask.width;
-    canvas.height = mask.height;
-    // 导出 PNG 时走 CPU 读回，避免 GPU 预乘透明度换算改变边缘色值。
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) throw new Error("无法读取原图");
-    context.drawImage(image, 0, 0);
+    // PNG 原样交给合成器。经 Canvas 重绘会改变选区外半透明像素的 RGB 值。
+    let originalPng: Blob | string = blob;
+    if (blob.type !== "image/png") {
+        const canvas = document.createElement("canvas");
+        canvas.width = mask.width;
+        canvas.height = mask.height;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (!context) throw new Error("无法读取原图");
+        context.drawImage(image, 0, 0);
+        originalPng = canvas.toDataURL("image/png");
+    }
     if (!isCurrent() || token !== useUserStore.getState().token) return null;
-    const uploads = await Promise.allSettled([uploadImage(canvas.toDataURL("image/png"), { token }), uploadImage(maskUrl, { token })]);
+    const uploads = await Promise.allSettled([uploadImage(originalPng, { token }), uploadImage(maskUrl, { token })]);
     const [imageUpload, maskUpload] = uploads;
     if (imageUpload.status === "rejected" || maskUpload.status === "rejected" || !isCurrent() || token !== useUserStore.getState().token) {
         const keys = uploads.flatMap(result => result.status === "fulfilled" ? [result.value.storageKey] : []);

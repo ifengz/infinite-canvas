@@ -1,14 +1,70 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultConfig } from "@/stores/use-config-store";
+import { defaultConfig, type AiConfig } from "@/stores/use-config-store";
+import { canvasDesignerModels } from "./canvas-model-selection";
 import { imageToolSuggestion, productImageDraft } from "@/lib/image-reference-prompt";
-import { buildCanvasAgentContext, canvasAgentView, canvasAgentWindow, canvasCornerImage } from "../agent/canvas-agent-context";
-import { buildCanvasAgentSkillPrompt, referenceStyleIntent } from "../agent/canvas-agent-skills";
-import { deduplicateCanvasImageCalls, normalizeCanvasAgentAction } from "../agent/canvas-agent-tools";
+import { buildCanvasAgentContext, canvasAgentView, canvasAgentWindow, canvasCornerImage, designerOutputIds } from "../agent/canvas-agent-context";
+import { buildCanvasAgentSkillPrompt, designerPrompt, parseDesignerPlan, referenceStyleIntent } from "../agent/canvas-agent-skills";
+import { createCanvasAgentState, designerSourceHistory, parseImageReview, runCanvasAgent } from "../agent/canvas-agent-runtime";
+import { deduplicateCanvasImageCalls, designerImageBatchError, designerImageCount, designerTools, normalizeCanvasAgentAction, validateDesignerSources } from "../agent/canvas-agent-tools";
+import { CORE_SKILL } from "../agent/skills/core";
+import { VIDEO_SINGLE_SHOT_SKILL } from "../agent/skills/video-single-shot";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { buildNodeGenerationContext } from "../components/canvas-node-generation";
 import { availableCanvasReferences, buildAllCanvasResourceReferences, remapPromptReferences } from "./canvas-resource-references";
 import { mediaPromptReferences, preservePromptReferences, promptIssue, togglePromptLine, visualPresets } from "./canvas-visual-prompt";
+
+test("designer prefers configured DeepSeek V4.1 and keeps the selected GPT version, endpoint and channel for fallback", () => {
+    const config: AiConfig = {
+        ...defaultConfig, channelMode: "remote", apiMode: "responses", textModel: "gpt-4.1", textChannelId: "chat",
+        models: ["gpt-image-2", "gpt-4o", "gpt-4.1", "vendor/deepseek-v4.1-flash"],
+        publicChannels: [
+            { id: "chat", models: ["gpt-image-2", "gpt-4o", "gpt-4.1"] },
+            { id: "primary", models: ["vendor/deepseek-v4.1-flash"] },
+        ],
+    };
+    const { current, fallback } = canvasDesignerModels(config);
+    assert.equal(current.model, "vendor/deepseek-v4.1-flash");
+    assert.equal(current.textModel, current.model);
+    assert.equal(current.apiMode, "chat");
+    assert.equal(current.activeChannelId, "primary");
+    assert.equal(current.textChannelId, "primary");
+    assert.equal(fallback?.model, "gpt-4.1");
+    assert.equal(fallback?.textModel, fallback?.model);
+    assert.equal(fallback?.textChannelId, "chat");
+    assert.equal(fallback?.apiMode, "responses");
+    assert.equal(config.textModel, "gpt-4.1");
+});
+
+test("官方 Flash 和带渠道前缀的别名都优先，备用助手排除语音和实时接口", () => {
+    for (const primary of ["deepseek-flash", "vendor/deepseek-flash", "deepseek-v4.1-flash"]) {
+        const models = ["gpt-4o-realtime-preview", "gpt-4o-audio-preview", primary, "gpt-6.1-terra"];
+        const selected = canvasDesignerModels({ ...defaultConfig, channelMode: "remote", models, publicChannels: [{ id: "one", models }] });
+        assert.equal(selected.current.model, primary);
+        assert.equal(selected.fallback?.model, "gpt-6.1-terra");
+        assert.equal(selected.notice, undefined);
+    }
+});
+
+test("designer skips disabled or ambiguous channels and never uses a drawing model for chat", () => {
+    const config: AiConfig = {
+        ...defaultConfig, channelMode: "remote", textModel: "deepseek-v4.1", textChannelId: "off",
+        models: ["deepseek-v4.1", "gpt-image-2", "gpt-4o"],
+        publicChannels: [
+            { id: "off", enabled: false, models: ["deepseek-v4.1"] },
+            { id: "chat", models: ["gpt-image-2", "gpt-4o"] },
+        ],
+    };
+    const models = canvasDesignerModels(config);
+    assert.equal(models.current.textModel, "gpt-4o");
+    assert.ok(models.notice);
+    assert.equal(models.fallback, undefined);
+    config.publicChannels.push({ id: "one", models: ["deepseek-v4.1"] }, { id: "two", models: ["deepseek-v4.1"] });
+    assert.equal(canvasDesignerModels(config).current.model, "gpt-4o");
+    const primary = canvasDesignerModels({ ...config, textChannelId: "two", models: ["deepseek-v4.1", "gpt-image-2"] });
+    assert.equal(primary.current.activeChannelId, "two");
+    assert.equal(primary.fallback, undefined);
+});
 
 test("localized color edits can omit the target color and preserve the full instruction", () => {
     for (const text of ["只修改婴儿衣服的颜色，其他不变", "修改衣服颜色", "把衣服的颜色调整一下", "仅调整袖口，保留其他细节"]) {
@@ -175,6 +231,169 @@ test("单轮并发、协议重试和等价视觉框只提交一次，新消息�
     await execute(read, signal);
     await execute(read, signal);
     assert.equal(calls, 7);
+});
+
+test("设计师按模型给定的交付类型开放工具，文字运镜可以加载技能但不能提交媒体", () => {
+    const plan = { task: "answer", skills: ["singleShot"], sourceNodeIds: ["poster"], goal: "给它写个五秒运镜提示词" };
+    const parsed = parseDesignerPlan(JSON.stringify(plan));
+    assert.ok(parsed);
+    assert.ok(designerPrompt(parsed).includes(VIDEO_SINGLE_SHOT_SKILL));
+    assert.ok(!designerPrompt(parsed).includes(CORE_SKILL));
+    for (const invalid of [{ task: "edit_image" }, { skills: ["constructor"] }, { sourceNodeIds: [null] }, { goal: "" }]) {
+        assert.equal(parseDesignerPlan(JSON.stringify({ ...plan, ...invalid })), undefined);
+    }
+    const names = (task: Parameters<typeof designerTools>[0]) => designerTools(task).map(tool => tool.function.name);
+    assert.ok(names("answer").includes("get_node"));
+    const readOnly = names("answer");
+    for (const tool of ["edit_image", "generate_image", "generate_video", "delete_node", "run_canvas_flow"] as const) {
+        assert.ok(!readOnly.includes(tool));
+    }
+    assert.ok(names("image").includes("edit_image"));
+    assert.ok(!names("image").includes("arrange_nodes"));
+    assert.ok(names("arrange").includes("arrange_nodes"));
+});
+
+test("每张成图必须有对应的视觉证据，偏差和不确定结论必须附修正建议", () => {
+    const match = { index: 1, verdict: "match", evidence: "镜头中心为翠绿色" };
+    const revise = { index: 2, verdict: "revise", evidence: "镜头仍为蓝色", suggestion: "只调整镜头玻璃为翠绿。" };
+    const review = (reviews: unknown[]) => parseImageReview(JSON.stringify({ reviews }), 2);
+    assert.ok(review([match, revise])?.includes(revise.suggestion));
+    for (const invalid of [[match], [revise, match], [match, match], [match, { ...revise, evidence: "" }], [match, { ...revise, suggestion: "" }]]) {
+        assert.equal(review(invalid), undefined);
+    }
+    assert.equal(parseImageReview("已提交，等待处理", 1), undefined);
+    assert.equal(parseImageReview('{"actions":[{"name":"edit_image"}]}', 1), undefined);
+});
+
+test("系列改稿只追溯选中版本的上游，分支、环和截断不串入其他商品", () => {
+    const nodes = ["source", "v1", "v2", "other"].map(id => ({
+        id, title: id, type: CanvasNodeType.Image, bounds: { x: 0, y: 0, width: 50, height: 50 }, prompt: id,
+    }));
+    const connections = [["source", "v1"], ["v1", "v2"], ["source", "other"], ["v2", "source"]]
+        .map(([fromNodeId, toNodeId], index) => ({ id: String(index), fromNodeId, toNodeId }));
+    const history = () => designerSourceHistory({ nodes, connections }, ["v2", "v2"]);
+    assert.deepEqual(history().map(item => item.prompt), ["v2", "v1", "source"]);
+    nodes[0].prompt = "字".repeat(10000);
+    assert.equal(history().at(-1)?.truncated, true);
+    assert.equal(history().reduce((sum, item) => sum + item.prompt.length, 0), 10000);
+});
+
+test("视野满载时优先保留三层上游和最新修订，长稿省略必须可见", () => {
+    const agentState = createCanvasAgentState();
+    const visible = Array.from({ length: 121 }, (_, i) => ({ ...nodes[0], id: String(i) }));
+    const chain = ["a", "b", "c", "d"].map(id => ({ ...nodes[0], id, metadata: { prompt: "字".repeat(4000) + id } }));
+    const context = buildCanvasAgentContext({ projectId: "p", projectTitle: "test", agentState, nodes: [...visible, ...chain],
+        connections: chain.slice(1).map(({ id }, i) => ({ id, fromNodeId: chain[i].id, toNodeId: id })),
+        selectedNodeIds: ["d"], config: defaultConfig, autoGenerateMedia: true,
+        view: { x: 0, y: 0, width: 100, height: 100, zoom: 1, visibleCount: 121, visibleNodeIds: visible.map(node => node.id) },
+    });
+    assert.deepEqual(context.nodes.slice(0, 4).map(n => n.id), ["d", "c", "b", "a"]);
+    const history = designerSourceHistory(context, ["d"]);
+    assert.equal(history[0].prompt.at(-1), "d");
+    assert.equal(history[0].truncated, true);
+});
+
+test("要求出图时纯文本不能报完成，只纠正一次，咨询仍可正常答复", async () => {
+    const config: AiConfig = {
+        ...defaultConfig, channelMode: "local", apiMode: "chat", textChannelId: "test", activeChannelId: "test",
+        textModel: "gpt-4o", model: "gpt-4o", models: ["gpt-4o"],
+        localChannels: [{ id: "test", name: "test", protocol: "openai", models: ["gpt-4o"], baseUrl: "https://test.invalid/v1", apiKey: "test" }],
+    };
+    const initialState = createCanvasAgentState();
+    const input = { config, initialState, protocolMessages: [], userText: "做张海报", references: [],
+        getContext: () => buildCanvasAgentContext({ projectId: "p", projectTitle: "test", nodes: [], selectedNodeIds: [], connections: [],
+            config, autoGenerateMedia: true, agentState: initialState }),
+        executeAction: async () => { throw new Error("不应执行操作"); },
+    };
+    const original = globalThis.fetch;
+    let calls = 0;
+    try {
+        globalThis.fetch = Object.assign(async () => {
+            calls++;
+            return Response.json({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "图已做好" } }] });
+        }, original);
+        const plan = { task: "image" as const, sourceNodeIds: [], goal: "海报", skills: [], imageCount: 1, outputs: [{ goal: "海报", count: 1 }] };
+        await assert.rejects(runCanvasAgent({ ...input, plan }), /未收到图片工具指令/);
+        assert.equal(calls, 2);
+        const answer = await runCanvasAgent({ ...input, plan: { task: "answer", sourceNodeIds: [], goal: "复述原文", skills: [] } });
+        assert.equal(answer.reply, "图已做好");
+        const executed: string[] = [];
+        const actions = [
+            { name: "present_choices", arguments: { questions: [{ question: "底色？", options: ["白色", "黑色"] }] } },
+            { name: "generate_image", arguments: { prompt: "黑底海报", sourceNodeIds: [] } },
+        ];
+        globalThis.fetch = Object.assign(async () => Response.json({ choices: [{ finish_reason: "tool_calls", message: {
+            role: "assistant", tool_calls: actions.map((item, index) => ({ id: String(index), type: "function",
+                function: { name: item.name, arguments: JSON.stringify(item.arguments) } })),
+        } }] }), original);
+        const waiting = await runCanvasAgent({ ...input, plan, executeAction: async action => {
+            executed.push(action.name);
+            return { ok: true };
+        } });
+        assert.deepEqual(executed, ["present_choices"]);
+        assert.equal(waiting.status, "waiting");
+        assert.ok(!JSON.stringify(waiting.protocolMessages).includes("黑底海报"));
+    } finally {
+        globalThis.fetch = original;
+    }
+});
+
+test("同图多候选按子图顺序定位，父节点和重复回执不占交付序号", () => {
+    const root = { ...nodes[0], id: "root", metadata: { isBatchRoot: true, batchChildIds: ["one", "two"] } };
+    const byId = new Map([[root.id, root]]);
+    assert.deepEqual(designerOutputIds(["root", "two", "one", "third"], byId), ["one", "two", "third"]);
+    assert.deepEqual(designerOutputIds(["root"], byId), ["one", "two"]);
+});
+
+test("双款独立交付逐项核对底图，拒绝串款和未绑定来源，允许合用参考", () => {
+    const sourceNodeIds = ["orange", "mint"];
+    const outputs = sourceNodeIds.map(id => ({ goal: id, count: 1, sourceNodeIds: [id] }));
+    const plan = { task: "image" as const, goal: "两款独立交付", skills: [], imageCount: 2, sourceNodeIds, outputs };
+    const edit = (ids: string[], prompt: string) => normalizeCanvasAgentAction("edit_image", { prompt, sourceNodeIds: ids });
+    const batch = (a: string, b: string) => designerImageBatchError([edit([a], "SUNSET"), edit([b], "MINT")], plan);
+    assert.ok(parseDesignerPlan(JSON.stringify(plan)));
+    for (const ids of [undefined, [], ["other"], ["mint", "mint"]]) {
+        assert.equal(parseDesignerPlan(JSON.stringify({ ...plan, outputs: [outputs[0], { ...outputs[1], sourceNodeIds: ids }] })), undefined);
+    }
+    assert.equal(batch("orange", "mint"), undefined);
+    assert.ok(batch("orange", "orange"));
+    assert.ok(batch("mint", "orange"));
+    assert.equal(designerImageBatchError([edit(sourceNodeIds, "借色")], { ...plan, imageCount: 1,
+        outputs: [{ goal: "借色", count: 1, sourceNodeIds }] }), undefined);
+});
+
+test("套图按不同画面分别出图，相同提示词的多候选可以合并", () => {
+    const plan = { task: "image" as const, sourceNodeIds: ["front"], goal: "系列图", skills: [], imageCount: 2,
+        outputs: [{ goal: "正面", count: 1 }, { goal: "特写", count: 1 }] };
+    const edit = (prompt: string, count = 1) => normalizeCanvasAgentAction("edit_image", { sourceNodeIds: ["front"], prompt, count });
+    assert.ok(designerImageBatchError([edit("正面", 2)], plan));
+    assert.equal(designerImageBatchError([edit("正面"), edit("特写")], plan), undefined);
+    assert.equal(designerImageBatchError([edit("正面", 2)], { ...plan, outputs: [{ goal: "正面", count: 2 }] }), undefined);
+    for (const outputs of [undefined, [null], [{ count: 2, goal: "" }], [{ count: 1, goal: "正面" }]]) {
+        assert.equal(parseDesignerPlan(JSON.stringify({ ...plan, outputs })), undefined);
+    }
+});
+
+test("按不同生成指令和实际张数计数，重复调用改标题不增加张数", () => {
+    const edit = (id: string, title: string, count?: number) => normalizeCanvasAgentAction("edit_image", {
+        sourceNodeIds: [id], prompt: "米白背景", title, count,
+    });
+    assert.equal(designerImageCount([edit("front", "A"), edit("front", "B", 1)]), 1);
+    assert.equal(designerImageCount([edit("front", "A"), edit("side", "B", 2)]), 3);
+    assert.equal(parseDesignerPlan(JSON.stringify({ task: "image", imageCount: -1, skills: [], sourceNodeIds: [], goal: "生成商品图" })), undefined);
+});
+
+test("校验每张成品引用的实际图片，系列允许子集，拒绝猜图和擅自对调", () => {
+    const validate = (sourceNodeIds: string[]) => validateDesignerSources(
+        normalizeCanvasAgentAction("edit_image", { sourceNodeIds, prompt: "统一光影" }), ["side", "front"], ["brief"],
+    );
+    assert.equal(validate(["brief", "side", "front"]), undefined);
+    assert.equal(validate(["front"]), undefined);
+    assert.ok(validate(["front", "side"]));
+    assert.ok(validate(["other"]));
+    assert.ok(validate(["brief"]));
+    const region = normalizeCanvasAgentAction("edit_image_region", { nodeId: "side", prompt: "修复", bbox_2d: [30, 50, 80, 100] });
+    assert.ok(validateDesignerSources(region, ["front"], []));
 });
 
 test("按需提取和迁移风格，普通对话和用户指定的 Skill 优先", () => {

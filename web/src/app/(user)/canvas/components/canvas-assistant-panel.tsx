@@ -43,15 +43,15 @@ import { imageToDataUrl } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useAgentSkillStore } from "@/stores/use-agent-skill-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { canvasModelConfig } from "../utils/canvas-model-selection";
+import { canvasDesignerModels, canvasModelConfig } from "../utils/canvas-model-selection";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { createCanvasAgentState, runCanvasAgent, supportsCanvasAgentImageInput } from "../agent/canvas-agent-runtime";
+import { createCanvasAgentState, planCanvasTurn, reviewDesignerImages, runCanvasAgent } from "../agent/canvas-agent-runtime";
 import { referenceStyleIntent } from "../agent/canvas-agent-skills";
 import { useCodexAgent } from "../agent/use-codex-agent";
 import { useCanvasStore } from "../stores/use-canvas-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
-import { canvasCornerImage, type CanvasAgentContext } from "../agent/canvas-agent-context";
+import { canvasCornerImage, designerOutputIds, imageAtCanvasCorner, type CanvasAgentContext } from "../agent/canvas-agent-context";
 import { deduplicateCanvasImageCalls, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import {
     MAX_CANVAS_AGENT_SKILLS,
@@ -187,6 +187,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const [composerReferenceIds, setComposerReferenceIds] = useState<string[]>([]);
     const [selectedSkills, setSelectedSkills] = useState<CanvasAgentSkillSelection[]>([]);
     const [removedReferenceIds, setRemovedReferenceIds] = useState<Set<string>>(new Set());
+    const dismissedReferences = useRef(new Set<string>());
     const [pendingDelete, setPendingDelete] = useState<PendingDeleteConfirmation | null>(null);
     const [codexConfirmations, setCodexConfirmations] = useState<CodexConfirmation[]>([]);
     const [initialSession] = useState(() => createSession(mode));
@@ -230,7 +231,57 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     }, [composerReferenceIds, resourceReferenceById, resourceReferences]);
     const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
     const currentNodesRef = useRef(nodeById);
-    useLayoutEffect(() => { currentNodesRef.current = nodeById; }, [nodeById]);
+    const checkOutputs = useRef<(() => void) | null>(null);
+    useLayoutEffect(() => {
+        currentNodesRef.current = nodeById;
+        checkOutputs.current?.();
+    }, [nodeById]);
+
+    // 复用画布本身的任务更新。只等本轮节点，组卡按子图计数。
+    const waitForImages = async (ids: string[], signal: AbortSignal, onTracked?: (targets: { id: string; taskId: string }[]) => void) => {
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(300000)]);
+        deadline.throwIfAborted();
+        const seen = new Map<string, string | undefined>();
+        const ready = await new Promise<CanvasNodeData[]>((resolve, reject) => {
+            const stop = () => reject(deadline.reason);
+            deadline.addEventListener("abort", stop, { once: true });
+            checkOutputs.current = () => {
+                const nodes = currentNodesRef.current;
+                const targets = designerOutputIds(ids, nodes);
+                const completed: CanvasNodeData[] = [];
+                for (const id of targets) {
+                    const node = nodes.get(id);
+                    const data = node?.metadata;
+                    if (!node || !data) {
+                        if (seen.has(id)) reject(new Error("结果节点已移除。"));
+                        return;
+                    }
+                    const taskId = data.clientTaskId || data.imageTaskId;
+                    if (seen.has(id) && seen.get(id) !== taskId) return reject(new Error("节点已切换到其他任务。"));
+                    seen.set(id, taskId);
+                    if (data.status === "error") return reject(new Error(data.errorDetails || "生成失败。"));
+                    if (data.status === "stopped" || data.status === "stopping") return reject(new Error("图片生成已停止。"));
+                    if (data.status === "success" && data.content) completed.push(node);
+                }
+                if (onTracked && [...seen.values()].every(Boolean)) {
+                    onTracked(targets.map(id => ({ id, taskId: seen.get(id)! })));
+                    onTracked = undefined;
+                }
+                if (completed.length !== targets.length) return;
+                deadline.removeEventListener("abort", stop);
+                resolve(completed);
+            };
+            checkOutputs.current();
+        }).finally(() => { checkOutputs.current = null; });
+        return Promise.all(ready.map(async (node, index): Promise<CanvasAssistantReference> => {
+            const metadata = node.metadata!;
+            const dataUrl = await imageToDataUrl({ dataUrl: metadata.content, storageKey: metadata.storageKey });
+            deadline.throwIfAborted();
+            if (!dataUrl.startsWith("data:image/")) throw new Error("未读到实际成图。");
+            if (currentNodesRef.current.get(node.id)?.metadata?.content !== metadata.content) throw new Error("成图已变化。");
+            return { id: node.id, type: node.type, title: node.title, label: "成图" + (index + 1), dataUrl };
+        }));
+    };
     const resolveReferences = useCallback((ids: string[]) => ids.flatMap((id) => {
         const node = nodeById.get(id);
         const resource = resourceReferenceById.get(id);
@@ -248,7 +299,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const followImage = selectedImage || (!selectedNodeIds.size ? previousImage : undefined);
     const editTarget = composerReferenceIds.length === 1 ? nodeById.get(composerReferenceIds[0])
         : !composerReferenceIds.length && followImage && !removedReferenceIds.has(followImage.id) ? followImage : undefined;
-    const editSuggestion = editTarget?.type === CanvasNodeType.Image && isReviewImage(editTarget)
+    const editSuggestion = mode === "codex" && editTarget?.type === CanvasNodeType.Image && isReviewImage(editTarget)
         ? imageToolSuggestion(prompt, resourceReferenceById.get(editTarget.id)?.label || "图片1") : undefined;
     const inspectionIds = Array.from(selectedNodeIds).filter(id => {
         const node = nodeById.get(id);
@@ -257,10 +308,12 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const inspectionPrompt = "成品验收：请对照原提示词与参考素材检查主体、构图和镜头连续性，列出可见证据、偏差及修改建议。看不到的内容标明无法判断。只检查，不修改或生成。";
     const pendingReferences = useMemo(() => {
         const pendingClickNodeId = referenceNodeClick.version > consumedReferenceNodeClickVersionRef.current ? referenceNodeClick.nodeId : null;
-        return resourceReferences.filter(
-            (reference) => selectedNodeIds.has(reference.nodeId) && !composerReferenceIds.includes(reference.nodeId) && (!removedReferenceIds.has(reference.nodeId) || reference.nodeId === pendingClickNodeId),
-        );
-    }, [composerReferenceIds, referenceNodeClick, removedReferenceIds, resourceReferences, selectedNodeIds]);
+        // Shift 选图按点选顺序附图，素材列表顺序只用于画布标签。
+        return Array.from(selectedNodeIds).flatMap(id => {
+            if (composerReferenceIds.includes(id) || (removedReferenceIds.has(id) && id !== pendingClickNodeId)) return [];
+            return resourceReferenceById.get(id) || [];
+        });
+    }, [composerReferenceIds, referenceNodeClick, removedReferenceIds, resourceReferenceById, selectedNodeIds]);
     const iconButtonStyle = { color: theme.node.muted };
     const settleDeleteConfirmation = (confirmed: boolean) => {
         const pending = pendingDeleteRef.current;
@@ -272,7 +325,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
 
     useEffect(() => {
         setRemovedReferenceIds(new Set());
-    }, [selectedNodeKey]);
+        dismissedReferences.current.clear();
+    }, [selectedNodeKey, mode]);
 
     const commitSessions = (nextSessions: CanvasAssistantSession[], nextActiveSessionId = activeSessionIdRef.current) => {
         sessionsRef.current = nextSessions;
@@ -302,6 +356,71 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             updatedAt: new Date().toISOString(),
         }));
     };
+
+    // 刷新后只读取原任务，绝不把原始请求交回工具循环。
+    useEffect(() => {
+        if (mode !== "api" || !activeSession || isRunning || abortRef.current) return;
+        const index = messages.findIndex(item => item.status === "waiting" && item.pendingImageReview);
+        const message = messages[index];
+        const pending = message?.pendingImageReview;
+        const user = messages[index - 1];
+        const { token, user: account } = useUserStore.getState();
+        if (!pending || pending.canvasId !== canvasId || !account || pending.userId !== String(account.id) || user?.role !== "user") return;
+        const models = canvasDesignerModels({ ...effectiveConfig, apiMode: agentConfig.textApiMode });
+        if (!isAiConfigReady(models.current, models.current.model)) return;
+        const controller = new AbortController();
+        const update = (patch: Partial<CanvasAssistantMessage>) => updateMessage(activeSession.id, message.id, patch);
+        const ids = pending.targets.map(target => target.id);
+        const sameTasks = () => pending.targets.every(target => {
+            const data = currentNodesRef.current.get(target.id)?.metadata;
+            return target.taskId && (data?.clientTaskId || data?.imageTaskId) === target.taskId;
+        });
+        const resume = async () => {
+            if (!ids.length || !sameTasks()) throw new Error("原任务已变更，无法继续检查。");
+            const images = await waitForImages(ids, controller.signal);
+            if (images.length !== pending.checks.length) throw new Error("成图数量与原计划不一致。");
+            const references = await Promise.all(pending.sources.map(async id => {
+                const node = currentNodesRef.current.get(id);
+                if (!isReviewImage(node)) throw new Error("原参考图已不可用。");
+                return { id, type: node.type, title: node.title, dataUrl: await visibleCanvasImage(node) };
+            }));
+            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]);
+            signal.throwIfAborted();
+            const text = await reviewDesignerImages({ userText: user.text, references, ...pending }, {
+                ...models, onFallback: modelNotice => update({ modelNotice }),
+            }, images, signal);
+            signal.throwIfAborted();
+            if (!sameTasks() || !text) throw new Error("未取得原任务的有效检查结果。");
+            updateSession(activeSession.id, session => ({ ...session,
+                messages: session.messages.map(item => item.id === message.id
+                    ? { ...item, text, status: "success", activity: undefined, pendingImageReview: undefined } : item),
+                protocolMessages: [...session.protocolMessages, { role: "assistant", content: text }],
+                updatedAt: new Date().toISOString(),
+            }));
+        };
+        let disposed = false;
+        queueMicrotask(async () => {
+            if (disposed || abortRef.current || useUserStore.getState().token !== token) return;
+            abortRef.current = controller;
+            const unsubscribe = useUserStore.subscribe(state => {
+                if (state.token !== token || state.user?.id !== account.id) controller.abort();
+            });
+            setIsRunning(true);
+            update({ status: "running", text: "", activity: "正在恢复原任务的成图检查", modelNotice: models.notice });
+            try {
+                await resume();
+            } catch (error) {
+                if (useUserStore.getState().token !== token) return;
+                update({ status: "waiting", activity: undefined, pendingImageReview: undefined,
+                    text: controller.signal.aborted ? "已停止检查。" : "成图检查中断。" + (error instanceof Error ? error.message : "请查看结果节点。") });
+            } finally {
+                unsubscribe();
+                if (abortRef.current === controller) abortRef.current = null;
+                setIsRunning(false);
+            }
+        });
+        return () => { disposed = true; };
+    }, [activeSession, mode, effectiveConfig, isRunning, canvasId]);
 
     const startChatSession = () => {
         setSelectedSkills([]);
@@ -492,8 +611,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
 
     const sendMessage = async (text: string, savedReferences?: CanvasAssistantReference[], skillOverride?: CanvasAgentSkillSelection[] | null, showSelectedSkills = skillOverride === undefined && selectedSkills.length > 0) => {
         if (abortRef.current) return;
-        const references = savedReferences || composerReferences;
-        if (wantsSkillReview(text)) {
+        let references = savedReferences || composerReferences;
+        if (mode === "codex" && wantsSkillReview(text)) {
             const targets = references.length ? references.map(({ id }) => nodeById.get(id)).filter(isReviewImage) : reviewTargets;
             if (targets.length !== 1) return void appMessage.info("请只引用一张已完成的图片，再提炼 Skill");
             onReviewSkill(targets[0].id, text, (skill) => {
@@ -537,10 +656,12 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             updatedAt: new Date().toISOString(),
         }));
 
-        const messageReferenceNodeIds = references.map((reference) => reference.id);
         const userMessage: CanvasAssistantMessage = { id: nanoid(), role: "user", text, references, skills: activeSkills, skillsSelected: showSelectedSkills, status: "success" };
         const assistantId = nanoid();
-        const outputs = new Set<string>();
+        const outputGroups: string[][] = [];
+        let outputs: string[] = [];
+        const dismissed = dismissedReferences.current;
+        dismissedReferences.current = new Set();
         let reasoning = "";
         let questions: CanvasAssistantQuestion[] | undefined;
         followMessagesRef.current = true;
@@ -551,14 +672,22 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         setSelectedSkills([]);
         setRemovedReferenceIds(new Set(selectedNodeIds));
 
-        const requestConfig = {
-            ...canvasModelConfig(effectiveConfig, "text"),
+        const config = {
+            ...effectiveConfig,
             apiMode: agentConfig.textApiMode,
             textStreaming: agentConfig.textStreaming === true,
             textReasoningEnabled: agentConfig.textReasoningEnabled === true,
         };
-        const jsonToolFallbackKey = [requestConfig.apiMode || "chat", requestConfig.textChannelId || requestConfig.activeChannelId || requestConfig.baseUrl, requestConfig.model].join("|");
-        if (mode === "api" && (!requestConfig.activeChannelId || !isAiConfigReady(requestConfig, requestConfig.model))) {
+        const models = {
+            ...(mode === "api" ? canvasDesignerModels(config) : { current: canvasModelConfig(config, "text") }),
+            onFallback: (modelNotice: string) => {
+                reasoning = "";
+                updateMessage(session.id, assistantId, { modelNotice, reasoning });
+            },
+        };
+        if ("notice" in models && models.notice) updateMessage(session.id, assistantId, { modelNotice: models.notice });
+        const jsonToolFallbackKey = () => [models.current.apiMode, models.current.textChannelId, models.current.model].join("|");
+        if (mode === "api" && (!models.current.activeChannelId || !isAiConfigReady(models.current, models.current.model))) {
             updateMessage(session.id, assistantId, {
                 text: AGENT_CONFIG_HINT,
                 status: "error",
@@ -569,14 +698,59 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
 
         const controller = new AbortController();
         const { token: initialToken, user: initialUser } = useUserStore.getState();
-        const videoAnalysisSkill = activeSkillContents.some(({ content }) => /\banalyze_video\b/.test(content));
-        const enableVideoAnalysis = mode === "api" &&
-            Boolean(initialToken && initialUser && initialUser.role !== "guest") &&
-            (references.some(({ type }) => type === CanvasNodeType.Video) || videoAnalysisSkill);
-        let stopWatchingVideoAccount: (() => void) | undefined;
+        const stopWatchingAccount = useUserStore.subscribe((state) => {
+            if (state.token !== initialToken || state.user?.id !== initialUser?.id) controller.abort(new DOMException("登录状态已变化", "AbortError"));
+        });
         abortRef.current = controller;
         setIsRunning(true);
         try {
+            const previousOutputs = session.messages.findLast(item => item.outputNodeIds?.length)?.outputNodeIds ?? [];
+            const context = getAgentContext({ ...session.agentState, referenceNodeIds: [
+                ...references.map(ref => ref.id), ...previousOutputs, ...session.agentState.referenceNodeIds,
+            ] });
+            const plan = mode === "api" ? await planCanvasTurn(models, userMessage, context, session.messages, controller.signal) : undefined;
+            controller.signal.throwIfAborted();
+            if (plan) {
+                const clarify = (question: string) => updateMessage(session.id, assistantId, { text: question, status: "waiting" });
+                if (plan.task === "clarify") return clarify(plan.goal);
+                const implicitIds = new Set<string>();
+                const resolvedIds = new Map<string, string>();
+                for (const source of plan.sourceNodeIds) {
+                    const id = source.startsWith("@") ? imageAtCanvasCorner(source.slice(1), context) : source;
+                    if (!id) return clarify("请点选要处理的那张图，当前视野无法唯一定位目标。");
+                    if (dismissed.has(id)) return clarify("这张图已从引用中移除，请重新点选要使用的素材。");
+                    resolvedIds.set(source, id);
+                    if (!references.some(ref => ref.id === id)) implicitIds.add(id);
+                }
+                if (implicitIds.size) {
+                    const resolved = resolveReferences([...implicitIds]);
+                    if (resolved.length !== implicitIds.size || resolved.some(ref => ref.type !== CanvasNodeType.Image)) {
+                        return clarify("请重新选择要使用的素材，原引用已不可用。");
+                    }
+                    references = [...references, ...resolved];
+                    updateMessage(session.id, userMessage.id, { references });
+                }
+                const attached = references.filter(ref => ref.type === CanvasNodeType.Image).map(ref => ref.id);
+                for (const item of plan.outputs ?? []) {
+                    const ids = item.sourceNodeIds ?? plan.sourceNodeIds;
+                    const direct = new Set(ids.map(id => resolvedIds.get(id)));
+                    item.sourceNodeIds = attached.filter(id => direct.has(id));
+                    if (item.sourceNodeIds.length !== ids.length || (!ids.length && attached.length)) {
+                        return clarify("请确认这张成图应该使用哪张原图。");
+                    }
+                }
+                plan.sourceNodeIds = attached;
+                if (plan.task === "reviewSkill") {
+                    const targets = references.length ? references.map(ref => nodeById.get(ref.id)).filter(isReviewImage) : reviewTargets;
+                    if (targets.length !== 1) return clarify("请只引用一张已完成的图片，再提炼 Skill");
+                    onReviewSkill(targets[0].id, text, selectComposerSkill);
+                    return clarify("请在提炼窗口核对这张图的制作过程。");
+                }
+            }
+            const messageReferenceNodeIds = references.map(reference => reference.id);
+            const videoAnalysisSkill = activeSkillContents.some(skill => skill.content.includes("analyze_video"));
+            const enableVideoAnalysis = mode === "api" && Boolean(initialToken && initialUser && initialUser.role !== "guest") &&
+                (references.some(ref => ref.type === CanvasNodeType.Video) || videoAnalysisSkill);
             const modelReferences = await Promise.all(
                 references.map(async (reference) => {
                     const node = nodeById.get(reference.id);
@@ -591,9 +765,11 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     }
                 }),
             );
-            const styleIntent = activeSkills.length ? undefined : referenceStyleIntent(text);
-            const canSeeImages = mode === "codex" || supportsCanvasAgentImageInput(requestConfig.textModel || requestConfig.model);
-            const visualIds = new Set(modelReferences.filter(ref => canSeeImages && ref.dataUrl && /^(data:image\/|https?:\/\/)/.test(ref.dataUrl)).map(ref => ref.id));
+            const styleIntent = mode === "codex" && !activeSkills.length ? referenceStyleIntent(text) : undefined;
+            const visualIds = new Set(modelReferences.filter(ref => ref.dataUrl && /^(data:image\/|https?:\/\/)/.test(ref.dataUrl)).map(ref => ref.id));
+            if (plan && modelReferences.some(ref => ref.type === CanvasNodeType.Image && !visualIds.has(ref.id))) {
+                throw new Error("无法读取引用图片，请重新选择已完成的图片");
+            }
             if (styleIntent && !visualIds.size && (styleIntent === "inspect" || references.length || /参考图|第.张|图[一二三四五六七八九0-9]/.test(text))) {
                 throw new Error("请引用要分析的图片，并选择支持识图的助手模型");
             }
@@ -603,9 +779,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 skillsSelected: input.skillsSelected || skillOverride !== undefined,
                 onThread: (codexThreadId, codexServiceId) => updateSession(session.id, (current) => ({ ...current, codexThreadId, codexServiceId })),
                 onText: (text) => updateMessage(session.id, assistantId, { text }),
-            }) : runCanvasAgent;
+            }) : (input: Parameters<typeof runCanvasAgent>[0]) => runCanvasAgent(input, models);
             const result = await run({
-                config: requestConfig,
+                config: models.current,
+                plan,
                 initialState: session.agentState,
                 protocolMessages: session.protocolMessages,
                 userText: text,
@@ -614,8 +791,16 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 ...(enableVideoAnalysis ? { enableVideoAnalysis: true } : {}),
                 skillsSelected: userMessage.skillsSelected,
                 contextCheckpoint: session.contextCheckpoint,
-                preferredJsonMode: session.jsonToolFallbackKey === jsonToolFallbackKey ? session.jsonToolFallbackMode || "structured-json" : undefined,
+                preferredJsonMode: session.jsonToolFallbackKey === jsonToolFallbackKey() ? session.jsonToolFallbackMode || "structured-json" : undefined,
                 getContext: getAgentContext,
+                waitForImages: ids => waitForImages(ids, controller.signal, targets => {
+                    if (!plan || !initialUser || targets.length !== plan.imageCount) return;
+                    outputs = targets.map(target => target.id);
+                    updateMessage(session.id, assistantId, { outputNodeIds: outputs, pendingImageReview: {
+                        canvasId, userId: String(initialUser.id), targets, sources: plan.sourceNodeIds, goal: plan.goal,
+                        checks: plan.outputs?.flatMap(output => Array<string>(output.count).fill(output.goal)) ?? [],
+                    } });
+                }),
                 executeAction: async (action, signal = controller.signal) => {
                     if (styleIntent === "inspect" && !/^(get_|query_|read_|present_choices$)/.test(action.name)) {
                         return { ok: false, code: "analysis_only", message: "本轮仅提取风格，请直接回复分析结果" };
@@ -629,6 +814,11 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     }
                     if (mode !== "api" || action.name !== "analyze_video") {
                         const args = action.arguments;
+                        if (plan?.task === "image" && plan.sourceNodeIds.some(id => {
+                            const original = nodeById.get(id)?.metadata;
+                            const current = currentNodesRef.current.get(id)?.metadata;
+                            return !original || !current || original.content !== current.content || original.layers !== current.layers || original.storageKey !== current.storageKey;
+                        })) return { ok: false, code: "image_changed", message: "原图已变化，请重新选择图片" };
                         if (action.name === "edit_image_region" && args.fromVision) {
                             const id = String(args.nodeId);
                             const source = nodeById.get(id)?.metadata;
@@ -637,9 +827,15 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                                 return { ok: false, code: "vision_reference_required", message: "请重新引用本次要定位的原图，禁止猜测坐标" };
                             }
                         }
+                        // 并行任务的回执可能乱序。按调用顺序预留位置，让下一轮的“第二张”与验收顺序一致。
+                        const group: string[] = [];
+                        outputGroups.push(group);
                         const result = await execute(action, signal);
-                        if (result.ok && Array.isArray(result.createdNodeIds)) {
-                            for (const id of result.createdNodeIds) if (typeof id === "string") outputs.add(id);
+                        signal.throwIfAborted();
+                        if (Array.isArray(result.createdNodeIds) && (result.ok || plan?.task === "image")) {
+                            for (const id of result.createdNodeIds) if (typeof id === "string") group.push(id);
+                            outputs = designerOutputIds(outputGroups.flat(), currentNodesRef.current);
+                            if (plan?.task === "image" && outputs.length) updateMessage(session.id, assistantId, { outputNodeIds: outputs });
                         }
                         return result;
                     }
@@ -662,11 +858,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     if (token !== initialToken) {
                         return { ok: false, code: "login_changed", message: "登录状态已变化，请重新发起视频分析" };
                     }
-                    stopWatchingVideoAccount ??= useUserStore.subscribe((state) => {
-                        if (state.token !== token) controller.abort(new DOMException("登录状态已变化", "AbortError"));
-                    });
                     return analyzeCanvasVideo({
-                        config: requestConfig,
+                        config: models.current,
                         signal,
                         token,
                         nodeId,
@@ -680,7 +873,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 },
                 signal: controller.signal,
                 onEvent: (event) => updateMessage(session.id, assistantId, { status: event.status, activity: event.label }),
-                onText: mode === "api" && requestConfig.textStreaming
+                onText: mode === "api" && config.textStreaming && plan?.task !== "image"
                     ? (text) => setReplyPreview(text ? { id: assistantId, text } : null)
                     : undefined,
                 onReasoning: (delta) => {
@@ -694,25 +887,26 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         agentState: checkpoint.state,
                         protocolMessages: checkpoint.protocolMessages,
                         contextCheckpoint: checkpoint.contextCheckpoint,
-                        jsonToolFallbackKey: checkpoint.jsonFallbackMode ? jsonToolFallbackKey : undefined,
+                        jsonToolFallbackKey: checkpoint.jsonFallbackMode ? jsonToolFallbackKey() : undefined,
                         jsonToolFallbackMode: checkpoint.jsonFallbackMode,
                         updatedAt: new Date().toISOString(),
                     })),
             });
-            if (outputs.size && !controller.signal.aborted) setLastOutputs({ sessionId: session.id, ids: [...outputs] });
+            if (outputs.length && !controller.signal.aborted) setLastOutputs({ sessionId: session.id, ids: outputs });
             updateSession(session.id, (current) => ({
                 ...current,
                 agentState: result.state,
                 protocolMessages: result.protocolMessages,
                 contextCheckpoint: result.contextCheckpoint,
-                jsonToolFallbackKey: result.jsonFallbackMode ? jsonToolFallbackKey : undefined,
+                jsonToolFallbackKey: result.jsonFallbackMode ? jsonToolFallbackKey() : undefined,
                 jsonToolFallbackMode: result.jsonFallbackMode,
                 messages: current.messages.map((message) =>
                     message.id === assistantId ? {
                         ...message,
                         text: controller.signal.aborted ? message.text : result.reply,
                         questions: controller.signal.aborted ? undefined : questions,
-                        status: "success",
+                        status: "status" in result && result.status ? result.status : "success",
+                        pendingImageReview: undefined,
                         activity: undefined,
                     } : message,
                 ),
@@ -723,13 +917,16 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             const rawMessage = error instanceof Error ? error.message : "执行失败";
             const configError = AGENT_CONFIG_ERROR_CODES.some((code) => rawMessage.includes(code));
             updateMessage(session.id, assistantId, {
-                ...(stopped || controller.signal.aborted ? {} : { text: configError ? AGENT_CONFIG_HINT : rawMessage }),
-                status: stopped ? "waiting" : "error",
+                ...(stopped || controller.signal.aborted
+                    ? outputs.length ? { text: "已停止等待。请在结果节点查看图片任务的最新状态。" } : {}
+                    : { text: configError ? AGENT_CONFIG_HINT : rawMessage }),
+                status: stopped || controller.signal.aborted ? "waiting" : "error",
+                pendingImageReview: undefined,
                 activity: undefined,
             });
         } finally {
             setReplyPreview(null);
-            stopWatchingVideoAccount?.();
+            stopWatchingAccount();
             if (abortRef.current === controller) abortRef.current = null;
             setIsRunning(false);
         }
@@ -745,7 +942,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const submit = async (nextPrompt = prompt, referenceIds = composerReferenceIds) => {
         const text = nextPrompt.trim();
         if ((!text && !selectedSkills.length) || isRunning || pasting) return;
-        if (!referenceIds.length && /画布的?[左右][上下]角的?(?:那张|这张|[^，。\s]{0,6}图)/.test(text)) {
+        if (mode === "codex" && !referenceIds.length && /画布的?[左右][上下]角的?(?:那张|这张|[^，。\s]{0,6}图)/.test(text)) {
             const id = canvasCornerImage(text, getAgentContext(activeSession?.agentState ?? createCanvasAgentState()));
             if (!id || removedReferenceIds.has(id)) {
                 appMessage.info({ key: "canvas-corner-image", content: "无法确定是哪张图片，请点选要操作的图片" });
@@ -753,12 +950,18 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             }
             referenceIds = [id];
         }
-        const followUp = !referenceIds.length && editTarget === previousImage && previousImage && /^(继续|接着|再把|再将|再改|上一张|刚才那张)/.test(text);
+        const followUp = mode === "codex" && !referenceIds.length && editTarget === previousImage && previousImage && /^(继续|接着|再把|再将|再改|上一张|刚才那张)/.test(text);
         await sendMessage(text, resolveReferences(followUp ? [previousImage.id] : referenceIds));
     };
 
     const retryMessage = (message: CanvasAssistantMessage) => {
         if (pasting) return;
+        if (message.outputNodeIds?.length) {
+            const existing = message.outputNodeIds.find(id => nodeById.has(id));
+            if (existing) onFocusNode(existing);
+            else appMessage.info("原结果已移除。如需重新生成，请发送新消息。");
+            return;
+        }
         const index = messages.findIndex((item) => item.id === message.id);
         const user = messages.slice(0, index).findLast((item) => item.role === "user");
         if (user) void sendMessage(user.text, user.references, user.skills || [], user.skillsSelected);
@@ -948,6 +1151,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         onSkillRemove={removeComposerSkill}
                         onReferenceIdsChange={(ids) => {
                             consumedReferenceNodeClickVersionRef.current = referenceNodeClick.version;
+                            for (const id of composerReferenceIds) if (!ids.includes(id)) dismissedReferences.current.add(id);
+                            for (const id of ids) dismissedReferences.current.delete(id);
                             const removedSelectedIds = composerReferenceIds.filter((id) => selectedNodeIds.has(id) && !ids.includes(id));
                             if (removedSelectedIds.length) setRemovedReferenceIds((previous) => new Set([...previous, ...removedSelectedIds]));
                             setComposerReferenceIds(ids);
@@ -1167,7 +1372,8 @@ function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitC
     return (
         <AssistantNodeMapContext.Provider value={nodeById}>
             {messages.map((message) => {
-                const submitChoice = message.role === "assistant" && message === messages.at(-1) && message.status === "success" ? onSubmitChoice : undefined;
+                const submitChoice = message.role === "assistant" && message === messages.at(-1)
+                    && (message.status === "waiting" || message.status === "success") ? onSubmitChoice : undefined;
                 const questions = submitChoice ? message.questions : undefined;
                 const running = message.status === "thinking" || message.status === "running";
                 const reasoning = message.reasoning?.trim();
@@ -1175,6 +1381,7 @@ function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitC
                 if (message.role === "user") previousUserSkills = message.skills || [];
                 return (
                     <div key={message.id} className={cn("flex flex-col gap-2", message.role === "user" ? "items-end" : "items-start")}>
+                        {message.modelNotice && <div className="text-xs opacity-65">{message.modelNotice}</div>}
                         {running ? (
                             <div className="w-full text-sm">
                                 <div role="status" className="flex items-center gap-1.5 opacity-75">
@@ -1214,7 +1421,9 @@ function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitC
                         {!running && message.text ? (
                             <div className={cn("flex items-center gap-1", message.role === "assistant" && "-mt-3")}>
                                 <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<Copy className="size-3.5" />} onClick={() => copyText(message.text, "消息已复制")} title="复制" />
-                                {message.role === "assistant" ? <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<RotateCcw className="size-3.5" />} onClick={() => onRetry(message)} title="重试" /> : null}
+                                {message.role === "assistant" && (message.outputNodeIds?.length
+                                    ? <Button size="small" type="link" onClick={() => onRetry(message)}>定位结果</Button>
+                                    : <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<RotateCcw className="size-3.5" />} onClick={() => onRetry(message)} title="重试" />)}
                                 {message.role === "assistant" && message.text === AGENT_CONFIG_HINT ? <Button size="small" style={{ borderColor: theme.node.stroke }} icon={<Settings2 className="size-3.5" />} onClick={onOpenConfig}>去配置</Button> : null}
                             </div>
                         ) : null}

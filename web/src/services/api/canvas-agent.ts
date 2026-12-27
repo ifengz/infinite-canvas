@@ -10,7 +10,6 @@ import type { CanvasAgentToolDefinition } from "@/app/(user)/canvas/agent/canvas
 import { CANVAS_AGENT_COMPACTION_PREFIX, calibrateCanvasAgentTokenEstimate, estimateCanvasAgentInputTokens } from "@/app/(user)/canvas/agent/canvas-agent-memory";
 
 export type CanvasAgentModelTurn = {
-    imageInputOmitted?: boolean;
     content: string;
     reasoningContent?: string;
     responseItems?: unknown[];
@@ -103,6 +102,19 @@ class CanvasAgentRequestError extends Error {
     }
 }
 
+// 仅切换模型。协议兼容、上下文压缩和用户取消沿用各自的处理路径。
+export function canvasAgentModelFailure(error: unknown) {
+    if (error instanceof Error && error.name === "TimeoutError") return "连接失败";
+    if (!(error instanceof CanvasAgentRequestError) || isCanvasAgentContextLimitError(error)) return;
+    if ([401, 402, 403].includes(error.status) || error.code === "insufficient_quota") return;
+    if (error.code === "network_error") return "连接失败";
+    if (error.code === "image_rejected") return "不支持本次图片输入";
+    if (error.code === "model_not_found" || error.status === 404) return "模型不可用";
+    if (error.status === 429) return "请求限流";
+    if (error.status === 408 || error.status >= 500) return "服务暂不可用";
+    if (error.code === "empty_response") return "返回为空";
+}
+
 type CanvasAgentAiConfig = AiConfig & { textReasoningEnabled?: boolean; textStreaming?: boolean; skipTokenCalibration?: boolean; canvasVideoAnalysisId?: string; onTextDelta?: (delta: string | null) => void };
 
 function applyCanvasAgentReasoning(body: Record<string, unknown>, config: CanvasAgentAiConfig, mode: "chat" | "responses" | "gemini") {
@@ -125,7 +137,7 @@ export async function requestCanvasAgentTurn(input: RequestCanvasAgentTurnInput)
         activeChannelId: input.config.textChannelId || input.config.activeChannelId,
         textChannelId: input.config.textChannelId,
     };
-    let messages = input.messages.map((message, index): CanvasAgentProtocolMessage => {
+    const messages = input.messages.map((message, index): CanvasAgentProtocolMessage => {
         const context = index === input.messages.length - 1 ? input.canvasContext : undefined;
         if (message.role === "tool" && context) {
             return { ...message, content: JSON.stringify({ ...JSON.parse(message.content), canvasContext: JSON.parse(context) }) };
@@ -141,14 +153,13 @@ export async function requestCanvasAgentTurn(input: RequestCanvasAgentTurnInput)
         };
     });
     let toolMode = input.toolMode;
-    let imageInputOmitted = false;
     let requestError: unknown;
 
     for (let attempt = 0; attempt < 4; attempt++) {
         try {
             const tools = toolMode === "native" ? input.tools : [];
             const jsonTools = toolMode === "native" ? [] : input.tools;
-            const systemPrompt = canvasAgentSystemPrompt(requestConfig, input.systemPrompt, jsonTools, toolMode === "native");
+            const systemPrompt = canvasAgentSystemPrompt(requestConfig, input.systemPrompt, jsonTools, tools.length > 0);
             const jsonSchema = toolMode === "structured-json" && jsonTools.length ? canvasAgentJsonSchema(jsonTools) : undefined;
             try {
                 input.onContextUsage?.({ tokens: estimateCanvasAgentInputTokens({ systemPrompt, messages, tools }, canvasAgentTokenCalibrationKey(requestConfig)) });
@@ -185,14 +196,12 @@ export async function requestCanvasAgentTurn(input: RequestCanvasAgentTurnInput)
             try {
                 input.onContextUsage?.({ tokens: estimateCanvasAgentInputTokens({ systemPrompt, messages: [...messages, { role: "assistant", ...message }], tools }, canvasAgentTokenCalibrationKey(requestConfig)) });
             } catch { /* 用量展示不影响返回 */ }
-            return { ...message, toolMode, imageInputOmitted };
+            return { ...message, toolMode };
         } catch (error) {
             requestError = error;
             if (isCanvasAgentContextLimitError(error)) throw error;
             if (hasImageContent(messages) && isImageCompatibilityError(error)) {
-                imageInputOmitted = true;
-                messages = stripImageContent(messages);
-                continue;
+                throw new CanvasAgentRequestError("当前渠道拒绝了图片输入，请切换支持识图的助手模型后重试", 400, "image_rejected");
             }
             if (toolMode === "native" && isToolCompatibilityError(error, "tools")) {
                 toolMode = "structured-json";
@@ -323,7 +332,7 @@ async function requestCompletion(config: CanvasAgentAiConfig, systemPrompt: stri
     }
     const body: Record<string, unknown> = {
         model: config.model,
-        messages: [{ role: "system", content: systemPrompt }, ...messages.map(toRequestMessage)],
+        messages: [{ role: "system", content: systemPrompt }, ...messages.map(message => toRequestMessage(message, config.model))],
         ...(config.textStreaming === true ? { stream: true } : {}),
     };
     if (config.textStreaming) body.stream_options = { include_usage: true };
@@ -343,6 +352,9 @@ async function requestCompletion(config: CanvasAgentAiConfig, systemPrompt: stri
         },
         body: JSON.stringify(body),
         signal,
+    }).catch(error => {
+        if (signal?.aborted || !(error instanceof TypeError)) throw error;
+        throw new CanvasAgentRequestError(error.message, 0, "network_error");
     });
     let payload: ChatCompletionPayload;
     let rawText = "";
@@ -383,7 +395,7 @@ async function requestCompletion(config: CanvasAgentAiConfig, systemPrompt: stri
                 toolCalls[index] = call;
             }
         });
-        if (!finishReason) throw new CanvasAgentRequestError("文本模型流式响应未完成", response.status);
+        if (!finishReason) throw new CanvasAgentRequestError("文本模型流式响应未完成", response.status, "network_error");
         payload = {
             usage,
             choices: [{
@@ -400,17 +412,20 @@ async function requestCompletion(config: CanvasAgentAiConfig, systemPrompt: stri
         throw new CanvasAgentRequestError(
             tokenDanceRecoveryMessage(channelProtocolForConfig(config) === "tokendance" ? response.headers.get("TokenDance-Recovery-Action") : null)
                 || readError(payload, response.status, rawText),
-            response.status,
-            readErrorCode(payload),
+            Number(response.headers.get("X-AI-Upstream-Status")) || response.status,
+            response.headers.get("X-AI-Upstream-Code") || readErrorCode(payload),
         );
     }
-    if (!message) throw new CanvasAgentRequestError(readError(payload, response.status) || "文本模型没有返回内容", response.status);
+    if (!message) {
+        if (payload.error || payload.msg) throw new CanvasAgentRequestError(readError(payload, response.status), response.status, readErrorCode(payload));
+        throw new CanvasAgentRequestError("文本模型没有返回内容", response.status, "empty_response");
+    }
     if (choice?.finish_reason && /^(?:length|content_filter|max_tokens)$/i.test(choice.finish_reason)) {
         throw new CanvasAgentRequestError("文本模型输出未完成：" + choice.finish_reason, response.status);
     }
     if (message.reasoning_content) onReasoning?.(streaming ? "\n\n" : message.reasoning_content + "\n\n");
     const normalizedModel = config.model.trim().toLowerCase();
-    const preservesReasoningContent = normalizedModel.startsWith("glm-") || mimoTextModels.some((model) => model === normalizedModel);
+    const preservesReasoningContent = normalizedModel.includes("deepseek") || normalizedModel.startsWith("glm-") || mimoTextModels.some((model) => model === normalizedModel);
     const reasoningContent = preservesReasoningContent && typeof message.reasoning_content === "string" ? message.reasoning_content : undefined;
 
     const inputTokens = payload.usage?.prompt_tokens || payload.data?.usage?.prompt_tokens;
@@ -693,12 +708,12 @@ function parseGeminiToolResponse(value: string) {
     }
 }
 
-function toRequestMessage(message: CanvasAgentProtocolMessage) {
+function toRequestMessage(message: CanvasAgentProtocolMessage, model: string) {
     if (message.role === "assistant") {
         return {
             role: "assistant",
             content: message.content || null,
-            ...(message.reasoningContent !== undefined ? { reasoning_content: message.reasoningContent } : {}),
+            ...(message.reasoningContent !== undefined && !model.toLowerCase().includes("gpt-") ? { reasoning_content: message.reasoningContent } : {}),
             ...(message.toolCalls?.length
                 ? {
                       tool_calls: message.toolCalls.map((toolCall) => ({
@@ -795,17 +810,9 @@ function hasImageContent(messages: CanvasAgentProtocolMessage[]) {
     return messages.some((message) => (message.role === "user" || message.role === "system") && Array.isArray(message.content) && message.content.some((item) => item.type === "image_url"));
 }
 
-function stripImageContent(messages: CanvasAgentProtocolMessage[]) {
-    return messages.map((message): CanvasAgentProtocolMessage => {
-        if ((message.role === "user" || message.role === "system") && Array.isArray(message.content)) {
-            return { role: message.role, content: message.content.filter((item) => item.type === "text") };
-        }
-        return message;
-    });
-}
 
 function isImageCompatibilityError(error: unknown) {
-    return error instanceof CanvasAgentRequestError && /image_url|image input|vision|multimodal|content.*array|unsupported.*image|不支持.*图片|图像输入/i.test(error.message);
+    return error instanceof CanvasAgentRequestError && [200, 400, 415, 422].includes(error.status) && /image_url|image input|vision|multimodal|content.*array|unsupported.*image|不支持.*图片|图像输入/i.test(error.message);
 }
 
 function isToolCompatibilityError(error: unknown, mode: "tools" | "structured-json") {

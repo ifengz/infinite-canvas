@@ -58,3 +58,6 @@ AGENTS.md
 **/comfyui-workflows/
 **/comfy-url.txt
 **/comfy-address.txt
+
+# 本机画布 Agent 生产调研记录
+/doc/test/canvas-agent-production-prompts.md

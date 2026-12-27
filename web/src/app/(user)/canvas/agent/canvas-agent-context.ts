@@ -14,6 +14,7 @@ export type CanvasAgentContextNode = {
     hasMedia?: boolean;
     status?: string;
     prompt?: string;
+    truncated?: boolean;
     model?: string;
     size?: string;
     seconds?: string;
@@ -78,6 +79,14 @@ type BuildCanvasAgentContextInput = {
 const MAX_CONTEXT_NODES = 120;
 const MAX_TEXT_LENGTH = 4000;
 
+// 批次父节点只展示首张预览，交付顺序以子图为准。
+export function designerOutputIds(ids: string[], nodes: ReadonlyMap<string, CanvasNodeData>) {
+    return [...new Set(ids.flatMap(id => {
+        const data = nodes.get(id)?.metadata;
+        return data?.isBatchRoot && data.batchChildIds?.length ? data.batchChildIds : [id];
+    }))];
+}
+
 type CanvasAgentView = {
     x: number;
     y: number;
@@ -108,9 +117,16 @@ export function canvasAgentBounds(node: CanvasNodeData) {
 // 只有明确指向画布且该象限内仅有一张可用图片时，才自动附上原图。
 export function canvasCornerImage(text: string, context: CanvasAgentContext) {
     const corners = text.match(/[左右][上下]角/g);
+    if (!text.includes("画布") || corners?.length !== 1) return;
+    return imageAtCanvasCorner(corners[0].slice(0, 2), context);
+}
+
+export function imageAtCanvasCorner(corner: string, context: CanvasAgentContext) {
     const view = context.view;
-    if (!view || !text.includes("画布") || corners?.length !== 1 || view.visibleCount !== view.visibleNodeIds.length) return;
-    const [horizontal, vertical] = corners[0];
+    if (!["左上", "右上", "左下", "右下"].includes(corner) || !view || view.visibleCount !== view.visibleNodeIds.length) return;
+    const indexed = new Set(context.nodes.map(node => node.id));
+    if (view.visibleNodeIds.some(id => !indexed.has(id))) return;
+    const [horizontal, vertical] = corner;
     const visible = new Set(view.visibleNodeIds);
     const candidates = context.nodes.filter(node => {
         if (!visible.has(node.id) || node.type !== CanvasNodeType.Image || !node.hasMedia) return false;
@@ -137,7 +153,14 @@ export function canvasAgentWindow(nodes: CanvasNodeData[], selected: Iterable<st
 
 export function buildCanvasAgentContext(input: BuildCanvasAgentContextInput): CanvasAgentContext {
     const selectedNodeIds = Array.from(input.selectedNodeIds);
-    const anchors = [...selectedNodeIds, ...input.agentState.approvedNodeIds, ...input.agentState.referenceNodeIds];
+    const anchors = [...input.agentState.referenceNodeIds, ...selectedNodeIds, ...input.agentState.approvedNodeIds];
+    // 在视野节点占满窗口之前保留引用分支，连线存储顺序不影响追溯。
+    const upstream = new Set(anchors);
+    for (let depth = 0; depth < 3 && upstream.size < MAX_CONTEXT_NODES; depth++) {
+        const parents = input.connections.filter(edge => upstream.has(edge.toNodeId) && !upstream.has(edge.fromNodeId));
+        if (!parents.length) break;
+        for (const edge of parents) upstream.add(edge.fromNodeId);
+    }
     const prioritizedIds = new Set(anchors);
     input.connections.forEach((connection) => {
         if (prioritizedIds.has(connection.fromNodeId) || prioritizedIds.has(connection.toNodeId)) {
@@ -149,7 +172,7 @@ export function buildCanvasAgentContext(input: BuildCanvasAgentContextInput): Ca
         if (node.metadata?.status === "loading" || node.metadata?.status === "error") prioritizedIds.add(node.id);
     });
 
-    const { orderedNodes, includedIds, view } = canvasAgentWindow(input.nodes, anchors, input.view, prioritizedIds);
+    const { orderedNodes, includedIds, view } = canvasAgentWindow(input.nodes, upstream, input.view, prioritizedIds);
     const videoModel = input.config.videoModel || input.config.model;
     const audioModel = input.config.audioModel;
     const audioConfig = { ...input.config, model: audioModel, activeChannelId: input.config.audioChannelId || input.config.activeChannelId };
@@ -215,11 +238,12 @@ function summarizeNode(node: CanvasNodeData): CanvasAgentContextNode {
         type: node.type,
         title: node.title,
         bounds: canvasAgentBounds(node),
-        text: isText && content ? content.slice(0, MAX_TEXT_LENGTH) : undefined,
+        text: isText && content ? content.slice(-MAX_TEXT_LENGTH) : undefined,
         mediaUrl,
         hasMedia: !isText ? Boolean(content) : undefined,
         status: node.metadata?.status,
-        prompt: node.metadata?.prompt?.slice(0, MAX_TEXT_LENGTH),
+        prompt: node.metadata?.prompt?.slice(-MAX_TEXT_LENGTH),
+        truncated: (node.metadata?.prompt || (isText ? content : "")).length > MAX_TEXT_LENGTH || undefined,
         model: node.metadata?.model,
         size: node.metadata?.size,
         seconds: node.metadata?.seconds,
