@@ -62,6 +62,7 @@ export type CanvasNodeMetadata = {
     retryWithCurrentImageInputs?: boolean;
     model?: string;
     workflowRef?: import("@/lib/workflow-channel").WorkflowRef;
+    queued?: boolean;
     queuePosition?: number;
     channelId?: string;
     size?: string;

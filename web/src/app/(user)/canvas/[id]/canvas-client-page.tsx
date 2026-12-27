@@ -5,7 +5,7 @@ import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, Mous
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
-import { ChevronLeft, ChevronRight, Download, Globe2, History, Home, ImageIcon, Images, Layers3, List, Maximize, Menu, Bot, Music2, Pause, Play, Plus, Redo2, Settings2, Sparkles, Trash2, Undo2, Upload, Video, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Globe2, History, Home, ImageIcon, Images, Layers3, List, Maximize, Menu, Music2, Pause, Play, Plus, Redo2, Settings2, Sparkles, Trash2, Undo2, Upload, Video, Volume2, VolumeX, X } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { stopCanvasTask } from "@/services/api/canvas-tasks";
@@ -130,6 +130,7 @@ import {
 } from "../types";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
+import type { CompareImage } from "../components/canvas-image-compare-dialog";
 
 const CanvasPanoramaViewer = dynamic(() => import("../components/canvas-panorama-viewer"), { ssr: false, loading: () => null });
 const CanvasImageCompareDialog = dynamic(() => import("../components/canvas-image-compare-dialog"), { ssr: false, loading: () => null });
@@ -318,7 +319,7 @@ async function resolveCanvasWorkflowSummary(workflow: WorkflowRef): Promise<{ su
 function ConnectionCreateMenu({ pending, sourceNode, onCreate, onRunLocalWorkflow, onClose }: { pending: PendingConnectionCreate; sourceNode: CanvasNodeData | null; onCreate: (type: CanvasNodeType) => void; onRunLocalWorkflow: (workflow: WorkflowRef) => void; onClose: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const comfyChannel = useConfigStore((state) => state.publicSettings?.modelChannel.channels.find((channel) => channel.protocol === "comfyui"));
-    const localWorkflows = sourceNode ? (comfyChannel?.workflows || [])
+    const localWorkflows = sourceNode && pending.connection.handleType === "source" ? (comfyChannel?.workflows || [])
         .filter((entry) => entry.enabled && entry.provider === "comfyui" && entry.capability === "image")
         .sort((first, second) => (first.sortOrder || 0) - (second.sortOrder || 0) || (first.shortName || first.title || first.workflowId).localeCompare(second.shortName || second.title || second.workflowId, "zh")) : [];
     return (
@@ -331,7 +332,7 @@ function ConnectionCreateMenu({ pending, sourceNode, onCreate, onRunLocalWorkflo
         >
             <div className="mb-2 flex items-center justify-between px-1">
                 <span className="text-sm font-medium" style={{ color: theme.node.muted }}>
-                    引用该节点生成
+                    {pending.connection.handleType === "target" ? "添加上游参考" : "引用该节点生成"}
                 </span>
                 <button type="button" className="grid size-7 place-items-center rounded-lg text-base opacity-55 transition hover:bg-white/10 hover:opacity-100" onClick={onClose} aria-label="关闭">
                     ×
@@ -344,7 +345,7 @@ function ConnectionCreateMenu({ pending, sourceNode, onCreate, onRunLocalWorkflo
                 <ConnectionCreateOption theme={theme} icon={<Music2 className="size-5" />} title="音频参考" onClick={() => onCreate(CanvasNodeType.Audio)} />
                 <ConnectionCreateOption theme={theme} icon={<Globe2 className="size-5" />} title="全景图" description="文生全景、图生全景" onClick={() => onCreate(CanvasNodeType.Panorama)} />
                 <ConnectionCreateOption theme={theme} icon={<Layers3 className="size-5" />} title="3D 导演台" description="3D场景、角色、机位" onClick={() => onCreate(CanvasNodeType.Director)} />
-                <ConnectionCreateOption theme={theme} icon={<Settings2 className="size-5" />} title="配置节点" description="模型、尺寸、数量和输入顺序" onClick={() => onCreate(CanvasNodeType.Config)} />
+                {pending.connection.handleType === "source" && <ConnectionCreateOption theme={theme} icon={<Settings2 className="size-5" />} title="配置节点" description="模型、尺寸、数量和输入顺序" onClick={() => onCreate(CanvasNodeType.Config)} />}
                 {localWorkflows.length > 0 ? (
                     <>
                         <div className="mb-1 mt-3 flex items-center gap-1 px-1 text-sm font-medium" style={{ color: theme.node.muted }}>
@@ -538,7 +539,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         setIsSelecting(Boolean(box));
     }, []);
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-    const [compareImages, setCompareImages] = useState<[string, string] | null>(null);
+    const [compareImages, setCompareImages] = useState<[CompareImage, CompareImage] | null>(null);
     const videoFrameRequestsRef = useRef(new Map<string, symbol>());
     useEffect(() => {
         return () => { videoFrameRequestsRef.current.clear(); };
@@ -1260,15 +1261,16 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
             const connection = normalizeConnection(current.nodeId, targetNodeId, nodesRef.current, current.handleType);
             if (!connection) {
-                message.warning("配置节点之间不能连接");
+                message.warning("请连接到其他兼容的节点");
                 return;
             }
             const { fromNodeId, toNodeId } = connection;
             const exists = connectionsRef.current.some((conn) => conn.fromNodeId === fromNodeId && conn.toNodeId === toNodeId);
-            if (!exists) {
-                applyPanelConnections(toNodeId, [...connectionsRef.current, { id: `conn-${Date.now()}`, fromNodeId, toNodeId }]);
-                markGuideStep("link");
-            }
+            if (exists) return message.info("这两个节点已连接");
+            if (canvasConnectionCreatesCycle(connectionsRef.current, fromNodeId, toNodeId)) return message.warning("无法连接，会形成循环");
+            applyPanelConnections(toNodeId, [...connectionsRef.current, { id: nanoid(), fromNodeId, toNodeId }]);
+            markGuideStep("link");
+            message.success({ key: "canvas-linked", content: "已连接", duration: 1 });
             setContextMenu(null);
         },
         [applyPanelConnections, message],
@@ -1283,7 +1285,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const newNode = createCanvasNode(type, pending.position, metadata);
             const connection = normalizeConnection(pending.connection.nodeId, newNode.id, [...nodesRef.current, newNode], pending.connection.handleType);
             if (!connection) {
-                message.warning("配置节点之间不能连接");
+                message.warning("该节点类型无法连接，请选择其他类型");
                 return;
             }
             setNodes((prev) => [...prev, newNode]);
@@ -2209,6 +2211,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             altKey ? null : alignmentContextRef.current,
             rawOffset,
             7 / currentViewport.k,
+            dragRef.current.lastPreview,
         ).offset;
         const initialPositions = dragRef.current.initialSelectedNodes;
         const { dragPositions, setDragPositions } = useCanvasStageStore.getState();
@@ -2295,10 +2298,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         x: (dragPointerRef.current.x - drag.startX) / currentViewport.k,
                         y: (dragPointerRef.current.y - drag.startY) / currentViewport.k,
                     };
-                    const aligned = calculateCanvasAlignment(dragPointerRef.current.altKey ? null : alignmentContextRef.current, rawOffset, 7 / currentViewport.k);
+                    const previous = drag.lastPreview;
+                    const aligned = calculateCanvasAlignment(dragPointerRef.current.altKey ? null : alignmentContextRef.current, rawOffset, 7 / currentViewport.k, previous);
                     const { x: dx, y: dy } = aligned.offset;
                     const nextGuides = aligned.guides;
-                    const previous = drag.lastPreview;
                     if (previous?.source === nodesRef.current && previous.offset.x === dx && previous.offset.y === dy && previous.guides.vertical === nextGuides.vertical && previous.guides.horizontal === nextGuides.horizontal && !!previous.guides.spacing === !!nextGuides.spacing) return;
                     drag.lastPreview = { source: nodesRef.current, offset: aligned.offset, guides: nextGuides };
                     const positions: Record<string, Position> = {};
@@ -2398,6 +2401,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     connectNodes(currentConnection, dropTarget.nodeId);
                     setConnecting(null);
                 } else if (dropTarget.isNearNode) {
+                    message.info("请连接到其他兼容的节点");
                     setConnecting(null);
                 } else {
                     setMouseWorld(screenToCanvas(event.clientX, event.clientY));
@@ -2405,7 +2409,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 }
             }
         },
-        [connectNodes, finishNodeDrag, getConnectionDropTarget, screenToCanvas, setConnecting, updateSelectionBox],
+        [connectNodes, message, finishNodeDrag, getConnectionDropTarget, screenToCanvas, setConnecting, updateSelectionBox],
     );
 
     useEffect(() => {
@@ -2488,8 +2492,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         }
     }, [appendImportedImageNode, message]);
 
-    const createImageFileNode = useCallback(async (file: File, position: Position, choosePanoramaImport = false, successMessage?: string) => {
-        const hideLoading = message.loading("正在上传图片...", 0);
+    const createImageFileNode = useCallback(async (file: File, position: Position, options: { choosePanoramaImport?: boolean; successMessage?: string; batchErrors?: Set<string> } = {}) => {
+        const { choosePanoramaImport, successMessage, batchErrors } = options;
+        const hideLoading = batchErrors ? undefined : message.loading("正在上传图片...", 0);
         try {
             if (!file.size) throw new Error("上传内容为空");
             // 存储层会为读不到尺寸的图片填默认值，先确认文件可解码。
@@ -2514,9 +2519,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const invalid = error instanceof Error && ["上传内容为空", "图片内容无效或已损坏"].includes(error.message);
             if (!invalid) console.error("Upload image node failed:", error);
             const reason = invalid ? error.message : "图片上传失败";
-            message.error(reason);
+            if (batchErrors) batchErrors.add(reason);
+            else message.error(reason);
         } finally {
-            hideLoading();
+            hideLoading?.();
         }
     }, [appendImportedImageNode, message]);
 
@@ -2525,8 +2531,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         setPendingPanoramaImport(null);
         appendImportedImageNode(pendingPanoramaImport.image, pendingPanoramaImport.title, pendingPanoramaImport.position, type);
     }, [appendImportedImageNode, pendingPanoramaImport]);
-    const createVideoFileNode = useCallback(async (file: File, position: Position) => {
-        const hideLoading = message.loading("正在上传视频...", 0);
+    const createVideoFileNode = useCallback(async (file: File, position: Position, batch = false) => {
+        const hideLoading = batch ? undefined : message.loading("正在上传视频...", 0);
         try {
             const video = await uploadMediaFile(file, "video");
             const node = buildImportedVideoNode(video, file.name, position);
@@ -2534,16 +2540,17 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setSelectedNodeIds(new Set([node.id]));
             setSelectedConnectionId(null);
             setDialogNodeId(node.id);
+            return node.id;
         } catch (error) {
             console.error("Upload video node failed:", error);
-            message.error("视频上传失败");
+            if (!batch) message.error("视频上传失败");
         } finally {
-            hideLoading();
+            hideLoading?.();
         }
     }, [message]);
 
-    const createAudioFileNode = useCallback(async (file: File, position: Position) => {
-        const hideLoading = message.loading("正在上传音频...", 0);
+    const createAudioFileNode = useCallback(async (file: File, position: Position, batch = false) => {
+        const hideLoading = batch ? undefined : message.loading("正在上传音频...", 0);
         try {
             const audio = await uploadMediaFile(file, "audio");
             const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
@@ -2565,9 +2572,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             return id;
         } catch (error) {
             console.error("Upload audio node failed:", error);
-            message.error("音频上传失败");
+            if (!batch) message.error("音频上传失败");
         } finally {
-            hideLoading();
+            hideLoading?.();
         }
     }, [message]);
 
@@ -2690,7 +2697,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             mediaFiles.forEach((file, index) => {
                 const position = { x: center.x + index * 48, y: center.y + index * 48 };
                 if (file.type.startsWith("video/")) void createVideoFileNode(file, position);
-                else void createImageFileNode(file, position, false, "已从剪切板添加图片");
+                else void createImageFileNode(file, position, { successMessage: "已从剪切板添加图片" });
             });
             return;
         }
@@ -4014,7 +4021,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const nextPosition = { x: position.x + index * 48, y: position.y + index * 48 };
                     void (isAudioFile(item)
                         ? createAudioFileNode(item, nextPosition)
-                        : item.type.startsWith("video/") ? createVideoFileNode(item, nextPosition) : createImageFileNode(item, nextPosition, files.length === 1));
+                        : item.type.startsWith("video/") ? createVideoFileNode(item, nextPosition) : createImageFileNode(item, nextPosition, { choosePanoramaImport: files.length === 1 }));
                 });
             }
 
@@ -4076,32 +4083,50 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }
 
     const handleDrop = useCallback(
-        (event: ReactDragEvent<HTMLDivElement>) => {
+        async (event: ReactDragEvent<HTMLDivElement>) => {
             event.preventDefault();
             const payload = draggedAssetPayloadRef.current;
             if (event.dataTransfer.getData(CANVAS_ASSET_DRAG_TYPE) && payload) {
                 void insertAssetAt(payload, screenToCanvas(event.clientX, event.clientY));
                 return;
             }
-            const files = Array.from(event.dataTransfer.files).filter((item) => item.type.startsWith("image/") || item.type.startsWith("video/") || isAudioFile(item));
+            const dropped = Array.from(event.dataTransfer.files);
             const pos = screenToCanvas(event.clientX, event.clientY);
-            if (!files.length) {
-                if (event.dataTransfer.files.length || (event.target as Element).closest("[data-node-id], [data-canvas-no-zoom]")) return;
-                importWebContent(readWebTransfer(event.dataTransfer, true), pos);
+            if (!dropped.length) {
+                if (!(event.target as Element).closest("[data-node-id], [data-canvas-no-zoom]")) importWebContent(readWebTransfer(event.dataTransfer, true), pos);
                 return;
             }
-            if (files.length === 1 && files[0].type.startsWith("image/")) {
+            const files = dropped.filter(item => item.type.startsWith("image/") || item.type.startsWith("video/") || isAudioFile(item));
+            if (!files.length) {
+                message.warning("已跳过 " + dropped.length + " 个文件，仅支持图片、视频和音频");
+                return;
+            }
+            const batch = dropped.length > 1;
+            if (!batch && files[0].type.startsWith("image/")) {
                 const input = readWebTransfer(event.dataTransfer, true);
                 if (input?.sourceImageUrl) return importWebContent(input, pos, files[0]);
             }
-            files.forEach((item, index) => {
-                const nextPosition = { x: pos.x + index * 48, y: pos.y + index * 48 };
-                void (isAudioFile(item)
-                    ? createAudioFileNode(item, nextPosition)
-                    : item.type.startsWith("video/") ? createVideoFileNode(item, nextPosition) : createImageFileNode(item, nextPosition, files.length === 1));
-            });
+            const hideLoading = batch ? message.loading("正在导入 " + files.length + " 个文件…", 0) : undefined;
+            const batchErrors = batch ? new Set<string>() : undefined;
+            try {
+                const ids = await Promise.all(files.map((item, index) => {
+                    const nextPosition = { x: pos.x + index * 48, y: pos.y + index * 48 };
+                    if (isAudioFile(item)) return createAudioFileNode(item, nextPosition, batch);
+                    if (item.type.startsWith("video/")) return createVideoFileNode(item, nextPosition, batch);
+                    return createImageFileNode(item, nextPosition, { choosePanoramaImport: !batch, batchErrors });
+                }));
+                if (!batch) return;
+                const added = ids.filter(Boolean).length;
+                const failed = files.length - added;
+                const skipped = dropped.length - files.length;
+                const summary = "新增 " + added + " 个节点，失败 " + failed + " 个，跳过 " + skipped + " 个";
+                if (failed || skipped) message.warning([summary, ...(batchErrors ?? [])].join("，"));
+                else message.success(summary);
+            } finally {
+                hideLoading?.();
+            }
         },
-        [createAudioFileNode, createImageFileNode, importWebContent, createVideoFileNode, insertAssetAt, screenToCanvas],
+        [createAudioFileNode, createImageFileNode, importWebContent, createVideoFileNode, insertAssetAt, message, screenToCanvas],
     );
 
     const pasteAssistantImage = useCallback(
@@ -4188,7 +4213,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     };
 
     const handleGenerateNode = useCallback(
-        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false, workflowOverride?: WorkflowRef, workflowInputs?: { mask?: string; size?: string; fieldValues?: Record<string, unknown> }) => {
+        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false, workflowOverride?: WorkflowRef, workflowInputs?: { signal?: AbortSignal; mask?: string; size?: string; fieldValues?: Record<string, unknown> }) => {
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
             if (workflowInputs?.size) generationConfig.size = workflowInputs.size;
@@ -4208,11 +4233,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 return { ok: false, code: "unsupported_video_frames", message: reason, nodeId } as const;
             }
             const resolvedWorkflow = workflowRef ? await resolveCanvasWorkflowSummary(workflowRef) : undefined;
+            workflowInputs?.signal?.throwIfAborted();
             const isComfyLocalWorkflow = resolvedWorkflow?.protocol === "comfyui";
             const workflowImageSlots = Math.max(1, resolvedWorkflow?.summary?.inputs?.imageSlots || 1);
             if (workflowRef && !useUserStore.getState().token) {
                 message.error("工作流生成需要先登录");
-                return;
+                return { ok: false, code: "login_required", message: "工作流生成需要先登录", nodeId } as const;
             }
             if (!workflowRef && generationConfig.model && !generationConfig.activeChannelId) {
                 message.warning("请在模型菜单中选择可用渠道");
@@ -4258,8 +4284,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const textTaskId = mode === "text" ? `client_text_task_${nanoid()}` : "";
             const generationStartedAt = Date.now();
             try {
+                if (workflowInputs?.signal?.aborted) return;
                 if (overwriteExisting && (nodeTaskRunsRef.current.get(nodeId) !== preparingRun || preparingRun?.preparing !== runningRequest)) return;
                 const currentStatus = nodesRef.current.find((node) => node.id === nodeId)?.metadata?.status;
+                if (workflowInputs?.signal && currentStatus !== "idle") return { ok: false, code: "changed", message: "节点状态已变化", nodeId } as const;
                 if (preparingRun?.id && !preparingRun.controller.signal.aborted
                     && (preparingRun.submission || currentStatus === "loading" || currentStatus === "stopping")
                     && !canvasTaskCompleted(preparingRun.task?.status) && !canvasTaskFailed(preparingRun.task?.status)) {
@@ -4391,10 +4419,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                     return prev.map((node) => {
                                         if (node.id !== targetId && node.id !== rootId) return node;
                                         if (node.id === rootId && (targetId === rootId || !root?.metadata?.primaryImageId)) {
-                                            return { ...node, metadata: { ...node.metadata, status: NODE_STATUS_LOADING, imageTaskId: task.id, imageTaskResultId: undefined, primaryImageId: targetId, startedAt: parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || generationStartedAt, progress: task.progress || 0, errorDetails: undefined } };
+                                            return { ...node, metadata: { ...node.metadata, status: NODE_STATUS_LOADING, imageTaskId: task.id, imageTaskResultId: undefined, primaryImageId: targetId, startedAt: parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || generationStartedAt, ...canvasTaskProgress(task, node.metadata?.progress), errorDetails: undefined } };
                                         }
                                         if (node.id === targetId) {
-                                            return { ...node, metadata: { ...node.metadata, status: NODE_STATUS_LOADING, imageTaskId: task.id, imageTaskResultId: undefined, startedAt: parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || generationStartedAt, progress: task.progress || 0, errorDetails: undefined } };
+                                            return { ...node, metadata: { ...node.metadata, status: NODE_STATUS_LOADING, imageTaskId: task.id, imageTaskResultId: undefined, startedAt: parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || generationStartedAt, ...canvasTaskProgress(task, node.metadata?.progress), errorDetails: undefined } };
                                         }
                                         return node;
                                     });
@@ -4444,6 +4472,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         : isComfyLocalWorkflow
                         ? [...workflowPrimaryReference, ...generationContext.referenceImages.filter((image) => image.id !== sourceNode?.id)].slice(0, workflowImageSlots)
                         : [...generationContext.referenceImages, ...sourceReference];
+                    if (workflowInputs?.signal?.aborted) return;
                     if (!referenceImages || (localEdit && !referenceImages[0]?.maskStorageKey)) throw new Error("缺少局部编辑选区，请从原图重新涂选");
                     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
                     const feature = localEdit ? "局部编辑" : "图片生成";
@@ -4515,7 +4544,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                             errorDetails: undefined, clientTaskId: undefined,
                                             imageTaskId: workflowRef ? undefined : targetTaskIds[nodeId],
                                             imageTaskResultId: undefined, workflowRef,
-                                            startedAt: generationStartedAt, durationMs: undefined, progress: 0,
+                                            startedAt: generationStartedAt, durationMs: undefined, progress: 0, queued: undefined, queuePosition: undefined,
                                         } : {}),
                                     },
                                 }
@@ -4559,7 +4588,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                     : await createCanvasImageTask({ ...generationConfig, count: "1" }, requestPrompt, referenceImages, { signal, onServerTask, nodeId: targetId, sourceId: projectId, clientTaskId: targetTaskIds[targetId], feature }), overwriteExisting && targetId === nodeId ? runningRequest : undefined);
                                 if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return true;
                                 if (sourceNode?.metadata?.cameraControl?.enabled && !canvasTaskFailed(task.status)) markGuideStep("used:camera");
-                                if (task.image_url || task.url) {
+                                if (task.image_url || task.url || canvasTaskFailed(task.status)) {
                                     setNodes((prev) => {
                                         if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return prev;
                                         const root = prev.find((node) => node.id === displayRootId);
@@ -4570,7 +4599,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                         return next;
                                     });
                                     setConnections((prev) => isNodeTaskActive(targetId, targetTaskIds[targetId]) ? applyCanvasImageTaskConnections(prev, targetId, task, batchRoot?.id || (createBatchRoot ? rootId : undefined)) : prev);
-                                    return true;
+                                    return !canvasTaskFailed(task.status);
                                 }
                                 setNodes((prev) => {
                                     if (!isNodeTaskActive(targetId, targetTaskIds[targetId])) return prev;
@@ -4580,12 +4609,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                         if (node.id === displayRootId && (targetId === displayRootId || !root?.metadata?.primaryImageId))
                                             return {
                                                 ...node,
-                                                metadata: { ...node.metadata, status: NODE_STATUS_LOADING, imageTaskId: task.id, imageTaskResultId: undefined, primaryImageId: targetId, startedAt: parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || generationStartedAt, progress: task.progress || 0, errorDetails: undefined },
+                                                metadata: { ...node.metadata, status: NODE_STATUS_LOADING, imageTaskId: task.id, imageTaskResultId: undefined, primaryImageId: targetId, startedAt: parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || generationStartedAt, ...canvasTaskProgress(task, node.metadata?.progress), errorDetails: undefined },
                                             };
                                         if (node.id === targetId)
                                             return {
                                                 ...node,
-                                                metadata: { ...node.metadata, status: NODE_STATUS_LOADING, imageTaskId: task.id, imageTaskResultId: undefined, startedAt: parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || generationStartedAt, progress: task.progress || 0, errorDetails: undefined },
+                                                metadata: { ...node.metadata, status: NODE_STATUS_LOADING, imageTaskId: task.id, imageTaskResultId: undefined, startedAt: parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || generationStartedAt, ...canvasTaskProgress(task, node.metadata?.progress), errorDetails: undefined },
                                             };
                                         return node;
                                     });
@@ -4612,6 +4641,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                     : node,
                         ),
                     );
+                    if (!hasSuccess && workflowInputs?.signal) return { ok: false, code: "generation_failed", message: "生成失败", nodeId } as const;
                     return;
                 }
 
@@ -4645,6 +4675,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     if (!isNodeTaskActive(videoId, clientTaskId)) return;
                     if (sourceNode?.metadata?.cameraControl?.enabled && !canvasTaskFailed(videoTask.status)) markGuideStep("used:camera");
                     setNodes((prev) => applyCanvasVideoTaskUpdate(prev, videoId, videoTask, videoGenerationConfig, generationStartedAt, spec, clientTaskId));
+                    if (workflowInputs?.signal && canvasVideoTaskFailed(videoTask)) return { ok: false, code: "generation_failed", message: "生成失败", nodeId } as const;
                     return;
                 }
 
@@ -4675,6 +4706,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         : await createCanvasAudioTask(generationConfig, effectivePrompt, { signal, onServerTask, nodeId: audioId, sourceId: projectId, clientTaskId: clientAudioTaskId }, referenceAudio), overwriteExisting ? runningRequest : undefined);
                     if (!isNodeTaskActive(audioId, clientAudioTaskId)) return;
                     setNodes((prev) => applyCanvasAudioTaskUpdate(prev, audioId, task, generationStartedAt, clientAudioTaskId));
+                    if (workflowInputs?.signal && canvasTaskFailed(task.status)) return { ok: false, code: "generation_failed", message: "生成失败", nodeId } as const;
                     return;
                 }
 
@@ -4745,6 +4777,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         return { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails } };
                     });
                 });
+                if (workflowInputs?.signal) return { ok: false, code: "generation_failed", message: errorDetails, nodeId } as const;
             } finally {
                 if (runningRequestRef.current === runningRequest) setRunningNodeId(null);
             }
@@ -4817,7 +4850,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [effectiveConfig, handleGenerateNode, message]);
 
     const executeCanvasAgentAction = useCallback(
-        async (action: CanvasAgentAction, messageReferenceNodeIds: string[]): Promise<CanvasAgentToolResult> => {
+        async (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void): Promise<CanvasAgentToolResult> => {
             const args = action.arguments;
             const stringValue = (key: string) => (typeof args[key] === "string" ? (args[key] as string).trim() : "");
             const stringValues = (key: string) =>
@@ -5120,28 +5153,43 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         && (!requestedIds.length || requestedIds.includes(node.id)));
                     if (!pending.length) return { ok: true, executed: [], message: "没有找到待生成的媒体节点" };
                     const order = canvasFlowOrder(pending.map(node => node.id), connectionsRef.current);
+                    if (order.length !== pending.length) return { ok: false, code: "cycle", message: "连线存在循环，请检查后重试" };
                     const waitForCompletion = args.waitForCompletion !== false;
                     const executed: Array<{ nodeId: string; status: string }> = [];
-                    const deadline = Date.now() + 300000;
+                    const dependencies = connectionsRef.current;
+                    const flowSignal = waitForCompletion ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : signal;
+                    const cancelled = new Promise<"timeout">(resolve => flowSignal.addEventListener("abort", () => resolve("timeout"), { once: true }));
                     for (const nodeId of order) {
+                        signal.throwIfAborted();
                         const node = getNode(nodeId);
-                        if (!node) continue;
-                        if (waitForCompletion && Date.now() > deadline) {
-                            executed.push({ nodeId, status: "skipped_deadline" });
-                            continue;
-                        }
-                        const mode: CanvasNodeGenerationMode = node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image";
-                        const failure = await handleGenerateNode(nodeId, mode, node.metadata?.prompt || "");
-                        if (failure) return { ...(typeof failure === "object" ? failure : { message: "生成任务未提交" }), ok: false, executed, order };
-                        if (!waitForCompletion) {
-                            executed.push({ nodeId, status: "submitted" });
-                            continue;
-                        }
-                        const status = await waitForCanvasNode(nodeId, getNode, Math.max(1000, deadline - Date.now()));
+                        const step = (executed.length + 1) + "/" + order.length + " · " + (node?.title || nodeId);
+                        const stop = (code: string, reason: string) => ({ ok: false, code, executed, order, message: step + "，" + reason + "。已停止后续执行。" });
+                        if (flowSignal.aborted) return stop("timeout", "等待超时");
+                        if (!node) return stop("missing", "找不到节点");
+                        if (node.metadata?.status !== "idle" || node.metadata.content || !node.metadata.prompt?.trim()) return stop("changed", "节点状态已变化");
+                        if (waitForCompletion && dependencies.some(edge => {
+                            if (edge.toNodeId !== nodeId) return false;
+                            const source = getNode(edge.fromNodeId);
+                            return !source || ([CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio].includes(source.type) && !source.metadata?.content);
+                        })) return stop("missing_input", "上游节点缺失或尚无结果");
+                        onProgress?.("正在执行 " + step);
+                        const mode = node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image";
+                        const failure = await Promise.race([
+                            cancelled,
+                            handleGenerateNode(nodeId, mode, node.metadata.prompt, undefined, false, undefined, { signal: flowSignal }),
+                        ]);
+                        signal.throwIfAborted();
+                        if (failure === "timeout") return stop("timeout", "等待超时");
+                        if (failure) return stop(failure.code, failure.message);
+                        const status = waitForCompletion ? await Promise.race([cancelled, waitForCanvasNode(nodeId, getNode, flowSignal)]) : "submitted";
+                        signal.throwIfAborted();
                         executed.push({ nodeId, status });
-                        if (status === "error" || status === "stopped" || status === "not_submitted") break;
+                        if (status !== "success" && status !== "submitted") {
+                            const reasons = { error: "生成失败", stopped: "节点已停止", missing: "找不到节点", timeout: "等待超时", not_submitted: "任务未提交" };
+                            return stop(status, reasons[status]);
+                        }
                     }
-                    return { ok: true, executed, order };
+                    return { ok: true, executed, order, message: (waitForCompletion ? "已完成 " : "已提交 ") + executed.length + " 个节点。" };
                 }
 
                 if (action.name === "delete_node") {
@@ -5617,7 +5665,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setNodes((prev) => prev.map((item) => {
                 const isRetryTarget = item.id === retryTargetId;
                 if (!isRetryTarget && !(retryMirrorsRoot && item.id === retryBatchRootId)) return item;
-                return { ...item, metadata: { ...item.metadata, clientTaskId: isRetryTarget ? retryClientTaskId || undefined : undefined, taskBackend: undefined, status: NODE_STATUS_LOADING, errorDetails: undefined, content: undefined, storageKey: "", progress: 0, startedAt: retryStartedAt, ...(item.type === CanvasNodeType.Video ? { mode: generationConfig.videoMode, videoDraft: generationConfig.videoMode === "draft", videoDraftTaskId: undefined, videoTaskId: retryVideoTaskId, videoTaskVideoId: undefined, videoTaskTranslation: undefined } : {}), ...(isCanvasImageNodeType(item.type) ? { imageTaskId: isRetryTarget || retryMirrorsRoot && !retryWorkflowRef ? retryImageTaskId : undefined, imageTaskResultId: undefined } : {}), ...(item.type === CanvasNodeType.Audio ? { audioTaskId: retryAudioTaskId, audioTaskResultId: undefined } : {}) } };
+                return { ...item, metadata: { ...item.metadata, clientTaskId: isRetryTarget ? retryClientTaskId || undefined : undefined, taskBackend: undefined, status: NODE_STATUS_LOADING, errorDetails: undefined, content: undefined, storageKey: "", progress: 0, queued: undefined, queuePosition: undefined, startedAt: retryStartedAt, ...(item.type === CanvasNodeType.Video ? { mode: generationConfig.videoMode, videoDraft: generationConfig.videoMode === "draft", videoDraftTaskId: undefined, videoTaskId: retryVideoTaskId, videoTaskVideoId: undefined, videoTaskTranslation: undefined } : {}), ...(isCanvasImageNodeType(item.type) ? { imageTaskId: isRetryTarget || retryMirrorsRoot && !retryWorkflowRef ? retryImageTaskId : undefined, imageTaskResultId: undefined } : {}), ...(item.type === CanvasNodeType.Audio ? { audioTaskId: retryAudioTaskId, audioTaskResultId: undefined } : {}) } };
             }));
 
             try {
@@ -5676,7 +5724,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                     imageTaskId: task.id,
                                     imageTaskResultId: undefined,
                                     startedAt: parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || retryStartedAt,
-                                    progress: task.progress || 0,
+                                    ...canvasTaskProgress(task, item.metadata?.progress),
                                     errorDetails: undefined,
                                 },
                             }
@@ -6069,8 +6117,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [message]);
     const clearInitialAgentRequest = useCallback(() => setInitialAgentRequest(null), []);
     const executeAgentAction = useCallback(
-        async (action: CanvasAgentAction, messageReferenceNodeIds: string[]) => {
-            const result = await executeCanvasAgentAction(action, messageReferenceNodeIds);
+        async (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void) => {
+            const result = await executeCanvasAgentAction(action, messageReferenceNodeIds, signal, onProgress);
             const log = agentActionToLog(action, result.ok);
             if (log) appendActions(projectId, [log]);
             return result;
@@ -6529,8 +6577,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         onCompare={selectedNodeIds.size === 2 && menuSelection.length === 2 && menuSelection.every(isReviewImage) ? async () => {
                             setContextMenu(null);
                             try {
-                                const [first, second] = await Promise.all(menuSelection.map(node => node.metadata?.layers?.length && !node.metadata.pixelEditComposite
-                                    ? visibleCanvasImage(node) : node.metadata!.content!));
+                                const ordered = [...selectedNodeIds].map(id => nodeById.get(id)!);
+                                const [first, second] = await Promise.all(ordered.map(async (node, index) => ({
+                                    title: node.title || "图片 " + (index + 1),
+                                    src: node.metadata?.layers?.length && !node.metadata.pixelEditComposite
+                                        ? await visibleCanvasImage(node) : node.metadata!.content!,
+                                })));
                                 setCompareImages([first, second]);
                             } catch (error) {
                                 message.error(error instanceof Error ? error.message : "无法读取对比图片");
@@ -7190,9 +7242,19 @@ function CanvasTopBar({
                             <Button
                                 type="text"
                                 aria-label="Agent"
-                                className="!h-10 !rounded-xl !px-3 !font-medium @max-[500px]:!size-8 @max-[500px]:!p-0 @max-[500px]:!gap-0"
-                                style={{ background: theme.toolbar.panel, color: theme.node.text, boxShadow: "0 10px 30px rgba(28,25,23,.10)" }}
-                                icon={<Bot className="size-4" />}
+                                className="canvas-agent-entry !h-10 !rounded-xl !px-3 !font-medium @max-[500px]:!size-8 @max-[500px]:!p-0 @max-[500px]:!gap-0"
+                                style={{ background: theme.toolbar.panel, color: theme.node.text }}
+                                icon={
+                                    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                                        <path d="M12 4v4M2 13v3m20-3v3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                                        <circle cx="12" cy="3.5" r="2" fill="#439aff" />
+                                        <rect x="3.5" y="7" width="17" height="14" rx="5" />
+                                        <g className="canvas-agent-eyes" fill={theme.toolbar.panel}>
+                                            <rect x="7.5" y="11" width="3" height="6" rx="1.5" />
+                                            <rect x="13.5" y="11" width="3" height="6" rx="1.5" />
+                                        </g>
+                                    </svg>
+                                }
                                 onClick={onExpandAssistant}
                             >
                                 <span className="hidden @[500px]:inline">Agent</span>
@@ -7510,19 +7572,12 @@ function normalizeConnection(firstNodeId: string, secondNodeId: string, nodes: C
     const second = nodes.find((node) => node.id === secondNodeId);
     if (!first || !second || first.id === second.id) return null;
     if (first.type === CanvasNodeType.Group || second.type === CanvasNodeType.Group) return null;
-    if (second.type === CanvasNodeType.Director) {
-        if (!isCanvasImageNodeType(first.type)) return null;
-        return firstHandleType === "target" ? { fromNodeId: second.id, toNodeId: first.id } : { fromNodeId: first.id, toNodeId: second.id };
-    }
-    if (first.type === CanvasNodeType.Director) {
-        if (!isCanvasImageNodeType(second.type)) return null;
-        return firstHandleType === "target" ? { fromNodeId: second.id, toNodeId: first.id } : { fromNodeId: first.id, toNodeId: second.id };
-    }
-    if (first.type === CanvasNodeType.Config && second.type === CanvasNodeType.Config) return null;
-    if (second.type === CanvasNodeType.Config) return { fromNodeId: first.id, toNodeId: second.id };
-    if (first.type === CanvasNodeType.Config && firstHandleType === "target") return { fromNodeId: second.id, toNodeId: first.id };
-    if (first.type === CanvasNodeType.Config) return { fromNodeId: first.id, toNodeId: second.id };
-    return { fromNodeId: first.id, toNodeId: second.id };
+    if (second.type === CanvasNodeType.Director && !isCanvasImageNodeType(first.type)) return null;
+    if (first.type === CanvasNodeType.Director && !isCanvasImageNodeType(second.type)) return null;
+    // 配置节点只接收输入，不能作为上游。连线方向始终与起拉端口一致。
+    const reverse = firstHandleType === "target";
+    if ((reverse ? second : first).type === CanvasNodeType.Config) return null;
+    return reverse ? { fromNodeId: second.id, toNodeId: first.id } : { fromNodeId: first.id, toNodeId: second.id };
 }
 
 function getInputSummary(inputs: NodeGenerationInput[]) {
@@ -7547,12 +7602,20 @@ function canvasTaskMediaURL(task: CanvasImageTask | CanvasAudioTask | VideoRespo
     return task.url;
 }
 
+function canvasTaskProgress(task: CanvasImageTask | CanvasAudioTask | VideoResponse, previousProgress?: number) {
+    const queued = task.status === "queued";
+    return {
+        queued: queued || undefined,
+        queuePosition: queued ? task.queuePosition : undefined,
+        progress: typeof task.progress === "number" && Number.isFinite(task.progress) ? Math.max(0, Math.min(100, task.progress)) : previousProgress,
+    };
+}
+
 function applyCanvasVideoTaskUpdate(nodes: CanvasNodeData[], nodeId: string, task: VideoResponse & CanvasTaskMediaSize, config: AiConfig, startedAt: number, fallbackSize: { width: number; height: number }, clientTaskId?: string) {
     const target = nodes.find((node) => node.id === nodeId);
     if (!target || target.metadata?.status === "stopped" || (target.metadata?.status === "stopping" && !canvasVideoTaskCompleted(task)) || (clientTaskId && target.metadata?.clientTaskId !== clientTaskId)) return nodes;
     return nodes.map((node) => {
         if (node.id !== nodeId) return node;
-        const progress = typeof task.progress === "number" ? Math.max(0, Math.min(100, task.progress)) : node.metadata?.progress || 0;
         const url = task.video_url || task.url || "";
         const completed = canvasVideoTaskCompleted(task);
         const failed = canvasVideoTaskFailed(task) || (completed && !url);
@@ -7574,7 +7637,7 @@ function applyCanvasVideoTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
             watermark: node.metadata?.watermark || config.videoWatermark,
             startedAt: taskStartedAt,
             durationMs: Date.now() - taskStartedAt,
-            progress,
+            ...canvasTaskProgress(task, node.metadata?.progress),
             videoTaskId: task.task_id || task.id || node.metadata?.videoTaskId,
             videoDraft: draft,
             videoDraftTaskId: task.draft_task_id || (draft && !task.parameter_translation ? task.task_id || task.id : undefined) || node.metadata?.videoDraftTaskId,
@@ -7619,7 +7682,6 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
     const urls = canvasImageTaskURLs(task);
     const updated = nodes.map((node) => {
         if (node.id !== nodeId) return node;
-        const progress = typeof task.progress === "number" ? Math.max(0, Math.min(100, task.progress)) : node.metadata?.progress || 0;
         const url = urls[0] || "";
         const completed = canvasTaskCompleted(task.status) || Boolean(url);
         const failed = canvasTaskFailed(task.status) || (completed && !url);
@@ -7631,8 +7693,7 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
             errorDetails: failed ? task.error?.message || "图片生成失败" : undefined,
             startedAt: taskStartedAt,
             durationMs: Date.now() - taskStartedAt,
-            progress,
-            queuePosition: completed || failed ? undefined : task.queuePosition,
+            ...canvasTaskProgress(task, node.metadata?.progress),
             imageTaskId: task.id || node.metadata?.imageTaskId,
         };
         if (!completed || !url) return { ...node, metadata };
@@ -7772,6 +7833,8 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
                     startedAt: primary?.startedAt,
                     durationMs: primary?.durationMs,
                     progress: primary?.progress,
+                    queued: primary?.queued,
+                    queuePosition: primary?.queuePosition,
                     content: primary?.content,
                     storageKey: primary?.storageKey || "",
                     mimeType: primary?.mimeType,
@@ -7847,7 +7910,6 @@ function applyCanvasAudioTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
     if (!target || target.metadata?.status === "stopped" || (target.metadata?.status === "stopping" && !canvasTaskCompleted(task.status) && !task.audio_url && !task.url) || (clientTaskId && target.metadata?.clientTaskId !== clientTaskId)) return nodes;
     return nodes.map((node) => {
         if (node.id !== nodeId) return node;
-        const progress = typeof task.progress === "number" ? Math.max(0, Math.min(100, task.progress)) : node.metadata?.progress || 0;
         const url = task.audio_url || task.url || "";
         const completed = canvasTaskCompleted(task.status) || Boolean(url);
         const failed = canvasTaskFailed(task.status) || (completed && !url);
@@ -7858,7 +7920,7 @@ function applyCanvasAudioTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
             errorDetails: failed ? task.error?.message || "音频生成失败" : undefined,
             startedAt: taskStartedAt,
             durationMs: Date.now() - taskStartedAt,
-            progress,
+            ...canvasTaskProgress(task, node.metadata?.progress),
             audioTaskId: task.id || node.metadata?.audioTaskId,
         };
         if (!completed || !url) return { ...node, metadata };
@@ -7963,16 +8025,15 @@ function canvasFlowOrder(nodeIds: string[], connections: CanvasConnection[]) {
             if (!indegree.get(next)) queue.push(next);
         });
     }
-    return order.length === nodeIds.length ? order : [...order, ...nodeIds.filter((id) => !order.includes(id))];
+    return order;
 }
 
-async function waitForCanvasNode(nodeId: string, getNode: (id: string) => CanvasNodeData | undefined, timeoutMs = 300000) {
+async function waitForCanvasNode(nodeId: string, getNode: (id: string) => CanvasNodeData | undefined, signal: AbortSignal): Promise<"success" | "missing" | "error" | "stopped" | "not_submitted" | "timeout"> {
     const startedAt = Date.now();
-    const deadline = startedAt + timeoutMs;
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
         const node = getNode(nodeId);
         if (!node) return "missing";
-        if (node.metadata?.status === NODE_STATUS_SUCCESS) return "success";
+        if (node.metadata?.status === NODE_STATUS_SUCCESS) return node.metadata.content ? "success" : "error";
         if (node.metadata?.status === NODE_STATUS_ERROR) return "error";
         if (node.metadata?.status === "stopped" || node.metadata?.status === "stopping") return "stopped";
         if (node.metadata?.status === "idle" && Date.now() - startedAt > 5000) return "not_submitted";
@@ -8146,7 +8207,7 @@ async function workflowVideoTask(task: WorkflowGenerationTask, token = useUserSt
     const storageKey = comfyOutputStorageKey(url);
     const video = url && !storageKey ? await uploadMediaFile(await downloadRemoteMedia(url), "workflow-video", undefined, token) : null;
     if (useUserStore.getState().token !== token) throw new Error("登录状态已变化");
-    return { id: task.id, task_id: task.id, status: task.status === "succeeded" ? "completed" : task.status, progress: task.progress, video_url: video?.url || url, url: video?.url || url, storageKey: video?.storageKey || storageKey, error: task.error ? { message: task.error } : undefined };
+    return { id: task.id, task_id: task.id, status: task.status === "succeeded" ? "completed" : task.status, progress: task.progress, queuePosition: task.queuePosition, video_url: video?.url || url, url: video?.url || url, storageKey: video?.storageKey || storageKey, error: task.error ? { message: task.error } : undefined };
 }
 
 async function workflowAudioTask(task: WorkflowGenerationTask, token = useUserStore.getState().token): Promise<CanvasAudioTask> {
@@ -8155,7 +8216,7 @@ async function workflowAudioTask(task: WorkflowGenerationTask, token = useUserSt
     const storageKey = comfyOutputStorageKey(url);
     const audio = url && !storageKey ? await uploadMediaFile(await downloadRemoteMedia(url), "workflow-audio", undefined, token) : null;
     if (useUserStore.getState().token !== token) throw new Error("登录状态已变化");
-    return { id: task.id, status: task.status === "succeeded" ? "completed" : task.status, progress: task.progress, audio_url: audio?.url || url, url: audio?.url || url, storageKey: audio?.storageKey || storageKey, mimeType: audio?.mimeType || "audio/mpeg", bytes: audio?.bytes || 0, error: task.error ? { message: task.error } : undefined };
+    return { id: task.id, status: task.status === "succeeded" ? "completed" : task.status, progress: task.progress, queuePosition: task.queuePosition, audio_url: audio?.url || url, url: audio?.url || url, storageKey: audio?.storageKey || storageKey, mimeType: audio?.mimeType || "audio/mpeg", bytes: audio?.bytes || 0, error: task.error ? { message: task.error } : undefined };
 }
 
 function findRetrySourceNode(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {

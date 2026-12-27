@@ -531,6 +531,10 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
             reply, status, state, contextCheckpoint, jsonFallbackMode: usedJsonFallbackMode,
             protocolMessages: [...persistCanvasAgentProtocolMessages(protocolMessages), { role: "assistant", content: reply }],
         });
+        const flow = results.items.find(item => item.action.name === "run_canvas_flow")?.result;
+        if (flow && (results.items.length === 1 || !flow.ok)) {
+            return finish(flow.message || "未取得执行结果", flow.ok ? "success" : "error");
+        }
         const requests = results.items.filter(({ action }) => isDesignerImageRequest(action));
         const question = results.items.find(item => item.action.name === "present_choices")?.result;
         if (question) return finish(question.ok ? "请确认以下选项。" : question.message || "选项无效。", question.ok ? "waiting" : "error");

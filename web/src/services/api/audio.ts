@@ -22,6 +22,7 @@ export type CanvasAudioTask = {
     id: string;
     status: "queued" | "processing" | "completed" | "failed" | string;
     progress?: number;
+    queuePosition?: number;
     url?: string;
     audio_url?: string;
     storageKey?: string;

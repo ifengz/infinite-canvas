@@ -74,6 +74,7 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CA
         });
     }, [syncScroll, cancelZoomAnimation]);
     const [isSpacePressed, setIsSpacePressed] = useState(false);
+    const [fileDrag, setFileDrag] = useState(false);
     const isPanning = useCanvasStageStore((state) => state.panning);
 
     useEffect(
@@ -335,12 +336,24 @@ export function InfiniteCanvas({ containerRef, tool, backgroundMode = DEFAULT_CA
             onDoubleClick={handleDoubleClick}
             onWheel={handleWheel}
             onContextMenu={onContextMenu}
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={onDrop}
+            onDragOver={event => {
+                event.preventDefault();
+                if (!fileDrag && event.dataTransfer.types.includes("Files")) setFileDrag(true);
+            }}
+            onDragLeave={event => {
+                if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setFileDrag(false);
+            }}
+            onDrop={event => {
+                setFileDrag(false);
+                onDrop?.(event);
+            }}
         >
             <CanvasScroller ref={scrollRef} mode={backgroundMode}>
                 <CanvasWorld>{children}</CanvasWorld>
             </CanvasScroller>
+            {fileDrag && <div className="pointer-events-none absolute inset-4 z-[80] flex items-center justify-center rounded-xl border-2 border-dashed" style={{ borderColor: theme.node.activeStroke }}>
+                <span role="status" className="rounded-lg px-4 py-2 text-sm" style={{ background: theme.node.panel, color: theme.node.text }}>松开以导入图片、视频或音频</span>
+            </div>}
             {gesture ? <div data-canvas-gesture-shield="" className="absolute inset-0 z-[80]" /> : null}
             <CanvasAlignmentGuides />
         </div>

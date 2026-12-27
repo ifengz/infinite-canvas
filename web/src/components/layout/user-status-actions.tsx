@@ -2,7 +2,7 @@
 
 import { memo, type CSSProperties, type RefObject } from "react";
 import { Avatar, Dropdown, Tooltip } from "antd";
-import { Keyboard, LogOut, Settings2, Shield } from "lucide-react";
+import { Keyboard, LogOut, Moon, Settings2, Shield, Sun } from "lucide-react";
 import type { ItemType } from "antd/es/menu/interface";
 import Link from "next/link";
 
@@ -44,8 +44,20 @@ export const UserStatusActions = memo(function UserStatusActions({ showConfig = 
     const gitHubClassName = "size-7 text-base";
     const gitHubStyle = iconStyle;
     const avatarStyle: CSSProperties | undefined = variant === "canvas" ? { borderColor: canvasTheme.toolbar.border, color: canvasTheme.node.text, background: "transparent" } : undefined;
+    const canvasMenu = variant === "canvas" && signedIn && Boolean(onOpenShortcuts);
+    const themeLabel = theme === "dark" ? "切换到浅色主题" : "切换到深色主题";
     const menuItems: ItemType[] = [
         { key: "user", disabled: true, label: <span className="font-medium text-current">{userName}</span> },
+        ...(canvasMenu ? [
+            {
+                key: "credits", disabled: true, icon: <CreditSymbol className="text-base" />,
+                label: <span className="flex items-center justify-between gap-4" style={iconStyle}>算力点余额 <span className="tabular-nums">{credits.toLocaleString()}</span></span>,
+            },
+            {
+                key: "theme", icon: theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />,
+                label: themeLabel, onClick: () => setTheme(theme === "dark" ? "light" : "dark"),
+            },
+        ] : []),
         ...(role === "admin" ? [{ key: "admin", icon: <Shield className="size-4" />, label: <Link href="/admin">管理后台</Link> }] : []),
         ...(onOpenShortcuts ? [{ key: "shortcuts", icon: <Keyboard className="size-4" />, label: "快捷键", onClick: onOpenShortcuts }] : []),
         { type: "divider" },
@@ -59,14 +71,14 @@ export const UserStatusActions = memo(function UserStatusActions({ showConfig = 
                     <Settings2 className="size-4" />
                 </button>
             ) : null}
-            <AnimatedThemeToggler theme={theme} onThemeChange={setTheme} className={naturalIconClass} style={iconStyle} aria-label={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"} title={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"} />
+            {!canvasMenu && <AnimatedThemeToggler theme={theme} onThemeChange={setTheme} className={naturalIconClass} style={iconStyle} aria-label={themeLabel} title={themeLabel} />}
             {showVersionAndGitHub ? (
                 <>
                     <VersionReleaseModal style={versionStyle} />
                     <GitHubLink className={cn("bg-transparent hover:bg-transparent dark:hover:bg-transparent", gitHubClassName)} style={gitHubStyle} />
                 </>
             ) : null}
-            {variant === "canvas" && signedIn ? (
+            {variant === "canvas" && signedIn && !canvasMenu ? (
                 <Tooltip title="当前算力点余额" placement="bottom">
                     <div className="flex h-8 shrink-0 items-center gap-1.5 px-1.5 text-xs font-medium tabular-nums opacity-75 transition hover:opacity-100 @max-[400px]/main:hidden" style={{ color: canvasTheme.node.text }}>
                         <CreditSymbol className="text-sm leading-none" />

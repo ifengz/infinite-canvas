@@ -112,8 +112,25 @@ function equalSpacing(spans: Span[] | undefined, start: number, size: number, th
     return best;
 }
 
-export function calculateCanvasAlignment(context: CanvasAlignmentContext | null, rawOffset: Position, threshold: number) {
+export function calculateCanvasAlignment(
+    context: CanvasAlignmentContext | null,
+    rawOffset: Position,
+    threshold: number,
+    previous?: { offset: Position; guides: CanvasAlignmentGuides },
+) {
     if (!context) return { offset: rawOffset, guides: {} as CanvasAlignmentGuides };
+
+    // 已吸附的轴多留 3 个屏幕像素，避免在 7px 边界来回跳动。
+    if (previous) {
+        const { offset, guides } = previous;
+        const release = threshold * 10 / 7;
+        const holdX = guides.vertical !== undefined || guides.spacing?.axis === "x";
+        const holdY = guides.horizontal !== undefined || guides.spacing?.axis === "y";
+        rawOffset = {
+            x: holdX && Math.abs(rawOffset.x - offset.x) <= release ? offset.x : rawOffset.x,
+            y: holdY && Math.abs(rawOffset.y - offset.y) <= release ? offset.y : rawOffset.y,
+        };
+    }
 
     const { left, top, right, bottom } = context.movingBounds;
     const vertical = nearestGuide(context.vertical, left + rawOffset.x, right + rawOffset.x, threshold);

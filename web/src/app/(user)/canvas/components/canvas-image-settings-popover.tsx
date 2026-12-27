@@ -43,12 +43,16 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChang
         <>
             <span ref={buttonRef} className={toolbarScope ? "inline-flex shrink-0" : "inline-flex min-w-0"}>
                 {toolbarScope ? (
-                    <button type="button" data-canvas-no-zoom aria-expanded={open} aria-label={`生图参数：${summary}`} title={`${toolbarScope} · ${summary}`}
+                    <button type="button" data-canvas-no-zoom aria-expanded={open} aria-label="生图设置" title={`${toolbarScope} · ${summary}`}
                         className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] hover:bg-current/5"
                         style={open ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.toolbar.item }}
                         onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={() => updateOpen(!open)}>
                         <Settings2 className="size-4" />
-                        <span className="hidden whitespace-nowrap tabular-nums @[800px]:inline">{summary}</span>
+                        <span className="hidden whitespace-nowrap tabular-nums @[800px]:inline">
+                            生图设置
+                            {effectiveShowSize && <> · 比例{activeSize === "auto" ? "自动" : imageSizeLabel(activeSize)}</>}
+                            {effectiveShowCount && <> · 数量{count} 张</>}
+                        </span>
                         <ChevronDown className={`hidden size-3 @[800px]:inline ${open ? "rotate-180" : ""}`} />
                     </button>
                 ) : (
@@ -57,7 +61,7 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChang
                     </Button>
                 )}
             </span>
-            {open && <CanvasControlPanel trigger={buttonRef} placement={placement} title="生图参数" scope={toolbarScope} onClose={() => updateOpen(false)}>
+            {open && <CanvasControlPanel trigger={buttonRef} placement={placement} title={toolbarScope ? "生图设置" : "生图参数"} scope={toolbarScope} onClose={() => updateOpen(false)}>
                 <ImageSettingsPanel compact config={config} onConfigChange={onConfigChange} theme={theme} className="space-y-3.5" showTitle={false} showSize={effectiveShowSize} showCount={effectiveShowCount} quickCount={4} />
             </CanvasControlPanel>}
         </>

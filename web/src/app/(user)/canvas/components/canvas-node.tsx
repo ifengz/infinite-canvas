@@ -688,59 +688,26 @@ function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" |
     const currentNow = localNow;
     const startedAt = typeof node.metadata?.startedAt === "number" ? node.metadata.startedAt : startTimeRef.current;
     const elapsedMs = Math.max(0, currentNow - startedAt);
-    const realProgress = Math.max(0, Math.min(100, Math.round(node.metadata?.progress || 0)));
-    const progressRef = useRef({ value: realProgress, at: Date.now() });
-    useEffect(() => {
-        if (realProgress !== progressRef.current.value) progressRef.current = { value: realProgress, at: Date.now() };
-    }, [realProgress]);
-    // 轮询间隔内按时间缓慢领先，最多领先 8 个点，避免把排队误显示成快完成；刚收到新真实值时直接显示
-    const smoothProgress = progressRef.current.value >= realProgress
-        ? Math.min(realProgress + 8, progressRef.current.value + Math.floor(Math.max(0, currentNow - progressRef.current.at) / 1000))
-        : realProgress;
-    const progress = Math.max(realProgress, Math.min(100, smoothProgress));
-    const stopLabel = node.metadata?.status === "stopping" ? node.metadata.errorDetails ? "停止失败，请重试停止" : "正在停止" : "";
-    const queuePosition = node.metadata?.queuePosition || 0;
-    const queueLabel = queuePosition > 0 ? `排队中 · 前面还有 ${queuePosition} 个` : "";
-
-    const scaleTransform = contentScaleTransform(node);
-
-    if (node.type === CanvasNodeType.Video) {
-        return (
-            <div className="flex h-full w-full items-center justify-center overflow-hidden p-4" style={{ color: theme.node.text }}>
-                <div className="flex w-full flex-col items-center gap-3" style={{ transform: scaleTransform, transformOrigin: "center" }}>
-                    <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: selectionBlue }} />
-                    <div className="text-sm font-semibold" style={{ color: selectionBlue }}>
-                        {stopLabel || queueLabel || `正在创作 ${progress}%`}
-                    </div>
-                    <span className="rounded-full px-2 py-1 text-xs" style={{ background: theme.toolbar.panel, color: theme.node.text }}>
-                        {formatDuration(elapsedMs)}
-                    </span>
-                    <div className="w-full max-w-[240px] space-y-1">
-                        <div className="flex items-center justify-between text-[11px]" style={{ color: theme.node.muted }}>
-                            <span>当前创作进度</span>
-                            <span>{progress}%</span>
-                        </div>
-                        <div className="h-1.5 overflow-hidden rounded-full" style={{ background: theme.node.stroke }}>
-                            <div className="h-full rounded-full transition-all" style={{ width: `${progress}%`, background: selectionBlue }} />
-                        </div>
-                    </div>
-                </div>
-            </div>
-        );
-    }
+    const { status, errorDetails, queuePosition, queued, progress } = node.metadata || {};
+    const stopping = status === "stopping";
+    const waiting = queued || (queuePosition ?? 0) > 0;
+    const percent = typeof progress === "number" && progress >= 1 && progress < 100 ? Math.floor(progress) : null;
+    let label = percent === null ? "生成中" : `生成中 ${percent}%`;
+    if (waiting) label = queuePosition && queuePosition > 0 ? `排队中 · 第 ${queuePosition} 位` : "排队中";
+    if (stopping) label = errorDetails ? "停止失败，请重试停止" : "正在停止";
 
     return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke, transform: scaleTransform }}>
-            <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
-            <span className="text-[10px] tracking-[0.2em]">{stopLabel || queueLabel || (progress > 0 ? `生成中 ${progress}%` : "生成中")}</span>
-            <span className="rounded-full border px-2 py-1 text-xs tracking-normal" style={{ borderColor: theme.node.stroke, color: theme.node.text }}>
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke, transform: contentScaleTransform(node) }}>
+            <div className="size-10 rounded-full border-2 motion-safe:animate-spin" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
+            <span role="status" className="text-sm tabular-nums">{label}</span>
+            <span className="rounded-full border px-2 py-1 text-xs tabular-nums" style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke, color: theme.node.text }}>
                 {formatDuration(elapsedMs)}
             </span>
-            {progress > 0 ? (
-                <div className="h-1.5 w-28 overflow-hidden rounded-full" style={{ background: theme.node.stroke }}>
-                    <div className="h-full rounded-full transition-all" style={{ width: `${progress}%`, background: theme.node.activeStroke }} />
+            {!stopping && !waiting && percent !== null && (
+                <div className="h-1.5 w-2/3 max-w-60 overflow-hidden rounded-full" style={{ background: theme.node.stroke }}>
+                    <div className="h-full rounded-full motion-safe:transition-[width]" style={{ width: percent + "%", background: theme.node.activeStroke }} />
                 </div>
-            ) : null}
+            )}
         </div>
     );
 }

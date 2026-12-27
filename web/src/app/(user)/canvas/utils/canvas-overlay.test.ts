@@ -92,6 +92,16 @@ test("opposing edges snap at seven screen pixels and release beyond the threshol
     }
 });
 
+test("snapped axes hold within ten pixels and release at eleven", () => {
+    const context = createCanvasAlignmentContext([rectangle("a", 0, 0, 100, 100), rectangle("b", 300, 500, 100, 100)], new Set(["a"]));
+    const first = calculateCanvasAlignment(context, { x: 197, y: 700 }, 7);
+    assert.equal(first.offset.x, 200);
+    for (const [dx, expected] of [[6, 200], [10, 200], [11, 189]] as const) {
+        const next = calculateCanvasAlignment(context, { x: 200 - dx, y: 700 }, 7, first);
+        assert.equal(next.offset.x, expected);
+    }
+});
+
 test("equal gaps insert, extend and preserve multi-selection bounds", () => {
     const context = createCanvasAlignmentContext([rectangle("a", 0, 0), rectangle("b", 648, 0, 400), rectangle("moving", 0, 0)], new Set(["moving"]));
     const row = calculateCanvasAlignment(context, { x: 329, y: 4 }, 7);

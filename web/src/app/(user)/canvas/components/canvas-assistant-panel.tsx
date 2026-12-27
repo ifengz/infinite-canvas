@@ -115,7 +115,7 @@ type CanvasAssistantPanelProps = {
     onOpenUpload: () => void;
     onOpenAssets: () => void;
     getAgentContext: (state: CanvasAgentState) => CanvasAgentContext;
-    onExecuteAction: (action: CanvasAgentAction, messageReferenceNodeIds: string[]) => Promise<CanvasAgentToolResult>;
+    onExecuteAction: (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void) => Promise<CanvasAgentToolResult>;
     onCollapseStart: () => void;
     onCollapse: () => void;
     initialRequest?: { prompt: string; references: CanvasAssistantReference[]; skills: CanvasAgentSkillSelection[] } | null;
@@ -466,7 +466,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         setSelectedSkills((current) => current.filter((skill) => skill.id !== id || skill.source !== source));
     };
 
-    const executeCanvasTool = async (action: CanvasAgentAction, messageReferenceNodeIds: string[], activeSkills: CanvasAgentSkillSelection[], provider: "api" | "codex", signal: AbortSignal): Promise<CanvasAgentToolResult> => {
+    const executeCanvasTool = async (action: CanvasAgentAction, messageReferenceNodeIds: string[], activeSkills: CanvasAgentSkillSelection[], provider: "api" | "codex", signal: AbortSignal, onProgress?: (label: string) => void): Promise<CanvasAgentToolResult> => {
         signal.throwIfAborted();
         if (action.name === "read_skill_file") {
             const skillId = typeof action.arguments.skillId === "string" ? action.arguments.skillId : "";
@@ -480,7 +480,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 return { ok: false, code: "skill_file_not_found", message: error instanceof Error ? error.message : "Skill 文件读取失败" };
             }
         }
-        if (action.name !== "delete_node") return onExecuteAction(action, messageReferenceNodeIds);
+        if (action.name !== "delete_node") return onExecuteAction(action, messageReferenceNodeIds, signal, onProgress);
         const nodeId = typeof action.arguments.nodeId === "string" ? action.arguments.nodeId : "";
         const node = nodes.find((item) => item.id === nodeId);
         let confirmed: boolean;
@@ -502,7 +502,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             signal.removeEventListener("abort", cancel);
         }
         signal.throwIfAborted();
-        return confirmed ? onExecuteAction(action, messageReferenceNodeIds) : { ok: false, code: "delete_cancelled", message: "用户取消删除，原节点已保留" };
+        return confirmed ? onExecuteAction(action, messageReferenceNodeIds, signal) : { ok: false, code: "delete_cancelled", message: "用户取消删除，原节点已保留" };
     };
 
     const confirmCodex = (title: string, content: ReactNode, signal: AbortSignal, okText = "允许一次", cancelText = "拒绝", danger = false) => new Promise<boolean>((resolve) => {
@@ -660,6 +660,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         const assistantId = nanoid();
         const outputGroups: string[][] = [];
         let outputs: string[] = [];
+        let runningFlow = false;
         const dismissed = dismissedReferences.current;
         dismissedReferences.current = new Set();
         let reasoning = "";
@@ -773,7 +774,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             if (styleIntent && !visualIds.size && (styleIntent === "inspect" || references.length || /参考图|第.张|图[一二三四五六七八九0-9]/.test(text))) {
                 throw new Error("请引用要分析的图片，并选择支持识图的助手模型");
             }
-            const execute = deduplicateCanvasImageCalls((action, signal) => executeCanvasTool(action, messageReferenceNodeIds, activeSkills, mode, signal));
+            const execute = deduplicateCanvasImageCalls((action, signal) => executeCanvasTool(action, messageReferenceNodeIds, activeSkills, mode, signal,
+                activity => updateMessage(session.id, assistantId, { status: "running", activity })));
             const run = mode === "codex" ? (input: Parameters<typeof runCanvasAgent>[0]) => codex.run({
                 ...input, threadId: session.codexThreadId, serviceId: session.codexServiceId, model: codexModel?.model, effort: codexEffort,
                 skillsSelected: input.skillsSelected || skillOverride !== undefined,
@@ -827,11 +829,13 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                                 return { ok: false, code: "vision_reference_required", message: "请重新引用本次要定位的原图，禁止猜测坐标" };
                             }
                         }
+                        runningFlow = action.name === "run_canvas_flow";
                         // 并行任务的回执可能乱序。按调用顺序预留位置，让下一轮的“第二张”与验收顺序一致。
                         const group: string[] = [];
                         outputGroups.push(group);
                         const result = await execute(action, signal);
                         signal.throwIfAborted();
+                        runningFlow = false;
                         if (Array.isArray(result.createdNodeIds) && (result.ok || plan?.task === "image")) {
                             for (const id of result.createdNodeIds) if (typeof id === "string") group.push(id);
                             outputs = designerOutputIds(outputGroups.flat(), currentNodesRef.current);
@@ -918,7 +922,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             const configError = AGENT_CONFIG_ERROR_CODES.some((code) => rawMessage.includes(code));
             updateMessage(session.id, assistantId, {
                 ...(stopped || controller.signal.aborted
-                    ? outputs.length ? { text: "已停止等待。请在结果节点查看图片任务的最新状态。" } : {}
+                    ? runningFlow ? { text: "已停止后续执行。已提交的任务可在节点查看。" }
+                    : outputs.length ? { text: "已停止等待。请在结果节点查看图片任务的最新状态。" } : {}
                     : { text: configError ? AGENT_CONFIG_HINT : rawMessage }),
                 status: stopped || controller.signal.aborted ? "waiting" : "error",
                 pendingImageReview: undefined,
