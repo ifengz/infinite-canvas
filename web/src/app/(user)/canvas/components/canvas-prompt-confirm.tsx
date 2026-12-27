@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Input, Modal } from "antd";
+import { Button, Checkbox, Input, Modal, theme } from "antd";
+import { Sparkles } from "lucide-react";
 import { requestImageQuestion } from "@/services/api/image";
 import { CreditSymbol } from "@/constant/credits";
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
@@ -138,9 +139,11 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
         onCancel(Boolean(result && result === initialResult.current && !previous && !loading && !error && !instruction && maskChoice === null));
     }
 
+    const { token } = theme.useToken();
+
     if (!open) return null;
 
-    const title = result?.question || (loading ? "正在优化提示词…" : error && !result ? "优化失败" : "确认提示词");
+    const title = result?.question || (loading ? "正在使用AI优化提示词，马上完成..." : error && !result ? "优化失败" : "确认提示词");
     const showMask = canMaskEdit && (forceMaskEdit || result?.maskEdit === true || maskChoice !== null);
     return <Modal title={title} open centered width={500} footer={null} onCancel={cancel} mask={{ closable: false }}
         modalRender={modal => <div onKeyDown={event => {
@@ -151,6 +154,28 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
             }
         }} onKeyUp={event => event.stopPropagation()}>{modal}</div>}>
         <div className="flex flex-col gap-3 pt-1">
+            {loading && !result && <div role="status" aria-live="polite" className="flex flex-col items-center justify-center gap-4 py-6">
+                <style>{`
+                    @keyframes prompt-opt-spin { to { transform: rotate(360deg); } }
+                    @keyframes prompt-opt-breathe { 0%, 100% { transform: scale(1); opacity: .55; } 50% { transform: scale(1.18); opacity: .95; } }
+                    @keyframes prompt-opt-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
+                    @keyframes prompt-opt-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-4px); opacity: 1; } }
+                `}</style>
+                <div className="relative grid size-14 place-items-center">
+                    <span className="absolute inset-0 rounded-full motion-safe:animate-[prompt-opt-breathe_1.8s_ease-in-out_infinite]" style={{ background: token.colorPrimaryBg }} />
+                    <span className="absolute inset-1 rounded-full motion-safe:animate-[prompt-opt-spin_1.4s_linear_infinite]" style={{ background: `conic-gradient(from 0deg, transparent 15%, ${token.colorPrimary}, transparent 85%)`, maskImage: "radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px))", WebkitMaskImage: "radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px))" }} />
+                    <Sparkles className="relative size-6 motion-safe:animate-[prompt-opt-breathe_1.8s_ease-in-out_infinite]" style={{ color: token.colorPrimary }} />
+                </div>
+                <div className="flex flex-col items-center gap-3">
+                    <div className="h-1 w-56 overflow-hidden rounded-full" style={{ background: token.colorFillSecondary }}>
+                        <div className="h-full w-1/3 rounded-full motion-safe:animate-[prompt-opt-slide_1.5s_ease-in-out_infinite]" style={{ background: `linear-gradient(90deg, transparent, ${token.colorPrimary}, transparent)` }} />
+                    </div>
+                    <div className="flex items-center gap-1 text-xs" style={{ color: token.colorTextSecondary }}>
+                        <span>AI 正在理解画面与意图</span>
+                        {[0, 1, 2].map(i => <span key={i} className="inline-block size-1 rounded-full motion-safe:animate-[prompt-opt-dot_1.2s_ease-in-out_infinite]" style={{ background: token.colorPrimary, animationDelay: `${i * 0.15}s` }} />)}
+                    </div>
+                </div>
+            </div>}
             {error && <div role="alert"><p>{error}</p><Button onClick={() => {
                 const last = lastRequest.current;
                 void optimize(last.extra, last.base, last.requirements, last.answeredQuestion);
