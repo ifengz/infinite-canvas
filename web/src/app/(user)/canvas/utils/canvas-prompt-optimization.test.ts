@@ -1,7 +1,30 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { buildNodeChatMessages } from "../components/canvas-node-generation";
-import { parseCanvasPromptResult } from "./canvas-prompt-optimization";
+import { parseCanvasPromptResult, resolvePromptTarget } from "./canvas-prompt-optimization";
+
+test("uses only a single AI-provided target slot and a listed answer", () => {
+    const result = { intent: "换色", preserve: ["光影"], prompt: "待定", question: "改哪里？", options: ["机身", "背景"], maskEdit: true };
+    const draft = { ...result, prompt: "只将{{target}}改成绿色，其余不变。" };
+    assert.deepEqual(resolvePromptTarget(draft, "背景"), {
+        intent: "换色（背景）", preserve: ["光影"], prompt: "只将背景改成绿色，其余不变。", maskEdit: true,
+    });
+    assert.equal(resolvePromptTarget(draft, "镜头"), undefined);
+    for (const prompt of ["", "{{target}}", "改{{target}}和{{target}}", "改机身"]) {
+        assert.equal(resolvePromptTarget({ ...result, prompt }, "机身"), undefined);
+    }
+    assert.equal(resolvePromptTarget({ ...draft, options: ["其他"] }, "其他"), undefined);
+    const resolved = resolvePromptTarget({ ...draft, preserve: ["保留{{target}}的纹理"] }, "背景");
+    assert.deepEqual(resolved?.preserve, ["保留背景的纹理"]);
+});
+
+test("never treats an unanswered target slot as a finished prompt", () => {
+    const result = { intent: "换色", preserve: [], prompt: "将{{target}}改成蓝色" };
+    for (const question of [undefined, "", "   "]) {
+        assert.throws(() => parseCanvasPromptResult(JSON.stringify({ ...result, question, options: ["背景"] })), /不完整/);
+    }
+    assert.throws(() => parseCanvasPromptResult(JSON.stringify({ ...result, question: "改哪里？", options: ["{{target}}"] })), /不完整/);
+});
 
 test("places each role immediately before its image and preserves unlabeled inputs", () => {
     const prompt = "匹配机身颜色";

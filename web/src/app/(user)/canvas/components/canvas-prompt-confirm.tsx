@@ -10,7 +10,7 @@ import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { visibleCanvasImage } from "../utils/canvas-image-data";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
-import { parseCanvasPromptResult, type CanvasPromptResult as Result } from "../utils/canvas-prompt-optimization";
+import { parseCanvasPromptResult, resolvePromptTarget, type CanvasPromptResult as Result } from "../utils/canvas-prompt-optimization";
 import { buildNodeChatMessages } from "./canvas-node-generation";
 
 const imageInstructions = [
@@ -22,7 +22,8 @@ const imageInstructions = [
 
 type ImageContext = { current: CanvasNodeData; inputs: CanvasNodeData[] };
 
-export default function CanvasPromptConfirm({ original, mode, config, references, credits, image, forceMaskEdit, onCancel, onConfirm }: {
+export default function CanvasPromptConfirm({ open, original, mode, config, references, credits, image, forceMaskEdit, onCancel, onConfirm }: {
+    open: boolean;
     original: string;
     mode: "image" | "video";
     config: AiConfig;
@@ -30,10 +31,11 @@ export default function CanvasPromptConfirm({ original, mode, config, references
     credits: number;
     image?: ImageContext;
     forceMaskEdit: boolean;
-    onCancel: () => void;
+    onCancel: (reuse: boolean) => void;
     onConfirm: (prompt: string, maskEdit: boolean) => void;
 }) {
     const [result, setResult] = useState<Result | null>(null);
+    const initialResult = useRef<Result | null>(null);
     const [requirements, setRequirements] = useState<string[]>([]);
     const [previous, setPrevious] = useState<{ result: Result; requirements: string[] } | null>(null);
     const [loading, setLoading] = useState(true);
@@ -88,13 +90,14 @@ export default function CanvasPromptConfirm({ original, mode, config, references
                 "忠实保留用户原话中的具体要求、编号、文字、参考图角色及其关系，不补造商品外观、品牌或图像内容。",
                 "商品保真时保留形状、结构、颜色、标识与细节，除非用户明确要求修改。局部修改只改变指定区域，其他部分保持一致。",
                 ...(mode === "image" ? imageInstructions : ["视频重点描述动作和运镜。保留用户已确认的条件，不再就这些条件重复提问。只有真正存在歧义时才提问。"]),
-                ...(image && !answeredQuestion ? ["只有可能改错对象、颠倒素材用途或误写事实时才追问。结合已确认信息仍未指定换色、替换或删除对象且有多个合理对象时，必须先问改哪里。用图中真实候选，合并同类项，主体、背景、文字各一项，最多三项。待确认时也要给出非空中性草稿，不能擅自选择或锁定候选对象。"] : []),
+                ...(image && !answeredQuestion ? ["只有可能改错对象、颠倒素材用途或误写事实时才追问。换色、替换或删除未指定对象且有多个合理对象时必须问改哪里，即使主体很突出。选项用图中真实对象，合并同类项，最多三项。只缺修改对象且各选项共用操作和保留要求时，prompt 用一次 {{target}} 代表待选对象，例如‘仅将{{target}}改为绿色，其他保持原样。’，options 只列能直接填入的对象名称。其他情况直接写完整稿。"] : []),
                 ...(images.length > 1 ? ["每张图前是其编号和角色。按用户指定的方向写清底图与来源图编号，不加 @。匹配参考图颜色或材质时，直接写底图哪个部位匹配来源图哪个部位，不自行命名原色或目标色，保留用户明确给出的颜色。"] : []),
                 ...(!images.length ? ["你没有看到参考图片，不能声称看到图片内容。", "参考标签：" + (references.join("、") || "无")] : []),
                 ...(image && !canMaskEdit ? ["此次使用普通生成，maskEdit 必须为 false。"] : []),
                 ...(texts.length ? ["随生成请求附带的上游文字（遵守要求，避免重复抄写）：" + texts.join("\n")] : []),
                 "类型：" + (mode === "video" ? "视频" : "图片"),
                 "用户原文：" + original,
+                ...(image && images.length && !base && !extra ? ["先核对原文是否明确指定改哪里。仅说‘换成某颜色’且图中有主体和背景时，严禁默认主体。必须给出 question 和 options，prompt 只写‘仅将{{target}}改为用户指定的颜色，其他保持原样。’并把颜色换成用户原话中的具体色名。"] : []),
                 ...(confirmed.length ? ["用户已确认的选项和补充要求：" + confirmed.join("；")] : []),
                 ...followUp,
             ].join("\n");
@@ -102,6 +105,7 @@ export default function CanvasPromptConfirm({ original, mode, config, references
             const answer = await requestImageQuestion(config, messages, () => {}, controller.signal);
             if (controller.signal.aborted) return;
             const parsed = parseCanvasPromptResult(answer);
+            if (!base) initialResult.current = parsed;
             if (base) setPrevious({ result: base, requirements: confirmed });
             setResult(parsed);
             setRequirements(extra.trim() ? [...confirmed, extra.trim()] : confirmed);
@@ -117,26 +121,27 @@ export default function CanvasPromptConfirm({ original, mode, config, references
         }
     }
 
+    // 点击时跳过防抖，复用已经开始的请求。取消、换图或改字卸载时中断请求。
     useEffect(() => {
-        let disposed = false;
-        queueMicrotask(() => {
-            if (!disposed) void optimize();
-        });
-        return () => {
-            disposed = true;
-            request.current?.abort();
-            request.current = null;
-        };
+        if (request.current || result || error) return;
+        const timer = window.setTimeout(() => void optimize(), open ? 0 : 650);
+        return () => window.clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [open]);
+
+    useEffect(() => () => request.current?.abort(), []);
 
     function cancel() {
         request.current?.abort();
         request.current = null;
-        onCancel();
+        onCancel(Boolean(result && result === initialResult.current && !previous && !loading && !error && !instruction && maskChoice === null));
     }
 
-    return <Modal title="是这个意思吗？" open centered width={640} footer={null} onCancel={cancel} maskClosable={false} destroyOnHidden
+    if (!open) return null;
+
+    const title = result?.question || (loading ? "正在优化提示词…" : error && !result ? "优化失败" : "确认提示词");
+    const showMask = canMaskEdit && (forceMaskEdit || result?.maskEdit === true || maskChoice !== null);
+    return <Modal title={title} open centered width={500} footer={null} onCancel={cancel} mask={{ closable: false }}
         modalRender={modal => <div onKeyDown={event => {
             event.stopPropagation();
             if (event.key === "Escape") {
@@ -144,33 +149,42 @@ export default function CanvasPromptConfirm({ original, mode, config, references
                 cancel();
             }
         }} onKeyUp={event => event.stopPropagation()}>{modal}</div>}>
-        <div className="space-y-4 pt-2">
-            {loading && <p>正在优化提示词…</p>}
+        <div className="flex flex-col gap-3 pt-1">
             {error && <div role="alert"><p>{error}</p><Button onClick={() => {
                 const last = lastRequest.current;
                 void optimize(last.extra, last.base, last.requirements, last.answeredQuestion);
             }} disabled={loading}>重试</Button></div>}
             {result && <>
-                <div><div className="mb-1 font-medium">你的意图</div><p>{result.intent}</p></div>
-                {result.preserve.length > 0 && <div><div className="mb-1 font-medium">保留要求</div><ul className="list-inside list-disc">{result.preserve.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
-                {result.question && <div>
-                    <div className="mb-2 font-medium">{result.question}</div>
+                {result.question ? (
                     <div className="flex flex-wrap gap-2">{result.options?.map(option => <Button
                         key={option}
+                        loading={loading && choice === option}
                         type={choice === option ? "primary" : "default"}
                         disabled={loading}
                         onClick={() => {
+                            const resolved = image && result === initialResult.current && !instruction.trim() && resolvePromptTarget(result, option);
+                            if (resolved) {
+                                setPrevious({ result, requirements });
+                                setRequirements([...requirements, option]);
+                                setResult(resolved);
+                                setError("");
+                                return;
+                            }
                             setChoice(option);
                             const extra = [option, instruction.trim()].filter(Boolean).join("\n");
                             void optimize(extra, result, requirements, image ? result.question : undefined);
                         }}
                     >{option}</Button>)}</div>
-                </div>}
-                <div><label className="mb-1 block font-medium" htmlFor="optimized-prompt">优化稿</label><Input.TextArea id="optimized-prompt" disabled={loading} autoSize={{ minRows: 4, maxRows: 10 }} value={result.prompt} onChange={event => setResult({ ...result, prompt: event.target.value })} /></div>
-                {canMaskEdit && (forceMaskEdit || result.maskEdit === true || maskChoice !== null) && <Checkbox disabled={loading || forceMaskEdit} checked={maskEdit} onChange={event => setMaskChoice(event.target.checked)}>使用局部修改</Checkbox>}
+                ) : (
+                    <Input.TextArea id="optimized-prompt" aria-label="优化稿" disabled={loading} autoSize={{ minRows: 2, maxRows: 8 }} value={result.prompt} onChange={event => setResult({ ...result, prompt: event.target.value })} />
+                )}
                 <details>
-                    <summary className="cursor-pointer">原文与再润色</summary>
-                    <p className="my-2 whitespace-pre-wrap">{original}</p>
+                    <summary className="cursor-pointer text-xs opacity-75">原文与再润色</summary>
+                    <div className="my-2 space-y-1 whitespace-pre-wrap text-sm">
+                        <p>原文 · {original}</p>
+                        <p>意图 · {result.intent}</p>
+                        {result.preserve.length > 0 && <p>保留 · {result.preserve.join("、")}</p>}
+                    </div>
                     <Input.TextArea placeholder="补充润色要求" disabled={loading} value={instruction} onChange={event => setInstruction(event.target.value)} />
                     <div className="mt-2 flex gap-2">
                         <Button disabled={loading} onClick={() => void optimize(instruction, result)}>再润色</Button>
@@ -183,15 +197,16 @@ export default function CanvasPromptConfirm({ original, mode, config, references
                         }}>恢复上一版</Button>}
                     </div>
                 </details>
-                <div className="flex justify-end gap-2">
-                    <span className="mr-auto self-center text-xs opacity-70">预计生成消耗 <CreditSymbol />{credits.toLocaleString()}</span>
+                {!result.question && <div className="flex flex-wrap items-center justify-end gap-2">
+                    {showMask && <div className="mr-auto"><Checkbox disabled={loading || forceMaskEdit} checked={maskEdit} onChange={event => setMaskChoice(event.target.checked)}>局部修改</Checkbox></div>}
+                    {credits > 0 && <span className="text-xs opacity-70">预计 <CreditSymbol />{credits.toLocaleString()}</span>}
                     <Button onClick={cancel}>取消</Button>
-                    <Button type="primary" disabled={loading || Boolean(result.question) || !result.prompt.trim()} onClick={() => {
+                    <Button type="primary" disabled={loading || !result.prompt.trim()} onClick={() => {
                         if (submitted.current) return;
                         submitted.current = true;
                         onConfirm(result.prompt.trim(), maskEdit);
                     }}>{instruction.trim() ? (maskEdit ? "按当前稿局部修改（不含补充要求）" : "按当前稿生成（不含补充要求）") : maskEdit ? "确认局部修改" : "确认生成"}</Button>
-                </div>
+                </div>}
             </>}
             {!result && !loading && <div className="flex justify-end"><Button onClick={cancel}>取消</Button></div>}
         </div>

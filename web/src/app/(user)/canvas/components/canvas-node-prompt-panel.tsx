@@ -15,7 +15,7 @@ import { getAutoDLCapabilities, isAutoDLConfig } from "@/lib/autodl";
 import { defaultConfig, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { canvasModelConfig, saveCanvasDefault } from "../utils/canvas-model-selection";
 import { editorMaxHeight } from "../utils/canvas-overlay";
-import { CreditSymbol, requestCreditCost } from "@/constant/credits";
+import { CreditSymbol, modelCreditCost, requestCreditCost } from "@/constant/credits";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasControlPanel } from "./canvas-image-settings-popover";
@@ -66,6 +66,12 @@ function validSize(value: unknown): value is EditorSize {
     return !!value && typeof value === "object" && "width" in value && "height" in value && Number.isFinite(value.width) && Number.isFinite(value.height);
 }
 
+function samePromptSource(a: CanvasNodeData, b: CanvasNodeData) {
+    return a.id === b.id && a.type === b.type && a.metadata?.content === b.metadata?.content
+        && a.metadata?.storageKey === b.metadata?.storageKey && a.metadata?.layers === b.metadata?.layers
+        && (a.type !== CanvasNodeType.Text || a.metadata?.prompt === b.metadata?.prompt);
+}
+
 export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptChange, onConfigChange, onGenerate, onMaskEdit, onProductImages, onStop, mentionReferences = [], inputNodes = [], canvasPicker, connectedNodes = [], videoFrameOptions = [], videoResourceOptions = [], onDisconnectReference, movableReferenceIds, onMoveReference, onStartReferenceSelection }: CanvasNodePromptPanelProps) {
     const globalConfig = useEffectiveConfig();
     const modelCosts = useConfigStore((state) => state.publicSettings?.modelChannel.modelCosts);
@@ -90,6 +96,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
     const [expanded, setExpanded] = useState(false);
     const [confirmation, setConfirmation] = useState<{ nodeId: string; prompt: string; maskEdit?: boolean } | null>(null);
     const confirmationRef = useRef(false);
+    const [draft, setDraft] = useState<{ node: CanvasNodeData; inputs: CanvasNodeData[]; config: AiConfig; text: string } | null>(null);
     const optimize = Boolean(prompt.trim()) && !isPanorama && !node.metadata?.workflowRef && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video);
     const [size, saveSize] = useCanvasPreference("prompt-size-v2", { width: mode === "text" ? 500 : mode === "image" ? 640 : 600, height: mode === "image" ? 84 : 76 }, validSize);
     const maxHeight = editorMaxHeight(viewportSize);
@@ -127,13 +134,34 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
     useEffect(() => {
         confirmationRef.current = false;
         setConfirmation(null);
+        setDraft(null);
     }, [node.id]);
 
     useEffect(() => {
         setPrompt(sourcePrompt);
     }, [node.id, sourcePrompt]);
 
+    const assistant = useMemo(() => canvasModelConfig(globalConfig, "text"), [globalConfig]);
+    const canPrepare = node.type === CanvasNodeType.Image && hasImageContent && !workflowRef && !generating && !isStopping
+        && assistant.channelMode === "remote" && Boolean(assistant.model) && Array.isArray(modelCosts) && modelCreditCost(modelCosts, assistant.model) === 0;
+    // 自动保存会重建配置和节点对象。只比较影响本次优化的内容，保持参考图顺序。
+    const prepared = draft && canPrepare && draft.text === prompt.trim()
+        && draft.config.model === assistant.model && draft.config.activeChannelId === assistant.activeChannelId
+        && draft.config.nodeRegenerateBehavior === assistant.nodeRegenerateBehavior
+        && (draft.config.systemPrompts.text || draft.config.systemPrompt) === (assistant.systemPrompts.text || assistant.systemPrompt)
+        && samePromptSource(draft.node, node) && draft.node.metadata?.isBatchRoot === node.metadata?.isBatchRoot
+        && draft.node.metadata?.excludeUpstreamText === node.metadata?.excludeUpstreamText
+        && draft.inputs.length === inputNodes.length && draft.inputs.every((item, index) => samePromptSource(item, inputNodes[index]));
+    // 参考图或模型切回原值时，已失效的草稿也不能重新发起请求。
+    useEffect(() => {
+        if (draft && !prepared) setDraft(null);
+    }, [draft, prepared]);
+
+    const prepareDraft = (text: string) => {
+        setDraft(canPrepare && text ? { node, inputs: inputNodes, config: assistant, text } : null);
+    };
     const updatePrompt = (value: string) => {
+        if (value.trim() !== prompt.trim()) prepareDraft(value.trim());
         setPrompt(value);
         onPromptChange(node.id, value);
     };
@@ -146,6 +174,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
         if (optimize) {
             if (confirmationRef.current) return;
             confirmationRef.current = true;
+            if (!prepared) prepareDraft(text);
             setExpanded(false);
             setConfirmation({ nodeId: node.id, prompt: text });
             return;
@@ -185,6 +214,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
         <div
             ref={editor}
             data-prompt-panel
+            onCompositionStartCapture={() => setDraft(null)}
             data-canvas-no-zoom
             className="thin-scrollbar relative max-w-full overflow-y-auto rounded-2xl border p-3 shadow-xl backdrop-blur"
             style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, width: size.width, maxHeight }}
@@ -278,15 +308,21 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
                     drag.current = null;
                 }}
             ><span className="size-2.5 rounded-br-sm border-r-2 border-b-2" /></button>
-            {confirmation && confirmation.nodeId === node.id && <CanvasPromptConfirm
-                original={confirmation.prompt} mode={mode === "video" ? "video" : "image"}
-                config={canvasModelConfig(globalConfig, "text")} references={mentionReferences.map(item => item.label)} credits={credits}
+            {(confirmation?.nodeId === node.id || prepared) && <CanvasPromptConfirm
+                key={JSON.stringify([node.id, confirmation?.prompt ?? prompt.trim(), !!confirmation?.maskEdit])}
+                open={Boolean(confirmation)} original={confirmation?.prompt ?? prompt.trim()} mode={mode === "video" ? "video" : "image"}
+                config={assistant} references={mentionReferences.map(item => item.label)} credits={credits}
                 image={mode === "image" ? { current: node, inputs: inputNodes } : undefined}
-                forceMaskEdit={confirmation.maskEdit === true}
-                onCancel={() => { confirmationRef.current = false; setConfirmation(null); }}
+                forceMaskEdit={confirmation?.maskEdit === true}
+                onCancel={reuse => {
+                    confirmationRef.current = false;
+                    if (!reuse || !prepared || confirmation?.maskEdit) setDraft(null);
+                    setConfirmation(null);
+                }}
                 onConfirm={(text, maskEdit) => {
                     if (!confirmationRef.current) return;
                     confirmationRef.current = false;
+                    setDraft(null);
                     setConfirmation(null);
                     if (maskEdit) onMaskEdit(node, text);
                     else onGenerate(node.id, mode, text);
