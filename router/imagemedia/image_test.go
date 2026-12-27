@@ -181,6 +181,7 @@ func TestImageArchive(t *testing.T) {
 	}))
 	defer storage.Close()
 	var downloads, generations, edits, slowReads atomic.Int32
+	editStarted, editCancelled := make(chan struct{}), make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/slow.png":
@@ -228,8 +229,21 @@ func TestImageArchive(t *testing.T) {
 			edits.Add(1)
 			if strings.HasPrefix(request.Header.Get("Content-Type"), "application/json") {
 				var body map[string]any
-				if err := json.NewDecoder(request.Body).Decode(&body); err != nil || body["localEdit"] != nil || body["prompt"] != "mask-test" {
-					t.Error("incorrect JSON edit body", err)
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				if body["prompt"] == "cancel-edit" {
+					close(editStarted)
+					select {
+					case <-request.Context().Done():
+						close(editCancelled)
+					case <-time.After(3 * time.Second):
+					}
+					return
+				}
+				if body["localEdit"] != nil || body["prompt"] != "mask-test" {
+					t.Error("incorrect JSON edit body")
 				}
 				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/stored.png"}]}`, request.Host)
 				return
@@ -844,18 +858,18 @@ func TestImageArchive(t *testing.T) {
 		t.Fatal("truncated WebP accepted", job)
 	}
 	t.Log("expired source recovered from owned result; valid WebP decoded and truncated WebP rejected")
+	paid := settings
+	paid.Public.ModelChannel.ModelCosts = []model.ModelCost{{Model: "gpt-image-2.6", Credits: 2}}
+	balance := func() float64 {
+		account, found, err := repository.GetUserByID(user.User.ID)
+		if err != nil || !found {
+			t.Fatal("test account missing", err)
+		}
+		return account.Credits
+	}
 	t.Run("workbench reliability", func(t *testing.T) {
-		paid := settings
-		paid.Public.ModelChannel.ModelCosts = []model.ModelCost{{Model: "gpt-image-2.6", Credits: 2}}
 		if _, err := repository.SaveSettings(paid, time.Now().Format(time.RFC3339)); err != nil {
 			t.Fatal(err)
-		}
-		balance := func() float64 {
-			account, found, err := repository.GetUserByID(user.User.ID)
-			if err != nil || !found {
-				t.Fatal("test account missing", err)
-			}
-			return account.Credits
 		}
 		wantBalance := balance()
 		request := httptest.NewRequest("POST", "/api/v1/canvas/image-tasks", nil)
@@ -868,6 +882,28 @@ func TestImageArchive(t *testing.T) {
 			t.Fatal("large request reached upload or wrong error", recorder.Code)
 		}
 		t.Log("oversized form rejected before body read")
+		for _, path := range []string{"/api/v1/images/edits", "/api/v1/canvas/image-tasks"} {
+			for _, test := range []struct{ input, want string }{
+				{`"image":""`, "参考图 1 为空"},
+				{`"images":[{"image_url":"data:image/png;base64,iVBORw0KGgo="}]`, "图片头无效"},
+				{`"contents":[{"parts":[{"inlineData":{"data":"AAAAIGZ0eXBhdmlm"}}]}]`, "格式不受支持"},
+				{`"image":["https://media.invalid/ref"],"prompt":"@图片2"`, "实际有 1 张"},
+			} {
+				body := `{"model":"gpt-image-2.6",` + test.input + "}"
+				if path == "/api/v1/canvas/image-tasks" {
+					body = `{"endpoint":"/images/edits","request":` + body + "}"
+				}
+				req := httptest.NewRequest("POST", path, strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer "+user.Token)
+				req.Header.Set("X-Model-Channel-ID", "fixture")
+				result := httptest.NewRecorder()
+				api.ServeHTTP(result, req)
+				if !strings.Contains(result.Body.String(), test.want) || edits.Load() != 0 || balance() != wantBalance {
+					t.Fatal(path, test.want, result.Body.String())
+				}
+			}
+		}
 		// 在获得连接前注入一次超时，后续请求通过真实 HTTP 传输。
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		dial := transport.DialContext
@@ -905,8 +941,9 @@ func TestImageArchive(t *testing.T) {
 				// 独立验证 HTTP 200 完整传输但 JSON 损坏的响应。
 				broken := paid.Private.Channels[0]
 				broken.ID = rand.Text()
-				paid.Private.Channels = []model.ModelChannel{broken}
-				if _, err := repository.SaveSettings(paid, time.Now().Format(time.RFC3339)); err != nil {
+				brokenSettings := paid
+				brokenSettings.Private.Channels = []model.ModelChannel{broken}
+				if _, err := repository.SaveSettings(brokenSettings, time.Now().Format(time.RFC3339)); err != nil {
 					t.Fatal(err)
 				}
 				channelID = broken.ID
@@ -1014,6 +1051,53 @@ func TestImageArchive(t *testing.T) {
 				check(result.Data.ID, "image", 640, 400)
 				t.Log("2 dials, 1 POST, preview timed out, 1 slow download archived and read back")
 			}
+		}
+	})
+	t.Run("direct edit disconnect", func(t *testing.T) {
+		if _, err := repository.SaveSettings(paid, time.Now().Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
+		before := balance()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		body := `{"model":"gpt-image-2.6","prompt":"cancel-edit","images":[{"url":"https://media.invalid/ref"}]}`
+		req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/v1/images/edits", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+user.Token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Model-Channel-ID", "fixture")
+		go func() {
+			if res, err := server.Client().Do(req); err == nil {
+				res.Body.Close()
+			}
+		}()
+		select {
+		case <-editStarted:
+			if balance() != before-2 {
+				t.Fatal("expected two credits reserved", before, balance())
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("edit did not reach upstream")
+		}
+		started := time.Now()
+		cancel()
+		select {
+		case <-editCancelled:
+			t.Log("upstream cancellation latency", time.Since(started))
+		case <-time.After(2 * time.Second):
+			t.Fatal("edit continued after disconnect")
+		}
+		for balance() != before && time.Since(started) < 2*time.Second {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if balance() != before {
+			t.Fatal("incorrect refund", before, balance())
+		}
+		t.Log("credits", before, before-2, balance())
+		if _, err := repository.SaveSettings(settings, time.Now().Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
 		}
 	})
 	t.Run("image channel failover", func(t *testing.T) {
@@ -1178,6 +1262,51 @@ func TestImageArchive(t *testing.T) {
 		archived, _, err := service.AdminCanvasImageFile(result.ID, 0)
 		if err != nil || !bytes.Equal(archived, data) {
 			t.Fatal("archived bytes differ from displayed result", err)
+		}
+	})
+	t.Run("upload rejection messages", func(t *testing.T) {
+		before := writes.Load()
+		for _, test := range []struct {
+			data []byte
+			want string
+		}{
+			{nil, "上传内容为空"},
+			{[]byte("broken"), "图片内容无效或已损坏"},
+			{original.Bytes()[:16], "图片内容无效或已损坏"},
+			{original.Bytes(), "ok"},
+		} {
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			part, err := form.CreateFormFile("file", "image.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write(test.data); err != nil {
+				t.Fatal(err)
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest("POST", "/api/v1/files", &body)
+			req.Header.Set("Authorization", "Bearer "+user.Token)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			response := httptest.NewRecorder()
+			api.ServeHTTP(response, req)
+			var result struct {
+				Code int
+				Msg  string
+				Data service.UploadedStorageObject
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Msg != test.want {
+				t.Fatal("wrong upload response", result.Msg, err)
+			}
+			if test.want != "ok" {
+				if result.Code != 1 || writes.Load() != before {
+					t.Fatal("invalid image persisted")
+				}
+			} else if result.Code != 0 || result.Data.ID == "" || result.Data.Bytes != int64(len(test.data)) {
+				t.Fatal("valid upload missing")
+			}
 		}
 	})
 	if os.Getenv("IMAGE_ARCHIVE_BROWSER_PASSWORD") != "" {

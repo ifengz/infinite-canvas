@@ -49,7 +49,41 @@ func AIImagesGenerations(w http.ResponseWriter, r *http.Request) {
 }
 
 func AIImagesEdits(w http.ResponseWriter, r *http.Request) {
-	proxyAIRequest(w, r, "/images/edits")
+	startedAt := time.Now()
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, imageTaskFormLimit))
+	if err != nil {
+		Fail(w, "无法读取改图请求，请检查文件或将请求压缩至 96 MiB 以内")
+		return
+	}
+	contentType := r.Header.Get("Content-Type")
+	var modelName string
+	if strings.HasPrefix(strings.ToLower(contentType), "multipart/form-data") {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if err := r.ParseMultipartForm(32 << 20); err != nil {
+			Fail(w, "改图表单格式无效")
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		modelName = url.Values(r.MultipartForm.Value).Get("model")
+		err = validateEditForm(r.MultipartForm)
+	} else {
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) != nil {
+			Fail(w, "改图请求格式无效")
+			return
+		}
+		modelName, _ = payload["model"].(string)
+		err = validateEditJSON(payload, "")
+	}
+	if err != nil {
+		Fail(w, err.Error())
+		return
+	}
+	if strings.TrimSpace(modelName) == "" {
+		Fail(w, "缺少模型名称")
+		return
+	}
+	proxyParsedAIRequest(w, r, "/images/edits", startedAt, body, contentType, modelName)
 }
 
 func AIChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -202,9 +236,9 @@ func proxyParsedAIRequest(w http.ResponseWriter, r *http.Request, path string, s
 		return
 	}
 	ctx := context.Background()
-	// 文本对话跟随客户端断开/停止取消上游，避免中转挂起时后台 goroutine 空等满渠道超时（默认 10 分钟）；
-	// 图片等计费媒体任务仍保持后台跑完，避免关闭页面后丢结果。
-	if r.Header.Get("X-Canvas-Node-Request") == "true" || ((path == "/chat/completions" || path == "/responses") && !imageTask) {
+	// 直接改图随客户端取消，已接单的画布请求使用自身的任务上下文。
+	directEdit := path == "/images/edits" && !imageTask
+	if directEdit || r.Header.Get("X-Canvas-Node-Request") == "true" || ((path == "/chat/completions" || path == "/responses") && !imageTask) {
 		ctx = r.Context()
 	}
 	if ctx.Err() != nil {
@@ -247,7 +281,7 @@ func proxyParsedAIRequest(w http.ResponseWriter, r *http.Request, path string, s
 		}
 	}
 	refund := sync.OnceFunc(func() {
-		if credits > 0 && ctx.Err() == nil {
+		if credits > 0 && (directEdit || ctx.Err() == nil) {
 			if err := service.RefundUserCredits(user.ID, modelName, credits, upstreamPath, canvasImageTaskID(w)); err != nil {
 				log.Printf("AI proxy refund credits failed: user=%s model=%s credits=%g err=%v", user.ID, modelName, credits, err)
 			} else if imageTask {

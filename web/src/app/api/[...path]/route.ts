@@ -31,6 +31,7 @@ async function proxy(request: NextRequest, context: RouteContext) {
     const apiBaseUrl = process.env.API_BASE_URL || "http://127.0.0.1:8080";
     const target = `${apiBaseUrl.replace(/\/$/, "")}/api/${path.map(encodeURIComponent).join("/")}${request.nextUrl.search}`;
     const hasBody = request.method !== "GET" && request.method !== "HEAD";
+    const cancelOnDisconnect = request.headers.get("X-Canvas-Node-Request") === "true" || path.join("/") === "v1/images/edits";
 
     try {
         const response = await fetch(target, {
@@ -42,7 +43,7 @@ async function proxy(request: NextRequest, context: RouteContext) {
             // Next.js App Router 默认可能缓存 GET fetch 结果，配置类接口必须实时，
             // 否则后台改完模型列表后用户端长时间不更新。
             cache: request.method === "GET" ? "no-store" : undefined,
-            signal: request.headers.get("X-Canvas-Node-Request") === "true" ? request.signal : undefined,
+            signal: cancelOnDisconnect ? request.signal : undefined,
         } as RequestInit & { duplex?: "half" });
 
         return new Response(response.body, {

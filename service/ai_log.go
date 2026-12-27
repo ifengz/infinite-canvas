@@ -2,9 +2,11 @@ package service
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -113,32 +115,45 @@ func SaveAICallLog(input AICallLogInput) {
 
 func ListAICallLogs(q model.Query) (model.AICallLogList, error) {
 	q.Normalize()
-	items, err := readAICallLogs()
+	files, err := aiLogFiles()
 	if err != nil {
 		return model.AICallLogList{}, err
 	}
-	if keyword := strings.ToLower(strings.TrimSpace(q.Keyword)); keyword != "" {
-		filtered := make([]model.AICallLog, 0, len(items))
-		for _, item := range items {
-			if aiLogMatchesKeyword(item, keyword) {
-				filtered = append(filtered, item)
-			}
+	keyword := strings.ToLower(strings.TrimSpace(q.Keyword))
+	var rows []aiLogRow
+	for _, file := range files {
+		matches, err := aiLogRows(file, keyword)
+		if err != nil {
+			return model.AICallLogList{}, err
 		}
-		items = filtered
+		rows = append(rows, matches...)
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].CreatedAt > items[j].CreatedAt
+	if q.Page-1 > len(rows)/q.PageSize {
+		return model.AICallLogList{Items: []model.AICallLog{}, Total: len(rows)}, nil
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		return rows[i].createdAt > rows[j].createdAt
 	})
-	total := len(items)
 	start := q.Offset()
-	if start >= total {
-		return model.AICallLogList{Items: []model.AICallLog{}, Total: total}, nil
+	page := rows[start:min(start+q.PageSize, len(rows))]
+	items := make([]model.AICallLog, len(page))
+	for i, row := range page {
+		file, err := os.Open(row.path)
+		if err != nil {
+			return model.AICallLogList{}, err
+		}
+		line := make([]byte, row.length)
+		_, err = file.ReadAt(line, row.offset)
+		file.Close()
+		if err != nil {
+			return model.AICallLogList{}, err
+		}
+		items[i], err = parseAICallLog(line)
+		if err != nil {
+			return model.AICallLogList{}, err
+		}
 	}
-	end := start + q.PageSize
-	if end > total {
-		end = total
-	}
-	return model.AICallLogList{Items: items[start:end], Total: total}, nil
+	return model.AICallLogList{Items: items, Total: len(rows)}, nil
 }
 
 func DeleteAICallLogsOlderThan(days int) (int, error) {
@@ -159,6 +174,7 @@ func DeleteAICallLogsOlderThan(days int) (int, error) {
 		if err := os.Remove(file); err != nil {
 			return removed, err
 		}
+		aiLogIndexes.Delete(file)
 		removed++
 	}
 	return removed, nil
@@ -257,46 +273,85 @@ func appendAICallLog(item model.AICallLog) error {
 	return nil
 }
 
-func readAICallLogs() ([]model.AICallLog, error) {
-	files, err := aiLogFiles()
-	if err != nil {
-		return nil, err
-	}
-	items := []model.AICallLog{}
-	for _, file := range files {
-		fileItems, err := readAICallLogFile(file)
-		if err != nil {
-			log.Printf("read ai call log file failed file=%s err=%v", file, err)
-			continue
-		}
-		items = append(items, fileItems...)
-	}
-	return items, nil
+// 按文件缓存行位置，列表只解析当页正文。全文搜索仍匹配格式化后的内容。
+type aiLogRow struct {
+	path, createdAt string
+	offset          int64
+	length          int
 }
 
-func readAICallLogFile(filePath string) ([]model.AICallLog, error) {
-	file, err := os.Open(filePath)
+type aiLogIndex struct {
+	info os.FileInfo
+	rows []aiLogRow
+}
+
+var aiLogIndexes sync.Map
+
+func aiLogRows(path, keyword string) ([]aiLogRow, error) {
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), aiLogScannerMax)
-	items := []model.AICallLog{}
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var item model.AICallLog
-		if err := json.Unmarshal([]byte(line), &item); err != nil {
-			continue
-		}
-		item.ResponseBody = normalizeAICallResponseLog(item.ResponseBody, item.Error)
-		item.Error = normalizeAICallErrorLog(item.Error, item.ResponseBody, nil)
-		items = append(items, item)
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
 	}
-	return items, scanner.Err()
+	if cached, ok := aiLogIndexes.Load(path); ok && keyword == "" {
+		index := cached.(aiLogIndex)
+		if info.Size() == index.info.Size() && info.ModTime().Equal(index.info.ModTime()) && os.SameFile(info, index.info) {
+			return index.rows, nil
+		}
+	}
+	var rows []aiLogRow
+	var start, offset int64
+	scanner := bufio.NewScanner(io.LimitReader(file, info.Size()))
+	scanner.Buffer(make([]byte, 64*1024), aiLogScannerMax)
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		advance, line, err := bufio.ScanLines(data, atEOF)
+		start = offset
+		offset += int64(advance)
+		return advance, line, err
+	})
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var header struct{ CreatedAt string }
+		if keyword == "" {
+			if err := json.Unmarshal(line, &header); err != nil {
+				return nil, err
+			}
+		} else {
+			item, err := parseAICallLog(line)
+			if err != nil {
+				return nil, err
+			}
+			if !aiLogMatchesKeyword(item, keyword) {
+				continue
+			}
+			header.CreatedAt = item.CreatedAt
+		}
+		rows = append(rows, aiLogRow{path, header.CreatedAt, start, len(line)})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if keyword == "" {
+		aiLogIndexes.Store(path, aiLogIndex{info, rows})
+	}
+	return rows, nil
+}
+
+func parseAICallLog(line []byte) (model.AICallLog, error) {
+	var item model.AICallLog
+	if err := json.Unmarshal(line, &item); err != nil {
+		return item, err
+	}
+	item.ResponseBody = normalizeAICallResponseLog(item.ResponseBody, item.Error)
+	item.Error = normalizeAICallErrorLog(item.Error, item.ResponseBody, nil)
+	return item, nil
 }
 
 func aiLogFiles() ([]string, error) {

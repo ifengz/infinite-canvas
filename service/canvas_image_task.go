@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -139,35 +141,72 @@ func IsImageChannelFailure(status int, message string) bool {
 		imageChannelFailureText.MatchString(message)
 }
 
-func ValidateImageReferences(prompts []string, images []*multipart.FileHeader) error {
+func ValidateImageReferences(prompts []string, images []*multipart.FileHeader, values []string) error {
+	count := len(images) + len(values)
 	for _, prompt := range prompts {
 		for _, match := range imageMention.FindAllStringSubmatch(prompt, -1) {
 			index, err := strconv.Atoi(match[1])
-			if err != nil || index < 1 || index > len(images) {
-				return fmt.Errorf("提示词引用了 %s，实际有 %d 张参考图，请重新选择", match[0], len(images))
+			if err != nil || index < 1 || index > count {
+				return fmt.Errorf("提示词引用了 %s，实际有 %d 张参考图，请重新选择", match[0], count)
 			}
 		}
 	}
 	for i, header := range images {
-		if header.Size == 0 {
-			return fmt.Errorf("参考图 %d 为空，请重新上传", i+1)
-		}
 		file, err := header.Open()
 		if err != nil {
 			return fmt.Errorf("参考图 %d 无法读取，请重新上传", i+1)
 		}
-		// 按文件内容识别格式而不看扩展名：上游会拒收 AVIF 等格式，只解码图片头避免整图解码。
-		// shortcut: 只拦截不转换，用户常遇到「格式不受支持」时再在前端上传处转成 PNG。
-		head := make([]byte, 512)
-		n, _ := io.ReadFull(file, head)
-		_, _, err = image.DecodeConfig(io.MultiReader(bytes.NewReader(head[:n]), file))
+		err = validateReferenceHeader(i+1, file)
 		file.Close()
-		if kind := http.DetectContentType(head[:n]); kind != "image/png" && kind != "image/jpeg" && kind != "image/gif" && kind != "image/webp" {
-			return fmt.Errorf("参考图 %d 的格式不受支持，请换成 PNG 或 JPG 后重试", i+1)
-		}
 		if err != nil {
-			return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", i+1)
+			return err
 		}
+	}
+	for i, value := range values {
+		index := len(images) + i + 1
+		value = strings.TrimSpace(value)
+		// 远程引用交给原渠道解析，预检不主动访问用户提供的网址。
+		if strings.HasPrefix(value, "https://") || strings.HasPrefix(value, "http://") {
+			u, err := url.Parse(value)
+			if err != nil || u.Hostname() == "" {
+				return fmt.Errorf("参考图 %d 地址无效，请重新上传", index)
+			}
+			continue
+		}
+		if strings.HasPrefix(value, "data:") {
+			_, encoded, ok := strings.Cut(value, ";base64,")
+			if !ok {
+				return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", index)
+			}
+			value = encoded
+		}
+		data, err := base64.StdEncoding.DecodeString(value)
+		if err != nil {
+			return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", index)
+		}
+		if err := validateReferenceHeader(index, bytes.NewReader(data)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateReferenceHeader(index int, file io.Reader) error {
+	var head [512]byte
+	n, err := io.ReadFull(file, head[:])
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return fmt.Errorf("参考图 %d 无法读取，请重新上传", index)
+	}
+	if n == 0 {
+		return fmt.Errorf("参考图 %d 为空，请重新上传", index)
+	}
+	switch http.DetectContentType(head[:n]) {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		if _, _, err := image.DecodeConfig(io.MultiReader(bytes.NewReader(head[:n]), file)); err != nil {
+			return fmt.Errorf("参考图 %d 图片头无效或已损坏，请重新上传", index)
+		}
+	default:
+		return fmt.Errorf("参考图 %d 的格式不受支持，请换成 PNG 或 JPG 后重试", index)
 	}
 	return nil
 }

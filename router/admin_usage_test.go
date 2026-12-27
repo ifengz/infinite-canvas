@@ -110,6 +110,10 @@ func TestAdminUsage(t *testing.T) {
 	if list.Total != len(images) {
 		t.Errorf("admin image history: %d, want %d", list.Total, len(images))
 	}
+	request("GET", "/api/admin/image-tasks?"+dates+"&page=2&pageSize=1", "", admin.Token, &list)
+	if len(list.Items) != 1 || list.Items[0].ID != "img-1999" || list.Total != len(images) {
+		t.Fatal("incorrect page for images with identical timestamps")
+	}
 	seen := map[string]bool{}
 	for page := 1; page <= 5; page++ {
 		var rows []model.CanvasImageTask
@@ -163,8 +167,28 @@ func TestAdminUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{"/chat/completions", "/images/generations"} {
+	for index, path := range []string{"/chat/completions", "/images/generations"} {
 		service.SaveAICallLog(service.AICallLogInput{Endpoint: path, Method: "POST", Model: "text", UserID: user.ID, UserDisplayName: user.Username, Status: 200, ResponseBody: `{"usage":{"credits":45}}`, Billing: &model.ModelChannelBilling{CostPath: "usage.credits", PointsPerCNY: 100}})
+		var logs model.AICallLogList
+		request("GET", "/api/admin/ai-logs?pageSize=1", "", admin.Token, &logs)
+		if logs.Total != index+1 || len(logs.Items) != 1 || !strings.Contains(logs.Items[0].ResponseBody, "credits") {
+			t.Fatal("log append or page contents missing")
+		}
+	}
+	var logs model.AICallLogList
+	request("GET", "/api/admin/ai-logs?keyword=GENERATIONS", "", admin.Token, &logs)
+	if logs.Total != 1 || len(logs.Items) != 1 || logs.Items[0].Endpoint != "/images/generations" {
+		t.Fatal("keyword filter returned incorrect log")
+	}
+	for _, endpoint := range []string{"ai-logs", "image-tasks"} {
+		var page struct {
+			Items []any
+			Total int
+		}
+		request("GET", "/api/admin/"+endpoint+"?page=9223372036854775807&pageSize=20", "", admin.Token, &page)
+		if page.Total == 0 || page.Items == nil || len(page.Items) != 0 {
+			t.Fatal(endpoint, "expected empty page with total", page.Total, len(page.Items))
+		}
 	}
 	var groups []model.UsageSummary
 	request("GET", "/api/admin/ai-logs?type=usage&"+dates, "", admin.Token, &groups)

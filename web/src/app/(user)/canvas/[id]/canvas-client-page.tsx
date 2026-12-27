@@ -2491,6 +2491,17 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const createImageFileNode = useCallback(async (file: File, position: Position, choosePanoramaImport = false, successMessage?: string) => {
         const hideLoading = message.loading("正在上传图片...", 0);
         try {
+            if (!file.size) throw new Error("上传内容为空");
+            // 存储层会为读不到尺寸的图片填默认值，先确认文件可解码。
+            const preview = new Image();
+            preview.src = URL.createObjectURL(file);
+            try {
+                await preview.decode();
+            } catch {
+                throw new Error("图片内容无效或已损坏");
+            } finally {
+                URL.revokeObjectURL(preview.src);
+            }
             const image = await uploadImage(file);
             if (choosePanoramaImport && image.width === image.height * 2) {
                 setPendingPanoramaImport({ image, title: file.name, position });
@@ -2500,8 +2511,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             if (successMessage) message.success(successMessage);
             return id;
         } catch (error) {
-            console.error("Upload image node failed:", error);
-            message.error("图片上传失败");
+            const invalid = error instanceof Error && ["上传内容为空", "图片内容无效或已损坏"].includes(error.message);
+            if (!invalid) console.error("Upload image node failed:", error);
+            const reason = invalid ? error.message : "图片上传失败";
+            message.error(reason);
         } finally {
             hideLoading();
         }

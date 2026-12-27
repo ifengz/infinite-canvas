@@ -83,9 +83,17 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(contentType, "multipart/form-data") {
 		info.model = readAIModelFromBody(body, contentType)
 		var payload map[string]any
-		if json.Unmarshal(body, &payload) == nil {
-			info.readOptions(func(path string) string { return readStringPath(payload, path) })
+		if json.Unmarshal(body, &payload) != nil || payload == nil {
+			Fail(w, "生图请求格式无效")
+			return
 		}
+		if endpoint == "/images/edits" {
+			if err := validateEditJSON(payload, prompt); err != nil {
+				Fail(w, err.Error())
+				return
+			}
+		}
+		info.readOptions(func(path string) string { return readStringPath(payload, path) })
 		info.count = readAIRequestCount(body, contentType, false)
 		info.summary = summarizeAIRequest(body, contentType)
 	}
@@ -711,6 +719,65 @@ func readCanvasTaskAIRequest(r *http.Request, fallbackEndpoint string, info *ima
 	return body, "application/json", endpoint, wrapper.Source, wrapper.NodeID, wrapper.SourceID, firstNonEmpty(wrapper.ClientTaskID, wrapper.TaskID), wrapper.Prompt, wrapper.ChannelID, wrapper.Feature, nil
 }
 
+func validateEditForm(form *multipart.Form) error {
+	var files []*multipart.FileHeader
+	var values []string
+	for _, key := range kieImageReferenceAliasKeys() {
+		files = append(files, form.File[key]...)
+		values = append(values, form.Value[key]...)
+	}
+	if len(files)+len(values) == 0 {
+		return errors.New("请添加参考图")
+	}
+	prompts := append(form.Value["prompt"], form.Value["_canvas_prompt"]...)
+	return service.ValidateImageReferences(prompts, files, values)
+}
+
+func validateEditJSON(payload map[string]any, prompt string) error {
+	prompts := []string{prompt, readStringPath(payload, "prompt"), readStringPath(payload, "_parameterTranslation.variables.prompt")}
+	var refs []string
+	translation, _ := payload["_parameterTranslation"].(map[string]any)
+	variables, _ := translation["variables"].(map[string]any)
+	for _, source := range []map[string]any{payload, variables} {
+		for _, key := range kieImageReferenceAliasKeys() {
+			value, exists := source[key]
+			if !exists {
+				continue
+			}
+			items, array := value.([]any)
+			if array && len(items) == 0 {
+				return errors.New("请添加参考图")
+			}
+			if !array {
+				items = []any{value}
+			}
+			for _, item := range items {
+				ref, _ := item.(string)
+				if obj, ok := item.(map[string]any); ok {
+					ref = firstNonEmpty(readStringPath(obj, "url"), readStringPath(obj, "image_url.url"), readStringPath(obj, "image_url"), readStringPath(obj, "b64_json"))
+				}
+				refs = append(refs, ref)
+			}
+		}
+	}
+	contents, _ := payload["contents"].([]any)
+	for _, content := range contents {
+		message, _ := content.(map[string]any)
+		parts, _ := message["parts"].([]any)
+		for _, part := range parts {
+			fields, _ := part.(map[string]any)
+			prompts = append(prompts, readStringPath(fields, "text"))
+			for _, key := range []string{"inlineData", "inline_data"} {
+				if _, exists := fields[key]; exists {
+					refs = append(refs, readStringPath(fields, key+".data"))
+				}
+			}
+		}
+	}
+	// APIMart 支持省略参考图转文生图，局部编辑的原图和选区另由 ImageEditMask 校验。
+	return service.ValidateImageReferences(prompts, nil, refs)
+}
+
 func stripCanvasTaskMultipartFields(raw io.Reader, contentType string, info *imageRequestInfo) ([]byte, string, map[string]string, error) {
 	_, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
@@ -741,7 +808,7 @@ func stripCanvasTaskMultipartFields(raw io.Reader, contentType string, info *ima
 		}
 	}
 	if endpoints := form.Value["_canvas_endpoint"]; info != nil && len(endpoints) > 0 && endpoints[0] == "/images/edits" {
-		if err := service.ValidateImageReferences(form.Value["prompt"], form.File["image"]); err != nil {
+		if err := validateEditForm(form); err != nil {
 			return nil, "", nil, err
 		}
 	}

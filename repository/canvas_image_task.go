@@ -213,11 +213,22 @@ func ListAdminCanvasImageTasks(q model.Query) ([]model.CanvasImageTask, int64, e
 	if err := tx.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
+	if int64(q.Page-1) > total/int64(q.PageSize) {
+		return []model.CanvasImageTask{}, total, nil
+	}
 	var tasks []model.CanvasImageTask
 	// 外链图（http/https）把原地址带回前端，让浏览器直连（可用缓存、不依赖服务器出网）；
 	// base64 内联图仍返回空，由缩略图接口在服务端缩放，避免整段 base64 进列表。
 	listSelect := append(append([]string{}, adminImageTaskListSelect...), "(CASE WHEN image_url LIKE 'http%' THEN image_url ELSE '' END) AS image_url")
-	err = tx.Select(listSelect).Order("created_at DESC, id DESC").Offset(q.Offset()).Limit(q.PageSize).Find(&tasks).Error
+	// 先分页再访问 image_url，避免排序时读取整表的内联图片。
+	const order = "created_at DESC, id DESC"
+	if db.Dialector.Name() == "sqlite" {
+		// SQLite 对双列排序可能选择全表扫描，显式按已有时间索引定位当页。
+		tx = tx.Table("canvas_image_tasks INDEXED BY idx_canvas_image_tasks_created_at")
+	}
+	page := tx.Select("id AS page_id").Order(order).Offset(q.Offset()).Limit(q.PageSize)
+	err = db.Model(&model.CanvasImageTask{}).Joins("JOIN (?) AS page ON page.page_id = canvas_image_tasks.id", page).
+		Select(listSelect).Order(order).Find(&tasks).Error
 	if err == nil && len(tasks) > 0 {
 		ids := make([]string, len(tasks))
 		byID := make(map[string]*model.CanvasImageTask, len(tasks))

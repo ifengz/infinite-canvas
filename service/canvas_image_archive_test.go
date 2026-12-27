@@ -277,7 +277,7 @@ func TestValidateUploadContent(t *testing.T) {
 		{"SVG 原样放行", "image/svg+xml", []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), false},
 	}
 	for _, item := range cases {
-		err := validateUploadContent(item.contentType, item.data)
+		err := validateUploadContent("", item.contentType, item.data)
 		if item.invalid && err == nil {
 			t.Fatalf("%s should be rejected", item.name)
 		}
