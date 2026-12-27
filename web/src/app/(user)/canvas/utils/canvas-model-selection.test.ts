@@ -72,6 +72,13 @@ test("prompt optimization uses promptModel when selectable and falls back to tex
         publicChannels: [{ id: "off", enabled: false, models: ["gpt-4o"] }, { id: "on", models: ["gpt-4o"] }],
     };
     assert.equal(canvasPromptModelConfig(disabledFirst).activeChannelId, "on");
+    const onlyDisabled = {
+        ...remote,
+        textModel: "gpt-4o",
+        promptModel: "only-off",
+        publicChannels: [{ id: "off", enabled: false, models: ["only-off"] }, { id: "on", models: ["gpt-4o"] }],
+    };
+    assert.deepEqual([canvasPromptModelConfig(onlyDisabled).model, canvasPromptModelConfig(onlyDisabled).activeChannelId], ["gpt-4o", "on"]);
 });
 
 test("only concurrent startup reads for the same session share a request", async () => {

@@ -21,7 +21,7 @@ export function canvasModelConfig(config: AiConfig, mode: CanvasGenerationMode, 
     const channelKey = `${mode}ChannelId` as const;
     const preferred = metadata?.channelId || config[channelKey];
     const channels = config.channelMode === "remote" ? config.publicChannels : normalizeLocalChannels(config);
-    const matches = channels.filter((channel) => channel.id && !isWorkflowProtocol(channel.protocol || "") && channel.models?.includes(model)
+    const matches = channels.filter((channel) => channel.id && !("enabled" in channel && channel.enabled === false) && !isWorkflowProtocol(channel.protocol || "") && channel.models?.includes(model)
         && modelMatchesCapability(model, mode, channel.protocol, channel.modelCapabilities));
     const activeChannelId = matches.length === 1 ? matches[0].id || "" : matches.some((channel) => channel.id === preferred) ? preferred : "";
     return { ...config, model, activeChannelId, [channelKey]: activeChannelId };

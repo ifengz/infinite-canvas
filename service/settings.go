@@ -842,7 +842,7 @@ func isAudioModelName(modelName string) bool {
 		return kind == "audio"
 	}
 	name := strings.ToLower(strings.TrimSpace(modelName))
-	for _, key := range []string{"audio", "tts", "speech", "voice", "music", "suno", "elevenlabs"} {
+	for _, key := range []string{"audio", "tts", "speech", "voice", "music", "sound", "elevenlabs", "suno", "lyrics", "vocal", "midi", "wav"} {
 		if strings.Contains(name, key) {
 			return true
 		}

@@ -146,9 +146,10 @@ export default function AdminSettingsPage() {
     const defaultModelOptions = useMemo(() => uniqueModels([...publicModels, ...channelModels]), [channelModels, publicModels]);
     // 拆图层下拉只列识别为拆层的模型，避免选到普通生图模型
     const layerModelOptions = useMemo(() => defaultModelOptions.filter(isLayerDecompositionModel), [defaultModelOptions]);
-    // 助手、提示词优化、音频下拉与画布实际可选模型保持同源（受可用模型与渠道手动分类约束）。
-    const textDefaultOptions = useMemo(() => filterChannelModelsByCapability(channels, "text", publicModels.length ? publicModels : undefined), [channels, publicModels]);
-    const audioDefaultOptions = useMemo(() => filterChannelModelsByCapability(channels, "audio", publicModels.length ? publicModels : undefined), [channels, publicModels]);
+    // 助手、提示词优化、音频下拉与后端启用普通渠道候选一致（过滤停用渠道，避免选中后被后端清空）。
+    const enabledNormalChannels = useMemo(() => channels.filter((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol)), [channels]);
+    const textDefaultOptions = useMemo(() => filterChannelModelsByCapability(enabledNormalChannels, "text", publicModels.length ? publicModels : undefined), [enabledNormalChannels, publicModels]);
+    const audioDefaultOptions = useMemo(() => filterChannelModelsByCapability(enabledNormalChannels, "audio", publicModels.length ? publicModels : undefined), [enabledNormalChannels, publicModels]);
     // 默认模型下拉带上来源渠道名，避免同名模型分不清是哪家渠道提供的。
     const modelSourceLabel = (model: string) => {
         const source = channels.find((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol) && (channel.models || []).includes(model));

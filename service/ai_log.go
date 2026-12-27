@@ -275,7 +275,7 @@ func appendAICallLog(item model.AICallLog) error {
 	return nil
 }
 
-// 按文件缓存行位置，列表只解析当页正文。全文搜索仍匹配格式化后的内容。
+// 按文件缓存行位置，列表只解析当页正文。全文搜索直接匹配原始字段，避免逐行格式化。
 type aiLogRow struct {
 	path, createdAt string
 	offset          int64

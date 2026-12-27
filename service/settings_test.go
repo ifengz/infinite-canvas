@@ -112,11 +112,11 @@ func TestBuildModelChannelURLZhipuV4(t *testing.T) {
 
 func TestNormalizePublicSettingOptionalModelDefaults(t *testing.T) {
 	channels := []model.ModelChannel{
-		{ID: "opencode", Enabled: true, Protocol: "openai", Models: []string{"deepseek-v4.1-flash", "gpt-6.1-terra", "tts-1", "my-synth"}, ModelCapabilities: map[string]string{"my-synth": "audio"}},
+		{ID: "opencode", Enabled: true, Protocol: "openai", Models: []string{"deepseek-v4.1-flash", "gpt-6.1-terra", "tts-1", "my-synth", "vocal-clone"}, ModelCapabilities: map[string]string{"my-synth": "audio"}},
 		{ID: "off", Enabled: false, Protocol: "openai", Models: []string{"disabled-text"}},
 	}
 	setting := model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{
-		AvailableModels:           []string{"deepseek-v4.1-flash", "gpt-6.1-terra", "my-synth"},
+		AvailableModels:           []string{"deepseek-v4.1-flash", "gpt-6.1-terra", "my-synth", "vocal-clone"},
 		DefaultAgentModel:         "deepseek-v4.1-flash",
 		DefaultAgentFallbackModel: "tts-1",
 		DefaultPromptModel:        "disabled-text",
@@ -126,9 +126,12 @@ func TestNormalizePublicSettingOptionalModelDefaults(t *testing.T) {
 	if got.DefaultAgentModel != "deepseek-v4.1-flash" || got.DefaultAudioModel != "my-synth" {
 		t.Fatalf("valid optional defaults changed: %+v", got)
 	}
-	// 音频模型不能当助手文本模型；已下线渠道或未发布进可用模型的模型不能留作默认值
+	// 音频模型不能当助手文本模型；已下线渠道或未发布进可用模型的模型不能留作默认值；词表与前端一致识别 vocal-clone
 	if got.DefaultAgentFallbackModel != "" || got.DefaultPromptModel != "" {
 		t.Fatalf("audio or unavailable model default should clear: %+v", got)
+	}
+	if !isAudioModelName("vocal-clone") || isTextModelName("vocal-clone") {
+		t.Fatal("vocal-clone must be classified as audio")
 	}
 	unpublished := setting.ModelChannel
 	unpublished.DefaultAudioModel = "tts-1"
