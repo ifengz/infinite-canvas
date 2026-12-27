@@ -65,6 +65,13 @@ test("prompt optimization uses promptModel when selectable and falls back to tex
     assert.equal(canvasPromptModelConfig({ ...remote, promptModel: "gpt-4o" }).activeChannelId, "new");
     assert.equal(canvasPromptModelConfig({ ...remote, promptModel: "gpt-image-2" }).model, "deepseek-chat");
     assert.equal(canvasPromptModelConfig(remote).model, "deepseek-chat");
+    const disabledFirst = {
+        ...remote,
+        promptModel: "gpt-4o",
+        textChannelId: "",
+        publicChannels: [{ id: "off", enabled: false, models: ["gpt-4o"] }, { id: "on", models: ["gpt-4o"] }],
+    };
+    assert.equal(canvasPromptModelConfig(disabledFirst).activeChannelId, "on");
 });
 
 test("only concurrent startup reads for the same session share a request", async () => {

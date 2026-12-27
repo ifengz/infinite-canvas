@@ -29,7 +29,8 @@ export function canvasModelConfig(config: AiConfig, mode: CanvasGenerationMode, 
 
 function textModelWithChannel(config: AiConfig, model: string): AiConfig {
     const channels = config.channelMode === "remote" ? config.publicChannels : normalizeLocalChannels(config);
-    const channelId = channels.find(item => item.id && !isWorkflowProtocol(item.protocol || "") && item.models?.includes(model))?.id || "";
+    const matches = channels.filter(item => item.id && !("enabled" in item && item.enabled === false) && !isWorkflowProtocol(item.protocol || "") && item.models?.includes(model));
+    const channelId = matches.find(item => item.id === config.textChannelId)?.id || matches[0]?.id || "";
     return canvasModelConfig(config, "text", { model, ...(channelId ? { channelId } : {}) });
 }
 
@@ -59,8 +60,8 @@ export function canvasDesignerModels(config: AiConfig): { current: AiConfig; fal
     const primary = resolve(config.agentModel);
     const current = primary ?? resolve(selected.model) ?? { ...selected, textModel: selected.model };
     const preferredFallback = resolve(config.agentFallbackModel);
-    let fallback = config.agentFallbackModel && preferredFallback?.model !== current.model ? preferredFallback : undefined;
-    if (!config.agentFallbackModel) {
+    let fallback = preferredFallback && preferredFallback.model !== current.model ? preferredFallback : undefined;
+    if (!fallback) {
         for (const id of models) {
             const candidate = resolve(id);
             if (candidate && candidate.model !== current.model) {

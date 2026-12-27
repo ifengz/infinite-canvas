@@ -49,6 +49,9 @@ test("designer falls back to text model when agent model is unset and auto-picks
 
     const exact = canvasDesignerModels({ ...config, agentModel: "vendor/deepseek-flash", agentFallbackModel: "gemini-3-flash" });
     assert.equal(exact.current.model, "gemini-3-flash");
+    assert.ok(exact.fallback && exact.fallback.model !== exact.current.model);
+    const unavailableFallback = canvasDesignerModels({ ...config, agentModel: "gemini-3-flash", agentFallbackModel: "missing-model" });
+    assert.ok(unavailableFallback.fallback && unavailableFallback.fallback.model !== unavailableFallback.current.model);
 });
 
 test("designer skips disabled channels and reports unavailable configured agent model", () => {
