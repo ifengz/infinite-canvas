@@ -12,8 +12,8 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -305,7 +305,46 @@ func normalizePublicSettingWithChannels(setting model.PublicSetting, channels []
 		}
 	}
 	setting.ModelChannel.DefaultModel = repairDefaultModel(setting.ModelChannel.DefaultModel, setting.ModelChannel.AvailableModels, isTextModelName)
+	// 渠道模型未读到时不校验，避免一次空列表保存把已设默认模型清空（同 DefaultLayerModel）。
+	if channelModels := enabledChannelModels(channels); len(channelModels) > 0 {
+		textOptions := channelModelsForCapability(channels, "text", isTextModelName)
+		audioOptions := channelModelsForCapability(channels, "audio", isAudioModelName)
+		if len(setting.ModelChannel.AvailableModels) > 0 {
+			textOptions = filterEnabledModels(textOptions, setting.ModelChannel.AvailableModels)
+			audioOptions = filterEnabledModels(audioOptions, setting.ModelChannel.AvailableModels)
+		}
+		setting.ModelChannel.DefaultAgentModel = optionalDefaultModel(setting.ModelChannel.DefaultAgentModel, textOptions)
+		setting.ModelChannel.DefaultAgentFallbackModel = optionalDefaultModel(setting.ModelChannel.DefaultAgentFallbackModel, textOptions)
+		setting.ModelChannel.DefaultPromptModel = optionalDefaultModel(setting.ModelChannel.DefaultPromptModel, textOptions)
+		setting.ModelChannel.DefaultAudioModel = optionalDefaultModel(setting.ModelChannel.DefaultAudioModel, audioOptions)
+	}
 	return setting
+}
+
+// optionalDefaultModel 校验可选默认模型：留空时保持留空，由前端按对应默认模型兜底；不在候选内则清空，不自动挑模型填入。
+func optionalDefaultModel(current string, options []string) string {
+	current = strings.TrimSpace(current)
+	if current != "" && slices.Contains(options, current) {
+		return current
+	}
+	return ""
+}
+
+// channelModelsForCapability 汇总已启用非工作流渠道中属于指定能力的模型，手动分类优先于模型名猜测。
+func channelModelsForCapability(channels []model.ModelChannel, capability string, match func(string) bool) []string {
+	models := []string{}
+	for _, channel := range channels {
+		if !channel.Enabled || isWorkflowChannelProtocol(channel.Protocol) {
+			continue
+		}
+		for _, name := range channel.Models {
+			kind, manual := channel.ModelCapabilities[name]
+			if (manual && kind == capability) || (!manual && match(name)) {
+				models = append(models, name)
+			}
+		}
+	}
+	return uniqueModelNames(models)
 }
 
 // DefaultModelPrices 预置的常用图片模型上游成本价（grsai 模型页公开 ¥/张标价）。
@@ -795,7 +834,20 @@ func isImageModelName(modelName string) bool {
 }
 
 func isTextModelName(modelName string) bool {
-	return AutoDLModelKind(modelName) != "audio" && !isImageModelName(modelName) && !isVideoModelName(modelName)
+	return AutoDLModelKind(modelName) != "audio" && !isImageModelName(modelName) && !isVideoModelName(modelName) && !isAudioModelName(modelName)
+}
+
+func isAudioModelName(modelName string) bool {
+	if kind := AutoDLModelKind(modelName); kind != "unsupported" {
+		return kind == "audio"
+	}
+	name := strings.ToLower(strings.TrimSpace(modelName))
+	for _, key := range []string{"audio", "tts", "speech", "voice", "music", "suno", "elevenlabs"} {
+		if strings.Contains(name, key) {
+			return true
+		}
+	}
+	return false
 }
 
 func isLayerDecompositionModelName(modelName string) bool {

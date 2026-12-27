@@ -41,6 +41,9 @@ export type AiConfig = {
     textModel: string;
     audioModel: string;
     layerModel: string;
+    agentModel: string;
+    agentFallbackModel: string;
+    promptModel: string;
     imageWorkflowRef?: WorkflowRef;
     videoWorkflowRef?: WorkflowRef;
     audioWorkflowRef?: WorkflowRef;
@@ -130,6 +133,9 @@ export const defaultConfig: AiConfig = {
     textModel: "",
     audioModel: "",
     layerModel: "",
+    agentModel: "",
+    agentFallbackModel: "",
+    promptModel: "",
     recentModels: [],
     audioVoice: "alloy",
     audioFormat: "mp3",
@@ -225,6 +231,9 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
             localChannels,
             models: normalizeModelList(modelChannels.flatMap((channel) => channel.models)),
             layerModel: isLayerDecompositionModel(config.layerModel) ? config.layerModel : "",
+            agentModel: "",
+            agentFallbackModel: "",
+            promptModel: "",
             publicChannels: modelChannel?.channels || [],
         };
     }
@@ -237,7 +246,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
     const fallbackModel = validDefault(modelChannel.defaultModel, textModels) || fallbackTextModel;
     const fallbackImageModel = validDefault(modelChannel.defaultImageModel, imageModels) || preferredModel(imageModels, isImageModelName) || imageModels[0] || "";
     const fallbackVideoModel = validDefault(modelChannel.defaultVideoModel, videoModels) || preferredModel(videoModels, isVideoModelName) || videoModels[0] || "";
-    const fallbackAudioModel = preferredModel(audioModels, isAudioModelName) || audioModels[0] || "";
+    const fallbackAudioModel = validDefault(modelChannel.defaultAudioModel || "", audioModels) || preferredModel(audioModels, isAudioModelName) || audioModels[0] || "";
     return {
         ...config,
         channelMode,
@@ -252,6 +261,9 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
         textModel: textModels.includes(config.textModel) ? config.textModel : fallbackTextModel || fallbackModel,
         audioModel: audioModels.includes(config.audioModel) ? config.audioModel : fallbackAudioModel,
         layerModel: validDefault(modelChannel.defaultLayerModel, models) || "",
+        agentModel: validDefault(modelChannel.defaultAgentModel || "", textModels),
+        agentFallbackModel: validDefault(modelChannel.defaultAgentFallbackModel || "", textModels),
+        promptModel: validDefault(modelChannel.defaultPromptModel || "", textModels),
         systemPrompt: "",
         systemPrompts: { ...defaultConfig.systemPrompts, ...(modelChannel.systemPrompts || {}) },
         publicChannels: modelChannel.channels || [],

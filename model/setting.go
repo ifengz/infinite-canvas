@@ -16,24 +16,24 @@ const (
 
 // ModelChannel 模型渠道配置。
 type ModelChannel struct {
-	ID           string          `json:"id"`
-	Protocol     string          `json:"protocol"`
-	Name         string          `json:"name"`
-	BaseURL      string          `json:"baseUrl"`
-	APIKey       string          `json:"apiKey"`
-	APIKeys      []string        `json:"apiKeys,omitempty"`
+	ID           string            `json:"id"`
+	Protocol     string            `json:"protocol"`
+	Name         string            `json:"name"`
+	BaseURL      string            `json:"baseUrl"`
+	APIKey       string            `json:"apiKey"`
+	APIKeys      []string          `json:"apiKeys,omitempty"`
 	Headers      map[string]string `json:"headers,omitempty"`
-	Models       []string        `json:"models"`
-	Weight       int             `json:"weight"`
-	Timeout      int             `json:"timeout"`
-	Enabled      bool            `json:"enabled"`
-	Remark       string          `json:"remark"`
-	UploadAPIKey string          `json:"uploadApiKey,omitempty"`
-	BridgeID     string          `json:"bridgeId,omitempty"`
-	ComfyMode    string          `json:"comfyMode,omitempty"`
-	ComfyURL     string          `json:"comfyUrl,omitempty"`
-	WorkflowDir  string          `json:"workflowDir,omitempty"`
-	Workflows    []WorkflowEntry `json:"workflows,omitempty"`
+	Models       []string          `json:"models"`
+	Weight       int               `json:"weight"`
+	Timeout      int               `json:"timeout"`
+	Enabled      bool              `json:"enabled"`
+	Remark       string            `json:"remark"`
+	UploadAPIKey string            `json:"uploadApiKey,omitempty"`
+	BridgeID     string            `json:"bridgeId,omitempty"`
+	ComfyMode    string            `json:"comfyMode,omitempty"`
+	ComfyURL     string            `json:"comfyUrl,omitempty"`
+	WorkflowDir  string            `json:"workflowDir,omitempty"`
+	Workflows    []WorkflowEntry   `json:"workflows,omitempty"`
 
 	ModelCapabilities    map[string]string    `json:"modelCapabilities,omitempty"`
 	ParameterTranslation string               `json:"parameterTranslation,omitempty"`
@@ -96,15 +96,15 @@ type WorkflowEntry struct {
 }
 
 type WorkflowSummary struct {
-	Provider   string          `json:"provider"`
-	Kind       string          `json:"kind"`
-	WorkflowID string          `json:"workflowId"`
-	Title      string          `json:"title"`
-	ShortName  string          `json:"shortName,omitempty"`
-	SortOrder  int             `json:"sortOrder,omitempty"`
-	Capability string          `json:"capability"`
-	Enabled    bool            `json:"enabled"`
-	Inputs     WorkflowInputs  `json:"inputs"`
+	Provider   string         `json:"provider"`
+	Kind       string         `json:"kind"`
+	WorkflowID string         `json:"workflowId"`
+	Title      string         `json:"title"`
+	ShortName  string         `json:"shortName,omitempty"`
+	SortOrder  int            `json:"sortOrder,omitempty"`
+	Capability string         `json:"capability"`
+	Enabled    bool           `json:"enabled"`
+	Inputs     WorkflowInputs `json:"inputs"`
 }
 
 // WorkflowInputs 工作流运行前需要用户提供的输入摘要，供前端在提交前弹出填写/涂抹面板。
@@ -158,21 +158,25 @@ type ModelPrice struct {
 
 // PublicModelChannelSetting 公开模型渠道配置。
 type PublicModelChannelSetting struct {
-	AvailableModels        []string                 `json:"availableModels"`
-	AvailableWorkflows     []string                 `json:"availableWorkflows"`
-	ModelCosts             []ModelCost              `json:"modelCosts"`
-	ModelPrices            []ModelPrice             `json:"modelPrices"`
-	ModelDescriptions      map[string]string        `json:"modelDescriptions,omitempty"`
-	Channels               []PublicModelChannelInfo `json:"channels"`
-	DefaultModel           string                   `json:"defaultModel"`
-	DefaultImageModel      string                   `json:"defaultImageModel"`
-	DefaultVideoModel      string                   `json:"defaultVideoModel"`
-	DefaultTextModel       string                   `json:"defaultTextModel"`
-	DefaultLayerModel      string                   `json:"defaultLayerModel"`
-	SystemPrompt           string                   `json:"systemPrompt"`
-	SystemPrompts          SystemPromptSetting      `json:"systemPrompts"`
-	AllowCustomChannel     *bool                    `json:"allowCustomChannel"`
-	AllowUserRemoteChannel *bool                    `json:"allowUserRemoteChannel"`
+	AvailableModels           []string                 `json:"availableModels"`
+	AvailableWorkflows        []string                 `json:"availableWorkflows"`
+	ModelCosts                []ModelCost              `json:"modelCosts"`
+	ModelPrices               []ModelPrice             `json:"modelPrices"`
+	ModelDescriptions         map[string]string        `json:"modelDescriptions,omitempty"`
+	Channels                  []PublicModelChannelInfo `json:"channels"`
+	DefaultModel              string                   `json:"defaultModel"`
+	DefaultImageModel         string                   `json:"defaultImageModel"`
+	DefaultVideoModel         string                   `json:"defaultVideoModel"`
+	DefaultTextModel          string                   `json:"defaultTextModel"`
+	DefaultLayerModel         string                   `json:"defaultLayerModel"`
+	DefaultAgentModel         string                   `json:"defaultAgentModel"`
+	DefaultAgentFallbackModel string                   `json:"defaultAgentFallbackModel"`
+	DefaultPromptModel        string                   `json:"defaultPromptModel"`
+	DefaultAudioModel         string                   `json:"defaultAudioModel"`
+	SystemPrompt              string                   `json:"systemPrompt"`
+	SystemPrompts             SystemPromptSetting      `json:"systemPrompts"`
+	AllowCustomChannel        *bool                    `json:"allowCustomChannel"`
+	AllowUserRemoteChannel    *bool                    `json:"allowUserRemoteChannel"`
 }
 
 type SystemPromptSetting struct {
@@ -230,8 +234,8 @@ type PublicLinuxDoAuthSetting struct {
 
 // PrivateSetting 私有配置。
 type PrivateSetting struct {
-	Channels       []ModelChannel          `json:"channels"`
-	ComfyUI        ComfyUISetting          `json:"comfyui"`
+	Channels       []ModelChannel        `json:"channels"`
+	ComfyUI        ComfyUISetting        `json:"comfyui"`
 	PromptSync     PromptSyncSetting     `json:"promptSync"`
 	ModelPriceSync ModelPriceSyncSetting `json:"modelPriceSync"`
 	AILog          AILogSetting          `json:"aiLog"`
@@ -271,26 +275,26 @@ type PrivateStorageSetting struct {
 }
 
 type StorageProvider struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	Type              string `json:"type"`
-	Endpoint          string `json:"endpoint"`
-	AllowPrivateNetwork bool `json:"allowPrivateNetwork,omitempty"`
-	Region            string `json:"region"`
-	Bucket            string `json:"bucket"`
-	BucketInHost      bool   `json:"bucketInHost,omitempty"`
-	AccessKeyID       string `json:"accessKeyId"`
-	SecretAccessKey   string `json:"secretAccessKey"`
-	PublicBaseURL     string `json:"publicBaseUrl"`
-	PathPrefix        string `json:"pathPrefix"`
-	Username          string `json:"username"`
-	Password          string `json:"password"`
-	Weight            int    `json:"weight"`
-	Enabled           bool   `json:"enabled"`
-	OwnerUserID       string `json:"ownerUserId"`
-	CapacityBytes     int64  `json:"capacityBytes"`
-	CapacityCheckedAt string `json:"capacityCheckedAt"`
-	CapacityExceeded  bool   `json:"capacityExceeded"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Type                string `json:"type"`
+	Endpoint            string `json:"endpoint"`
+	AllowPrivateNetwork bool   `json:"allowPrivateNetwork,omitempty"`
+	Region              string `json:"region"`
+	Bucket              string `json:"bucket"`
+	BucketInHost        bool   `json:"bucketInHost,omitempty"`
+	AccessKeyID         string `json:"accessKeyId"`
+	SecretAccessKey     string `json:"secretAccessKey"`
+	PublicBaseURL       string `json:"publicBaseUrl"`
+	PathPrefix          string `json:"pathPrefix"`
+	Username            string `json:"username"`
+	Password            string `json:"password"`
+	Weight              int    `json:"weight"`
+	Enabled             bool   `json:"enabled"`
+	OwnerUserID         string `json:"ownerUserId"`
+	CapacityBytes       int64  `json:"capacityBytes"`
+	CapacityCheckedAt   string `json:"capacityCheckedAt"`
+	CapacityExceeded    bool   `json:"capacityExceeded"`
 }
 
 type StorageCapacityCheckSetting struct {

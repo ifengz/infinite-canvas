@@ -13,7 +13,7 @@ import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 import { useAutoDLWorkflow } from "@/hooks/use-autodl-workflow";
 import { getAutoDLCapabilities, isAutoDLConfig } from "@/lib/autodl";
 import { defaultConfig, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
-import { canvasModelConfig, saveCanvasDefault } from "../utils/canvas-model-selection";
+import { canvasModelConfig, canvasPromptModelConfig, saveCanvasDefault } from "../utils/canvas-model-selection";
 import { editorMaxHeight } from "../utils/canvas-overlay";
 import { CreditSymbol, requestCreditCost } from "@/constant/credits";
 import { canPreparePromptDraft, shouldAttachCurrentImageToGeneration } from "../utils/canvas-prompt-optimization";
@@ -143,7 +143,7 @@ export function CanvasNodePromptPanel({ node, viewportSize, isRunning, onPromptC
         setPrompt(sourcePrompt);
     }, [node.id, sourcePrompt]);
 
-    const assistant = useMemo(() => canvasModelConfig(globalConfig, "text"), [globalConfig]);
+    const assistant = useMemo(() => canvasPromptModelConfig(globalConfig), [globalConfig]);
     const canPrepare = canPreparePromptDraft({
         isImageNode: node.type === CanvasNodeType.Image, hasImageContent, hasWorkflow: Boolean(workflowRef), generating, stopping: isStopping,
         channelMode: assistant.channelMode, model: assistant.model, modelCosts,

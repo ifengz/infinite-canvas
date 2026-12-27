@@ -14,41 +14,46 @@ import { buildNodeGenerationContext } from "../components/canvas-node-generation
 import { availableCanvasReferences, buildAllCanvasResourceReferences, remapPromptReferences } from "./canvas-resource-references";
 import { mediaPromptReferences, preservePromptReferences, promptIssue, togglePromptLine, visualPresets } from "./canvas-visual-prompt";
 
-test("designer prefers configured DeepSeek V4.1 and keeps the selected GPT version, endpoint and channel for fallback", () => {
+test("designer uses configured agent and fallback models, and keeps endpoint and channel for each", () => {
     const config: AiConfig = {
         ...defaultConfig, channelMode: "remote", apiMode: "responses", textModel: "gpt-4.1", textChannelId: "chat",
+        agentModel: "vendor/deepseek-v4.1-flash", agentFallbackModel: "gpt-4o",
         models: ["gpt-image-2", "gpt-4o", "gpt-4.1", "vendor/deepseek-v4.1-flash"],
         publicChannels: [
             { id: "chat", models: ["gpt-image-2", "gpt-4o", "gpt-4.1"] },
             { id: "primary", models: ["vendor/deepseek-v4.1-flash"] },
         ],
     };
-    const { current, fallback } = canvasDesignerModels(config);
+    const { current, fallback, notice } = canvasDesignerModels(config);
     assert.equal(current.model, "vendor/deepseek-v4.1-flash");
     assert.equal(current.textModel, current.model);
     assert.equal(current.apiMode, "chat");
     assert.equal(current.activeChannelId, "primary");
     assert.equal(current.textChannelId, "primary");
-    assert.equal(fallback?.model, "gpt-4.1");
+    assert.equal(fallback?.model, "gpt-4o");
     assert.equal(fallback?.textModel, fallback?.model);
     assert.equal(fallback?.textChannelId, "chat");
     assert.equal(fallback?.apiMode, "responses");
+    assert.equal(notice, undefined);
     assert.equal(config.textModel, "gpt-4.1");
 });
 
-test("官方 Flash 和带渠道前缀的别名都优先，备用助手排除语音和实时接口", () => {
-    for (const primary of ["deepseek-flash", "vendor/deepseek-flash", "deepseek-v4.1-flash"]) {
-        const models = ["gpt-4o-realtime-preview", "gpt-4o-audio-preview", primary, "gpt-6.1-terra"];
-        const selected = canvasDesignerModels({ ...defaultConfig, channelMode: "remote", models, publicChannels: [{ id: "one", models }] });
-        assert.equal(selected.current.model, primary);
-        assert.equal(selected.fallback?.model, "gpt-6.1-terra");
-        assert.equal(selected.notice, undefined);
-    }
+test("designer falls back to text model when agent model is unset and auto-picks a distinct fallback", () => {
+    const models = ["gpt-image-2", "gemini-3-flash", "deepseek-flash", "gpt-6.1-terra"];
+    const config = { ...defaultConfig, channelMode: "remote" as const, apiMode: "chat", textModel: "gemini-3-flash", models, publicChannels: [{ id: "one", models }] };
+    const blank = canvasDesignerModels(config);
+    assert.equal(blank.current.model, "gemini-3-flash");
+    assert.equal(blank.current.apiMode, "chat");
+    assert.ok(blank.fallback && blank.fallback.model !== blank.current.model);
+    assert.notEqual(blank.fallback?.model, "gpt-image-2");
+
+    const exact = canvasDesignerModels({ ...config, agentModel: "vendor/deepseek-flash", agentFallbackModel: "gemini-3-flash" });
+    assert.equal(exact.current.model, "gemini-3-flash");
 });
 
-test("designer skips disabled or ambiguous channels and never uses a drawing model for chat", () => {
+test("designer skips disabled channels and reports unavailable configured agent model", () => {
     const config: AiConfig = {
-        ...defaultConfig, channelMode: "remote", textModel: "deepseek-v4.1", textChannelId: "off",
+        ...defaultConfig, channelMode: "remote", textModel: "deepseek-v4.1", textChannelId: "off", agentModel: "deepseek-v4.1",
         models: ["deepseek-v4.1", "gpt-image-2", "gpt-4o"],
         publicChannels: [
             { id: "off", enabled: false, models: ["deepseek-v4.1"] },
@@ -60,10 +65,10 @@ test("designer skips disabled or ambiguous channels and never uses a drawing mod
     assert.ok(models.notice);
     assert.equal(models.fallback, undefined);
     config.publicChannels.push({ id: "one", models: ["deepseek-v4.1"] }, { id: "two", models: ["deepseek-v4.1"] });
-    assert.equal(canvasDesignerModels(config).current.model, "gpt-4o");
-    const primary = canvasDesignerModels({ ...config, textChannelId: "two", models: ["deepseek-v4.1", "gpt-image-2"] });
-    assert.equal(primary.current.activeChannelId, "two");
-    assert.equal(primary.fallback, undefined);
+    const resolved = canvasDesignerModels(config);
+    assert.equal(resolved.current.model, "deepseek-v4.1");
+    assert.equal(resolved.current.activeChannelId, "one");
+    assert.equal(resolved.notice, undefined);
 });
 
 test("localized color edits can omit the target color and preserve the full instruction", () => {

@@ -127,6 +127,8 @@ test("session cooldown skips failing primary until expiry or channel change", ()
         ...defaultConfig,
         channelMode: "remote" as const,
         textModel: "gpt-4o",
+        agentModel: "deepseek-v4.1",
+        agentFallbackModel: "gpt-4o",
         models: ["deepseek-v4.1", "gpt-4o"],
         publicChannels: [{ id: "all", models: ["deepseek-v4.1", "gpt-4o"] }],
     };

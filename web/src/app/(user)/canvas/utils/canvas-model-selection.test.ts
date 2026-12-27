@@ -5,7 +5,7 @@ import { fetchUserConfig } from "@/services/api/user-config";
 import { channelIdForActiveModel, defaultConfig, useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { CanvasNodeType } from "../types";
-import { canvasModelConfig, sameWorkflow, saveCanvasDefault, toolbarModelTarget } from "./canvas-model-selection";
+import { canvasModelConfig, canvasPromptModelConfig, sameWorkflow, saveCanvasDefault, toolbarModelTarget } from "./canvas-model-selection";
 
 const imageModel = "gpt-image-2.6";
 const config: AiConfig = {
@@ -57,6 +57,14 @@ test("text node overrides stay separate from creative assistant defaults", () =>
     const assistant = canvasModelConfig(config, "text");
     assert.deepEqual([node.model, node.activeChannelId], ["gpt-4o", "new"]);
     assert.deepEqual([assistant.model, assistant.activeChannelId], ["deepseek-chat", "old"]);
+});
+
+test("prompt optimization uses promptModel when selectable and falls back to textModel otherwise", () => {
+    const remote = { ...config, models: ["gpt-image-2", "gpt-image-2.6", "deepseek-chat", "gpt-4o"] };
+    assert.equal(canvasPromptModelConfig({ ...remote, promptModel: "gpt-4o" }).model, "gpt-4o");
+    assert.equal(canvasPromptModelConfig({ ...remote, promptModel: "gpt-4o" }).activeChannelId, "new");
+    assert.equal(canvasPromptModelConfig({ ...remote, promptModel: "gpt-image-2" }).model, "deepseek-chat");
+    assert.equal(canvasPromptModelConfig(remote).model, "deepseek-chat");
 });
 
 test("only concurrent startup reads for the same session share a request", async () => {

@@ -49,6 +49,10 @@ const emptySettings: AdminSettings = {
             defaultVideoModel: "",
             defaultTextModel: "",
             defaultLayerModel: "",
+            defaultAgentModel: "",
+            defaultAgentFallbackModel: "",
+            defaultPromptModel: "",
+            defaultAudioModel: "",
             systemPrompt: "",
             systemPrompts: { image: "", video: "", text: "", workflow: "", workflowAgent: "" },
             allowCustomChannel: true,
@@ -142,6 +146,9 @@ export default function AdminSettingsPage() {
     const defaultModelOptions = useMemo(() => uniqueModels([...publicModels, ...channelModels]), [channelModels, publicModels]);
     // 拆图层下拉只列识别为拆层的模型，避免选到普通生图模型
     const layerModelOptions = useMemo(() => defaultModelOptions.filter(isLayerDecompositionModel), [defaultModelOptions]);
+    // 助手、提示词优化、音频下拉与画布实际可选模型保持同源（受可用模型与渠道手动分类约束）。
+    const textDefaultOptions = useMemo(() => filterChannelModelsByCapability(channels, "text", publicModels.length ? publicModels : undefined), [channels, publicModels]);
+    const audioDefaultOptions = useMemo(() => filterChannelModelsByCapability(channels, "audio", publicModels.length ? publicModels : undefined), [channels, publicModels]);
     // 默认模型下拉带上来源渠道名，避免同名模型分不清是哪家渠道提供的。
     const modelSourceLabel = (model: string) => {
         const source = channels.find((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol) && (channel.models || []).includes(model));
@@ -546,7 +553,7 @@ export default function AdminSettingsPage() {
                                     </Col>
                                     <Col span={24} className="border-t border-[var(--ant-color-border-secondary)] pt-5">
                                         <Typography.Title level={5}>默认模型</Typography.Title>
-                                        <Typography.Paragraph type="secondary">仅对未自行选择模型的用户生效。</Typography.Paragraph>
+                                        <Typography.Paragraph type="secondary">基础默认仅对未自行选择模型的用户生效；助手与提示词优化模型对使用云端渠道的用户生效。</Typography.Paragraph>
                                         {defaultModelOptions.length === 0 ? (
                                             <Typography.Paragraph type="warning">{settingsLoaded ? "暂无可选模型，请在私有配置中启用渠道并选择模型。" : isLoading ? "正在读取设置…" : "设置未读取成功，请刷新或重新登录。"}</Typography.Paragraph>
                                         ) : null}
@@ -566,6 +573,18 @@ export default function AdminSettingsPage() {
                                             <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={layerModelOptions.length ? "自动识别" : "暂无拆层模型"} options={layerModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
                                         </Form.Item>
                                     </Col>
+                                    {[
+                                        { field: "defaultAudioModel", label: "音频", tooltip: "音频节点和 AI设计师 TTS 配音使用的模型；留空则自动识别可用语音模型", options: audioDefaultOptions, placeholder: "自动识别" },
+                                        { field: "defaultPromptModel", label: "提示词优化", tooltip: "图片/视频节点下方输入框的「优化提示词」和生图草稿优化使用的文本模型；留空则使用文本模型", options: textDefaultOptions, placeholder: "跟随文本模型" },
+                                        { field: "defaultAgentModel", label: "助手主模型", tooltip: "AI设计师 的需求规划、工具执行、成图看图检查、上下文总结统一使用的模型（不再固定 DeepSeek 优先）；留空则跟随用户文本模型", options: textDefaultOptions, placeholder: "跟随文本模型" },
+                                        { field: "defaultAgentFallbackModel", label: "助手备用模型", tooltip: "AI设计师 主模型限流/报错时切换及冷却期内使用的模型；留空则自动选择其他可用文本模型", options: textDefaultOptions, placeholder: "自动选择" },
+                                    ].map(({ field, label, tooltip, options, placeholder }) => (
+                                        <Col key={field} xs={24} md={12} xl={6}>
+                                            <Form.Item name={["public", "modelChannel", field]} label={label} tooltip={tooltip}>
+                                                <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={placeholder} options={options.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
+                                            </Form.Item>
+                                        </Col>
+                                    ))}
                                     <Col span={24} className="border-t border-[var(--ant-color-border-secondary)] pt-5 pb-3">
                                         <Typography.Title level={5}>用户权限</Typography.Title>
                                         {[

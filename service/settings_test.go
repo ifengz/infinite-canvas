@@ -71,8 +71,8 @@ func TestFetchAdminChannelModelsReportsArkPlanModelsUnsupported(t *testing.T) {
 
 	_, err := fetchAdminChannelModels(model.ModelChannel{
 		Protocol: "ark",
-		BaseURL: server.URL + "/api/plan/v3/contents/generations/tasks",
-		APIKey:  "test-key",
+		BaseURL:  server.URL + "/api/plan/v3/contents/generations/tasks",
+		APIKey:   "test-key",
 	})
 	if err == nil {
 		t.Fatal("expected unsupported /models error")
@@ -107,6 +107,34 @@ func TestBuildModelChannelURLZhipuV4(t *testing.T) {
 		if got != tt.want {
 			t.Fatalf("BuildModelChannelURL(%q, %q) = %q, want %q", tt.baseURL, tt.path, got, tt.want)
 		}
+	}
+}
+
+func TestNormalizePublicSettingOptionalModelDefaults(t *testing.T) {
+	channels := []model.ModelChannel{
+		{ID: "opencode", Enabled: true, Protocol: "openai", Models: []string{"deepseek-v4.1-flash", "gpt-6.1-terra", "tts-1", "my-synth"}, ModelCapabilities: map[string]string{"my-synth": "audio"}},
+		{ID: "off", Enabled: false, Protocol: "openai", Models: []string{"disabled-text"}},
+	}
+	setting := model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{
+		AvailableModels:           []string{"deepseek-v4.1-flash", "gpt-6.1-terra", "my-synth"},
+		DefaultAgentModel:         "deepseek-v4.1-flash",
+		DefaultAgentFallbackModel: "tts-1",
+		DefaultPromptModel:        "disabled-text",
+		DefaultAudioModel:         "my-synth",
+	}}
+	got := normalizePublicSettingWithChannels(setting, channels).ModelChannel
+	if got.DefaultAgentModel != "deepseek-v4.1-flash" || got.DefaultAudioModel != "my-synth" {
+		t.Fatalf("valid optional defaults changed: %+v", got)
+	}
+	// 音频模型不能当助手文本模型；已下线渠道或未发布进可用模型的模型不能留作默认值
+	if got.DefaultAgentFallbackModel != "" || got.DefaultPromptModel != "" {
+		t.Fatalf("audio or unavailable model default should clear: %+v", got)
+	}
+	unpublished := setting.ModelChannel
+	unpublished.DefaultAudioModel = "tts-1"
+	unpublished.AvailableModels = []string{"deepseek-v4.1-flash"}
+	if cleared := normalizePublicSettingWithChannels(model.PublicSetting{ModelChannel: unpublished}, channels).ModelChannel; cleared.DefaultAudioModel != "" {
+		t.Fatalf("model outside availableModels should clear, got %q", cleared.DefaultAudioModel)
 	}
 }
 
