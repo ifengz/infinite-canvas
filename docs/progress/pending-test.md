@@ -12,7 +12,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 - `web/src/services/image-storage.ts`：`uploadImage` 的 `UploadImageOptions` 新增 `requireServer`；为 true 时若未拿到服务端上传结果，直接抛出「服务端图片存储未就绪，请检查登录状态或稍后重试」，不再静默回退到浏览器本地 IndexedDB。
 - `web/src/app/(user)/canvas/utils/canvas-image-data.ts`：`storeMaskReference` 上传原图 PNG 与蒙版 PNG 均传 `requireServer: true`，保证局部编辑和助手 `edit_image_region` 产生的 `storageKey`、`maskStorageKey` 都是服务端 `server:` 键（跨设备/清缓存后重试仍能找回原图与选区）。
 - `web/src/services/api/image.ts` + `handler/canvas_task.go`：提交局部编辑任务时额外携带 `_canvas_edit_original_key` / `_canvas_edit_mask_key`（JSON 分支为顶层 `editOriginalKey`/`editMaskKey`）。后端沿用 `_canvas_` 剥离逻辑，不发给上游模型渠道；`CreateCanvasImageTask` 校验选区后将原图与蒙版的可下载地址写入任务 `request_body` JSON 的 `localEditOriginalUrl`、`localEditMaskUrl`（`/api/files/<id>/content`；`server:webdav:` 直连键或非 `server:` 键忽略）。不新增表字段、不在后端重复上传大图。
-- 已补 `handler/canvas_task_multipart_test.go` 单测覆盖：内部原图/蒙版及 storageKey 字段不进入上游请求体、任务摘要正确写入原图与蒙版 URL 且保留原摘要字段、非服务端文件键与 `server:webdav:` 键忽略（本机未安装 Go 工具链，未执行 go test，由用户构建测试）。
+- 已补 `handler/canvas_task_multipart_test.go` 单测覆盖：内部原图/蒙版及 storageKey 字段不进入上游请求体、任务摘要正确写入原图与蒙版 URL 且保留原摘要字段、非服务端文件键/`server:webdav:` 键/畸形键忽略并清除客户端预置的同名 URL 字段（本机未安装 Go 工具链，未执行 go test，由 CI 构建测试）。
 
 ### 待人工/E2E 验证项
 

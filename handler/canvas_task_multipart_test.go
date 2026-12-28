@@ -175,4 +175,19 @@ func TestLocalEditStorageKeysStayOutOfUpstreamAndEnterSummary(t *testing.T) {
 	if got := summarizeLocalEditStorageKeys(info.summary, "image:local", "server:webdav:abc"); got != info.summary {
 		t.Fatalf("non-server-file key should not add urls: %s", got)
 	}
+	if got := summarizeLocalEditStorageKeys(info.summary, "server:../evil", "server:bad key"); got != info.summary {
+		t.Fatalf("malformed server key should not add urls: %s", got)
+	}
+	forged := `{"files":[],"localEditOriginalUrl":"/api/files/fake/content","localEditMaskUrl":"/api/files/fake-mask/content"}`
+	cleaned := summarizeLocalEditStorageKeys(forged, "image:local", "server:webdav:abc")
+	parsedCleaned := map[string]any{}
+	if err := json.Unmarshal([]byte(cleaned), &parsedCleaned); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := parsedCleaned["localEditOriginalUrl"]; ok {
+		t.Fatalf("client-supplied original url was not removed: %s", cleaned)
+	}
+	if _, ok := parsedCleaned["localEditMaskUrl"]; ok {
+		t.Fatalf("client-supplied mask url was not removed: %s", cleaned)
+	}
 }

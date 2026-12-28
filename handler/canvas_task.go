@@ -22,6 +22,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -729,11 +730,15 @@ func readCanvasTaskAIRequest(r *http.Request, fallbackEndpoint string, info *ima
 func summarizeLocalEditStorageKeys(summary, originalKey, maskKey string) string {
 	originalURL := serverStorageObjectURL(originalKey)
 	maskURL := serverStorageObjectURL(maskKey)
-	if originalURL == "" && maskURL == "" {
-		return summary
-	}
 	values := map[string]any{}
 	if err := json.Unmarshal([]byte(summary), &values); err != nil {
+		return summary
+	}
+	_, hadOriginal := values["localEditOriginalUrl"]
+	_, hadMask := values["localEditMaskUrl"]
+	delete(values, "localEditOriginalUrl")
+	delete(values, "localEditMaskUrl")
+	if originalURL == "" && maskURL == "" && !hadOriginal && !hadMask {
 		return summary
 	}
 	if originalURL != "" {
@@ -749,12 +754,18 @@ func summarizeLocalEditStorageKeys(summary, originalKey, maskKey string) string 
 	return string(encoded)
 }
 
+var serverStorageObjectID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
 func serverStorageObjectURL(key string) string {
 	const prefix = "server:"
 	if !strings.HasPrefix(key, prefix) || strings.HasPrefix(key, "server:webdav:") {
 		return ""
 	}
-	return "/api/files/" + strings.TrimPrefix(key, prefix) + "/content"
+	id := strings.TrimPrefix(key, prefix)
+	if !serverStorageObjectID.MatchString(id) {
+		return ""
+	}
+	return "/api/files/" + id + "/content"
 }
 
 func validateEditForm(form *multipart.Form) error {
