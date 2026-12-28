@@ -6867,6 +6867,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onExecuteAction={executeAgentAction}
                     onCollapseStart={collapseAgentPanel}
                     onCollapse={unmountAssistant}
+                    open={agentPanel.open}
                     initialRequest={initialAgentRequest}
                     onInitialRequestConsumed={clearInitialAgentRequest}
                 />

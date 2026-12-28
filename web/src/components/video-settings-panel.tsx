@@ -422,10 +422,10 @@ export function normalizeVideoSizeValue(value: string) {
     return ["9:16", "2:3", "3:4"].includes(value) ? "720x1280" : "1280x720";
 }
 
-export function normalizeVideoResolutionValue(value: string) {
+export function normalizeVideoResolutionValue(value?: string | null) {
     if (value === "480p" || value === "low") return "480";
     if (value === "720p" || value === "auto" || value === "high" || value === "medium") return "720";
-    return value.replace(/p$/i, "") || "720";
+    return String(value || "").replace(/p$/i, "") || "720";
 }
 
 export function videoSizeForResolution(resolution: string, size: string) {

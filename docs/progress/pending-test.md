@@ -1787,3 +1787,12 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - **外部资源受限（受阻）**：KIE 超分线上未充值未测；Grsai 渠道的 `gemini-3-flash` 上游当前返回 `api.openai.com request error`（13:11 外部审计记录中即如此，属上游渠道问题而非代码 bug）。`defaultAgentFallbackModel` 真实上游失败回退未做注入（仅用浏览器单次模拟 429 覆盖）。
 - **按 `AGENTS.md` 明确排除**：算力点/扣点/退款金额口径不纳入生产验收；连续渠道故障触发冷却/熔断与直连断开核对供应商计费仅限隔离环境，不在线上共享渠道执行；未重复向线上发送裸 `/api/v1/images/edits` 的 AVIF 坏图探测（避免代理入口绕过预检产生上游消耗）；未做退出后用密码重登链路（使用既有有效会话与直链刷新验证）。
 - **顺带修复的一次测试遗留配置事故**：补验期间因测试写入把 `gemini-3-flash` 从 `Grsai.models` 移除且未还原，后端保存归一化随之将 `gemini-3-flash` 从开放列表剔除并导致请求返回「模型未开放」。已用 13:00 基线备份精确恢复：`Grsai.models` 12 项含 `gemini-3-flash`、`availableModels` 43 项含 `gemini-3-flash`、`defaultModel` 与 `defaultTextModel` 恢复 `gemini-3-flash`、4 个新 `default*` 恢复为 `""`，回读核对一致。
+
+## AI设计师面板两处线上补验缺陷修复
+
+- 修复不完整 `agentConfig` 打开面板整页报错：
+  - `video-settings-panel.tsx` `normalizeVideoResolutionValue` 入参兼容空值，`value.replace` 改为 `String(value || "")` 兜底；
+  - `canvas-assistant-composer.tsx` 的 `imageConfig`/`videoConfig` 对 `quality`/`size`/`vquality` 缺省值回退到 `effectiveConfig`（`videoSize`），不再把 `undefined` 覆盖到视频/图片设置组件。
+- 修复面板收起 500ms 动画窗口内重开卡死：
+  - `CanvasAssistantPanel` 新增 `open` prop（父组件传 `agentPanel.open`），内部用 `closeTimerRef` 持有收起定时器；`open` 重新为 `true` 时取消旧定时器并复位 `closing=false`（覆盖顶栏按钮、hash 跳转、右键交给AI设计师等所有重开入口），组件卸载时清理定时器。正常收起 500ms 卸载与 `agentPanel.open=false` 持久化逻辑不变。
+- 需实测（本地改完未跑构建）：用 API 建一块 `agentConfig` 仅含 `{"autoGenerateMedia":true}` 的测试画布（如复用 `ProdE2EWKUI01` 外的临时画布）打开画布点顶栏「Agent」展开面板，确认正常显示、画质与视频清晰度显示默认值而非空；在同一完整画布上点收起后立刻（<500ms 内）点 `Agent` 重开（以及收起后立即从其他入口触发打开），确认面板恢复展开不消失，等待 1 秒后面板仍在；随后正常点「收起对话」确认 500ms 后正常收起、`Agent` 入口按钮出现。

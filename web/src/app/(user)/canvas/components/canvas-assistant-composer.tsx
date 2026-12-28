@@ -81,8 +81,8 @@ export function CanvasAssistantComposer({
         contextUsage?.tokens, contextLimit,
         contextUsage && contextLimit ? Math.max(0, contextLimit - contextUsage.tokens) : undefined,
     ].map((value) => value == null ? "—" : value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 }));
-    const imageConfig = useMemo(() => ({ ...effectiveConfig, quality: agentConfig.imageQuality, size: agentConfig.imageSize }), [agentConfig.imageQuality, agentConfig.imageSize, effectiveConfig]);
-    const videoConfig = useMemo(() => ({ ...effectiveConfig, activeChannelId: effectiveConfig.videoChannelId || effectiveConfig.activeChannelId, vquality: agentConfig.videoQuality, size: agentConfig.videoSize }), [agentConfig.videoQuality, agentConfig.videoSize, effectiveConfig]);
+    const imageConfig = useMemo(() => ({ ...effectiveConfig, quality: agentConfig.imageQuality || effectiveConfig.quality, size: agentConfig.imageSize || effectiveConfig.size }), [agentConfig.imageQuality, agentConfig.imageSize, effectiveConfig]);
+    const videoConfig = useMemo(() => ({ ...effectiveConfig, activeChannelId: effectiveConfig.videoChannelId || effectiveConfig.activeChannelId, vquality: agentConfig.videoQuality || effectiveConfig.vquality, size: agentConfig.videoSize || effectiveConfig.videoSize }), [agentConfig.videoQuality, agentConfig.videoSize, effectiveConfig]);
     const promptReferences = useMemo(() => {
         const seen = new Set<string>();
         return [...(availableReferences || []), ...references.map(assistantToPromptReference)].filter((reference) => {

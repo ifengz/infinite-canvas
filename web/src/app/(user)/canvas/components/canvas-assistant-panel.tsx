@@ -118,6 +118,7 @@ type CanvasAssistantPanelProps = {
     onExecuteAction: (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void) => Promise<CanvasAgentToolResult>;
     onCollapseStart: () => void;
     onCollapse: () => void;
+    open: boolean;
     initialRequest?: { prompt: string; references: CanvasAssistantReference[]; skills: CanvasAgentSkillSelection[] } | null;
     onInitialRequestConsumed?: () => void;
 };
@@ -154,6 +155,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     onExecuteAction,
     onCollapseStart,
     onCollapse,
+    open,
     initialRequest,
     onInitialRequestConsumed,
 }: CanvasAssistantPanelProps) {
@@ -1000,10 +1002,18 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         document.addEventListener("mouseup", stop);
     };
 
+    const closeTimerRef = useRef<number | undefined>(undefined);
+    useEffect(() => {
+        if (!open) return;
+        window.clearTimeout(closeTimerRef.current);
+        setClosing(false);
+    }, [open]);
+    useEffect(() => () => window.clearTimeout(closeTimerRef.current), []);
     const collapse = () => {
         setClosing(true);
         onCollapseStart();
-        window.setTimeout(onCollapse, PANEL_MOTION_MS);
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = window.setTimeout(onCollapse, PANEL_MOTION_MS);
     };
 
     return (
