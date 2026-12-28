@@ -1,9 +1,11 @@
 "use client";
 
 import { createContext, type CSSProperties, memo, type ReactNode, type Ref, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
     History,
     Bot,
+    CirclePlay,
     Brain,
     ChevronRight,
     Clapperboard,
@@ -75,6 +77,7 @@ import { assistantToPromptReference, CanvasAssistantComposer } from "./canvas-as
 import { CanvasCodexConnectView } from "./canvas-codex-connect-view";
 import { CanvasPromptChipInput } from "./canvas-prompt-chip-input";
 
+const CanvasAgentGuide = dynamic(() => import("./canvas-agent-guide"), { ssr: false });
 const PANEL_MOTION_MS = 500;
 const PANEL_MOTION_SECONDS = PANEL_MOTION_MS / 1000;
 const ASSISTANT_NODE_TYPE_META = {
@@ -184,6 +187,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const [checkedChatIds, setCheckedChatIds] = useState<string[]>([]);
     const [deleteChatIds, setDeleteChatIds] = useState<string[]>([]);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [guideOpen, setGuideOpen] = useState(false);
     const [closing, setClosing] = useState(false);
     const [resizing, setResizing] = useState(false);
     const [composerReferenceIds, setComposerReferenceIds] = useState<string[]>([]);
@@ -1074,6 +1078,9 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         <Tooltip title="AI设计师设置">
                             <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<Settings2 className="size-4" />} onClick={() => setSettingsOpen(true)} />
                         </Tooltip>
+                        <Tooltip title="功能演示">
+                            <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<CirclePlay className="size-4" />} aria-label="观看 AI 设计师演示" onClick={() => setGuideOpen(true)} />
+                        </Tooltip>
                         <Tooltip title="收起对话">
                             <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<PanelRightClose className="size-4" />} disabled={pasting} onClick={collapse} />
                         </Tooltip>
@@ -1118,12 +1125,13 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                                     setPrompt([prompt, ...resolveReferences(ids).filter((ref) => !composerReferenceIds.includes(ref.id)).map((ref) => `@${ref.label}`), "请为所选素材规划三种设计方向，先给方案，不要生成。"].filter(Boolean).join(" "));
                                 }}>规划设计方案</Button>
                             ) : (
-                                <div className="mt-2 flex max-w-[264px] flex-col items-center">
-                                    <div className="text-[13px] leading-6" style={{ color: theme.node.muted }}>
-                                        <div>你放在画布上的图我都能看见</div>
-                                        <div>想做什么图、想改哪里，直接告诉我就行</div>
-                                    </div>
-                                    <div className="mt-5 grid w-full grid-cols-2 gap-2">
+                                    <div className="mt-2 flex max-w-[264px] flex-col items-center">
+                                        <div className="text-[13px] leading-6" style={{ color: theme.node.muted }}>
+                                            <div>你放在画布上的图我都能看见</div>
+                                            <div>想做什么图、想改哪里，直接告诉我就行</div>
+                                        </div>
+                                        <Button type="link" size="small" className="mt-1" icon={<CirclePlay className="size-3.5" />} onClick={() => setGuideOpen(true)}>看功能演示</Button>
+                                        <div className="mt-3 grid w-full grid-cols-2 gap-2">
                                         {[
                                             { label: "改字", text: "把图上的标题改成「新品上市」，其他地方都别动" },
                                             { label: "去字去线", text: "帮我把图上的多余文字和分割线去掉，产品本身别动" },
@@ -1316,6 +1324,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     }
                 >
                     <p className="text-sm opacity-60">将删除 {deleteChatIds.length} 条对话记录，此操作不可撤销</p>
+                </Modal>
+
+                <Modal title="AI 设计师 · 功能演示" open={guideOpen} onCancel={() => setGuideOpen(false)} width={860} footer={null} centered destroyOnHidden>
+                    {guideOpen && <CanvasAgentGuide onUse={() => setGuideOpen(false)} />}
                 </Modal>
             </motion.aside>
         </motion.div>
