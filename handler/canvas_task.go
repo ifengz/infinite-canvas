@@ -102,6 +102,7 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 			Fail(w, err.Error())
 			return
 		}
+		info.summary = summarizeLocalEditStorageKeys(info.summary, info.editOriginalKey, info.editMaskKey)
 	}
 	modelName := info.model
 	if strings.TrimSpace(modelName) == "" {
@@ -586,9 +587,10 @@ func runCanvasAudioTask(task model.CanvasAudioTask, user model.AuthUser, body []
 type mediaTaskKey struct{}
 
 type imageRequestInfo struct {
-	edit                          *service.ImageEditMask
+	edit                         *service.ImageEditMask
 	model, size, quality, summary string
-	count                         int
+	editOriginalKey, editMaskKey  string
+	count                        int
 }
 
 type canvasTaskRecorder struct {
@@ -699,6 +701,8 @@ func readCanvasTaskAIRequest(r *http.Request, fallbackEndpoint string, info *ima
 		ChannelID    string                 `json:"channelId"`
 		Feature      string                 `json:"feature"`
 		Edit         *service.ImageEditMask `json:"localEdit"`
+		EditOrigKey  string                 `json:"editOriginalKey"`
+		EditMaskKey  string                 `json:"editMaskKey"`
 		RequestBody  json.RawMessage        `json:"requestBody"`
 		Request      json.RawMessage        `json:"request"`
 	}
@@ -707,6 +711,8 @@ func readCanvasTaskAIRequest(r *http.Request, fallbackEndpoint string, info *ima
 	}
 	if info != nil {
 		info.edit = wrapper.Edit
+		info.editOriginalKey = wrapper.EditOrigKey
+		info.editMaskKey = wrapper.EditMaskKey
 	}
 	body := wrapper.RequestBody
 	if len(body) == 0 {
@@ -717,6 +723,38 @@ func readCanvasTaskAIRequest(r *http.Request, fallbackEndpoint string, info *ima
 	}
 	endpoint := firstNonEmpty(wrapper.Endpoint, fallbackEndpoint)
 	return body, "application/json", endpoint, wrapper.Source, wrapper.NodeID, wrapper.SourceID, firstNonEmpty(wrapper.ClientTaskID, wrapper.TaskID), wrapper.Prompt, wrapper.ChannelID, wrapper.Feature, nil
+}
+
+// 只记录服务端已上传的原图/选区 URL，不重复落图，便于后台回看当次底图与蒙版。
+func summarizeLocalEditStorageKeys(summary, originalKey, maskKey string) string {
+	originalURL := serverStorageObjectURL(originalKey)
+	maskURL := serverStorageObjectURL(maskKey)
+	if originalURL == "" && maskURL == "" {
+		return summary
+	}
+	values := map[string]any{}
+	if err := json.Unmarshal([]byte(summary), &values); err != nil {
+		return summary
+	}
+	if originalURL != "" {
+		values["localEditOriginalUrl"] = originalURL
+	}
+	if maskURL != "" {
+		values["localEditMaskUrl"] = maskURL
+	}
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		return summary
+	}
+	return string(encoded)
+}
+
+func serverStorageObjectURL(key string) string {
+	const prefix = "server:"
+	if !strings.HasPrefix(key, prefix) || strings.HasPrefix(key, "server:webdav:") {
+		return ""
+	}
+	return "/api/files/" + strings.TrimPrefix(key, prefix) + "/content"
 }
 
 func validateEditForm(form *multipart.Form) error {
@@ -807,6 +845,12 @@ func stripCanvasTaskMultipartFields(raw io.Reader, contentType string, info *ima
 				return nil, "", nil, err
 			}
 			delete(form.File, key)
+		}
+		if keys := form.Value["_canvas_edit_original_key"]; len(keys) > 0 {
+			info.editOriginalKey = keys[0]
+		}
+		if keys := form.Value["_canvas_edit_mask_key"]; len(keys) > 0 {
+			info.editMaskKey = keys[0]
 		}
 	}
 	if endpoints := form.Value["_canvas_endpoint"]; info != nil && len(endpoints) > 0 && endpoints[0] == "/images/edits" {

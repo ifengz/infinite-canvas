@@ -2,6 +2,9 @@ package handler
 
 import (
 	"bytes"
+	"encoding/json"
+	"image"
+	"image/png"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -104,4 +107,72 @@ func canvasTaskMultipartBody(t *testing.T, filename string, data []byte) ([]byte
 		t.Fatal(err)
 	}
 	return body.Bytes(), writer.FormDataContentType()
+}
+
+func TestLocalEditStorageKeysStayOutOfUpstreamAndEnterSummary(t *testing.T) {
+	var origBuf, maskBuf bytes.Buffer
+	_ = png.Encode(&origBuf, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	_ = png.Encode(&maskBuf, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+
+	var rawBody bytes.Buffer
+	writer := multipart.NewWriter(&rawBody)
+	for key, value := range map[string]string{
+		"model":                     "test-model",
+		"prompt":                    "edit",
+		"_canvas_edit_original_key": "server:orig-1",
+		"_canvas_edit_mask_key":     "server:mask-2",
+	} {
+		_ = writer.WriteField(key, value)
+	}
+	for field, data := range map[string][]byte{"_canvas_original": origBuf.Bytes(), "_canvas_mask": maskBuf.Bytes(), "image": []byte("marked")} {
+		part, err := writer.CreateFormFile(field, field+".png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write(data)
+	}
+	_ = writer.Close()
+
+	info := &imageRequestInfo{}
+	body, contentType, _, err := stripCanvasTaskMultipartFields(bytes.NewReader(rawBody.Bytes()), writer.FormDataContentType(), info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.edit == nil || info.editOriginalKey != "server:orig-1" || info.editMaskKey != "server:mask-2" || !bytes.Equal(info.edit.Original, origBuf.Bytes()) {
+		t.Fatalf("local edit payload lost keys or bytes: %+v", info)
+	}
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form, err := multipart.NewReader(bytes.NewReader(body), params["boundary"]).ReadForm(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer form.RemoveAll()
+	for _, key := range []string{"_canvas_original", "_canvas_mask"} {
+		if len(form.File[key]) != 0 {
+			t.Fatalf("upstream still has file %s", key)
+		}
+	}
+	for _, key := range []string{"_canvas_edit_original_key", "_canvas_edit_mask_key"} {
+		if len(form.Value[key]) != 0 {
+			t.Fatalf("upstream still has field %s", key)
+		}
+	}
+
+	summary := summarizeLocalEditStorageKeys(info.summary, info.editOriginalKey, info.editMaskKey)
+	parsed := map[string]any{}
+	if err := json.Unmarshal([]byte(summary), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed["localEditOriginalUrl"] != "/api/files/orig-1/content" || parsed["localEditMaskUrl"] != "/api/files/mask-2/content" {
+		t.Fatalf("summary urls wrong: %v", parsed)
+	}
+	if _, ok := parsed["files"]; !ok {
+		t.Fatalf("summary lost original fields: %v", parsed)
+	}
+	if got := summarizeLocalEditStorageKeys(info.summary, "image:local", "server:webdav:abc"); got != info.summary {
+		t.Fatalf("non-server-file key should not add urls: %s", got)
+	}
 }

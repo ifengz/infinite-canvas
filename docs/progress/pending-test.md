@@ -5,6 +5,22 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 局部编辑原图与蒙版强制服务端留档与可审计
+
+### 本轮变更
+
+- `web/src/services/image-storage.ts`：`uploadImage` 的 `UploadImageOptions` 新增 `requireServer`；为 true 时若未拿到服务端上传结果，直接抛出「服务端图片存储未就绪，请检查登录状态或稍后重试」，不再静默回退到浏览器本地 IndexedDB。
+- `web/src/app/(user)/canvas/utils/canvas-image-data.ts`：`storeMaskReference` 上传原图 PNG 与蒙版 PNG 均传 `requireServer: true`，保证局部编辑和助手 `edit_image_region` 产生的 `storageKey`、`maskStorageKey` 都是服务端 `server:` 键（跨设备/清缓存后重试仍能找回原图与选区）。
+- `web/src/services/api/image.ts` + `handler/canvas_task.go`：提交局部编辑任务时额外携带 `_canvas_edit_original_key` / `_canvas_edit_mask_key`（JSON 分支为顶层 `editOriginalKey`/`editMaskKey`）。后端沿用 `_canvas_` 剥离逻辑，不发给上游模型渠道；`CreateCanvasImageTask` 校验选区后将原图与蒙版的可下载地址写入任务 `request_body` JSON 的 `localEditOriginalUrl`、`localEditMaskUrl`（`/api/files/<id>/content`；`server:webdav:` 直连键或非 `server:` 键忽略）。不新增表字段、不在后端重复上传大图。
+- 已补 `handler/canvas_task_multipart_test.go` 单测覆盖：内部原图/蒙版及 storageKey 字段不进入上游请求体、任务摘要正确写入原图与蒙版 URL 且保留原摘要字段、非服务端文件键与 `server:webdav:` 键忽略（本机未安装 Go 工具链，未执行 go test，由用户构建测试）。
+
+### 待人工/E2E 验证项
+
+- 画布「局部编辑」弹窗涂选提交成功后，后台图片任务详情的 `requestBody` JSON 中包含非空 `localEditOriginalUrl` 与 `localEditMaskUrl`，浏览器打开能分别看到当次干净原图与黑/透明蒙版，且上游渠道请求 FormData 不含 `_canvas_original`、`_canvas_mask`、`_canvas_edit_original_key`、`_canvas_edit_mask_key`。
+- 助手 `edit_image_region` 局部编辑同样生成上述两个摘要 URL。
+- 局部编辑提交后画布节点 `metadata.references` 与 `maskStorageKey` 为 `server:` 开头；换浏览器或刷新重登后重试该局部编辑能正常找回原图与选区。
+- 模拟服务端存储未就绪时，局部编辑弹窗提示上传失败、不提交生成任务；助手返回工具失败信息而非静默落本地存储。
+
 ## AI 设计师待生成提示词侧栏确认卡片
 
 ### 本轮变更

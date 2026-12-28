@@ -50,6 +50,7 @@ export type UserStorageProvider = UserS3StorageProvider | UserWebDAVStorageProvi
 type UploadImageOptions = {
     localOnly?: boolean;
     token?: string;
+    requireServer?: boolean;
 };
 
 export type StorageConfig = {
@@ -388,6 +389,7 @@ export async function uploadImage(input: string | Blob, options: UploadImageOpti
     if (!options.localOnly) {
         const serverUpload = await maybeUploadImageToServer(blob, options.token);
         if (serverUpload) return serverUpload;
+        if (options.requireServer) throw new Error("服务端图片存储未就绪，请检查登录状态或稍后重试");
     }
     const storageKey = localFileKey("image", owner);
     await store.setItem(storageKey, blob);

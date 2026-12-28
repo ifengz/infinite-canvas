@@ -1274,12 +1274,16 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
     const request: RequestInit = translation ? {method:"POST",headers:translationHeaders(config,translation),body:JSON.stringify({endpoint:references.length ? "/images/edits" : "/images/generations",nodeId:options.nodeId || "",source:options.source || "canvas",sourceId:options.sourceId || "",clientTaskId:options.clientTaskId || "",feature:options.feature || "",prompt,request:translationBody(config,await imageTranslationInput(config,prompt,references,params))})} : await createCanvasImageTaskRequest({ ...config, count: "1", layerDecomposition }, prompt, references, params, options);
     if (prepared.edit) {
         const { original, mask } = prepared.edit;
+        const originalKey = references[0]?.storageKey || "";
+        const maskKey = references[0]?.maskStorageKey || "";
         if (request.body instanceof FormData) {
             request.body.set("_canvas_original", dataUrlToFile({ ...references[0], dataUrl: original }));
             request.body.set("_canvas_mask", dataUrlToFile({ ...references[0], dataUrl: mask }));
+            if (originalKey.startsWith("server:")) request.body.set("_canvas_edit_original_key", originalKey);
+            if (maskKey.startsWith("server:")) request.body.set("_canvas_edit_mask_key", maskKey);
         } else {
             const localEdit = { original: original.split(",")[1], mask: mask.split(",")[1] };
-            request.body = JSON.stringify({ ...JSON.parse(String(request.body)), localEdit });
+            request.body = JSON.stringify({ ...JSON.parse(String(request.body)), localEdit, editOriginalKey: originalKey, editMaskKey: maskKey });
         }
     }
     options.signal?.throwIfAborted();

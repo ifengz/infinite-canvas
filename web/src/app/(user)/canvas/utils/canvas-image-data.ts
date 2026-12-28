@@ -135,7 +135,7 @@ export async function storeMaskReference(source: string, mask: HTMLCanvasElement
         originalPng = canvas.toDataURL("image/png");
     }
     if (!isCurrent() || token !== useUserStore.getState().token) return null;
-    const uploads = await Promise.allSettled([uploadImage(originalPng, { token }), uploadImage(maskUrl, { token })]);
+    const uploads = await Promise.allSettled([uploadImage(originalPng, { token, requireServer: true }), uploadImage(maskUrl, { token, requireServer: true })]);
     const [imageUpload, maskUpload] = uploads;
     if (imageUpload.status === "rejected" || maskUpload.status === "rejected" || !isCurrent() || token !== useUserStore.getState().token) {
         const keys = uploads.flatMap(result => result.status === "fulfilled" ? [result.value.storageKey] : []);
