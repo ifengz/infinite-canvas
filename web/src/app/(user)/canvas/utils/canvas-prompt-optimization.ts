@@ -35,8 +35,9 @@ export function shouldAttachCurrentImageToGeneration(input: { behavior?: string;
     return !(input.behavior === "overwrite" && !input.isBatchRoot && input.hasImageInput && !isKIESeedreamLayerDecompositionModel(input.imageModel));
 }
 
-export function promptModelSupportsVision(model: string) {
+export function promptModelSupportsVision(model: string, visionModels: string[] = []) {
     const value = model.trim().toLowerCase();
+    if (visionModels.some(item => item.trim().toLowerCase() === value)) return true;
     return value === "mimo-v2.5" || /gpt-(?:4o|4\.1|5|6)|codex|(?:^|[\\/_-])o[134](?:[\\/_-]|$)|gemini|claude|qwen.*(?:vl|vision)|glm-4v|pixtral|llava|internvl|deepseek.*vl|vision/.test(value);
 }
 

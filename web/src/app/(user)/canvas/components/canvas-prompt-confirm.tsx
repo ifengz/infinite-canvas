@@ -49,7 +49,7 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
         ? [...image.inputs, image.current].filter(node => isCanvasImageNodeType(node.type) && node.metadata?.content)
         : []);
     const attached = useRef<{ dataUrl: string; roleLabel: string }[] | null>(null);
-    const canSeeImages = promptModelSupportsVision(config.model);
+    const canSeeImages = promptModelSupportsVision(config.model, config.visionModels);
     const canMaskEdit = images.length === 1 && images[0].id === image?.current.id;
     const maskEdit = forceMaskEdit || (canMaskEdit && (maskChoice ?? (result?.maskEdit === true)));
     const request = useRef<AbortController | null>(null);

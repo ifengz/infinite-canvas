@@ -26,6 +26,8 @@ test("current image attachment and vision checks match generation behavior", () 
     assert.equal(promptModelSupportsVision("codex-auto-review"), true);
     assert.equal(promptModelSupportsVision("gemini-3-flash"), true);
     assert.equal(promptModelSupportsVision("deepseek-v4.1"), false);
+    assert.equal(promptModelSupportsVision("deepseek-v4.1-flash", ["deepseek-v4.1-flash"]), true);
+    assert.equal(promptModelSupportsVision(" DeepSeek-V4.1-Flash ", ["deepseek-v4.1-flash"]), true);
 });
 
 test("uses only a single AI-provided target slot and a listed answer", () => {

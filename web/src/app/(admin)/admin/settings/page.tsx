@@ -40,6 +40,7 @@ const emptySettings: AdminSettings = {
     public: {
         modelChannel: {
             availableModels: [],
+            visionModels: [],
             availableWorkflows: [],
             modelCosts: [],
             modelPrices: [],
@@ -572,6 +573,11 @@ export default function AdminSettingsPage() {
                                     <Col xs={24} md={12} xl={6}>
                                         <Form.Item name={["public", "modelChannel", "defaultLayerModel"]} label="拆图层" tooltip="拆图层工具使用的模型；留空则由用户按渠道自动识别">
                                             <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={layerModelOptions.length ? "自动识别" : "暂无拆层模型"} options={layerModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
+                                        </Form.Item>
+                                    </Col>
+                                    <Col xs={24} md={12} xl={6}>
+                                        <Form.Item name={["public", "modelChannel", "visionModels"]} label="识图模型" tooltip="勾选的模型在提示词优化时附带图片；未勾选的模型按模型名自动判断">
+                                            <Select mode="multiple" maxTagCount="responsive" showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder="按模型名自动判断" options={textDefaultOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
                                         </Form.Item>
                                     </Col>
                                     {[
@@ -1390,6 +1396,7 @@ function normalizePublicSetting(setting: Partial<AdminSettings["public"]> = {}):
             ...emptySettings.public.modelChannel,
             ...(setting.modelChannel || {}),
             availableModels: setting.modelChannel?.availableModels || [],
+            visionModels: setting.modelChannel?.visionModels || [],
             availableWorkflows: setting.modelChannel?.availableWorkflows || [],
             modelCosts: normalizeModelCosts(setting.modelChannel?.modelCosts || []),
             modelPrices: setting.modelChannel?.modelPrices || [],

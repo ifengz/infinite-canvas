@@ -229,6 +229,7 @@ export type AdminModelChannel = {
 
 export type AdminPublicModelChannelSettings = {
     availableModels: string[];
+    visionModels: string[];
     availableWorkflows: string[];
     modelCosts: AdminModelCost[];
     modelPrices: AdminModelPrice[];

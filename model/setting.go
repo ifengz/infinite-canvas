@@ -159,6 +159,7 @@ type ModelPrice struct {
 // PublicModelChannelSetting 公开模型渠道配置。
 type PublicModelChannelSetting struct {
 	AvailableModels           []string                 `json:"availableModels"`
+	VisionModels              []string                 `json:"visionModels"`
 	AvailableWorkflows        []string                 `json:"availableWorkflows"`
 	ModelCosts                []ModelCost              `json:"modelCosts"`
 	ModelPrices               []ModelPrice             `json:"modelPrices"`

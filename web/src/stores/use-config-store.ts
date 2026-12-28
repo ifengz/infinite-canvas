@@ -44,6 +44,7 @@ export type AiConfig = {
     agentModel: string;
     agentFallbackModel: string;
     promptModel: string;
+    visionModels?: string[];
     imageWorkflowRef?: WorkflowRef;
     videoWorkflowRef?: WorkflowRef;
     audioWorkflowRef?: WorkflowRef;
@@ -136,6 +137,7 @@ export const defaultConfig: AiConfig = {
     agentModel: "",
     agentFallbackModel: "",
     promptModel: "",
+    visionModels: [],
     recentModels: [],
     audioVoice: "alloy",
     audioFormat: "mp3",
@@ -234,6 +236,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
             agentModel: "",
             agentFallbackModel: "",
             promptModel: "",
+            visionModels: [],
             publicChannels: modelChannel?.channels || [],
         };
     }
@@ -264,6 +267,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
         agentModel: validDefault(modelChannel.defaultAgentModel || "", textModels),
         agentFallbackModel: validDefault(modelChannel.defaultAgentFallbackModel || "", textModels),
         promptModel: validDefault(modelChannel.defaultPromptModel || "", textModels),
+        visionModels: modelChannel.visionModels || [],
         systemPrompt: "",
         systemPrompts: { ...defaultConfig.systemPrompts, ...(modelChannel.systemPrompts || {}) },
         publicChannels: modelChannel.channels || [],

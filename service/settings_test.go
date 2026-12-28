@@ -139,6 +139,14 @@ func TestNormalizePublicSettingOptionalModelDefaults(t *testing.T) {
 	if cleared := normalizePublicSettingWithChannels(model.PublicSetting{ModelChannel: unpublished}, channels).ModelChannel; cleared.DefaultAudioModel != "" {
 		t.Fatalf("model outside availableModels should clear, got %q", cleared.DefaultAudioModel)
 	}
+	vision := setting.ModelChannel
+	vision.VisionModels = []string{"deepseek-v4.1-flash", "disabled-text", "missing"}
+	if got := normalizePublicSettingWithChannels(model.PublicSetting{ModelChannel: vision}, channels).ModelChannel.VisionModels; !reflect.DeepEqual(got, []string{"deepseek-v4.1-flash"}) {
+		t.Fatalf("visionModels should keep enabled channel models only, got %v", got)
+	}
+	if got := normalizePublicSettingWithChannels(model.PublicSetting{}, channels).ModelChannel.VisionModels; got == nil || len(got) != 0 {
+		t.Fatalf("visionModels should default to empty slice, got %#v", got)
+	}
 }
 
 func TestNormalizePublicSettingKeepsDefaultLayerModel(t *testing.T) {

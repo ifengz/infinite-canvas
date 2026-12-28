@@ -235,6 +235,9 @@ func normalizePublicSettingWithChannels(setting model.PublicSetting, channels []
 	if setting.ModelChannel.AvailableModels == nil {
 		setting.ModelChannel.AvailableModels = []string{}
 	}
+	if setting.ModelChannel.VisionModels == nil {
+		setting.ModelChannel.VisionModels = []string{}
+	}
 	if setting.ModelChannel.AvailableWorkflows == nil {
 		setting.ModelChannel.AvailableWorkflows = []string{}
 	}
@@ -281,6 +284,7 @@ func normalizePublicSettingWithChannels(setting model.PublicSetting, channels []
 		setting.Auth.AllowRegister = &enabled
 	}
 	setting.ModelChannel.AvailableModels = filterEnabledModels(setting.ModelChannel.AvailableModels, enabledChannelModels(channels))
+	setting.ModelChannel.VisionModels = filterEnabledModels(setting.ModelChannel.VisionModels, enabledChannelModels(channels))
 	workflows := []string{}
 	for _, channel := range channels {
 		if !isWorkflowChannelProtocol(channel.Protocol) {
