@@ -4849,6 +4849,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         }
     }, [effectiveConfig, handleGenerateNode, message]);
 
+    const handleGenerateDraftNode = useCallback((nodeId: string, prompt: string) => handleGenerateNode(nodeId, "image", prompt), [handleGenerateNode]);
+
     const executeCanvasAgentAction = useCallback(
         async (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void): Promise<CanvasAgentToolResult> => {
             const args = action.arguments;
@@ -6858,6 +6860,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onFocusNode={focusNode}
                     onMaskEdit={openMaskEdit}
                     onProductImages={generateProductImages}
+                    connections={connections}
+                    onNodePromptChange={handleNodePromptChange}
+                    onGenerateDraftNode={handleGenerateDraftNode}
                     onSessionsChange={handleAssistantSessionsChange}
                     onAgentConfigChange={handleAgentConfigChange}
                     onPasteImage={pasteAssistantImage}

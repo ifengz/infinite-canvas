@@ -553,7 +553,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
             const failed = receipts.find(result => !result.ok);
             if (failed) return finish((receipts.some(result => result.submitted) ? "部分任务已提交。" : "") + (failed.message || "图片任务失败。"), "error");
             if (receipts.every(result => result.submitted === false)) {
-                return finish("已准备好待生成节点。定位后可以核对提示词并确认生成。", "waiting");
+                return finish("提示词已准备好，可在下方卡片核对或编辑后点击「确认生图」。", "waiting");
             }
             const ids = [...new Set(receipts.flatMap(result => Array.isArray(result.createdNodeIds)
                 ? result.createdNodeIds.filter((id): id is string => typeof id === "string") : []))];

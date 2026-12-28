@@ -5,6 +5,33 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## AI 设计师待生成提示词侧栏确认卡片
+
+### 本轮变更
+
+- 关闭「自动生成图片/视频/音频」（`autoGenerateMedia=false`）时，AI 设计师创建待生成图片节点后，不再只在侧栏显示「定位节点」链接引导去图片下方编辑框确认，而是直接在对应助手回复下方的会话流里渲染「待生成图片」卡片（`canvas-assistant-panel.tsx` 的 `AssistantDraftImageCard`）。
+- 卡片直接展示完整提示词（局部编辑草稿自动去掉内部蒙版前缀）、上游参考图缩略图（点击定位参考图）和状态；提供「编辑」（就地多行编辑，可取消）和「确认生图」（编辑态为「保存并生图」），保存同步写回节点 `metadata.prompt`，提交走页面现有 `handleGenerateNode` 链路，不再弹节点下方编辑框或二次 AI 提示词优化确认弹窗。
+- 提交后卡片随节点状态变为「生成中…」；节点产出成图后卡片自动收起（沿用消息底部「定位结果」定位）；失败且无图时卡片显示错误信息并提供「重新生成」。
+- 助手回复文案改为「提示词已准备好，可在下方卡片核对或编辑后点击「确认生图」。」；消息 `outputNodeIds` 不再仅限 `plan.task === "image"` 时写入，任何工具批次产出的图片节点都会挂到该条助手消息上（侧栏输入框上方的「图片待生成，定位节点」小链接保留作辅助定位）。
+- 卡片确认按钮加了同步 `submittingRef` 锁 + React `submitting` 状态双保险，防止同帧连点重复调用 `handleGenerateNode` 创建多笔任务。
+
+### 本地共享环境真实 E2E 与幂等实测（已通过）
+
+- **环境**：固定入口 `http://127.0.0.1:2325`（Next dev 代理至本机 8080 共享后端，共用共享库 `data/infinite-canvas.db`）；固定账号 `admin` 通过 `/login` 表单真实登录；关闭「自动生成图片/视频/音频」（设置弹窗 `role=switch` 实测 `aria-checked="false"`）；持久渠道 `walker-100`，文本模型 `codex-auto-review`、图片模型 `gpt-image-1.5`（任务记录与渠道核对一致），`modelCosts` 为空、积分流水全程 0。
+- **验收画布**：`AgentDraftCardE2E1228`（ID `8jSI8AwzDKImtSLNU7ADa`，保留未删）。证据与截图在 `.ego-tmp/draft-card-e2e/`（`04-scenario1-card-ready.png`、`07-settings-switch-verified.png`、`08-scenario2-card-with-ref.png`、`09-scenario2-generated.png`、`17-final-focused-node4.png`、`18-final-node3-region.png`、`final-summary.json` 等）。
+- **场景 1（文生图草稿 + 连点幂等）**：助手回复下方直接出现带完整提示词的卡片（状态「待确认」，按钮「编辑 / 确认生图」），未弹任何提示词优化确认弹窗；确认前后端该画布图片任务 **0 笔**、图片任务 POST **0 次**。对「确认生图」同帧连点 3 次 + 鼠标再连点 2 次（共 5 次触发），只产生 **1 个**后端任务（ID 唯一），任务 `client_image_task_kILWXsO1UnY7xmpVRl-94` 约 25 秒 `completed`，节点 `success` 出图，卡片自动收起。
+- **场景 2（改图草稿 + 参考图缩略图 + 编辑取消 + 保存并生图幂等）**：`edit_image` 草稿卡片正确显示上游参考图缩略图。编辑输入临时文字后点「取消」，卡片与后端节点 `prompt` 均未写入临时文字。再编辑成自定义提示词后同帧连点 4 次「保存并生图」，只发 **1 次**任务请求；后端任务 `prompt` 与节点 `metadata.prompt` **完全一致等于编辑后的文本**（不再带二次优化稿），原参考图节点未被覆盖，来源连线正确，成图后卡片收起。
+- **场景 3（局部区域修改 `edit_image_region` 草稿）**：卡片展示文本已自动剥离内部蒙版说明前缀（界面无 `IMAGE_MASK_EDIT_PROMPT_PREFIX` 字样），并带参考图缩略图。点「确认生图」后仅 1 个任务 `feature="局部编辑"`、`/images/edits` 完成（`client_image_task_l3MQaAvkZQ3czXw9pDgzs`），成图选区中心柠檬黄、区域外粉色杯身保持不变，节点 `success`，卡片收起。
+- **固定账号退出重登 + 直链 + 重登后继续生成**：
+  - 经「账户菜单 → 退出登录」退出后重新走 `/login` 表单登录 `admin`，用直链 `http://127.0.0.1:2325/canvas/8jSI8AwzDKImtSLNU7ADa` 打开：当时 3 张成图节点全部 `success` 且 `<img>` 真实解码完成、3 条连线、1 个会话消息完整，后端任务仍 3 笔无新增。
+  - 重登后在该画布继续对话生成第 4 张图（粉色马克杯加木杯垫），卡片「编辑」追加要求后点「保存并生图」，再刷新页面回读：最终 **4 个图片节点全部 `success` 且有图、3 条来源连线、14 条会话消息、后端恰好 4 个唯一任务且全部 `completed`**、积分流水 0，卡片均正常收起。
+- **E2E 过程中顺带修复的问题**：最初把 `handleGenerateDraftNode` 插在了 `handleGenerateNode` 声明之前导致画布 TDZ 白屏，已移到 `handleGenerateNode` 之后并实测画布正常加载。
+
+### 仍可补测的边角项
+
+- 浅色主题下卡片视觉核对（卡片全部使用 `canvasThemes` token，深色主题已实测清晰一致）。
+- 多张草稿同时处于待确认时的逐张/连续确认、极端渠道报错下卡片重试（当前已在正常链路实测幂等与状态流转）。
+
 ## 后台识图模型配置
 
 - 后台「系统设置 → 默认模型」新增「识图模型」多选（`visionModels`），保存后写入公开设置；仅保留启用渠道里存在的模型。

@@ -29,7 +29,7 @@ import {
     Video,
     X,
 } from "lucide-react";
-import { App, AutoComplete, Button, Dropdown, Modal, Segmented, Switch, Tooltip } from "antd";
+import { App, AutoComplete, Button, Dropdown, Input, Modal, Segmented, Switch, Tooltip } from "antd";
 import { motion } from "motion/react";
 import { nanoid } from "nanoid";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
@@ -65,12 +65,13 @@ import {
     type CanvasAssistantQuestion,
     type CanvasAssistantReference,
     type CanvasAssistantSession,
+    type CanvasConnection,
     type CanvasNodeData,
 } from "../types";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
 import { visibleCanvasImage } from "../utils/canvas-image-data";
 import { isReviewImage, wantsSkillReview } from "../utils/canvas-skill-review";
-import { imageToolSuggestion } from "@/lib/image-reference-prompt";
+import { IMAGE_MASK_EDIT_PROMPT_PREFIX, imageToolSuggestion } from "@/lib/image-reference-prompt";
 import { ProductImageAction } from "./product-image-action";
 import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, remapPromptReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
 import { assistantToPromptReference, CanvasAssistantComposer } from "./canvas-assistant-composer";
@@ -112,6 +113,9 @@ type CanvasAssistantPanelProps = {
     onFocusNode: (nodeId: string) => void;
     onMaskEdit: (node: CanvasNodeData, prompt: string) => void;
     onProductImages: (node: CanvasNodeData, prompts: string[]) => void;
+    connections: CanvasConnection[];
+    onNodePromptChange: (nodeId: string, prompt: string) => void;
+    onGenerateDraftNode: (nodeId: string, prompt: string) => Promise<{ ok?: boolean } | void>;
     onSessionsChange: (sessions: CanvasAssistantSession[], activeSessionId: string | null) => void;
     onAgentConfigChange: (patch: Partial<CanvasAgentConfig>) => void;
     onPasteImage: (file: File) => Promise<string | undefined>;
@@ -149,6 +153,9 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     onFocusNode,
     onMaskEdit,
     onProductImages,
+    connections,
+    onNodePromptChange,
+    onGenerateDraftNode,
     onSessionsChange,
     onAgentConfigChange,
     onPasteImage,
@@ -304,6 +311,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const draftImage = outputNodes.find(node => node?.type === CanvasNodeType.Image && !node.metadata?.content && (!node.metadata?.status || node.metadata.status === "idle"));
     const selectedImages = Array.from(selectedNodeIds, (id) => nodeById.get(id)).filter(isReviewImage);
     const reviewTargets = selectedImages.length ? selectedImages : finishedImages;
+    const draftActions = useMemo(() => ({ onPromptChange: onNodePromptChange, onGenerate: onGenerateDraftNode }), [onNodePromptChange, onGenerateDraftNode]);
     const previousImage = finishedImages.length === 1 && outputNodes.length === 1 ? finishedImages[0] : undefined;
     const selectedImage = selectedNodeIds.size === 1 ? selectedImages[0] : undefined;
     const followImage = selectedImage || (!selectedNodeIds.size ? previousImage : undefined);
@@ -857,7 +865,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         if (Array.isArray(result.createdNodeIds) && (result.ok || plan?.task === "image")) {
                             for (const id of result.createdNodeIds) if (typeof id === "string") group.push(id);
                             outputs = designerOutputIds(outputGroups.flat(), currentNodesRef.current);
-                            if (plan?.task === "image" && outputs.length) updateMessage(session.id, assistantId, { outputNodeIds: outputs });
+                            if (outputs.length) updateMessage(session.id, assistantId, { outputNodeIds: outputs });
                         }
                         return result;
                     }
@@ -1111,7 +1119,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             onDelete={(id) => setDeleteChatIds([id])}
                         />
                     ) : messages.length ? (
-                        <AssistantMessages messages={displayedMessages} nodeById={nodeById} onFocusNode={onFocusNode} onRetry={retryMessage} onSubmitChoice={!isRunning ? submit : undefined} onOpenConfig={() => openConfigDialog()} />
+                        <AssistantMessages messages={displayedMessages} nodeById={nodeById} connections={connections} onFocusNode={onFocusNode} onRetry={retryMessage} onSubmitChoice={!isRunning ? submit : undefined} onOpenConfig={() => openConfigDialog()} draftActions={draftActions} />
                     ) : (
                         <div className="flex h-full flex-col items-center justify-center px-8 text-center">
                             <div className="grid size-12 place-items-center rounded-2xl" style={{ background: theme.node.fill }}>
@@ -1428,7 +1436,89 @@ function AssistantChoiceCard({ questions, onSubmit }: { questions: CanvasAssista
     );
 }
 
-function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitChoice, onOpenConfig }: { messages: CanvasAssistantMessage[]; nodeById: ReadonlyMap<string, CanvasNodeData>; onFocusNode: (nodeId: string) => void; onRetry: (message: CanvasAssistantMessage) => void; onSubmitChoice?: (text: string) => Promise<void>; onOpenConfig: () => void }) {
+type DraftCardActions = { onPromptChange: (nodeId: string, prompt: string) => void; onGenerate: (nodeId: string, prompt: string) => Promise<{ ok?: boolean } | void> };
+const AssistantDraftActionsContext = createContext<DraftCardActions>({ onPromptChange: () => {}, onGenerate: async () => {} });
+
+const AssistantDraftImageCard = memo(function AssistantDraftImageCard({ node, connections, onFocusNode }: { node: CanvasNodeData; connections: CanvasConnection[]; onFocusNode: (nodeId: string) => void }) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const nodeById = useContext(AssistantNodeMapContext);
+    const actions = useContext(AssistantDraftActionsContext);
+    const { message: appMessage } = App.useApp();
+    const prompt = node.metadata?.prompt || "";
+    const displayPrompt = prompt.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX) ? prompt.slice(IMAGE_MASK_EDIT_PROMPT_PREFIX.length) : prompt;
+    const [editing, setEditing] = useState(false);
+    const [draftText, setDraftText] = useState(displayPrompt);
+    const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
+    const references = useMemo(() => {
+        const ids = connections.filter(link => link.toNodeId === node.id).map(link => link.fromNodeId);
+        return ids.map(id => nodeById.get(id)).filter((item): item is CanvasNodeData => Boolean(item && isCanvasImageNodeType(item.type) && item.metadata?.content));
+    }, [connections, node.id, nodeById]);
+    const status = node.metadata?.status || "idle";
+    const busy = submitting || status === "loading" || status === "stopping";
+    const failed = !busy && status === "error";
+
+    const generate = async () => {
+        if (submittingRef.current || busy) return;
+        const text = (editing ? draftText : displayPrompt).trim();
+        if (!text) return void appMessage.warning("请先填写提示词");
+        submittingRef.current = true;
+        setSubmitting(true);
+        try {
+            if (editing && text !== displayPrompt.trim()) actions.onPromptChange(node.id, text);
+            const result = await actions.onGenerate(node.id, text);
+            if (result && result.ok === false) return;
+            setEditing(false);
+        } catch (error) {
+            appMessage.error(error instanceof Error ? error.message : "提交生成失败");
+        } finally {
+            submittingRef.current = false;
+            setSubmitting(false);
+        }
+    };
+
+    return (
+        <section className="w-full overflow-hidden rounded-xl border" style={{ background: theme.node.panel, borderColor: theme.node.stroke, "--draft-card-hover": theme.toolbar.itemHover } as CSSProperties} aria-label="待生成图片">
+            <div className="px-3 pt-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="min-w-0 truncate font-medium" title={node.title}>{node.title || "待生成图片"}</span>
+                    <span className="flex shrink-0 items-center gap-1 opacity-60">
+                        {busy ? <><LoaderCircle className="size-3 motion-safe:animate-spin" />生成中…</> : failed ? "生成失败" : "待确认"}
+                    </span>
+                </div>
+                {references.length ? (
+                    <div className="mt-2 flex items-center gap-1.5 overflow-x-auto">
+                        {references.slice(0, 5).map(ref => (
+                            <button key={ref.id} type="button" title={`参考图：${ref.title || "图片"}（点击定位）`} onClick={() => onFocusNode(ref.id)} className="size-10 shrink-0 cursor-pointer overflow-hidden rounded-md border" style={{ borderColor: theme.node.stroke }}>
+                                <img src={ref.metadata?.content} alt={ref.title || "参考图"} className="size-full object-cover" />
+                            </button>
+                        ))}
+                    </div>
+                ) : null}
+                <div className="py-2" onKeyDown={event => event.stopPropagation()} onKeyUp={event => event.stopPropagation()}>
+                    {editing ? (
+                        <Input.TextArea autoFocus autoSize={{ minRows: 2, maxRows: 8 }} value={draftText} disabled={busy} onChange={event => setDraftText(event.target.value)} />
+                    ) : (
+                        <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-5 opacity-85">{displayPrompt || "（未填写提示词）"}</p>
+                    )}
+                    {failed && node.metadata?.errorDetails ? <p className="mt-1 text-xs text-red-500">{node.metadata.errorDetails}</p> : null}
+                </div>
+            </div>
+            <div className="flex border-t" style={{ borderColor: theme.node.stroke }}>
+                {editing ? (
+                    <button type="button" disabled={busy} className="h-9 flex-1 cursor-pointer bg-transparent text-xs hover:bg-[var(--draft-card-hover)] disabled:cursor-default disabled:opacity-40" style={{ color: theme.node.text }} onClick={() => { setDraftText(displayPrompt); setEditing(false); }}>取消</button>
+                ) : (
+                    <button type="button" disabled={busy} className="h-9 flex-1 cursor-pointer bg-transparent text-xs hover:bg-[var(--draft-card-hover)] disabled:cursor-default disabled:opacity-40" style={{ color: theme.node.text }} onClick={() => { setDraftText(displayPrompt); setEditing(true); }}>编辑</button>
+                )}
+                <button type="button" disabled={busy} className="h-9 flex-1 cursor-pointer border-l bg-transparent text-xs font-medium hover:bg-[var(--draft-card-hover)] disabled:cursor-default disabled:opacity-40" style={{ borderColor: theme.node.stroke, color: theme.node.text }} onClick={() => void generate()}>
+                    {editing ? "保存并生图" : failed ? "重新生成" : "确认生图"}
+                </button>
+            </div>
+        </section>
+    );
+});
+
+function AssistantMessages({ messages, nodeById, connections, draftActions, onFocusNode, onRetry, onSubmitChoice, onOpenConfig }: { messages: CanvasAssistantMessage[]; nodeById: ReadonlyMap<string, CanvasNodeData>; connections: CanvasConnection[]; draftActions: DraftCardActions; onFocusNode: (nodeId: string) => void; onRetry: (message: CanvasAssistantMessage) => void; onSubmitChoice?: (text: string) => Promise<void>; onOpenConfig: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const copyText = useCopyText();
     const markdownComponents = useMemo<Components>(() => ({
@@ -1460,11 +1550,15 @@ function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitC
 
     return (
         <AssistantNodeMapContext.Provider value={nodeById}>
+            <AssistantDraftActionsContext.Provider value={draftActions}>
             {messages.map((message) => {
                 const submitChoice = message.role === "assistant" && message === messages.at(-1)
                     && (message.status === "waiting" || message.status === "success") ? onSubmitChoice : undefined;
                 const questions = submitChoice ? message.questions : undefined;
                 const running = message.status === "thinking" || message.status === "running";
+                const draftImages = !running && message.role === "assistant"
+                    ? (message.outputNodeIds ?? []).map(id => nodeById.get(id)).filter((item): item is CanvasNodeData => Boolean(item && item.type === CanvasNodeType.Image && !item.metadata?.content))
+                    : [];
                 const reasoning = message.reasoning?.trim();
                 const showSkills = message.skillsSelected ?? Boolean(message.skills?.length && !sameSkillSelections(message.skills, previousUserSkills));
                 if (message.role === "user") previousUserSkills = message.skills || [];
@@ -1516,9 +1610,15 @@ function AssistantMessages({ messages, nodeById, onFocusNode, onRetry, onSubmitC
                                 {message.role === "assistant" && message.text === AGENT_CONFIG_HINT ? <Button size="small" style={{ borderColor: theme.node.stroke }} icon={<Settings2 className="size-3.5" />} onClick={onOpenConfig}>去配置</Button> : null}
                             </div>
                         ) : null}
+                        {draftImages.length ? (
+                            <div className="flex w-full flex-col gap-2">
+                                {draftImages.map(node => <AssistantDraftImageCard key={node.id} node={node} connections={connections} onFocusNode={onFocusNode} />)}
+                            </div>
+                        ) : null}
                     </div>
                 );
             })}
+            </AssistantDraftActionsContext.Provider>
         </AssistantNodeMapContext.Provider>
     );
 }
