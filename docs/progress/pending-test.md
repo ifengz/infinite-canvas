@@ -1730,3 +1730,60 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - 胶囊下方新增装饰性小插画条（3 个几何小图卡 + 「+2」虚线框 + 文案「点一张画布上的图，告诉我怎么改」），纯展示，不读取画布图片、随明暗主题背景色适配。
 - 需实测（用户主观确认）：深浅主题观感、点击画布真实图片切换为「已选 N 张图片」引导；点击胶囊后的实际对话出图（本次仅改静态文案与引导，未消耗生产模型额度做生成）。
 - v1.1.19 生产验收（入口 `http://192.168.1.4:2325`，容器镜像 `ghcr.io/ifengz/infinite-canvas:v1.1.19`，容器内 VERSION=v1.1.19，/api/health 200）：固定 `admin` 账号沿用有效会话（`/api/auth/me` 200，未重输密码），直链打开 `ProdE2EUIHMGNP2`（http://192.168.1.4:2325/canvas/ProdE2EUIHMGNP2）确认 7 个节点与原对话记录均保留；点「新对话」后空状态副标题、4 胶囊、几何小插画条与新 placeholder 全部展示正常、排版干净无溢出；点击「改字」「换底色」分别填入对应话术并聚焦输入框、发送按钮由禁用变为可用，节点数保持 7。脱敏截图留档 `.ego-tmp/prod-v1119-empty-state.png`、`prod-v1119-pill-clicked.png`。
+
+## 近一周提交补测：生产 v1.1.19 线上 E2E 补验（多会话并行）
+
+- 环境与边界：生产入口 `http://192.168.1.4:2325`（v1.1.19）。主要使用固定 `admin` 账号既有有效会话；AI 设计师真实对话组为避开 admin 文本模型上游维护与并发改配置干扰，另建独立普通测试账号（模型固定 `gpt-6.1-terra` 与 `gpt-image-2.6-sunburst`，渠道 `Chatgpt订阅`），用标签页内局部 localStorage 钩子隔离登录态，未覆盖 admin 的浏览器登录态。全程未测扣点/算力点，未在生产渠道人为制造故障，未改用户原有画布；所有测试专用画布均保留未删除。各组详细逐项记录与截图在本机 `.ego-tmp/week-e2e/{models,canvas-ui,perf,media,agent3}/result.md`。
+
+### 生产补验通过项
+
+- **生产构建性能、PS 弹窗与导演台拒绝**（`7f4fecc` / `dc2652f` / `4a10698`）：
+  - 100 节点混排画布（50 图 + 50 文本 + 30 连线）直链打开到全部挂载中位 **658.5ms**（开发基线 862ms），50 图只对应 3 次真实图片网络请求（其余缓存复用）。跨 40% 轻量阈值缩放帧间隔中位 **16.6ms**、P95 **25.6ms**，平移中位 **16.7ms**。
+  - PS 弹窗首开首像素 **105.3ms**（256 小图）/ **90.9ms**（460 图）/ **150.6ms**（1536×1024 大图），5 次重开中位 **31.5ms**（目标 ≤80ms）；A/B/A 切图中心像素精确匹配无串图。
+  - 打开含 base64 画布后 1 秒内立即改文本与拖动位置，自动保存落库后异步转存未覆盖修改，刷新回读一致。
+  - 生产模式下首页与 `/canvas` 导航无「AI 导演台」入口，直达 `/3d`、`/3d/modeling` 均显示「导演台仅供开发环境管理员试用」拒绝提示且无渲染入口。
+  - 保留画布：`ProdE2EWKPERF01`、`ProdE2EWKPERF03`、`ProdE2EWKPERF04`。
+- **画布本地交互、拼接、上传提示与快捷键**（`dc2652f` / `64dc389` / `e71aee2` / `c543d1b` / 快捷键隔离）：
+  - 网格排列行列对齐、撤销/重做恢复；多图拼接 2000×2000 结果与独立图层/PSD 图层正确且 0 模型任务；空白右键菜单项、「全选」「查看全部节点」「重置视图（回 100%）」正常。
+  - 双图对比分割线拖动、交换左右、200% 同步缩放平移、双击分割线回中 50%（保留当前缩放偏移）符合代码设计，Esc 正常关闭。
+  - PS 弹窗内 Ctrl+Z / Delete 不影响画布、Esc 关闭后画布 Delete/Ctrl+Z 恢复生效。
+  - 画布拖拽混合上传：正常 PNG + 0 字节 + 伪装 PNG 混合时正常图新增节点、失败项 0 新增；单独失败弹具体文案「上传内容为空」「图片内容无效或已损坏」（非笼统「操作失败」）；刷新后保留节点 ID 一致。
+  - 滚轮非整数步长连滚缩放单调不回弹、鼠标锚点稳定、动画中点「重置视图」立即取消残留插值；100% 缩放下约 6px 偏差吸附、11px 不吸附、按住 Alt 不吸附。「图片已失效」占位在刷新后稳定显示。本组 0 生图任务。
+  - 保留画布：`ProdE2EWKUI01`、`ProdE2EWKUI02`。
+- **默认模型配置路由、过滤与后台记录**（`3b76770` / `45ec729` / `29f3684` / `4a10698`）：
+  - 后台 4 个新默认下拉展示与 `模型 · 渠道名` 标签正常；后端对非法模型名、能力不符（文本填音频）与非空音频默认在候选为空时均正确清空为 `""`。
+  - `defaultPromptModel` 设为 `gpt-6.1-terra` 后图片「优化提示词」真实请求 `model=gpt-6.1-terra`（渠道 `Chatgpt订阅`），恢复 `""` 后回退文本模型。
+  - 助手主模型设 `gpt-6.1-terra` 时真实对话路由到该模型并返回正常回复；主模型 429 回退用浏览器单次模拟 429 验证（0 真实上游故障注入），请求切到 `gpt-6.1-terra` 并提示「已切换至 gpt-6.1-terra」后正常回复。
+  - 停用渠道过滤：`gemiaude`（停用）不在新下拉来源标签中出现（同模型标签均显示启用渠道 `Chatgpt订阅`）。
+  - `image-tasks` / `ai-logs` / `ai-logs?type=usage` 分页页 1/2 无交叉、超大页码空数组保留 total；关键词检索耗时未见退化；`ProConfigProvider` 移入后台布局后 `users`/`prompts`/`skills`/`assets` 等后台页与明暗主题渲染正常。
+  - 保留画布：`ProdE2EWKMOD01`。
+- **AI 设计师真实对话与工具执行**（`06025cc` / `7e05b03` / `cb7bb0f` / `ed361d6` / `e71aee2`，隔离普通账号 + `gpt-6.1-terra`，7/7 通过）：
+  - 视野定位跨轮看图：同名 4 色块图中问右上角答出 **B / 蓝**，追问左下角答出 **C / 绿**，两轮 0 生图、原节点未变。
+  - 指代不明（4 张同名候选无选择说「把那张图改成黑白的」）：AI 先提问澄清，确认前 `image-tasks` 提交为 0。
+  - 只写提示词：请求带目标参考图（`imageParts:1`）并给出提示词文本，0 生图任务。
+  - 生图节点标题与执行真实性：生成 1 张图（`gpt-image-2.6-sunburst` 约 11s completed）节点标题保留为 **`E2E圆环图标`**；图片未完成时未虚报完成，成图后看图检查返回符合要求；整页刷新后成图保留且 0 新增任务。全组真实生图仅这 1 笔。
+  - 流式「停止」：点击后 **113ms** 恢复为发送按钮，后续同会话下一轮对话正常回复；AI 设计师输入框内 Backspace / Ctrl+Z 不穿透到画布删除或撤销（画布节点数不变）。
+  - 保留画布：`http://192.168.1.4:2325/canvas/WkAgent33opp2z`。
+- **2.5 图片模型非原移除渠道出图**（线上配置调整遗留）：
+  - `gpt-image-2.5-flare` 在 `Chatgpt订阅`（非移除渠道）出图成功，12.92s，1536×1024，归档 `ready`，后台归属渠道核对正确。
+  - `gpt-image-2.5-sunburst` 在 `ZhongYi`（非移除渠道）出图成功，21.73s，1254×1254，归档 `ready`；3 笔测试任务在后台任务表各仅 1 条记录，无重复入库。
+  - 首选 `Relaycore` 的一笔 `sunburst`（任务 `media-sunburst-relaycore-001`）最终落态 **`failed`**，错误为「生图渠道响应未接收完整：请求超时（已收到 1033974 字节）」——上游响应不完整超时，服务端超时收尾正常判失败且全程仅 1 笔任务未重发（同模型在 `ZhongYi` 正常出图，归因为该笔上游慢/中断而非代码 bug）。
+
+### 本次补验新发现的代码缺陷（未修复，待确认修复）
+
+1. **不完整 `agentConfig` 展开 AI 设计师导致整页 Next.js 报错（P1）**
+   - 现象与报错：点击顶栏「Agent」展开面板时，整页变为 `<html id="__next_error__">` 的 Next.js 全局报错页「This page couldn't load」，不是浏览器进程崩溃。捕获异常为 `Uncaught TypeError: Cannot read properties of undefined (reading 'replace')`。
+   - 根因链：`canvas-client-page.tsx:602-603` 仅在 `agentConfig` 为 `null` 时补全 `imageQuality`/`videoQuality` 等默认值；当 `agentConfig` 为非空对象但缺字段（如只含 `autoGenerateMedia`）时合并结果里 `videoQuality` 为 `undefined`，`canvas-assistant-composer.tsx:85` 用 `vquality: agentConfig.videoQuality` 覆盖了 `effectiveConfig.vquality`，传入 `video-settings-panel.tsx:16` `normalizeVideoResolutionValue` 执行 `value.replace(/p$/i, "")` 抛错（同文件 `normalizeResolutionToken` 用的是 `String(value || "")` 有兜底）。
+   - 生产真实影响面（`sqlite3 -readonly` 只读统计）：64 个未删除画布中 8 个命中该不完整 `agentConfig` 条件，逐行核对全部为测试脚本用 API 写入的 `ProdE2E...` 测试画布，真实用户 UI 创建画布当前 0 个命中；但一旦遇到导入/API/旧字段不完整的 `agentConfig` 就会整页报错。
+   - 最小修复建议：`video-settings-panel.tsx:16` 改为 `String(value || "").replace(/p$/i, "") || "720"`；同时 `canvas-assistant-composer.tsx:84-85` 的 `vquality`/`quality`/`size` 用 `|| effectiveConfig.*` 兜底（或在 `resolvedAgentConfig` 补全默认字段）。
+2. **面板收起 500ms 动画窗口内极速点击「Agent」导致面板与入口同时消失（P2 时序竞态）**
+   - 复现：点面板收起后立即（实测收起后约 80ms，500ms 收起动画窗口内）点击顶栏刚出现的 `Agent` 按钮展开，约 1.2s 后出现面板不显示且顶栏 `Agent` 按钮也消失（非报错页，重开画布可恢复）。
+   - 根因：`canvas-assistant-panel.tsx` `PANEL_MOTION_MS = 500`，`collapse()` 调 `onCollapseStart()` 并 `setTimeout(onCollapse, 500)`（未存定时器句柄/未取消）；`canvas-client-page.tsx` `collapseAgentPanel` 立即设 `agentPanel.open=false`（顶栏 `Agent` 立即渲染），`unmountAssistant` 500ms 后才设 `assistantMounted=false`；窗口内重开不会取消旧定时器、内部 `closing` 状态未复位，旧定时器到点仍执行 `unmountAssistant` → 最终 `agentPanel.open === true` 且 `assistantMounted === false`，两者同时消失。
+   - 对照：标准节奏（等收起完成出现按钮后再等足动画、2s 间隔检查）5/5 正常且完整 `agentConfig` 不触发上述 `undefined.replace`。证据 `.ego-tmp/week-e2e/agent3/t7-collapse-v2.json`。
+
+### 本轮按规则或环境受限未覆盖项
+
+- **生产未配置渠道（受阻）**：生产已启用渠道与 `availableModels` 中视频模型 **0 个**（真实视频续拍/首帧出片无法线上测）；TTS/音频模型 **0 个**（音频默认下拉 0 项，非空 `defaultAudioModel` 必被清空，真实出成音无法测）；`admin` 未配置个人 ComfyUI / RunningHub `localChannels`（个人工作流运行未覆盖）。
+- **外部资源受限（受阻）**：KIE 超分线上未充值未测；Grsai 渠道的 `gemini-3-flash` 上游当前返回 `api.openai.com request error`（13:11 外部审计记录中即如此，属上游渠道问题而非代码 bug）。`defaultAgentFallbackModel` 真实上游失败回退未做注入（仅用浏览器单次模拟 429 覆盖）。
+- **按 `AGENTS.md` 明确排除**：算力点/扣点/退款金额口径不纳入生产验收；连续渠道故障触发冷却/熔断与直连断开核对供应商计费仅限隔离环境，不在线上共享渠道执行；未重复向线上发送裸 `/api/v1/images/edits` 的 AVIF 坏图探测（避免代理入口绕过预检产生上游消耗）；未做退出后用密码重登链路（使用既有有效会话与直链刷新验证）。
+- **顺带修复的一次测试遗留配置事故**：补验期间因测试写入把 `gemini-3-flash` 从 `Grsai.models` 移除且未还原，后端保存归一化随之将 `gemini-3-flash` 从开放列表剔除并导致请求返回「模型未开放」。已用 13:00 基线备份精确恢复：`Grsai.models` 12 项含 `gemini-3-flash`、`availableModels` 43 项含 `gemini-3-flash`、`defaultModel` 与 `defaultTextModel` 恢复 `gemini-3-flash`、4 个新 `default*` 恢复为 `""`，回读核对一致。
