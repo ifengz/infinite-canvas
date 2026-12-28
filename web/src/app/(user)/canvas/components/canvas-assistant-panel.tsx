@@ -1107,7 +1107,57 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                                     setComposerReferenceIds(ids);
                                     setPrompt([prompt, ...resolveReferences(ids).filter((ref) => !composerReferenceIds.includes(ref.id)).map((ref) => `@${ref.label}`), "请为所选素材规划三种设计方向，先给方案，不要生成。"].filter(Boolean).join(" "));
                                 }}>规划设计方案</Button>
-                            ) : <div className="mt-2 max-w-[260px] text-sm leading-6 opacity-55">描述故事、宣传片或现有素材，AI设计师会与你沟通并直接操作当前画布</div>}
+                            ) : (
+                                <div className="mt-2 flex max-w-[264px] flex-col items-center">
+                                    <div className="text-[13px] leading-6" style={{ color: theme.node.muted }}>
+                                        <div>你放在画布上的图我都能看见</div>
+                                        <div>想做什么图、想改哪里，直接告诉我就行</div>
+                                    </div>
+                                    <div className="mt-5 grid w-full grid-cols-2 gap-2">
+                                        {[
+                                            { label: "改字", text: "把图上的标题改成「新品上市」，其他地方都别动" },
+                                            { label: "去字去线", text: "帮我把图上的多余文字和分割线去掉，产品本身别动" },
+                                            { label: "换底色", text: "把背景换成干净的浅米色，产品的颜色和细节不变" },
+                                            { label: "借配色", text: "拿第一张图当底，把第二张图的配色套上去，构图和字都别变" },
+                                        ].map((item) => (
+                                            <Button
+                                                key={item.label}
+                                                size="small"
+                                                shape="round"
+                                                className="!w-full !text-xs"
+                                                onClick={(event) => {
+                                                    setPrompt(item.text);
+                                                    const root = event.currentTarget.closest(".ant-drawer-content") || document;
+                                                    requestAnimationFrame(() => {
+                                                        (root.querySelector('div[contenteditable="true"][role="textbox"][aria-label*="@ 引用画布图片"]') as HTMLElement | null)?.focus();
+                                                    });
+                                                }}
+                                            >
+                                                {item.label}
+                                            </Button>
+                                        ))}
+                                    </div>
+                                    <div className="mt-4 w-full rounded-xl border border-dashed px-3 pb-3 pt-2.5" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
+                                        <div className="flex items-center justify-center gap-2" aria-hidden="true">
+                                            <div className="relative size-[52px] overflow-hidden rounded-xl" style={{ background: theme.node.fill }}>
+                                                <span className="absolute left-[19px] top-[10px] size-4 rounded-full" style={{ background: "#3f7de0" }} />
+                                                <span className="absolute bottom-0 left-0 h-[22px] w-full" style={{ background: "#3cb598", opacity: 0.55 }} />
+                                            </div>
+                                            <div className="grid size-[52px] place-items-center rounded-xl border-2" style={{ background: theme.node.panel, borderColor: theme.toolbar.localAccent }}>
+                                                <span className="size-6 rounded-md" style={{ background: "#d97e55", opacity: 0.8 }} />
+                                            </div>
+                                            <div className="relative size-[52px] overflow-hidden rounded-xl" style={{ background: theme.node.fill }}>
+                                                <span className="absolute left-[15px] top-[10px] h-3.5 w-5 rounded-full" style={{ background: "#d19136" }} />
+                                                <span className="absolute bottom-0 left-0 h-[22px] w-full" style={{ background: "#8b7fd4", opacity: 0.45 }} />
+                                            </div>
+                                            <div className="grid size-[52px] place-items-center rounded-xl text-xs" style={{ background: theme.node.fill, color: theme.node.text }}>
+                                                <span className="opacity-50">+2</span>
+                                            </div>
+                                        </div>
+                                        <div className="mt-2.5 text-xs leading-4" style={{ color: theme.node.muted }}>点一张画布上的图，告诉我怎么改</div>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>

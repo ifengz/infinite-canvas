@@ -113,7 +113,7 @@ export function CanvasAssistantComposer({
                     submitShortcut={homeMode ? "enter" : "both"}
                     className={`thin-scrollbar max-h-[220px] w-full px-1 py-0 ${homeMode ? "min-h-12 text-base leading-6" : "min-h-20 text-sm leading-5"}`}
                     style={{ color: theme.node.text }}
-                    placeholder={homeMode === "image" ? "描述你想生成的图片…" : homeMode ? "描述你想创作的画面…" : "描述创作目标，或让我继续操作画布"}
+                    placeholder={homeMode === "image" ? "描述你想生成的图片…" : homeMode ? "描述你想创作的画面…" : "@ 引用画布图片，/ 用技能和模板，可直接粘贴图片"}
                     placeholderClassName={`!left-1 !top-0 ${homeMode ? "!text-base !leading-6" : ""}`}
                 />
                 <div className="@container mt-2 flex items-center justify-between gap-2">
