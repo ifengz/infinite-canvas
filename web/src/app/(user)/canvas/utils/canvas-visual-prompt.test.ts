@@ -391,6 +391,22 @@ test("按不同生成指令和实际张数计数，重复调用改标题不增�
     assert.equal(parseDesignerPlan(JSON.stringify({ task: "image", imageCount: -1, skills: [], sourceNodeIds: [], goal: "生成商品图" })), undefined);
 });
 
+test("规划 JSON 容忍尾部 </br> 与夹杂文字，仍拒绝字段非法", () => {
+    const plan = { task: "answer", skills: [], sourceNodeIds: [], goal: "回答用户" };
+    const json = JSON.stringify(plan);
+    assert.deepEqual(parseDesignerPlan(json + "</br>"), plan);
+    assert.deepEqual(parseDesignerPlan("规划结果：\n" + json + "\n</br>"), plan);
+    assert.deepEqual(parseDesignerPlan("```json\n" + json + "\n```</br>"), plan);
+    assert.equal(parseDesignerPlan(json.slice(0, -10)), undefined);
+    assert.equal(parseDesignerPlan(JSON.stringify({ ...plan, skills: ["unknown"] }) + "</br>"), undefined);
+});
+
+test("自动备用模型排除 realtime 音频模型", () => {
+    const models = ["codex-auto-review", "gpt-4o-realtime-preview", "gpt-6.1-terra"];
+    const config = { ...defaultConfig, channelMode: "remote" as const, textModel: "codex-auto-review", models, publicChannels: [{ id: "one", models }] };
+    assert.equal(canvasDesignerModels(config).fallback?.model, "gpt-6.1-terra");
+});
+
 test("校验每张成品引用的实际图片，系列允许子集，拒绝猜图和擅自对调", () => {
     const validate = (sourceNodeIds: string[]) => validateDesignerSources(
         normalizeCanvasAgentAction("edit_image", { sourceNodeIds, prompt: "统一光影" }), ["side", "front"], ["brief"],

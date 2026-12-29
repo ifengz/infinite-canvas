@@ -5,6 +5,20 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## AI 设计师规划 JSON 容错与备用模型过滤
+
+### 本轮变更
+
+- `parseDesignerPlan`（`canvas-agent-skills.ts`）：剥离尾部 `</br>` 等 HTML 标签，并在整段解析失败时提取首个完整 JSON 对象后再执行原有字段校验，避免模型输出合法 JSON 但附带尾部标签时误判「未返回有效计划」并切换主模型。
+- `isAudioModelName`（`use-config-store.ts`）：把 `realtime` 归入音频模型，使自动挑选的助手备用模型不再选中 `gpt-4o-realtime-preview` 这类不支持文本对话的模型。
+- 单测：`canvas-visual-prompt.test.ts` 补尾部 `</br>`/夹杂文字容错与 realtime 备用排除用例；相关 2 个测试文件 34 项全过。
+
+### E2E 与线上回放结果
+
+- 共享开发环境 `http://127.0.0.1:2325`、`admin`、持久渠道 `walker-100`（`codex-auto-review`）：真实对话 12.15s 仅文字回复成功；故障注入复测「尾部 `</br>` 合法规划」请求序列 `codex-auto-review → codex-auto-review` 无切换提示；注入空 `content` + `reasoning_content` 后显示 `codex-auto-review 未返回有效计划，已切换至 gpt-5.2` 且备用模型接管成功；退出重登后项目直链 `http://127.0.0.1:2325/canvas/ProdE2EWK1229Loading01` 对话与节点仍在。证据 `.ego-tmp/agent-plan-e2e-1229/final-relogin.png`。
+- 线上 AI 日志只读回放 3390 条：规划轮 44 条，当前规则 32 通过 / 12 失败；容错可挽回 1 条（`deepseek-v4.1-flash` 合法 JSON 尾部多 `</br>`，即用户反馈案例），其余 11 条为 HTTP 400/403/429 或字段非法，不由本次修复覆盖。
+- 未修复缺口：侧栏展开动画在 E2E 中停在 `width: 0px`，刷新后侧栏不可见且顶部 Agent 入口消失，需临时调整 DOM 宽度才能操作侧栏；本次未改动动画逻辑。
+
 ## 登录态失效反馈与 JWT 密钥跨重启复用
 
 ### 本轮变更

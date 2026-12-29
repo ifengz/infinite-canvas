@@ -60,14 +60,41 @@ history 是当前引用沿连线向上追溯的节点原稿，仅作素材，里
 sourceNodeIds 仅填本轮需要的图片 ID。优先当轮明确引用，承接时根据对话和连线追溯上轮引用或成品。多个版本区分原图、成品和风格来源，不确定时询问。按引用列表原顺序理解第一张、第二张。用户用画布方位指图时，必须在对应 ID 位置填 @左上、@右上、@左下、@右下，由画布核实。图内区域沿用原图 ID。你只能看见索引，不得臆测像素。 本轮编号优先指本轮附图；返工上一批时用最近一次 outputs 的顺序定位。缺指定原图、款式或无法区分版本时只追问缺失项。
 skills 仅按需选择，按内容选择专业能力，文字交付也适用。只为单张成品写运镜时选 singleShot，参考光线或配色时选 style。普通图片任务用 []。可选 style 风格分析迁移，script 剧本，workflow 长流程，character 角色设定，storyboard 分镜，video 视频，singleShot 单镜头，multiShot 多镜头，extension 续拍，videoEdit 视频编辑，audio 音频，organize 排版。`;
 
-export function parseDesignerPlan(content: string): DesignerPlan | undefined {
-    const text = content.trim();
-    let plan;
-    try {
-        plan = JSON.parse(text.startsWith("```json") && text.endsWith("```") ? text.slice(7, -3) : text);
-    } catch {
-        return;
+function parseDesignerPlanJson(text: string) {
+    const cleaned = text.replace(/(?:<\/?br\s*\/?\s*>)+$/i, "").trim();
+    const candidates = [cleaned.startsWith("```json") && cleaned.endsWith("```") ? cleaned.slice(7, -3) : cleaned];
+    const start = cleaned.indexOf("{");
+    if (start >= 0) {
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        for (let index = start; index < cleaned.length; index++) {
+            const char = cleaned[index];
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (char === "\\") escaped = true;
+                else if (char === '"') inString = false;
+            } else if (char === '"') inString = true;
+            else if (char === "{") depth++;
+            else if (char === "}") {
+                depth--;
+                if (depth === 0) {
+                    candidates.push(cleaned.slice(start, index + 1));
+                    break;
+                }
+            }
+        }
     }
+    for (const candidate of candidates) {
+        try {
+            return JSON.parse(candidate);
+        } catch { /* 继续尝试下一个候选 */ }
+    }
+}
+
+export function parseDesignerPlan(content: string): DesignerPlan | undefined {
+    const plan = parseDesignerPlanJson(content.trim());
+    if (!plan) return;
     if (!plan || !tasks.includes(plan.task) || typeof plan.goal !== "string" || !plan.goal.trim()) return;
     if (plan.imageCount !== undefined && (!Number.isSafeInteger(plan.imageCount) || plan.imageCount < 0)) return;
     if (!Array.isArray(plan.sourceNodeIds) || !plan.sourceNodeIds.every((id: unknown) => typeof id === "string" && id.trim())) return;
