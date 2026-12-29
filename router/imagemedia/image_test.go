@@ -161,6 +161,19 @@ func TestImageArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	var active, peak, writes atomic.Int32
+	var nativeCalls atomic.Int32
+	var nativeFirstHasMask atomic.Bool
+	var nativeSecondHasMask atomic.Bool
+	var nativeSecondPrompt atomic.Value
+	var nativeSecondImg atomic.Value
+	nativeBlue := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for i := range 64 {
+		nativeBlue.Pix[i*4+2], nativeBlue.Pix[i*4+3] = 255, 255
+	}
+	var nativeBlueBuf bytes.Buffer
+	if err := png.Encode(&nativeBlueBuf, nativeBlue); err != nil {
+		t.Fatal(err)
+	}
 	var corrupt atomic.Bool
 	var unavailable atomic.Bool
 	corrupt.Store(true)
@@ -258,6 +271,39 @@ func TestImageArchive(t *testing.T) {
 				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/stored.png"}]}`, request.Host)
 				return
 			}
+			if strings.Contains(request.FormValue("prompt"), "native-fallback-e2e") {
+				attempt := nativeCalls.Add(1)
+				files := request.MultipartForm.File
+				hasMask := len(files["mask"]) > 0
+				var imgBytes []byte
+				if len(files["image"]) == 1 {
+					f, err := files["image"][0].Open()
+					if err != nil {
+						t.Error(err)
+					} else {
+						imgBytes, _ = io.ReadAll(f)
+						f.Close()
+					}
+				}
+				for _, key := range []string{"_canvas_original", "_canvas_mask", "_canvas_marked_fallback"} {
+					if len(files[key]) != 0 {
+						t.Errorf("private file %s leaked on attempt %d", key, attempt)
+					}
+				}
+				if attempt == 1 {
+					nativeFirstHasMask.Store(hasMask)
+					writer.Header().Set("Content-Type", "application/json")
+					writer.WriteHeader(http.StatusBadRequest)
+					io.WriteString(writer, `{"error":{"message":"Unsupported parameter: mask"}}`)
+					return
+				}
+				nativeSecondHasMask.Store(hasMask)
+				nativeSecondPrompt.Store(request.FormValue("prompt"))
+				nativeSecondImg.Store(imgBytes)
+				writer.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(writer, `{"data":[{"url":"http://%s/native-blue.png"}]}`, request.Host)
+				return
+			}
 			if strings.Contains(request.FormValue("prompt"), "蓝色高亮覆盖区域") {
 				if request.MultipartForm == nil || len(request.MultipartForm.File) != 1 || len(request.MultipartForm.File["image"]) != 1 {
 					t.Error("private mask or original leaked to upstream")
@@ -322,6 +368,9 @@ func TestImageArchive(t *testing.T) {
 		case "/invalid.png":
 			writer.Header().Set("Content-Type", "image/png")
 			io.WriteString(writer, "<html>login required</html>")
+		case "/native-blue.png":
+			writer.Header().Set("Content-Type", "image/png")
+			writer.Write(nativeBlueBuf.Bytes())
 		case "/stored.png":
 			writer.Header().Set("Access-Control-Allow-Origin", "*")
 			writer.Header().Set("Content-Type", "image/png")
@@ -1414,6 +1463,144 @@ func TestImageArchive(t *testing.T) {
 		archived, _, err := service.AdminCanvasImageFile(result.ID, 0)
 		if err != nil || !bytes.Equal(archived, data) {
 			t.Fatal("archived bytes differ from displayed result", err)
+		}
+	})
+	t.Run("native mask 400 fallback", func(t *testing.T) {
+		redImg := image.NewRGBA(image.Rect(0, 0, 8, 8))
+		for i := range 64 {
+			redImg.Pix[i*4], redImg.Pix[i*4+1], redImg.Pix[i*4+2], redImg.Pix[i*4+3] = 210, 30, 40, 255
+		}
+		selImg := image.NewRGBA(image.Rect(0, 0, 8, 8))
+		for y := 2; y <= 5; y++ {
+			for x := 2; x <= 5; x++ {
+				idx := (y*8 + x) * 4
+				selImg.Pix[idx], selImg.Pix[idx+3] = 0, 255
+			}
+		}
+		encode := func(m image.Image) []byte {
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, m); err != nil {
+				t.Fatal(err)
+			}
+			return buf.Bytes()
+		}
+		origPNG := encode(redImg)
+		selPNG := encode(selImg)
+		nativeAlphaPNG := encode(nativeBlue)
+		markedPNG := encode(photo)
+		markedPrompt := "参考图中蓝色高亮覆盖区域 native-fallback-e2e 改人物"
+		body := &bytes.Buffer{}
+		form := multipart.NewWriter(body)
+		for key, value := range map[string]string{
+			"_canvas_source": "canvas", "_canvas_endpoint": "/images/edits", "_canvas_channel_id": "fixture",
+			"model": "gpt-image-2.6", "prompt": "仅修改遮罩指定区域 native-fallback-e2e 改人物", "_canvas_prompt": markedPrompt,
+			"_canvas_native_mask": "1", "_canvas_marked_prompt": markedPrompt,
+		} {
+			_ = form.WriteField(key, value)
+		}
+		for field, content := range map[string][]byte{
+			"image": origPNG, "mask": nativeAlphaPNG,
+			"_canvas_original": origPNG, "_canvas_mask": selPNG, "_canvas_marked_fallback": markedPNG,
+		} {
+			part, err := form.CreateFormFile(field, field+".png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = part.Write(content)
+		}
+		_ = form.Close()
+
+		before := nativeCalls.Load()
+		req, err := http.NewRequest("POST", server.URL+"/api/v1/canvas/image-tasks", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		req.Header.Set("Authorization", "Bearer "+user.Token)
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var created struct {
+			Code int
+			Msg  string
+			Data struct {
+				ID string
+			}
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&created); err != nil || created.Data.ID == "" {
+			resp.Body.Close()
+			t.Fatalf("create failed: code=%d msg=%s err=%v", created.Code, created.Msg, err)
+		}
+		resp.Body.Close()
+
+		var imageURL, status, errText string
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			time.Sleep(30 * time.Millisecond)
+			req, _ = http.NewRequest("GET", server.URL+"/api/v1/canvas/image-tasks/"+created.Data.ID, nil)
+			req.Header.Set("Authorization", "Bearer "+user.Token)
+			resp, err = server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var polled struct {
+				Data struct {
+					ImageURL string `json:"image_url"`
+					Status   string `json:"status"`
+					Error    string `json:"error"`
+				}
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&polled)
+			resp.Body.Close()
+			imageURL, status, errText = polled.Data.ImageURL, polled.Data.Status, polled.Data.Error
+			if status == "completed" || status == "failed" {
+				break
+			}
+		}
+		if status != "completed" || imageURL == "" {
+			t.Fatalf("fallback task did not complete: status=%s err=%s", status, errText)
+		}
+		if got := nativeCalls.Load() - before; got != 2 {
+			t.Fatalf("expected exactly 2 upstream attempts, got %d", got)
+		}
+		if !nativeFirstHasMask.Load() || nativeSecondHasMask.Load() {
+			t.Fatalf("unexpected mask presence: first=%v second=%v", nativeFirstHasMask.Load(), nativeSecondHasMask.Load())
+		}
+		if nativeSecondPrompt.Load() != markedPrompt {
+			t.Fatalf("fallback prompt mismatch: %v", nativeSecondPrompt.Load())
+		}
+		if got, _ := nativeSecondImg.Load().([]byte); !bytes.Equal(got, markedPNG) {
+			t.Fatal("fallback image is not the blue-marked fallback bytes")
+		}
+		payload, ok := strings.CutPrefix(imageURL, "data:image/png;base64,")
+		if !ok {
+			t.Fatal("expected PNG data URL from local edit composite")
+		}
+		decoded, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := png.Decode(bytes.NewReader(decoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		changedInside := false
+		for y := 0; y < 8; y++ {
+			for x := 0; x < 8; x++ {
+				r, g, b, _ := out.At(x, y).RGBA()
+				r8, g8, b8 := uint8(r>>8), uint8(g>>8), uint8(b>>8)
+				if x >= 2 && x <= 5 && y >= 2 && y <= 5 {
+					if r8 != 210 || g8 != 30 || b8 != 40 {
+						changedInside = true
+					}
+				} else if r8 != 210 || g8 != 30 || b8 != 40 {
+					t.Fatalf("pixel outside mask changed at (%d,%d): got (%d,%d,%d)", x, y, r8, g8, b8)
+				}
+			}
+		}
+		if !changedInside {
+			t.Fatal("upstream generated pixels were not composited inside selection")
 		}
 	})
 	t.Run("upload rejection messages", func(t *testing.T) {

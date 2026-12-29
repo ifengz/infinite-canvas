@@ -15,7 +15,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 - **修复局部编辑留档 storageKey 丢失**：`createCanvasImageTask` 在 `references` 被替换为模型参考图前提前保存 `originalKey`/`maskKey`，修复此前 `_canvas_edit_original_key` 恒为空导致任务摘要缺少 `localEditOriginalUrl`/`localEditMaskUrl` 的问题。
 - **封死伪蒙版降级整图重画漏洞**：`createCanvasImageTask` 遇到蓝标前缀或 `feature === "局部编辑"` 时统一锁定局部编辑流程并校正任务 `feature`，缺有效 `maskStorageKey` 直接报错，不再退化为普通整图重画（修复线上出现的带蓝标提示词却记为「图片生成」整图重跑的任务）。
 - **单图伪局部意图确认拦截（仅人类手动入口）**（`web/src/lib/image-reference-prompt.ts` + `canvas-client-page.tsx`）：新增 `hasStrongLocalEditIntent` 识别「只/仅改某处、将X改为Y + 其他不要动、严禁整图重绘」等强局部保护意图（排除全图意图、否定句、疑问句与多图候选场景）；仅通过提示词面板手动点生成（`confirmPartialEdit: true`）且只有一个候选源图时弹确认框，主按钮「去涂选局部区域」自动打开该源图涂选弹窗并预填提示词，次按钮「仍要整图生成」继续原流程；**AI 助手 `generate_image`/`edit_image` 工具、`run_canvas_flow` 自动流水线、批量草稿确认、重试与局部编辑节点均不弹窗不阻塞**；助手工具 `edit_image_region` 描述已补充引导局部保护需求优先调用它。规则用 riley 线上数据回放可命中多数非蒙版整图重画（多图参考由候选数过滤不弹）。
-- 测试：新增 `web/src/lib/image-reference-prompt.test.ts`（bun 2/2 通过）与 `handler/canvas_task_multipart_test.go` 的 `TestNativeMaskMultipartPassthroughAndFallback`（覆盖上游收到原生 mask 且无内部字段泄漏、400/422 回退判定、回退 body 换蓝标图去 mask 并还原提示词）。`go test ./handler` 全包、`canvas-visual-prompt.test.ts`（34 个）均通过。
+- 测试：新增 `web/src/lib/image-reference-prompt.test.ts`（bun 2/2 通过）、`handler/canvas_task_multipart_test.go` 的 `TestNativeMaskMultipartPassthroughAndFallback` 与 `router/imagemedia/image_test.go` 子测试 `native mask 400 fallback`（真实 HTTP 任务入口 + 假上游集成测试：首次带原生 `mask` 返回 400 后，后端自动重试恰好 2 次，第 2 次不带 `mask`、`image` 精确替换为蓝标兜底图、`prompt` 换回蓝标提示词、`_canvas_*` 零泄漏，最终结果仍经 `Composite` 且选区外像素与原图逐像素一致）。`go test ./handler`、`go test ./router/imagemedia` 全包、`canvas-visual-prompt.test.ts`（34 个）均通过。
 
 ### 待验证
 
