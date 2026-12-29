@@ -85,6 +85,29 @@ test("两个缓存键来自不同账号时，旧页面不得混用身份或删�
     assert.deepEqual(events, [AUTH_EXPIRED_EVENT]);
 });
 
+test("跨页用户缓存缺失时可在当前页重新登录或注册", async () => {
+    const original = axios.defaults.adapter;
+    try {
+        for (const action of ["login", "register"] as const) {
+            signIn("old");
+            saveOtherAccount();
+            storeBox.delete(AUTH_USER_CACHE_KEY);
+            onStorage({ key: AUTH_TOKEN_KEY });
+            assert.equal(useUserStore.getState().token, "");
+            axios.defaults.adapter = async (config) => {
+                const data = { token: "fresh", user: { id: "u3", role: "user" } };
+                return { config, status: 200, statusText: "OK", headers: {}, data: { code: 0, data } };
+            };
+            await useUserStore.getState()[action]({ username: "u3", password: "" });
+            const { token, user, isLoading } = useUserStore.getState();
+            assert.deepEqual([token, user?.id, isLoading], ["fresh", "u3", false]);
+            assert.equal(JSON.parse(storeBox.get(AUTH_TOKEN_KEY)!).state.token, "fresh");
+        }
+    } finally {
+        axios.defaults.adapter = original;
+    }
+});
+
 test("安装守卫后 fetch 返回 401 会同步清理会话", async () => {
     signIn("token-fetch");
     const win = window as Window & { __authExpiredGuardInstalled?: boolean };

@@ -46,14 +46,16 @@ type UserStore = {
 export const useUserStore = create<UserStore>((set, get) => {
     async function authenticate(request: typeof login, payload: AuthPayload) {
         const token = get().token;
+        // 缓存不完整时内存已退出，磁盘仍可能有凭证。仅拦截请求期间发生的切换。
+        const savedToken = savedSession().token;
         set({ isLoading: true });
         try {
             const session = await request(payload);
-            if (syncChangedSession(token)) throw new Error("登录账号已切换，请确认当前账号");
+            if (syncChangedSession(token, savedSession(), savedToken)) throw new Error("登录账号已切换，请确认当前账号");
             get().setSession(session.token, session.user);
             return session.user;
         } catch (error) {
-            if (!syncChangedSession(token)) set({ isLoading: false });
+            if (!syncChangedSession(token, savedSession(), savedToken)) set({ isLoading: false });
             throw error;
         }
     }
@@ -107,10 +109,10 @@ export function expireSession(): void {
 }
 
 // storage 事件可能晚于请求返回，写回前同时核对内存和其他标签页保存的会话。
-export function syncChangedSession(requestToken: string, saved = savedSession()): boolean {
+export function syncChangedSession(requestToken: string, saved = savedSession(), previousSavedToken = requestToken): boolean {
     if (useUserStore.getState().token !== requestToken) return true;
     const { token, userId } = saved;
-    if (token === requestToken) return false;
+    if (token === previousSavedToken) return false;
     const user = readCachedUser(userId);
     useUserStore.setState({ token: user ? token : "", user, isReady: true, isLoading: false });
     if (token && !user) window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));

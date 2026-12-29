@@ -163,8 +163,9 @@ export const useAgentSkillStore = create<AgentSkillStore>((set, get) => ({
         if (Array.from(content).length > AGENT_SKILL_CONTENT_MAX_LENGTH) throw new Error("Skill 内容不能超过 20000 字");
         const token = useUserStore.getState().token;
         const next = { ...existing, ...patch, name, description: patch.description.trim(), coverUrl: patch.coverUrl.trim(), coverStorageKey: patch.coverStorageKey.trim(), content };
+        // 仅编辑正文和展示信息时，保存接口保留原附件，但返回值未查询附件标志。
         const skill = token
-            ? await saveUserAgentSkill(token, next)
+            ? { ...await saveUserAgentSkill(token, next), hasFiles: existing.hasFiles }
             : { ...next, updatedAt: new Date().toISOString() };
         const userSkills = get().userSkills.map((item) => item.id === id ? skill : item);
         if (!token) await localSkillStore.setItem(localSkillKey, userSkills);

@@ -1463,20 +1463,21 @@ function choiceOptionDescription(option: CanvasAssistantQuestion["options"][numb
 function AssistantChoiceCard({ questions, onSubmit }: { questions: CanvasAssistantQuestion[]; onSubmit: (text: string) => Promise<void> }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const [questionIndex, setQuestionIndex] = useState(0);
-    const [answers, setAnswers] = useState<Record<number, number>>({});
-    const [custom, setCustom] = useState<Record<number, string>>({});
+    const [answers, setAnswers] = useState<Record<number, number | string>>({});
+    const answer = answers[questionIndex];
+    const updateAnswer = (value: number | string) => setAnswers(previous => ({ ...previous, [questionIndex]: value }));
     const { question, hint, options } = questions[questionIndex];
-    const answerText = (index: number) => {
+    const responses = questions.map((item, index) => {
         const selected = answers[index];
-        return custom[index]?.trim() || (selected === undefined ? "" : choiceOptionLabel(questions[index].options[selected]));
-    };
-    const allAnswered = questions.every((_, index) => answers[index] !== undefined || Boolean(custom[index]?.trim()));
+        return typeof selected === "number" ? choiceOptionLabel(item.options[selected]) : selected?.trim();
+    });
+    const allAnswered = responses.every(Boolean);
 
     return (
         <form className="my-2 grid w-full gap-1 rounded-2xl border p-2.5 text-sm" style={{ background: theme.node.panel, borderColor: theme.node.stroke, "--choice-hover": theme.toolbar.itemHover, "--choice-active": theme.toolbar.activeBg, "--choice-number-bg": theme.node.text, "--choice-number-text": theme.node.panel } as CSSProperties}
             onSubmit={(event) => {
                 event.preventDefault();
-                if (allAnswered) void onSubmit(questions.map((_, index) => answerText(index)).join("\n"));
+                if (allAnswered) void onSubmit(responses.join("\n"));
             }}
         >
             <div className="mb-1 flex items-start justify-between gap-2 px-2">
@@ -1492,7 +1493,7 @@ function AssistantChoiceCard({ questions, onSubmit }: { questions: CanvasAssista
             {hint ? <div className="px-2 pb-1 text-xs leading-5 opacity-60">{hint}</div> : null}
             {options.map((option, index) => (
                 <label key={index} className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 leading-5 hover:not-has-checked:bg-[var(--choice-hover)] has-checked:bg-[var(--choice-active)] has-checked:inset-ring-1 has-checked:inset-ring-[var(--choice-number-bg)] has-focus-visible:outline">
-                    <input type="radio" name="choice" className="peer sr-only" checked={answers[questionIndex] === index} onChange={() => setAnswers((previous) => ({ ...previous, [questionIndex]: index }))} />
+                    <input type="radio" name="choice" className="peer sr-only" checked={answer === index} onChange={() => updateAnswer(index)} />
                     <span aria-hidden="true" className="mt-0.5 grid h-4 min-w-4 shrink-0 place-items-center rounded-sm bg-[var(--choice-active)] px-0.5 text-[11px] leading-none peer-checked:bg-[var(--choice-number-bg)] peer-checked:text-[color:var(--choice-number-text)]">{index + 1}</span>
                     <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
                         <span>{choiceOptionLabel(option)}</span>
@@ -1500,7 +1501,7 @@ function AssistantChoiceCard({ questions, onSubmit }: { questions: CanvasAssista
                     </span>
                 </label>
             ))}
-            <input value={custom[questionIndex] || ""} onChange={(event) => setCustom((previous) => ({ ...previous, [questionIndex]: event.target.value }))} placeholder="输入自己的答案" aria-label="输入自己的答案" className="mx-2 mt-1 rounded-lg border bg-transparent px-2 py-1 text-xs outline-none placeholder:opacity-50" style={{ borderColor: theme.node.stroke, color: theme.node.text }} />
+            <input value={typeof answer === "string" ? answer : ""} onChange={(event) => updateAnswer(event.target.value)} placeholder="输入自己的答案" aria-label="输入自己的答案" className="mx-2 mt-1 rounded-lg border bg-transparent px-2 py-1 text-xs outline-none placeholder:opacity-50" style={{ borderColor: theme.node.stroke, color: theme.node.text }} />
             <button type="submit" disabled={!allAnswered} className="mt-2! h-[26px] w-11 justify-self-end cursor-pointer rounded-lg text-xs! font-medium disabled:cursor-default disabled:opacity-40" style={{ background: theme.node.text, color: theme.node.panel }}>发送</button>
         </form>
     );

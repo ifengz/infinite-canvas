@@ -261,8 +261,9 @@ function canConvertVideoDraft(node: CanvasNodeData) {
 
 export default function CanvasPage() {
     const params = useParams<{ id: string }>();
+    const userId = useUserStore(state => state.user?.id);
 
-    return <InfiniteCanvasPage key={params.id} projectId={params.id} />;
+    return <InfiniteCanvasPage key={`${userId}:${params.id}`} projectId={params.id} />;
 }
 
 function CanvasRefreshShell() {
