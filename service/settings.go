@@ -312,13 +312,16 @@ func normalizePublicSettingWithChannels(setting model.PublicSetting, channels []
 	// 渠道模型未读到时不校验，避免一次空列表保存把已设默认模型清空（同 DefaultLayerModel）。
 	if channelModels := enabledChannelModels(channels); len(channelModels) > 0 {
 		textOptions := channelModelsForCapability(channels, "text", isTextModelName)
+		imageOptions := channelModelsForCapability(channels, "image", isDesignerImageModelName)
 		audioOptions := channelModelsForCapability(channels, "audio", isAudioModelName)
 		if len(setting.ModelChannel.AvailableModels) > 0 {
 			textOptions = filterEnabledModels(textOptions, setting.ModelChannel.AvailableModels)
+			imageOptions = filterEnabledModels(imageOptions, setting.ModelChannel.AvailableModels)
 			audioOptions = filterEnabledModels(audioOptions, setting.ModelChannel.AvailableModels)
 		}
 		setting.ModelChannel.DefaultAgentModel = optionalDefaultModel(setting.ModelChannel.DefaultAgentModel, textOptions)
 		setting.ModelChannel.DefaultAgentFallbackModel = optionalDefaultModel(setting.ModelChannel.DefaultAgentFallbackModel, textOptions)
+		setting.ModelChannel.DefaultAgentImageModel = optionalDefaultModel(setting.ModelChannel.DefaultAgentImageModel, imageOptions)
 		setting.ModelChannel.DefaultPromptModel = optionalDefaultModel(setting.ModelChannel.DefaultPromptModel, textOptions)
 		setting.ModelChannel.DefaultAudioModel = optionalDefaultModel(setting.ModelChannel.DefaultAudioModel, audioOptions)
 	}
@@ -835,6 +838,23 @@ func isImageModelName(modelName string) bool {
 	}
 	name := strings.ToLower(strings.TrimSpace(modelName))
 	return strings.Contains(name, "seedream") || strings.Contains(name, "gpt-image") || strings.Contains(name, "image")
+}
+
+// 设计师下拉还支持不含 image 的生图别名，手动分类由 channelModelsForCapability 优先处理。
+func isDesignerImageModelName(modelName string) bool {
+	name := strings.ToLower(modelName)
+	if isVideoModelName(name) || isAudioModelName(name) {
+		return false
+	}
+	if isImageModelName(name) {
+		return true
+	}
+	for _, alias := range []string{"nano-banana", "cogview", "dall-e", "dalle", "gemini-2.5-flash", "gemini-3-pro", "gemini-3.1-flash", "flux", "kontext", "ideogram", "recraft", "sdxl", "stable-diffusion", "midjourney", "gemini-omni-character", "grok-imagine"} {
+		if strings.Contains(name, alias) {
+			return true
+		}
+	}
+	return false
 }
 
 func isTextModelName(modelName string) bool {

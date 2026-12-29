@@ -5,7 +5,7 @@ import { fetchUserConfig } from "@/services/api/user-config";
 import { channelIdForActiveModel, defaultConfig, useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { CanvasNodeType } from "../types";
-import { canvasModelConfig, canvasPromptModelConfig, sameWorkflow, saveCanvasDefault, toolbarModelTarget } from "./canvas-model-selection";
+import { canvasDesignerImageConfig, canvasModelConfig, canvasPromptModelConfig, sameWorkflow, saveCanvasDefault, toolbarModelTarget } from "./canvas-model-selection";
 
 const imageModel = "gpt-image-2.6";
 const config: AiConfig = {
@@ -17,6 +17,27 @@ const config: AiConfig = {
         { id: "wrong-kind", models: [imageModel], modelCapabilities: { [imageModel]: "video" } },
     ],
 };
+
+test("designer images follow the canvas unless a usable remote override is selected", () => {
+    const canvas: AiConfig = {
+        ...config, imageModel: "gpt-image-2", agentImageModel: imageModel,
+        imageWorkflowRef: { scope: "system", kind: "workflow", channelId: "workflow", workflowId: "one" },
+        publicChannels: [{ id: "disabled", enabled: false, models: [imageModel] }, ...config.publicChannels],
+    };
+    const designer = canvasDesignerImageConfig(canvas);
+    assert.equal(designer.imageWorkflowRef, undefined);
+    assert.equal(canvasModelConfig(designer, "image").model, imageModel);
+    assert.equal(designer.imageChannelId, "new");
+    assert.equal(canvasModelConfig(canvas, "image").model, "gpt-image-2");
+    for (const agentImageModel of ["", "deepseek-chat", "missing"]) {
+        const cleared = { ...canvas, agentImageModel };
+        assert.equal(canvasDesignerImageConfig(cleared), cleared);
+    }
+    const local = { ...canvas, channelMode: "local" as const };
+    assert.equal(canvasDesignerImageConfig(local), local);
+    const duplicate = { ...canvas, imageChannelId: "other", publicChannels: [...canvas.publicChannels, { id: "other", models: [imageModel] }] };
+    assert.equal(canvasDesignerImageConfig(duplicate).imageChannelId, "other");
+});
 
 test("missing or incompatible channel resolves to the only valid request route", () => {
     for (const imageChannelId of ["", "old", "wrong-kind", "missing"]) {

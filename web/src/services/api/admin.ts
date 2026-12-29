@@ -242,6 +242,7 @@ export type AdminPublicModelChannelSettings = {
     defaultLayerModel: string;
     defaultAgentModel: string;
     defaultAgentFallbackModel: string;
+    defaultAgentImageModel: string;
     defaultPromptModel: string;
     defaultAudioModel: string;
     systemPrompt: string;

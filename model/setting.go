@@ -172,6 +172,7 @@ type PublicModelChannelSetting struct {
 	DefaultLayerModel         string                   `json:"defaultLayerModel"`
 	DefaultAgentModel         string                   `json:"defaultAgentModel"`
 	DefaultAgentFallbackModel string                   `json:"defaultAgentFallbackModel"`
+	DefaultAgentImageModel    string                   `json:"defaultAgentImageModel"`
 	DefaultPromptModel        string                   `json:"defaultPromptModel"`
 	DefaultAudioModel         string                   `json:"defaultAudioModel"`
 	SystemPrompt              string                   `json:"systemPrompt"`

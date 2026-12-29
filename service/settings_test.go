@@ -149,6 +149,24 @@ func TestNormalizePublicSettingOptionalModelDefaults(t *testing.T) {
 	}
 }
 
+func TestDesignerImageModel(t *testing.T) {
+	channels := []model.ModelChannel{
+		{Enabled: true, Models: []string{"deepseek-chat", "tts-1", "gpt-image-2", "nano-banana-3", "custom", "image-video"}, ModelCapabilities: map[string]string{"custom": "image", "image-video": "video"}},
+		{Enabled: false, Models: []string{"disabled-image"}},
+	}
+	for _, name := range []string{"", "deepseek-chat", "tts-1", "image-video", "disabled-image", "gpt-image-2", "custom", "nano-banana-3"} {
+		var setting model.PublicSetting
+		setting.ModelChannel.DefaultAgentImageModel = name
+		want := ""
+		if name == "gpt-image-2" || name == "custom" || name == "nano-banana-3" {
+			want = name
+		}
+		if got := normalizePublicSettingWithChannels(setting, channels).ModelChannel.DefaultAgentImageModel; got != want {
+			t.Errorf("designer image model %q: got %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestNormalizePublicSettingKeepsDefaultLayerModel(t *testing.T) {
 	channel := model.ModelChannel{ID: "relaycore", Enabled: true, Protocol: "openai", Models: []string{"gemini-nano-banana-3"}}
 	setting := model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{DefaultLayerModel: "gemini-nano-banana-3"}}

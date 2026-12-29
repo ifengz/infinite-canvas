@@ -52,6 +52,7 @@ const emptySettings: AdminSettings = {
             defaultLayerModel: "",
             defaultAgentModel: "",
             defaultAgentFallbackModel: "",
+            defaultAgentImageModel: "",
             defaultPromptModel: "",
             defaultAudioModel: "",
             systemPrompt: "",
@@ -150,6 +151,7 @@ export default function AdminSettingsPage() {
     // 助手、提示词优化、音频下拉与后端启用普通渠道候选一致（过滤停用渠道，避免选中后被后端清空）。
     const enabledNormalChannels = useMemo(() => channels.filter((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol)), [channels]);
     const textDefaultOptions = useMemo(() => filterChannelModelsByCapability(enabledNormalChannels, "text", publicModels.length ? publicModels : undefined), [enabledNormalChannels, publicModels]);
+    const imageDefaultOptions = useMemo(() => filterChannelModelsByCapability(enabledNormalChannels, "image", publicModels.length ? publicModels : undefined), [enabledNormalChannels, publicModels]);
     const audioDefaultOptions = useMemo(() => filterChannelModelsByCapability(enabledNormalChannels, "audio", publicModels.length ? publicModels : undefined), [enabledNormalChannels, publicModels]);
     // 默认模型下拉带上来源渠道名，避免同名模型分不清是哪家渠道提供的。
     const modelSourceLabel = (model: string) => {
@@ -540,8 +542,10 @@ export default function AdminSettingsPage() {
                             <Form form={form} layout="vertical" initialValues={emptySettings} requiredMark={false}>
                                 <Row gutter={16}>
                                     <Col span={24}>
-                                        <Typography.Title level={5}>模型与工作流</Typography.Title>
-                                        <Typography.Paragraph type="secondary">仅列出已启用渠道中开放的选项。</Typography.Paragraph>
+                                        <div className="mb-2 flex items-baseline gap-3">
+                                            <Typography.Title level={5} className="!mb-0 shrink-0">模型与工作流</Typography.Title>
+                                            <Typography.Text type="secondary" className="min-w-0 !text-xs !leading-[18px]">仅列出已启用渠道中开放的选项。</Typography.Text>
+                                        </div>
                                     </Col>
                                     <Col xs={24} lg={12}>
                                         <Form.Item name={["public", "modelChannel", "availableModels"]} label="可用模型">
@@ -553,9 +557,11 @@ export default function AdminSettingsPage() {
                                             <Select mode="multiple" maxTagCount="responsive" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="选择工作流" options={channelWorkflows} />
                                         </Form.Item>
                                     </Col>
-                                    <Col span={24} className="border-t border-[var(--ant-color-border-secondary)] pt-5">
-                                        <Typography.Title level={5}>默认模型</Typography.Title>
-                                        <Typography.Paragraph type="secondary">按使用场景分组，下方小字标明每项控制画布哪个位置。基础默认主要对未自行选择模型的用户生效；提示词优化与 AI 设计师对使用云端渠道的用户生效。</Typography.Paragraph>
+                                    <Col span={24} className="border-t border-[var(--ant-color-border-secondary)] pt-3 [&_.ant-form-item]:!mb-2 [&_.ant-form-item-label]:!pb-0.5 [&_.ant-form-item-extra]:!min-h-0 [&_.ant-form-item-extra]:!text-xs [&_.ant-form-item-extra]:!leading-[18px]">
+                                        <div className="mb-2 flex items-baseline gap-3">
+                                            <Typography.Title level={5} className="!mb-0 shrink-0">默认模型</Typography.Title>
+                                            <Typography.Text type="secondary" className="min-w-0 !text-xs !leading-[18px]">按使用场景分组，下方小字标明每项控制画布哪个位置。基础默认主要对未自行选择模型的用户生效；提示词优化与 AI 设计师对使用云端渠道的用户生效。</Typography.Text>
+                                        </div>
                                         {defaultModelOptions.length === 0 ? (
                                             <Typography.Paragraph type="warning">{settingsLoaded ? "暂无可选模型，请在私有配置中启用渠道并选择模型。" : isLoading ? "正在读取设置…" : "设置未读取成功，请刷新或重新登录。"}</Typography.Paragraph>
                                         ) : null}
@@ -571,41 +577,43 @@ export default function AdminSettingsPage() {
                                                 ],
                                             },
                                             {
-                                                title: "文本对话基础模型",
-                                                desc: "文本节点默认使用这里的模型；下方「提示词优化」和「AI 设计师」留空时也会回退到它。",
+                                                title: "工具栏T文本模型",
+                                                desc: "画布底部点「T 文本」，选中文本节点后点「编辑」，输入要求让 AI 写字或改写。",
                                                 items: [
-                                                    { field: "defaultTextModel", label: "文本对话模型", extra: "文本节点默认模型，也是其他文本类功能留空时的兜底", options: textDefaultOptions, placeholder: "自动选择可用文本模型" },
+                                                    { field: "defaultTextModel", label: "文字生成与改写", extra: "用户未选文本模型时，默认用它写作。", options: textDefaultOptions, placeholder: "自动选择可用文本模型" },
                                                     { field: "defaultModel", label: "通用兜底（旧配置项）", extra: "旧版「通用」模型，仅在文本模型失效时兜底，一般留空即可", options: defaultModelOptions, placeholder: "跟随文本模型" },
                                                 ],
                                             },
                                             {
                                                 title: "输入框「提示词优化」",
-                                                desc: "在图片/视频节点下方输入提示词后点「生成」时，先弹窗润色提示词再确认。此功能已固定关闭深度思考以加快响应。",
+                                                desc: "在图片或视频节点下方点「优化提示词」，让 AI 先润色文字。",
                                                 items: [
-                                                    { field: "defaultPromptModel", label: "提示词优化模型", extra: "负责润色提示词的模型；留空则跟随上面的「文本对话模型」", options: textDefaultOptions, placeholder: "跟随文本模型" },
-                                                    { field: "visionModels", label: "优化时可看图模型（多选）", extra: "勾选的模型优化时一定附带参考图；未勾选的按模型名自动识别（如含 gemini 会自动带图）", options: textDefaultOptions, placeholder: "按模型名自动判断", multiple: true },
+                                                    { field: "defaultPromptModel", label: "提示词优化模型", extra: "留空时使用画布当前的文本模型。", options: textDefaultOptions, placeholder: "跟随文本模型" },
+                                                    { field: "visionModels", label: "优化时向哪些模型发送参考图（多选）", extra: "通常留空，系统会自动识别。若优化模型支持看图却没收到图，在这里选中它。", options: textDefaultOptions, placeholder: "自动识别", multiple: true },
                                                 ],
                                             },
                                             {
-                                                title: "侧栏「AI 设计师」Agent",
-                                                desc: "画布侧栏 AI 设计师对话、规划画布步骤、自动生图与改图使用的模型。",
+                                                title: "右侧栏「AI 设计师」",
+                                                desc: "在右侧聊天框发送需求时，AI 设计师先规划步骤，需要出图时再调用生图模型。",
                                                 items: [
-                                                    { field: "defaultAgentModel", label: "AI 设计师主模型", extra: "负责需求规划、调用工具与成图检查；留空跟随文本对话模型", options: textDefaultOptions, placeholder: "跟随文本模型" },
-                                                    { field: "defaultAgentFallbackModel", label: "AI 设计师备用模型", extra: "主模型限流或报错时自动切换；留空自动挑选其他文本模型", options: textDefaultOptions, placeholder: "自动选择" },
+                                                    { field: "defaultAgentModel", label: "AI 设计师 · 聊天与规划", extra: "理解需求、回复消息并决定下一步操作。", options: textDefaultOptions, placeholder: "跟随文本模型" },
+                                                    { field: "defaultAgentFallbackModel", label: "AI 设计师 · 备用聊天与规划", extra: "主模型限流等情况下接替对话。", options: textDefaultOptions, placeholder: "自动选择" },
+                                                    { field: "defaultAgentImageModel", label: "AI 设计师 · 生图模型", extra: "单独选择后，仅 AI 设计师生图、改图用它。清空后跟随画布。", options: imageDefaultOptions, placeholder: "跟随画布生图模型" },
                                                 ],
                                             },
                                         ].map((group, index) => (
-                                            <div key={group.title} className={index === 0 ? "mt-2" : "mt-4 border-t border-[var(--ant-color-border-secondary)] pt-4"}>
-                                                <div className="mb-3">
+                                            <div key={group.title} className={index === 0 ? "mt-1" : "border-t border-[var(--ant-color-border-secondary)] pt-2"}>
+                                                <div className="mb-1">
                                                     <Typography.Text strong>{group.title}</Typography.Text>
-                                                    <Typography.Text type="secondary" className="block text-xs">{group.desc}</Typography.Text>
+                                                    <Typography.Text type="secondary" className="block !text-xs !leading-[18px]">{group.desc}</Typography.Text>
                                                 </div>
                                                 <Row gutter={[16, 0]}>
                                                     {group.items.map((item) => {
                                                         const multiple = "multiple" in item && item.multiple === true;
                                                         return (
                                                             <Col key={item.field} xs={24} md={12} xl={6}>
-                                                                <Form.Item name={["public", "modelChannel", item.field]} label={item.label} extra={item.extra}>
+                                                                <Form.Item name={["public", "modelChannel", item.field]} label={item.label} extra={item.extra}
+                                                                    getValueProps={item.field === "defaultAgentImageModel" ? value => ({ value: value || undefined }) : undefined}>
                                                                     <Select mode={multiple ? "multiple" : undefined} maxTagCount={multiple ? "responsive" : undefined} showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={item.placeholder} options={item.options.map((model) => ({ label: modelSourceLabel(model), value: model }))} />
                                                                 </Form.Item>
                                                             </Col>

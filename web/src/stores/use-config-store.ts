@@ -43,6 +43,7 @@ export type AiConfig = {
     layerModel: string;
     agentModel: string;
     agentFallbackModel: string;
+    agentImageModel: string;
     promptModel: string;
     visionModels?: string[];
     imageWorkflowRef?: WorkflowRef;
@@ -136,6 +137,7 @@ export const defaultConfig: AiConfig = {
     layerModel: "",
     agentModel: "",
     agentFallbackModel: "",
+    agentImageModel: "",
     promptModel: "",
     visionModels: [],
     recentModels: [],
@@ -235,6 +237,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
             layerModel: isLayerDecompositionModel(config.layerModel) ? config.layerModel : "",
             agentModel: "",
             agentFallbackModel: "",
+            agentImageModel: "",
             promptModel: "",
             visionModels: [],
             publicChannels: modelChannel?.channels || [],
@@ -266,6 +269,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
         layerModel: validDefault(modelChannel.defaultLayerModel, models) || "",
         agentModel: validDefault(modelChannel.defaultAgentModel || "", textModels),
         agentFallbackModel: validDefault(modelChannel.defaultAgentFallbackModel || "", textModels),
+        agentImageModel: validDefault(modelChannel.defaultAgentImageModel || "", imageModels),
         promptModel: validDefault(modelChannel.defaultPromptModel || "", textModels),
         visionModels: modelChannel.visionModels || [],
         systemPrompt: "",

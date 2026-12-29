@@ -16,15 +16,28 @@ export function sameWorkflow(first?: WorkflowRef, second?: WorkflowRef) {
     return first === second || Boolean(first && second && first.scope === second.scope && first.channelId === second.channelId && first.kind === second.kind && first.workflowId === second.workflowId);
 }
 
+function matchingChannels(config: AiConfig, mode: CanvasGenerationMode, model: string) {
+    const channels = config.channelMode === "remote" ? config.publicChannels : normalizeLocalChannels(config);
+    return channels.filter((channel) => channel.id && !("enabled" in channel && channel.enabled === false) && !isWorkflowProtocol(channel.protocol || "") && channel.models?.includes(model)
+        && modelMatchesCapability(model, mode, channel.protocol, channel.modelCapabilities));
+}
+
 export function canvasModelConfig(config: AiConfig, mode: CanvasGenerationMode, metadata?: Pick<CanvasNodeMetadata, "model" | "channelId">): AiConfig {
     const model = mode === "text" ? resolveModelForCapability(config, metadata?.model, mode) : metadata?.model || config[`${mode}Model`];
     const channelKey = `${mode}ChannelId` as const;
     const preferred = metadata?.channelId || config[channelKey];
-    const channels = config.channelMode === "remote" ? config.publicChannels : normalizeLocalChannels(config);
-    const matches = channels.filter((channel) => channel.id && !("enabled" in channel && channel.enabled === false) && !isWorkflowProtocol(channel.protocol || "") && channel.models?.includes(model)
-        && modelMatchesCapability(model, mode, channel.protocol, channel.modelCapabilities));
+    const matches = matchingChannels(config, mode, model);
     const activeChannelId = matches.length === 1 ? matches[0].id || "" : matches.some((channel) => channel.id === preferred) ? preferred : "";
     return { ...config, model, activeChannelId, [channelKey]: activeChannelId };
+}
+
+export function canvasDesignerImageConfig(config: AiConfig): AiConfig {
+    const model = config.agentImageModel;
+    if (config.channelMode !== "remote" || !model) return config;
+    const channels = matchingChannels(config, "image", model);
+    const channel = channels.find(item => item.id === config.imageChannelId) || channels[0];
+    if (!channel?.id) return config;
+    return { ...config, imageModel: model, imageChannelId: channel.id, imageWorkflowRef: undefined };
 }
 
 function textModelWithChannel(config: AiConfig, model: string): AiConfig {

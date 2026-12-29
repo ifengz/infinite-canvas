@@ -19,7 +19,7 @@ import { workflowSummaryFromEntry } from "@/lib/workflow-channel";
 import { isWorkflowProtocol } from "@/lib/model-channel";
 import { readWorkflowChannel } from "@/services/workflow-channel-storage";
 import { channelProtocolForConfig, defaultConfig, type AiConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { canvasModelConfig, toolbarModelTarget } from "../utils/canvas-model-selection";
+import { canvasDesignerImageConfig, canvasModelConfig, toolbarModelTarget } from "../utils/canvas-model-selection";
 import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, getProxyUrl, preloadImagePreviews, preloadLocalImages, resolveImageUrl, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
 import { uploadAnonymousTemporaryFile } from "@/services/anonymous-storage";
 import { storeCanvasInspiration } from "@/services/image-storage";
@@ -612,7 +612,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [agentConfig, effectiveConfig.quality, effectiveConfig.size, effectiveConfig.videoSize, effectiveConfig.vquality],
     );
     const agentEffectiveConfig = useMemo(
-        () => ({ ...effectiveConfig, quality: resolvedAgentConfig.imageQuality, size: resolvedAgentConfig.imageSize, vquality: resolvedAgentConfig.videoQuality, videoSize: resolvedAgentConfig.videoSize, count: "1", canvasImageCount: "1" }),
+        () => ({ ...canvasDesignerImageConfig(effectiveConfig), quality: resolvedAgentConfig.imageQuality, size: resolvedAgentConfig.imageSize, vquality: resolvedAgentConfig.videoQuality, videoSize: resolvedAgentConfig.videoSize, count: "1", canvasImageCount: "1" }),
         [effectiveConfig, resolvedAgentConfig],
     );
 
@@ -4838,13 +4838,13 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [agentEffectiveConfig, getAgentView, projectId, projectTitle, resolvedAgentConfig.autoGenerateMedia],
     );
 
-    const generateProductImages = useCallback(async (source: CanvasNodeData, prompts: string[]) => {
+    const generateProductImages = useCallback(async (source: CanvasNodeData, prompts: string[], designer = false) => {
         const current = nodesRef.current.find(node => node.id === source.id);
         if (!isReviewImage(current) || current.metadata?.content !== source.metadata?.content) {
             message.warning("商品参考图已变更，请重新选择");
             return;
         }
-        const config = buildGenerationConfig(effectiveConfig, current, "image");
+        const config = designer ? buildDesignerImageConfig(agentEffectiveConfig, current) : buildGenerationConfig(effectiveConfig, current, "image");
         if (!config.activeChannelId || !isAiConfigReady(config, config.model) || isKIESeedreamLayerDecompositionModel(config.model)) {
             message.warning("请先选择可用的商品生图模型和渠道");
             return;
@@ -4879,7 +4879,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 break;
             }
         }
-    }, [effectiveConfig, handleGenerateNode, message]);
+    }, [agentEffectiveConfig, effectiveConfig, handleGenerateNode, message]);
+
+    const generateDesignerProducts = useCallback((source: CanvasNodeData, prompts: string[]) => generateProductImages(source, prompts, true), [generateProductImages]);
 
     const handleGenerateDraftNode = useCallback((nodeId: string, prompt: string) => handleGenerateNode(nodeId, "image", prompt), [handleGenerateNode]);
 
@@ -5330,7 +5332,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     const source = getNode(nodeId);
                     if (!source) return missingNodeResult(nodeId);
                     if (!isCanvasImageNodeType(source.type) || !source.metadata?.content) return { ok: false, code: "image_reference_required", message: "需要一个已有内容的图片节点" };
-                    const generationConfig = buildGenerationConfig(agentEffectiveConfig, source, "image");
+                    const generationConfig = buildDesignerImageConfig(agentEffectiveConfig, source);
                     if (!agentEffectiveConfig.imageWorkflowRef && (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model))) {
                         return { ok: false, code: "model_not_configured", message: "请先在全局配置中完成图片模型配置" };
                     }
@@ -6891,7 +6893,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onWidthChange={resizeAgentPanel}
                     onFocusNode={focusNode}
                     onMaskEdit={openMaskEdit}
-                    onProductImages={generateProductImages}
+                    onProductImages={generateDesignerProducts}
                     connections={connections}
                     onNodePromptChange={handleNodePromptChange}
                     onGenerateDraftNode={handleGenerateDraftNode}
@@ -8129,6 +8131,12 @@ function usesKlingFrameList(config: AiConfig) {
 function incompatibleVideoFrames(config: AiConfig, metadata?: CanvasNodeMetadata) {
     return Boolean(metadata?.firstFrameNodeId || metadata?.lastFrameNodeId || metadata?.klingImageNodeIds?.length)
         && !usesKlingFrameList(config) && !supportsVideoFrameReferences(config.model, channelProtocolForConfig(config));
+}
+
+function buildDesignerImageConfig(config: AiConfig, source: CanvasNodeData) {
+    // 继承参考图的尺寸和画质，模型与渠道由设计师当前设置决定。
+    const metadata = { ...source.metadata, model: config.imageModel, channelId: config.imageChannelId };
+    return buildGenerationConfig(config, { ...source, metadata }, "image");
 }
 
 function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasNodeGenerationMode): AiConfig {
