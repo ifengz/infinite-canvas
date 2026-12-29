@@ -38,7 +38,7 @@ import remarkGfm from "remark-gfm";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { cn } from "@/lib/utils";
-import { fetchSystemAgentSkillFile } from "@/services/api/agent-skills";
+import { fetchSystemAgentSkillFile, fetchUserAgentSkillFile } from "@/services/api/agent-skills";
 import { analyzeCanvasVideo } from "@/services/api/canvas-video-analysis";
 import { downloadRemoteMedia, resolveMediaUrl } from "@/services/file-storage";
 import { imageToDataUrl } from "@/services/image-storage";
@@ -49,12 +49,12 @@ import { canvasModelConfig, designerModelsForTurn, type DesignerModelCooldown } 
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { createCanvasAgentState, designerAllowedSourceIds, planCanvasTurn, reviewDesignerImages, runCanvasAgent } from "../agent/canvas-agent-runtime";
-import { referenceStyleIntent } from "../agent/canvas-agent-skills";
+import { referenceStyleIntent, type DesignerPlan } from "../agent/canvas-agent-skills";
 import { useCodexAgent } from "../agent/use-codex-agent";
 import { useCanvasStore } from "../stores/use-canvas-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
 import { canvasCornerImage, designerOutputIds, imageAtCanvasCorner, type CanvasAgentContext } from "../agent/canvas-agent-context";
-import { deduplicateCanvasImageCalls, designerToolSourceError, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
+import { deduplicateCanvasImageCalls, designerToolSourceError, parseAgentAskQuestions, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import {
     MAX_CANVAS_AGENT_SKILLS,
     CanvasNodeType,
@@ -504,10 +504,16 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         if (action.name === "read_skill_file") {
             const skillId = typeof action.arguments.skillId === "string" ? action.arguments.skillId : "";
             const filePath = typeof action.arguments.path === "string" ? action.arguments.path : "";
-            const activeSkill = activeSkills.find((skill) => skill.id === skillId && skill.source === "system");
-            if (!activeSkill) return { ok: false, code: "skill_not_active", message: "只能读取当前激活的系统 Skill 文件" };
+            const activeSkill = activeSkills.find((skill) => skill.id === skillId);
+            if (!activeSkill) return { ok: false, code: "skill_not_active", message: "只能读取当前激活 Skill 的文件" };
             try {
-                const file = await fetchSystemAgentSkillFile(skillId, filePath);
+                if (activeSkill.source === "system") {
+                    const file = await fetchSystemAgentSkillFile(skillId, filePath);
+                    return { ok: true, skillId, path: file.path, content: file.content };
+                }
+                const token = useUserStore.getState().token;
+                if (!token) return { ok: false, code: "login_required", message: "请先登录再读取 Skill 文件" };
+                const file = await fetchUserAgentSkillFile(token, skillId, filePath);
                 return { ok: true, skillId, path: file.path, content: file.content };
             } catch (error) {
                 return { ok: false, code: "skill_file_not_found", message: error instanceof Error ? error.message : "Skill 文件读取失败" };
@@ -750,10 +756,13 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 references, messages: session.messages, agentState: session.agentState,
                 selectedNodeIds, removedReferenceIds, dismissed, cornerId,
             });
-            const plan = mode === "api" ? await planCanvasTurn(models, userMessage, context, session.messages, controller.signal, allowedSourceIds) : undefined;
+            let plan = mode === "api" ? await planCanvasTurn(models, userMessage, context, session.messages, controller.signal, allowedSourceIds) : undefined;
             controller.signal.throwIfAborted();
             if (plan) {
                 const clarify = (question: string) => updateMessage(session.id, assistantId, { text: question, status: "waiting" });
+                if (activeSkills.length && (plan.task === "clarify" || plan.task === "reviewSkill")) {
+                    plan = { ...plan, task: "image", imageCount: 0, outputs: [], skills: [], goal: text } as DesignerPlan;
+                }
                 if (plan.task === "clarify") return clarify(plan.goal);
                 const implicitIds = new Set<string>();
                 const resolvedIds = new Map<string, string>();
@@ -826,7 +835,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 onThread: (codexThreadId, codexServiceId) => updateSession(session.id, (current) => ({ ...current, codexThreadId, codexServiceId })),
                 onText: (text) => updateMessage(session.id, assistantId, { text }),
             }) : (input: Parameters<typeof runCanvasAgent>[0]) => runCanvasAgent(input, models);
-            const result = await run({
+            let result = await run({
                 config: models.current,
                 plan,
                 initialState: session.agentState,
@@ -945,6 +954,13 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                         updatedAt: new Date().toISOString(),
                     })),
             });
+            if (mode === "codex" && activeSkills.length) {
+                const parsed = parseAgentAskQuestions(result.reply);
+                if (parsed.questions.length) {
+                    questions = parsed.questions;
+                    result = { ...result, reply: parsed.text || "请确认以下选项。", status: "waiting" };
+                }
+            }
             if (outputs.length && !controller.signal.aborted) setLastOutputs({ sessionId: session.id, ids: outputs });
             updateSession(session.id, (current) => ({
                 ...current,
@@ -957,7 +973,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     message.id === assistantId ? {
                         ...message,
                         text: controller.signal.aborted ? message.text : result.reply,
-                        questions: controller.signal.aborted ? undefined : questions,
+                        questions: controller.signal.aborted ? undefined : result.questions ?? questions,
                         status: "status" in result && result.status ? result.status : "success",
                         pendingImageReview: undefined,
                         activity: undefined,
@@ -1423,18 +1439,31 @@ function getAssistantCanvasNode(node: ExtraProps["node"], text: string, nodeById
     return node?.position?.start.line === node?.position?.end.line ? nodeById.get(text.trim()) : undefined;
 }
 
+function choiceOptionLabel(option: CanvasAssistantQuestion["options"][number]) {
+    return typeof option === "string" ? option : option.label;
+}
+
+function choiceOptionDescription(option: CanvasAssistantQuestion["options"][number]) {
+    return typeof option === "string" ? "" : option.description || "";
+}
+
 function AssistantChoiceCard({ questions, onSubmit }: { questions: CanvasAssistantQuestion[]; onSubmit: (text: string) => Promise<void> }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const [questionIndex, setQuestionIndex] = useState(0);
     const [answers, setAnswers] = useState<Record<number, number>>({});
-    const { question, options } = questions[questionIndex];
-    const allAnswered = questions.every((_, index) => answers[index] !== undefined);
+    const [custom, setCustom] = useState<Record<number, string>>({});
+    const { question, hint, options } = questions[questionIndex];
+    const answerText = (index: number) => {
+        const selected = answers[index];
+        return custom[index]?.trim() || (selected === undefined ? "" : choiceOptionLabel(questions[index].options[selected]));
+    };
+    const allAnswered = questions.every((_, index) => answers[index] !== undefined || Boolean(custom[index]?.trim()));
 
     return (
         <form className="my-2 grid w-full gap-1 rounded-2xl border p-2.5 text-sm" style={{ background: theme.node.panel, borderColor: theme.node.stroke, "--choice-hover": theme.toolbar.itemHover, "--choice-active": theme.toolbar.activeBg, "--choice-number-bg": theme.node.text, "--choice-number-text": theme.node.panel } as CSSProperties}
             onSubmit={(event) => {
                 event.preventDefault();
-                if (allAnswered) void onSubmit(questions.map((group, index) => group.options[answers[index]]).join("\n"));
+                if (allAnswered) void onSubmit(questions.map((_, index) => answerText(index)).join("\n"));
             }}
         >
             <div className="mb-1 flex items-start justify-between gap-2 px-2">
@@ -1447,13 +1476,18 @@ function AssistantChoiceCard({ questions, onSubmit }: { questions: CanvasAssista
                     </div>
                 ) : null}
             </div>
+            {hint ? <div className="px-2 pb-1 text-xs leading-5 opacity-60">{hint}</div> : null}
             {options.map((option, index) => (
                 <label key={index} className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 leading-5 hover:not-has-checked:bg-[var(--choice-hover)] has-checked:bg-[var(--choice-active)] has-checked:inset-ring-1 has-checked:inset-ring-[var(--choice-number-bg)] has-focus-visible:outline">
                     <input type="radio" name="choice" className="peer sr-only" checked={answers[questionIndex] === index} onChange={() => setAnswers((previous) => ({ ...previous, [questionIndex]: index }))} />
                     <span aria-hidden="true" className="mt-0.5 grid h-4 min-w-4 shrink-0 place-items-center rounded-sm bg-[var(--choice-active)] px-0.5 text-[11px] leading-none peer-checked:bg-[var(--choice-number-bg)] peer-checked:text-[color:var(--choice-number-text)]">{index + 1}</span>
-                    <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{option}</span>
+                    <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        <span>{choiceOptionLabel(option)}</span>
+                        {choiceOptionDescription(option) ? <span className="mt-0.5 block text-xs opacity-60">{choiceOptionDescription(option)}</span> : null}
+                    </span>
                 </label>
             ))}
+            <input value={custom[questionIndex] || ""} onChange={(event) => setCustom((previous) => ({ ...previous, [questionIndex]: event.target.value }))} placeholder="输入自己的答案" aria-label="输入自己的答案" className="mx-2 mt-1 rounded-lg border bg-transparent px-2 py-1 text-xs outline-none placeholder:opacity-50" style={{ borderColor: theme.node.stroke, color: theme.node.text }} />
             <button type="submit" disabled={!allAnswered} className="mt-2! h-[26px] w-11 justify-self-end cursor-pointer rounded-lg text-xs! font-medium disabled:cursor-default disabled:opacity-40" style={{ background: theme.node.text, color: theme.node.panel }}>发送</button>
         </form>
     );
@@ -1611,7 +1645,7 @@ function AssistantMessages({ messages, nodeById, connections, draftActions, onFo
                         ) : null}
                         {message.text || questions?.length || (message.role === "user" && showSkills && message.skills?.length) ? (
                             <div
-                                className={cn("max-w-[88%] whitespace-pre-wrap rounded-2xl py-2 text-sm leading-6", message.role === "user" && "px-3")}
+                                className={cn("whitespace-pre-wrap rounded-2xl py-2 text-sm leading-6", questions?.length ? "w-full" : "max-w-[88%]", message.role === "user" && "px-3")}
                                 style={
                                     message.role === "user"
                                         ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText }

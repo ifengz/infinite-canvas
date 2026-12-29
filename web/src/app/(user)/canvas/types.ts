@@ -303,9 +303,12 @@ export type CanvasAgentProtocolMessage =
 
 export type CanvasAssistantMessageStatus = "thinking" | "running" | "waiting" | "success" | "error";
 
+export type CanvasAssistantQuestionOption = string | { label: string; description?: string };
+
 export type CanvasAssistantQuestion = {
     question: string;
-    options: string[];
+    hint?: string;
+    options: CanvasAssistantQuestionOption[];
 };
 
 export type CanvasAssistantMessage = {

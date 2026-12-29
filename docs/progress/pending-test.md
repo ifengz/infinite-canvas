@@ -20,6 +20,29 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 - 待共享开发环境/可构建环境复测：`go test ./config ./handler`、`bun test src/services/api/auth-expired.test.ts src/app/(user)/canvas/utils/canvas-visual-prompt.test.ts src/app/(user)/canvas/utils/canvas-agent-resilience.test.ts`；跨标签页换账号同步、异步任务失败不切换、侧栏展开与提示词优化弹窗等页面级验证。
 
+## Skill 模式与 AI 设计师模式分离
+
+### 本轮变更
+
+- **规划容错**（`canvas-agent-skills.ts`）：`parseDesignerPlan` 过滤 `skills` 中不属于内置能力的项（用户 Skill 名不再导致整份计划无效）；规划提示词明确「用户已选择的 Skill 不在 skills 字段填写」。
+- **Skill 协议适配**（`canvas-agent-tools.ts`、`canvas-agent-skills.ts`、`canvas-agent-runtime.ts`）：Skill 模式按 Skill 定义的 `agent-ask` 代码块原样解析成选项卡（支持 `hint`、选项 `label/description`、自由输入），不再依赖模型改写成 `present_choices` 或自行合并题目；新增当前项目工具名映射与 Skill ID 适配提示；Skill 模式隐藏 `present_choices`，开放画布/图片工具（排除视频/音频与删除类工具），规划为 `clarify`/`reviewSkill` 时转交 Skill 流程并保留 `sourceNodeIds` 作为本轮引用，不再用默认设计师流程覆盖 Skill 的提问/确认节奏；进入 Skill 先检查选中图/引用图、画布生图设置与用户已给信息，已有的原图、比例、用途、张数直接写进方案，不再发对应卡片。
+- **用户 Skill 附属文件**（`canvas-assistant-panel.tsx`、`canvas-agent-runtime.ts`、`use-codex-agent.ts`、`repository/agent_skill.go`、`service/agent_skill.go`、`admin/skills/page.tsx`）：`read_skill_file` 支持读取当前激活的用户 Skill 文件；用户技能列表补齐 `hasFiles`；Skill 附属文件大小上限提高到 50000 字（后台编辑器同步）；zip 导入优先使用 frontmatter 的 `name`，修复 GBK 目录名导致的乱码显示。
+- **选项卡 UI**（`canvas-assistant-panel.tsx`、`types.ts`）：渲染题干下的 `hint` 与选项描述，增加「输入自己的答案」；含选项卡的助手消息改为全宽，卡片占满面板宽度。
+- 单测：更新 `canvas-visual-prompt.test.ts` 中未知 `skills` 的断言（改为过滤后保留合法项），并补 `parseAgentAskQuestions` 解析 hint/对象选项/多块用例；`canvas-visual-prompt.test.ts` 与 `canvas-agent-resilience.test.ts` 共 40 项通过。
+
+### E2E 结果（共享开发环境，admin，`codex-auto-review`，API 模式，自动生成关闭；以下四项均在新增上下文跳过规则后复测）
+
+- **电商场景技能**：无额外信息时首轮弹 3 题（产品位/用途/张数，带 hint/描述）→ 4 题（机位/焦距/产品位/地面）→ 4 题（色调/时段/风格/人物）→ 方案与完整提示词 + 确认卡 → 费用确认卡；选「先建节点不出图」后创建 1 个待确认图片节点（标题「印度风格电商客厅场景 · 现代简约 · 1:1」，带完整提示词），未提交生成。全程规划有效，未再出现「未返回有效计划」切换模型或 429。用户消息已带「1:1 主图，先出 1 张」时，跳过阶段 0 的用途/比例/张数卡，直接弹阶段 1 的 4 题（机位/焦距/产品位/地面）。
+- **图标设计技能**：选中 Skill 后弹 1 题（用途，带 hint/描述），未直接出图。
+- **提取场景技能**：上传并选中场景图后，输出阶段 1 拆解表、阶段 2 改造方案和「用哪个模型出图」选项卡；模型请求带参考图（imageParts=1）；用户 Skill 的 references 接口读取成功。
+- **H3 视频提示词技能**：不弹卡，按「素材与模式 / 提示词正文代码块 / 建议」四段格式输出。
+- **不选 Skill**：AI 设计师模式正常，工具列表含 `present_choices`，直接调用 `generate_image` 建待确认草稿，不弹 Skill 问卷。
+- **后端重建**：`go build` 生成新后端并重启；用户技能列表 `hasFiles` 对电商/图标/提取为 true、H3 为 false；`提取场景技能` 已用完整压缩包重新导入（`references/prompt-templates.md` 21643 字），接口可完整读取。
+
+### 待验证 / 缺口
+
+- 本机 Codex 模式未完成验收：本地 `canvas-agent` 服务可启动，简单文本回合可通；带工具调用的 Skill 回合连接中断，连接页出现 React「Maximum update depth exceeded」。API 模式已完整验证；Codex 模式需在可稳定运行的本地 Codex 环境复测。
+
 ## 新对话不再自动选用画布旧图作为图片来源
 
 ### 本轮变更

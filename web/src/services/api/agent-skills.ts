@@ -1,6 +1,7 @@
 import { apiDelete, apiGet, apiPost } from "@/services/api/request";
 
 export const AGENT_SKILL_CONTENT_MAX_LENGTH = 20_000;
+export const AGENT_SKILL_FILE_MAX_LENGTH = 50_000;
 
 export type AgentSkillFile = {
     path: string;

@@ -26,7 +26,11 @@ func ListSystemAgentSkills() ([]model.AgentSkill, error) {
 }
 
 func ListUserAgentSkills(userID string) ([]model.AgentSkill, error) {
-	return listAgentSkills("source = ? AND owner_user_id = ?", model.AgentSkillSourceUser, userID)
+	items, err := listAgentSkills("source = ? AND owner_user_id = ?", model.AgentSkillSourceUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	return markAgentSkillsWithFiles(items)
 }
 
 func GetAgentSkill(id string) (model.AgentSkill, bool, error) {

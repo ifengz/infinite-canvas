@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	maxAgentSkillContentLength = 20000
+	maxAgentSkillContentLength     = 20000
+	maxAgentSkillFileContentLength = 50000
 	maxAgentSkillPathLength    = 191
 )
 
@@ -220,8 +221,8 @@ func normalizeAgentSkillFiles(skillID string, files []model.AgentSkillFile, curr
 			if ext != ".md" && ext != ".markdown" && ext != ".txt" {
 				return nil, errors.New("Skill 只支持 Markdown 或文本文件")
 			}
-			if utf8.RuneCountInString(content) > maxAgentSkillContentLength {
-				return nil, errors.New("Skill 文件不能超过 20000 字：" + filePath)
+			if utf8.RuneCountInString(content) > maxAgentSkillFileContentLength {
+				return nil, errors.New("Skill 文件不能超过 50000 字：" + filePath)
 			}
 		}
 		result = append(result, model.AgentSkillFile{SkillID: skillID, Path: filePath, Kind: kind, Content: content, Sort: input.Sort, CreatedAt: current, UpdatedAt: current})

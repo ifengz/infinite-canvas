@@ -213,6 +213,8 @@ async function readSkillZip(file: File): Promise<ParsedSkillFile> {
     }
     const folderName = (root.replace(/\/$/, "").split("/").pop() || "").trim();
     const heading = content.split("\n").map((line) => line.trim()).find((line) => line.startsWith("# "));
-    const name = (folderName || heading?.replace(/^#\s*/, "").trim() || file.name.replace(/\.zip$/i, "")).trim() || "未命名 Skill";
+    const frontmatter = content.match(/^---\s*\n([\s\S]*?)\n---/);
+    const metaName = frontmatter?.[1].match(/^name:\s*(.+)$/m)?.[1]?.trim();
+    const name = (metaName || heading?.replace(/^#\s*/, "").trim() || folderName || file.name.replace(/\.zip$/i, "")).trim() || "未命名 Skill";
     return { name, content, files };
 }

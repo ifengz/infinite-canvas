@@ -19,6 +19,7 @@ import type {
     CanvasAgentToolMode,
     CanvasAssistantMessage,
     CanvasAssistantMessageStatus,
+    CanvasAssistantQuestion,
     CanvasAssistantReference,
 } from "../types";
 import { serializeCanvasAgentContext, type CanvasAgentContext } from "./canvas-agent-context";
@@ -31,11 +32,13 @@ import {
 } from "./canvas-agent-memory";
 import {
     CANVAS_AGENT_SKILL_FILE_TOOL,
+    CANVAS_AGENT_TOOLS,
     designerTools,
     designerImageCount,
     designerImageBatchError,
     isDesignerImageRequest,
     isDesignerWrite,
+    parseAgentAskQuestions,
     validateDesignerSources,
     CANVAS_AGENT_VIDEO_TOOL,
     canvasAgentActionLabel,
@@ -85,6 +88,7 @@ export type RunCanvasAgentInput = {
 export type RunCanvasAgentResult = {
     status?: CanvasAssistantMessageStatus;
     reply: string;
+    questions?: CanvasAssistantQuestion[];
     state: CanvasAgentState;
     protocolMessages: CanvasAgentProtocolMessage[];
     contextCheckpoint?: string;
@@ -170,7 +174,7 @@ function structuredTurnConfig(config: AiConfig & { textStreaming?: boolean }): A
     return { ...config, systemPrompt: "", systemPrompts: { ...config.systemPrompts, text: "" } };
 }
 
-export async function planCanvasTurn(models: DesignerModels, message: CanvasAssistantMessage, context: CanvasAgentContext, recent: CanvasAssistantMessage[], signal: AbortSignal, allowedSourceIds?: ReadonlySet<string>) {
+export async function planCanvasTurn(models: DesignerModels, message: CanvasAssistantMessage, context: CanvasAgentContext, recent: CanvasAssistantMessage[], signal: AbortSignal, allowedSourceIds?: ReadonlySet<string>): Promise<DesignerPlan> {
     const { view, nodes, connections } = context;
     const selectedNodeIds = allowedSourceIds ? context.selectedNodeIds.filter(id => allowedSourceIds.has(id)) : context.selectedNodeIds;
     const turns = recent.filter(item => item.status !== "error").slice(-8);
@@ -291,9 +295,10 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
     let currentUserMessage: CanvasAgentProtocolMessage = { role: "user", content: await buildUserContent(requestText, input.references, includeImages, plan.task === "image") };
     let protocolMessages = [...input.protocolMessages, currentUserMessage];
     let contextCheckpoint = input.contextCheckpoint;
-    const activeSkillContents = input.activeSkillContents?.map((skill, index) => `【完整 Skill ${index + 1}：${skill.name}（${skill.source === "system" ? `系统 Skill ID：${skill.id}` : "用户 Skill"}）】\n${skill.content}`).join("\n\n");
-    const skillFileToolAvailable = Boolean(input.activeSkillContents?.some((skill) => skill.source === "system" && skill.hasFiles));
-    let agentTools = designerTools(plan.task);
+    const skillActive = Boolean(input.activeSkillContents?.length);
+    const activeSkillContents = input.activeSkillContents?.map((skill, index) => `【完整 Skill ${index + 1}：${skill.name}（${skill.source === "system" ? "系统 Skill" : "用户 Skill"} ID：${skill.id}）】\n${skill.content}`).join("\n\n");
+    const skillFileToolAvailable = Boolean(input.activeSkillContents?.length);
+    let agentTools = skillActive ? CANVAS_AGENT_TOOLS.filter(({ function: tool }) => !["present_choices", "generate_video", "generate_audio", "delete_node", "delete_connection"].includes(tool.name)) : designerTools(plan.task);
     if (skillFileToolAvailable) agentTools = [...agentTools, CANVAS_AGENT_SKILL_FILE_TOOL];
     if (input.enableVideoAnalysis) agentTools = [...agentTools, CANVAS_AGENT_VIDEO_TOOL];
 
@@ -474,8 +479,8 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
 
         if (actions.length) {
             const nonImages = input.references.filter(ref => ref.type !== CanvasNodeType.Image).map(ref => ref.id);
-            const sourceError = plan.task === "image" && actions.map(action => validateDesignerSources(action, plan.sourceNodeIds, nonImages)).find(Boolean);
-            const countError = plan.task === "image" && designerImageBatchError(actions, plan, nonImages);
+            const sourceError = !skillActive && plan.task === "image" && actions.map(action => validateDesignerSources(action, plan.sourceNodeIds, nonImages)).find(Boolean);
+            const countError = !skillActive && plan.task === "image" && designerImageBatchError(actions, plan, nonImages);
             const batchError = sourceError || countError || validateCanvasAgentActionBatch(actions, context);
             if (batchError) {
                 if (toolMode === "structured-json") {
@@ -501,7 +506,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
 
 
         if (!actions.length) {
-            if (plan.task === "image" && !hasWritten) {
+            if (!skillActive && plan.task === "image" && !hasWritten) {
                 if (batchErrorRetried) throw new Error("未收到图片工具指令，本轮没有执行改图或生成。");
                 batchErrorRetried = true;
                 protocolMessages = [...protocolMessages, { role: "user", content: "本轮未执行。请调用图片工具执行计划，缺关键条件时调用 present_choices 询问。" }];
@@ -521,6 +526,13 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
                 }
                 step -= 1;
                 continue;
+            }
+            if (skillActive) {
+                const parsed = parseAgentAskQuestions(reply);
+                if (parsed.questions.length) {
+                    protocolMessages = [...protocolMessages, { role: "assistant" as const, content: JSON.stringify(parsed.questions) }];
+                    return { reply: parsed.text || "请确认以下选项。", status: "waiting", questions: parsed.questions, state, protocolMessages: persistCanvasAgentProtocolMessages(protocolMessages), contextCheckpoint, jsonFallbackMode: usedJsonFallbackMode };
+                }
             }
             protocolMessages = [...protocolMessages, { role: "assistant" as const, content: reply, ...(turn.responseItems?.length ? { responseItems: turn.responseItems } : {}) }];
             return { reply, state, protocolMessages: persistCanvasAgentProtocolMessages(protocolMessages), contextCheckpoint, jsonFallbackMode: usedJsonFallbackMode };
@@ -575,11 +587,11 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
         const requests = results.items.filter(({ action }) => isDesignerImageRequest(action));
         const question = results.items.find(item => item.action.name === "present_choices")?.result;
         if (question) return finish(question.ok ? "请确认以下选项。" : question.message || "选项无效。", question.ok ? "waiting" : "error");
-        if (plan.task === "image" && !requests.length) {
+        if ((plan.task === "image" || skillActive) && !requests.length) {
             const failed = results.items.find(item => isDesignerWrite(item.action) && !item.result.ok);
             if (failed) return finish(failed.result.message || "图片操作失败。", "error");
         }
-        if (plan.task === "image" && requests.length) {
+        if ((plan.task === "image" || skillActive) && requests.length) {
             const receipts: CanvasAgentToolResult[] = requests.map(item => item.result);
             const failed = receipts.find(result => !result.ok);
             if (failed) return finish((receipts.some(result => result.submitted) ? "部分任务已提交。" : "") + (failed.message || "图片任务失败。"), "error");
@@ -621,7 +633,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
         }
     }
 
-    if (plan.task === "image" && !hasWritten) throw new Error("已达到操作步数上限，本轮没有执行图片操作。");
+    if (!skillActive && plan.task === "image" && !hasWritten) throw new Error("已达到操作步数上限，本轮没有执行图片操作。");
     const reply = "本轮已达到安全操作步数上限，当前已完成的节点和任务都已保存。你可以让我继续下一步。";
     protocolMessages = [...protocolMessages, { role: "assistant" as const, content: reply }];
     return { reply, state, protocolMessages: persistCanvasAgentProtocolMessages(protocolMessages), contextCheckpoint, jsonFallbackMode: usedJsonFallbackMode };

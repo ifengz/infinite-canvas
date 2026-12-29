@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 
-import { CanvasNodeType, type CanvasAgentPhase, type CanvasNodeData } from "../types";
+import { CanvasNodeType, type CanvasAgentPhase, type CanvasAssistantQuestion, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
 import type { DesignerPlan } from "./canvas-agent-skills";
 
@@ -109,7 +109,7 @@ function defineTool(name: CanvasAgentActionName, description: string, properties
     };
 }
 
-export const CANVAS_AGENT_SKILL_FILE_TOOL = defineTool("read_skill_file", "按相对路径读取当前激活系统 Skill 的附属 Markdown 或文本文件。仅当 SKILL.md 明确引用附属文件时使用。", { skillId: STRING, path: STRING }, ["skillId", "path"]);
+export const CANVAS_AGENT_SKILL_FILE_TOOL = defineTool("read_skill_file", "按相对路径读取当前激活 Skill 的附属 Markdown 或文本文件。仅当 SKILL.md 明确引用附属文件时使用。", { skillId: STRING, path: STRING }, ["skillId", "path"]);
 
 export const CANVAS_AGENT_VIDEO_TOOL = defineTool(
     "analyze_video",
@@ -124,7 +124,7 @@ export const CANVAS_AGENT_TOOLS: CanvasAgentToolDefinition[] = [
             type: "array",
             items: {
                 type: "object",
-                properties: { question: STRING, options: { type: "array", items: STRING } },
+                properties: { question: STRING, hint: STRING, options: { type: "array", items: STRING } },
                 required: ["question", "options"],
                 additionalProperties: false,
             },
@@ -290,16 +290,61 @@ export const CANVAS_AGENT_TOOLS: CanvasAgentToolDefinition[] = [
     defineTool("get_media_task_status", "读取图片、视频或音频节点的生成状态。", { nodeId: STRING }, ["nodeId"]),
 ];
 
+function normalizeAssistantOptions(raw: unknown[]): CanvasAssistantQuestion["options"] {
+    const options: CanvasAssistantQuestion["options"] = [];
+    const seen = new Set<string>();
+    for (const value of raw) {
+        let option: CanvasAssistantQuestion["options"][number] | null = null;
+        if (typeof value === "string") {
+            if (value.trim()) option = value.trim();
+        } else if (isRecord(value) && typeof value.label === "string" && value.label.trim()) {
+            const label = value.label.trim();
+            option = typeof value.description === "string" && value.description.trim() ? { label, description: value.description.trim() } : label;
+        }
+        if (!option) continue;
+        const key = typeof option === "string" ? option : option.label;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        options.push(option);
+    }
+    return options;
+}
+
+function normalizeAssistantQuestion(item: unknown): CanvasAssistantQuestion | null {
+    if (!isRecord(item) || typeof item.question !== "string" || !Array.isArray(item.options)) return null;
+    const question = item.question.trim();
+    const options = normalizeAssistantOptions(item.options);
+    if (!question || options.length < 2) return null;
+    return {
+        question,
+        ...(typeof item.hint === "string" && item.hint.trim() ? { hint: item.hint.trim() } : {}),
+        options,
+    };
+}
+
+// Skill 的 agent-ask 代码块按原样解析成选项卡，避免模型自行合并或丢失 hint / 选项描述。
+export function parseAgentAskQuestions(text: string) {
+    const questions: CanvasAssistantQuestion[] = [];
+    const cleaned = text.replace(/```agent-ask[^\n]*\n([\s\S]*?)```/g, (match, body: string) => {
+        try {
+            const data = JSON.parse(body);
+            const items = Array.isArray(data) ? data : [data];
+            const parsed = items.map(normalizeAssistantQuestion).filter((item): item is CanvasAssistantQuestion => Boolean(item));
+            if (!parsed.length) return match;
+            questions.push(...parsed);
+            return "";
+        } catch {
+            return match;
+        }
+    });
+    return { questions, text: cleaned.replace(/\n{3,}/g, "\n\n").trim() };
+}
+
 export function normalizeCanvasAgentAction(name: unknown, args: unknown, id = nanoid()): CanvasAgentAction {
     if (typeof name !== "string" || !ACTION_NAME_SET.has(name)) throw new Error("模型返回了不允许的工具");
     if (name === "present_choices") {
         const items = isRecord(args) && Array.isArray(args.questions) ? args.questions : [];
-        const questions = items.flatMap((item) => {
-            if (!isRecord(item) || typeof item.question !== "string" || !Array.isArray(item.options)) return [];
-            const question = item.question.trim();
-            const options = [...new Set<string>(item.options.map((option: unknown) => typeof option === "string" ? option.trim() : "").filter(Boolean))];
-            return question && options.length >= 2 ? [{ question, options }] : [];
-        });
+        const questions = items.map(normalizeAssistantQuestion).filter((item): item is CanvasAssistantQuestion => Boolean(item));
         return { id, name, arguments: { questions } };
     }
     if (args !== undefined && !isRecord(args)) throw new Error(name + " 的 arguments 必须是对象");

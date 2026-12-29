@@ -7,7 +7,7 @@ import { App, Button, ConfigProvider, Flex, Form, Input, InputNumber, Modal, Spa
 import { type DragEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { AgentSkillCover, AgentSkillCoverEditor } from "@/components/agent-skill-cover";
-import { AGENT_SKILL_CONTENT_MAX_LENGTH, type AgentSkill, type AgentSkillFile } from "@/services/api/agent-skills";
+import { AGENT_SKILL_CONTENT_MAX_LENGTH, AGENT_SKILL_FILE_MAX_LENGTH, type AgentSkill, type AgentSkillFile } from "@/services/api/agent-skills";
 import { deleteAdminAgentSkill, fetchAdminAgentSkillFiles, fetchAdminAgentSkills, saveAdminAgentSkill } from "@/services/api/admin";
 import { deleteStoredImages } from "@/services/image-storage";
 import { invalidateAgentSkillCache } from "@/stores/use-agent-skill-store";
@@ -215,9 +215,9 @@ export default function AdminSkillsPage() {
             message.error("SKILL.md 不能超过 20000 字");
             return;
         }
-        const oversized = skillFiles.find((item) => item.kind === "file" && Array.from(item.content).length > AGENT_SKILL_CONTENT_MAX_LENGTH);
+        const oversized = skillFiles.find((item) => item.kind === "file" && Array.from(item.content).length > AGENT_SKILL_FILE_MAX_LENGTH);
         if (oversized) {
-            message.error(`${oversized.path} 不能超过 20000 字`);
+            message.error(`${oversized.path} 不能超过 50000 字`);
             return;
         }
         await saveMutation.mutateAsync({ ...editingSkill, ...values, content: rootSkillContent, files: skillFiles });
@@ -425,7 +425,7 @@ export default function AdminSkillsPage() {
                                 <Typography.Text>Skill 内容</Typography.Text>
                                 <Typography.Text type="secondary" className="max-w-[70%] truncate text-xs">{selectedFilePath}</Typography.Text>
                             </Flex>
-                            <Input.TextArea value={selectedContent} count={{ max: AGENT_SKILL_CONTENT_MAX_LENGTH, strategy: (value) => Array.from(value).length, show: ({ count, maxLength }) => `${count} / ${maxLength}`, exceedFormatter: (value, { max }) => Array.from(value).slice(0, max).join("") }} classNames={{ root: "min-h-0 flex-1" }} styles={{ root: { height: "100%" }, textarea: { height: "100%", resize: "none" } }} onChange={(event) => setSelectedContent(event.target.value)} />
+                            <Input.TextArea value={selectedContent} count={{ max: selectedFilePath === "SKILL.md" ? AGENT_SKILL_CONTENT_MAX_LENGTH : AGENT_SKILL_FILE_MAX_LENGTH, strategy: (value) => Array.from(value).length, show: ({ count, maxLength }) => `${count} / ${maxLength}`, exceedFormatter: (value, { max }) => Array.from(value).slice(0, max).join("") }} classNames={{ root: "min-h-0 flex-1" }} styles={{ root: { height: "100%" }, textarea: { height: "100%", resize: "none" } }} onChange={(event) => setSelectedContent(event.target.value)} />
                         </div>
                     </div>
                 </Form>

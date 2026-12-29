@@ -6,7 +6,7 @@ import { imageToolSuggestion, productImageDraft } from "@/lib/image-reference-pr
 import { buildCanvasAgentContext, canvasAgentView, canvasAgentWindow, canvasCornerImage, designerOutputIds } from "../agent/canvas-agent-context";
 import { buildCanvasAgentSkillPrompt, designerPlanSourceError, designerPrompt, parseDesignerPlan, referenceStyleIntent } from "../agent/canvas-agent-skills";
 import { createCanvasAgentState, designerAllowedSourceIds, designerSourceHistory, parseImageReview, runCanvasAgent } from "../agent/canvas-agent-runtime";
-import { deduplicateCanvasImageCalls, designerImageBatchError, designerImageCount, designerToolSourceError, designerTools, normalizeCanvasAgentAction, validateDesignerSources, type CanvasAgentActionName } from "../agent/canvas-agent-tools";
+import { deduplicateCanvasImageCalls, designerImageBatchError, designerImageCount, designerToolSourceError, designerTools, normalizeCanvasAgentAction, parseAgentAskQuestions, validateDesignerSources, type CanvasAgentActionName } from "../agent/canvas-agent-tools";
 import { CORE_SKILL } from "../agent/skills/core";
 import { VIDEO_SINGLE_SHOT_SKILL } from "../agent/skills/video-single-shot";
 import { CanvasNodeType, type CanvasAssistantMessage, type CanvasAssistantReference, type CanvasNodeData } from "../types";
@@ -285,9 +285,10 @@ test("设计师按模型给定的交付类型开放工具，文字运镜可以�
     assert.ok(parsed);
     assert.ok(designerPrompt(parsed).includes(VIDEO_SINGLE_SHOT_SKILL));
     assert.ok(!designerPrompt(parsed).includes(CORE_SKILL));
-    for (const invalid of [{ task: "edit_image" }, { skills: ["constructor"] }, { sourceNodeIds: [null] }, { goal: "" }]) {
+    for (const invalid of [{ task: "edit_image" }, { sourceNodeIds: [null] }, { goal: "" }]) {
         assert.equal(parseDesignerPlan(JSON.stringify({ ...plan, ...invalid })), undefined);
     }
+    assert.deepEqual(parseDesignerPlan(JSON.stringify({ ...plan, skills: ["singleShot", "电商场景技能", "constructor"] }))?.skills, ["singleShot"]);
     const names = (task: Parameters<typeof designerTools>[0]) => designerTools(task).map(tool => tool.function.name);
     assert.ok(names("answer").includes("get_node"));
     const readOnly = names("answer");
@@ -437,7 +438,18 @@ test("规划 JSON 容忍尾部 </br> 与夹杂文字，仍拒绝字段非法", (
     assert.deepEqual(parseDesignerPlan("示例 {x} 结果：\n" + json + "\n</br>"), plan);
     assert.deepEqual(parseDesignerPlan("```json\n" + json + "\n```</br>"), plan);
     assert.equal(parseDesignerPlan(json.slice(0, -10)), undefined);
-    assert.equal(parseDesignerPlan(JSON.stringify({ ...plan, skills: ["unknown"] }) + "</br>"), undefined);
+    assert.deepEqual(parseDesignerPlan(JSON.stringify({ ...plan, skills: ["unknown"] }) + "</br>"), { ...plan, skills: [] });
+});
+
+test("Skill 的 agent-ask 代码块解析为带 hint 与选项描述的题目", () => {
+    const text = "前文\n```agent-ask\n{\"question\":\"机位？\",\"hint\":\"提示\",\"options\":[{\"label\":\"中机位\",\"description\":\"默认\"},{\"label\":\"低机位\"}]}\n```\n```agent-ask\n{\"question\":\"焦距？\",\"options\":[\"50mm\",\"85mm\"]}\n```\n后文";
+    const parsed = parseAgentAskQuestions(text);
+    assert.deepEqual(parsed.questions, [
+        { question: "机位？", hint: "提示", options: [{ label: "中机位", description: "默认" }, "低机位"] },
+        { question: "焦距？", options: ["50mm", "85mm"] },
+    ]);
+    assert.equal(parsed.text, "前文\n\n后文");
+    assert.deepEqual(parseAgentAskQuestions("```agent-ask\n{bad}\n```").questions, []);
 });
 
 test("自动备用模型排除 realtime 音频模型", () => {
