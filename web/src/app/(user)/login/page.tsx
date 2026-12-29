@@ -94,8 +94,8 @@ function LoginContent() {
     };
 
     return (
-        <main className="page-dot-grid flex h-full min-h-0 items-center justify-center overflow-y-auto bg-background px-6 py-10">
-            <section className="w-full max-w-[420px]">
+        <main className="page-dot-grid flex h-full min-h-0 justify-center overflow-y-auto bg-background px-5 py-8">
+            <section className="my-auto w-full max-w-[380px]">
                 <div className="mb-7 text-center">
                     <span
                         className="mx-auto mb-4 block size-12 bg-stone-950 dark:bg-stone-100"
@@ -105,19 +105,18 @@ function LoginContent() {
                         }}
                         aria-label="无限画布"
                     />
-                    <h1 className="text-3xl font-semibold tracking-normal text-stone-950 dark:text-stone-100">账号登录</h1>
-                    <p className="mt-3 text-base leading-7 text-stone-500 dark:text-stone-400">支持账号密码和 Linux.do 登录。</p>
+                    <h1 className="text-2xl font-semibold text-foreground">{mode === "register" ? "注册账号" : "账号登录"}</h1>
                 </div>
 
                 <Form<LoginFormValues> layout="vertical" size="large" requiredMark={false} onFinish={submit}>
-                    <Form.Item>
+                    {allowRegister && <Form.Item>
                         <Segmented
                             block
                             value={mode}
                             onChange={(value) => setMode(value as "login" | "register")}
-                            options={allowRegister ? [{ label: "登录", value: "login" }, { label: "注册", value: "register" }] : [{ label: "登录", value: "login" }]}
+                            options={[{ label: "登录", value: "login" }, { label: "注册", value: "register" }]}
                         />
-                    </Form.Item>
+                    </Form.Item>}
                     <Form.Item name="username" label={<span className="font-medium text-stone-800 dark:text-stone-200">用户名</span>} rules={[{ required: true, message: "请输入用户名" }]}>
                         <Input prefix={<UserOutlined />} autoComplete="username" />
                     </Form.Item>

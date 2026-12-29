@@ -209,11 +209,11 @@ const HomeCollection = memo(function HomeCollection({ library, onApply }: { libr
 
     return (
         <section ref={sectionRef} aria-label={title} className="mx-auto mb-20 w-[90%] max-w-[1600px] scroll-mt-18 pt-2">
-            <div className="mb-4 flex flex-wrap items-center gap-x-7 gap-y-3 text-[13px]">
+            <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
                 <h2 className="text-xl font-semibold">{title}</h2>
                 <div className="order-last flex w-full gap-5 overflow-x-auto whitespace-nowrap text-muted-foreground [scrollbar-width:none] xl:order-none xl:w-auto">
                     {tabs.map(name => (
-                        <button key={name} type="button" aria-pressed={tab === name} className="cursor-pointer border-b-2 border-transparent py-1 hover:text-foreground aria-pressed:border-current aria-pressed:font-medium aria-pressed:text-foreground" onClick={() => {
+                        <button key={name} type="button" aria-pressed={tab === name} className="cursor-pointer border-b-2 border-transparent py-1 hover:text-foreground aria-pressed:border-current aria-pressed:font-semibold aria-pressed:text-foreground!" onClick={() => {
                             setTab(name);
                             setCategory(ALL_PROMPTS_OPTION);
                             setTags([]);
@@ -224,7 +224,7 @@ const HomeCollection = memo(function HomeCollection({ library, onApply }: { libr
                 <a href={library ? "#gallery" : "#prompts"} className="ml-auto inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">{library ? "灵感画廊" : "提示词库"} <ArrowRight className="size-4" /></a>
             </div>
             {library && <div className="mb-5 flex flex-wrap items-center gap-3">
-                <Input.Search allowClear placeholder="搜索标题或提示词" className="min-w-48 flex-1" onSearch={text => { setKeyword(text.trim()); setMaterial(ALL_PROMPTS_OPTION); }} />
+                <Input.Search aria-label="搜索提示词" allowClear placeholder="搜索标题或提示词" className="min-w-48 flex-1" onSearch={text => { setKeyword(text.trim()); setMaterial(ALL_PROMPTS_OPTION); }} />
                 {group ? (
                     <Select aria-label="材质" className="w-40" value={material} onChange={setMaterial} options={[{ value: ALL_PROMPTS_OPTION, label: "全部材质" }, ...options(materials)]} />
                 ) : <>
@@ -255,7 +255,7 @@ const HomeCollection = memo(function HomeCollection({ library, onApply }: { libr
                     ))}
                 </div>
             ) : (
-                <Masonry columns={MASONRY_COLUMNS} gutter={16} fresh items={masonryItems} onLayoutChange={layout => setLayoutCount(layout.length)} itemRender={({ data: item, index }) => (
+                <Masonry columns={MASONRY_COLUMNS} gutter={16} styles={{ item: { transitionProperty: "opacity" } }} fresh items={masonryItems} onLayoutChange={layout => setLayoutCount(layout.length)} itemRender={({ data: item, index }) => (
                     <article className="group relative overflow-hidden rounded-lg bg-muted">
                         <button type="button" className="block w-full cursor-zoom-in text-left" aria-label={item.title || "查看提示词"} onClick={() => setSelected(item)}>
                             <img src={promptThumbnail(item.coverUrl, 512)} alt={item.title} loading={index < 6 ? "eager" : "lazy"} fetchPriority={index < 4 ? "high" : "auto"} decoding="async" referrerPolicy="no-referrer" style={{ aspectRatio: "auto 4 / 5" }} className="block h-auto w-full motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-[1.025]" onError={event => {
@@ -421,13 +421,13 @@ export default function IndexPage() {
 
     return (
         <main className="relative h-full overflow-x-hidden overflow-y-auto bg-background text-foreground">
-            <header className="sticky top-0 z-10 flex h-16 items-center gap-3 bg-background px-5 md:h-18 md:px-[3.6%] lg:gap-9">
+            <header className="sticky top-0 z-10 flex h-16 items-center gap-3 bg-background px-5 md:h-18 md:px-[5%] lg:gap-8">
                 <a href="#home" aria-label="无限画布首页" className={`${styles.logo} size-7 shrink-0`} />
-                <button type="button" className="md:hidden" aria-label="打开导航" onClick={() => setMobileOpen(true)}><Menu className="size-5" /></button>
-                <nav aria-label="主导航" className="hidden items-center gap-3 text-sm whitespace-nowrap text-muted-foreground md:flex lg:gap-6">
-                    <a href="#home" className="hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground" aria-current={view === "home" ? "page" : undefined}>首页</a>
+                <button type="button" className="lg:hidden" aria-label="打开导航" onClick={() => setMobileOpen(true)}><Menu className="size-5" /></button>
+                <nav aria-label="主导航" className="hidden items-center gap-3 text-sm whitespace-nowrap text-muted-foreground lg:flex lg:gap-6">
+                    <a href="#home" className="hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground!" aria-current={view === "home" ? "page" : undefined}>首页</a>
                     {tools.map(tool => tool.slug === "gallery" || tool.slug === "prompts" ? (
-                        <a key={tool.slug} href={navigationHref(tool.slug)} className="hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground" aria-current={view === tool.slug ? "page" : undefined}>{tool.label}</a>
+                        <a key={tool.slug} href={navigationHref(tool.slug)} className="hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground!" aria-current={view === tool.slug ? "page" : undefined}>{tool.label}</a>
                     ) : <Link key={tool.slug} href={navigationHref(tool.slug)} className="hover:text-foreground"><ToolLinkLabel label={tool.label} /></Link>)}
                 </nav>
                 <div className="ml-auto flex items-center gap-2">
@@ -451,7 +451,7 @@ export default function IndexPage() {
                     {ready && signedIn && <div ref={composerRef} className={`${styles.composer} relative w-full max-w-[760px] rounded-[18px] border border-border bg-background px-3 py-4 sm:px-5`}>
                         <div className="mb-4 flex gap-5 px-1 text-sm text-muted-foreground">
                             {(["canvas", "image"] as const).map(mode => (
-                                <button key={mode} type="button" aria-pressed={submitTarget === mode} onClick={() => setSubmitTarget(mode)} className="cursor-pointer border-b-2 border-transparent pb-1.5 hover:text-foreground aria-pressed:border-current aria-pressed:font-semibold">
+                                <button key={mode} type="button" aria-pressed={submitTarget === mode} onClick={() => setSubmitTarget(mode)} className="cursor-pointer border-b-2 border-transparent pb-1.5 hover:text-foreground aria-pressed:border-current aria-pressed:font-semibold aria-pressed:text-foreground!">
                                     {mode === "canvas" ? "画布 Agent" : "直接生图"}
                                 </button>
                             ))}

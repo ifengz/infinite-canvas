@@ -1604,7 +1604,7 @@ function WorkbenchPanel({
                     </div>
                     <Popover trigger="click" placement="top" arrow={false} destroyOnHidden content={settings}>
                         <Button type="text" title="视频设置" aria-label="视频设置" className="!px-2" icon={<SlidersHorizontal className="size-4" />}>
-                            <span className="hidden text-xs sm:inline">{resolution} · {videoSizeLabel(config.size)} · {videoSecondsLabel(config.videoSeconds)}{taskCount > 1 && ` ×${taskCount}`}</span><ChevronDown size={13} />
+                            <span className="hidden text-sm tabular-nums sm:inline">{resolution} · {videoSizeLabel(config.size)} · {videoSecondsLabel(config.videoSeconds)}{taskCount > 1 && ` ×${taskCount}`}</span><ChevronDown size={13} />
                         </Button>
                     </Popover>
                     <div className="ml-auto"><Button type="primary" icon={<Sparkles className="size-4" />} disabled={!canGenerate} onClick={onGenerate}>生成</Button></div>
@@ -1715,7 +1715,7 @@ function FrameReferenceRow({ label, slot, reference, onPasteFrame, onUploadFrame
     return (
         <div className="space-y-2 rounded-lg border border-dashed border-stone-300 p-2 dark:border-stone-700">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-stone-600 dark:text-stone-300">{label}</span>
+                <span className="text-[13px] font-medium text-muted-foreground">{label}</span>
                 <div className="flex flex-wrap gap-1">
                     <Button size="small" icon={<ClipboardPaste className="size-3.5" />} onClick={() => onPasteFrame?.(slot)}>读取剪贴板</Button>
                     <Button size="small" icon={<Upload className="size-3.5" />} onClick={() => onUploadFrame(slot)}>上传</Button>

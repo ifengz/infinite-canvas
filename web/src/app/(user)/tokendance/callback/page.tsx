@@ -121,7 +121,7 @@ export default function TokenDanceCallbackPage() {
     }, [message, router]);
 
     return (
-        <main className="flex h-full items-center justify-center p-6">
+        <main className="flex h-full items-center justify-center overflow-auto px-4 py-6">
             {error ? (
                 <Result
                     status="error"
@@ -130,7 +130,7 @@ export default function TokenDanceCallbackPage() {
                     extra={<Button href="/">返回首页</Button>}
                 />
             ) : (
-                <Spin size="large" tip="正在完成 TokenDance 授权……" />
+                <div role="status" className="flex items-center gap-3 text-sm"><Spin />正在完成 TokenDance 授权…</div>
             )}
         </main>
     );

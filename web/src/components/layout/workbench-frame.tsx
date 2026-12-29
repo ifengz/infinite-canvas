@@ -56,9 +56,9 @@ export function WorkbenchFrame({ picker, onPickerChange, onInsertAsset, onSelect
                             {works.length ? works.map((work) => (
                                 <button key={work.id} type="button" title="复用生成参数" className="flex w-full flex-col gap-1 rounded-md px-2 py-2 text-left hover:bg-current/5" onClick={() => { work.onOpen(); if (!pinned) close(); }}>
                                     <span className="w-full truncate text-sm">{work.title}</span>
-                                    <span className="text-xs opacity-60">{work.detail}</span>
+                                    <span className="text-xs text-muted-foreground">{work.detail}</span>
                                 </button>
-                            )) : <div className="pt-16 text-center text-sm opacity-50">暂无作品</div>}
+                            )) : <div className="pt-16 text-center text-sm text-muted-foreground">暂无作品</div>}
                         </div>}
                     </div>
                 </CreationSidePanel>

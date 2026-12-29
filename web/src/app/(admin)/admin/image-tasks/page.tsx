@@ -92,7 +92,7 @@ export default function AdminImageTasksPage() {
 
     const columns = useMemo(
         () => [
-            { title: "生成图", key: "image", width: 148, render: (_: unknown, item: AdminImageTask) => item.archives?.length ? (
+            { title: "生成图", key: "image", width: 96, render: (_: unknown, item: AdminImageTask) => item.archives?.length ? (
                 <Image.PreviewGroup>
                     <Flex gap={6} wrap>
                         {item.archives.map(({ position, status, error }) => (
@@ -110,7 +110,7 @@ export default function AdminImageTasksPage() {
             ) : item.hasImage ? (
                 <TaskImage key={item.id + item.imageUrl} item={item} />
             ) : <Typography.Text type="secondary">-</Typography.Text> },
-            { title: "时间", dataIndex: "createdAt", width: 170, render: (value: string) => formatTime(value) },
+            { title: "时间", dataIndex: "createdAt", width: 178, render: (value: string) => formatTime(value) },
             { title: "运营", dataIndex: "userDisplayName", width: 140, render: (_: string, item: AdminImageTask) => item.userDisplayName || item.userId || "-" },
             { title: "Prompt", dataIndex: "prompt", ellipsis: true, render: (value: string) => value || "-" },
             { title: "功能", dataIndex: "feature", width: 100, render: (value: string) => value || "-" },
@@ -122,7 +122,7 @@ export default function AdminImageTasksPage() {
             { title: "扣点", dataIndex: "credits", width: 80 },
             { title: "上游口径", key: "upstreamBilling", width: 190, ellipsis: true, render: (_: unknown, item: AdminImageTask) => item.upstreamBilling || "-" },
             { title: "上游扣费", key: "amountCny", width: 110, render: (_: unknown, item: AdminImageTask) => <Tooltip title={`成本来源：${costSourceLabel(item.costSource)}`}>{formatAmount(item)}</Tooltip> },
-            { title: "详情", key: "actions", width: 80, fixed: "right" as const, render: (_: unknown, item: AdminImageTask) => <Button size="small" icon={<EyeOutlined />} loading={detailLoadingId === item.id} onClick={() => void openDetail(item.id)}>详情</Button> },
+            { title: "详情", key: "actions", width: 88, fixed: "right" as const, render: (_: unknown, item: AdminImageTask) => <Button size="small" icon={<EyeOutlined />} loading={detailLoadingId === item.id} onClick={() => void openDetail(item.id)}>详情</Button> },
         ],
         [detailLoadingId],
     );
@@ -131,7 +131,7 @@ export default function AdminImageTasksPage() {
         <main className="p-3 md:px-6">
                 <Form layout="vertical" onFinish={() => apply(keyword, range)}>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Input className="min-w-[240px] flex-1 lg:max-w-[460px]" value={keyword} placeholder="搜索 prompt、运营、模型或渠道" onChange={(event) => setKeyword(event.target.value)} />
+                        <Input className="min-w-[240px] flex-1 lg:max-w-[460px]" value={keyword} placeholder="搜索提示词、运营、模型或渠道" onChange={(event) => setKeyword(event.target.value)} />
                         <DatePicker value={range?.[0].isSame(range[1], "day") ? range[0] : null} onChange={(day) => apply(keyword, day ? [day, day] : null)} placeholder="按日期筛选" />
                         <DatePicker.RangePicker value={range} onChange={(value) => apply(keyword, value?.[0] && value?.[1] ? [value[0], value[1]] : null)} placeholder={["开始日期", "结束日期"]} />
                         <Button htmlType="submit" type="primary" icon={<SearchOutlined />}>查询</Button>
@@ -197,7 +197,7 @@ function statusLabel(value: string) {
 function formatTime(value: string) {
     if (!value) return "-";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
 }
 
 function formatDuration(startedAt: string, completedAt: string) {

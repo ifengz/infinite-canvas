@@ -29,7 +29,7 @@ export default function AdminUsagePage() {
     const rows = data.filter((row) => fields.every((key) => filters[key] == null || row[key] === filters[key]));
     const sum = (key: "count" | "actualCount" | "estimatedCount" | "actual" | "estimated") => rows.reduce((total, row) => total + row[key], 0);
     return (
-        <main className="p-3 md:px-6">
+        <main className="flex flex-col gap-4 p-3 tabular-nums md:px-6">
             <Flex gap={8} wrap>
                 <DatePicker.RangePicker allowClear={false} value={range} onChange={(dates) => {
                     if (dates?.[0] && dates[1]) {
@@ -46,21 +46,21 @@ export default function AdminUsagePage() {
                 <Button icon={<ReloadOutlined />} onClick={() => void query.refetch()} loading={query.isFetching}>刷新</Button>
             </Flex>
             {query.error ? <Typography.Text type="danger">{query.error.message}</Typography.Text> : !query.isPending && (
-                <Flex className="my-4" gap={24} wrap>
+                <Flex gap="8px 24px" wrap>
                     <strong>共 {sum("count")} 次</strong>
                     <span>实返折算 {amount(sum("actual"), sum("actualCount"))}</span>
                     <span>估算 {amount(sum("estimated"), sum("estimatedCount"))}</span>
                     <span>金额未知 {sum("count") - sum("actualCount") - sum("estimatedCount")} 次</span>
                 </Flex>
             )}
-            <Table<UsageSummary> size="small" rowKey={(row) => JSON.stringify(row)} loading={query.isFetching} dataSource={rows} scroll={{ x: 1000 }}
+            <Table<UsageSummary> size="small" rowKey={(row) => JSON.stringify(row)} loading={query.isFetching} dataSource={rows} scroll={{ x: 1090 }}
                 pagination={{ defaultPageSize: 20, showSizeChanger: true }} columns={[
                     { title: "日期", dataIndex: "date" },
                     { title: "员工", render: (_, row) => row.userDisplayName || row.userId },
                     { title: "类型", dataIndex: "kind" },
-                    { title: "模型", dataIndex: "model", ellipsis: true },
+                    { title: "模型", dataIndex: "model", width: 208, ellipsis: true },
                     { title: "渠道", render: (_, row) => row.channelName || row.channelId || "未记录" },
-                    { title: "次数", dataIndex: "count", align: "right" },
+                    { title: "次数", dataIndex: "count", width: 72, align: "right" },
                     { title: "实返折算", align: "right", render: (_, row) => amount(row.actual, row.actualCount) },
                     { title: "估算", align: "right", render: (_, row) => amount(row.estimated, row.estimatedCount) },
                     { title: "金额未知次数", align: "right", render: (_, row) => unknown(row) },

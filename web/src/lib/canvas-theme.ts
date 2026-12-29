@@ -18,10 +18,10 @@ export const canvasThemes = {
             panel: "#fbfaf7",
             stroke: "#d6d3ca",
             activeStroke: "#1c1917",
-            placeholder: "#8a8479",
+            placeholder: "#68635c",
             text: "#292524",
-            muted: "#78716c",
-            faint: "#a8a29e",
+            muted: "#625d56",
+            faint: "#6e6861",
             related: "#DEA47C",
         },
         toolbar: {
@@ -52,7 +52,7 @@ export const canvasThemes = {
             placeholder: "#acacac",
             text: "#e0e0e0",
             muted: "#bcbcbc",
-            faint: "#959595",
+            faint: "#aaa6a2",
             related: "#D9A07E",
         },
         toolbar: {

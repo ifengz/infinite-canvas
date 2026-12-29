@@ -41,7 +41,7 @@ export default function AdminVideoTasksPage() {
 
     const columns = useMemo(
         () => [
-            { title: "时间", dataIndex: "createdAt", width: 170, render: (value: string) => formatTime(value) },
+            { title: "时间", dataIndex: "createdAt", width: 178, render: (value: string) => formatTime(value) },
             { title: "运营", dataIndex: "userDisplayName", width: 140, render: (_: string, item: AdminVideoTask) => item.userDisplayName || item.userId || "-" },
             { title: "模型", dataIndex: "model", width: 160, ellipsis: true },
             { title: "渠道", dataIndex: "channelName", width: 130, ellipsis: true },
@@ -51,7 +51,7 @@ export default function AdminVideoTasksPage() {
             { title: "扣点", dataIndex: "credits", width: 80 },
             { title: "上游口径", key: "upstreamBilling", width: 190, ellipsis: true, render: (_: unknown, item: AdminVideoTask) => item.upstreamBilling || "-" },
             { title: "上游扣费", key: "amountCny", width: 110, render: (_: unknown, item: AdminVideoTask) => <Tooltip title={`成本来源：${costSourceLabel(item.costSource)}`}>{formatAmount(item)}</Tooltip> },
-            { title: "详情", key: "actions", width: 80, fixed: "right" as const, render: (_: unknown, item: AdminVideoTask) => <Button size="small" icon={<EyeOutlined />} onClick={() => setDetail(item)}>详情</Button> },
+            { title: "详情", key: "actions", width: 88, fixed: "right" as const, render: (_: unknown, item: AdminVideoTask) => <Button size="small" icon={<EyeOutlined />} onClick={() => setDetail(item)}>详情</Button> },
         ],
         [],
     );
@@ -120,5 +120,5 @@ function statusLabel(value: string) {
 function formatTime(value: string) {
     if (!value) return "-";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
 }

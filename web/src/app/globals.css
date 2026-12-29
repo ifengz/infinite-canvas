@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "antd/dist/reset.css" layer(base);
 
 @custom-variant dark (&:is(.dark *));
 
@@ -13,8 +14,8 @@
     --radius-md: calc(var(--radius) - 2px);
     --radius-lg: var(--radius);
     --radius-xl: calc(var(--radius) + 4px);
-    --font-heading: var(--font-sans);
-    --font-sans: var(--font-sans);
+    --font-heading: var(--font-ui);
+    --font-sans: var(--font-ui, sans-serif);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -48,6 +49,7 @@
 }
 
 :root {
+    --font-ui: "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
     --radius: 0.625rem;
     --border: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
@@ -62,7 +64,7 @@
     --secondary: oklch(0.97 0 0);
     --secondary-foreground: oklch(0.205 0 0);
     --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
+    --muted-foreground: #626262;
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
@@ -89,7 +91,7 @@
 
 .dark {
     --background: #1d1d1d;
-    --foreground: #e0e0e0;
+    --foreground: #ededed;
     --border: #393939;
     --ring: #929292;
     --card: #252525;
@@ -101,7 +103,7 @@
     --secondary: #303030;
     --secondary-foreground: var(--foreground);
     --muted: var(--popover);
-    --muted-foreground: #acacac;
+    --muted-foreground: #bababa;
     --accent: #333333;
     --accent-foreground: var(--foreground);
     --destructive: oklch(0.704 0.191 22.216);
@@ -158,6 +160,9 @@
     html {
         @apply font-sans;
     }
+    h1, h2, h3, h4, h5, h6, p {
+        margin-block: 0;
+    }
 }
 
 :is(.workbench-image-light, .workbench-image-dark, .workbench-video-light, .workbench-video-dark, .workbench-3d-light, .workbench-3d-dark) {
@@ -179,17 +184,13 @@
 
 @layer utilities {
     .workspace-dots {
-        background-image: radial-gradient(circle, color-mix(in srgb, var(--foreground) 9%, transparent) 1px, transparent 1.2px);
+        background-image: radial-gradient(circle, color-mix(in srgb, var(--foreground) 6%, transparent) 1px, transparent 1.2px);
         background-size: 32px 32px;
     }
 
     .page-dot-grid {
-        background-image: radial-gradient(#e5e7eb 1px, transparent 1px);
-        background-size: 16px 16px;
-    }
-
-    .dark .page-dot-grid {
-        background-image: radial-gradient(color-mix(in srgb, var(--foreground) 9%, transparent) 1px, transparent 1px);
+        background-image: radial-gradient(color-mix(in srgb, var(--foreground) 6%, transparent) 1px, transparent 1px);
+        background-size: 24px 24px;
     }
 
     .ai-title-aurora {
@@ -227,34 +228,6 @@
 
     .hide-scrollbar::-webkit-scrollbar {
         display: none;
-    }
-
-    .prompt-filter-tag.ant-tag-checkable {
-        margin: 0;
-        border: 1px solid transparent;
-        border-radius: 6px;
-        padding: 5px 10px;
-        color: #57534e;
-        font-size: 14px;
-        line-height: 1;
-        transition:
-            background 0.15s ease,
-            border-color 0.15s ease,
-            box-shadow 0.15s ease,
-            color 0.15s ease;
-    }
-
-    .prompt-filter-tag.ant-tag-checkable:hover {
-        background: rgba(28, 25, 23, 0.06);
-        color: #1c1917;
-    }
-
-    .prompt-filter-tag.ant-tag-checkable.is-active,
-    .prompt-filter-tag.ant-tag-checkable-checked {
-        background: #111111;
-        border-color: #111111;
-        color: #ffffff;
-        font-weight: 600;
     }
 
     .thin-scrollbar {
@@ -533,6 +506,39 @@
     }
 }
 
+.prompt-filter-tag.ant-tag-checkable {
+    display: inline-flex;
+    align-items: center;
+    min-height: 30px;
+    margin: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 10px;
+    color: var(--muted-foreground);
+    font-size: 14px;
+    line-height: 20px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    transition:
+        background 0.15s ease,
+        border-color 0.15s ease,
+        box-shadow 0.15s ease,
+        color 0.15s ease;
+}
+
+.prompt-filter-tag.ant-tag-checkable:hover {
+    background: rgba(28, 25, 23, 0.06);
+    color: #1c1917;
+}
+
+.prompt-filter-tag.ant-tag-checkable.is-active,
+.prompt-filter-tag.ant-tag-checkable-checked {
+    background: #111111;
+    border-color: #111111;
+    color: #ffffff;
+    font-weight: 600;
+}
+
 .dark .prompt-filter-tag.ant-tag-checkable {
     color: var(--color-stone-300);
 }
@@ -546,6 +552,45 @@
     background: var(--sidebar-accent);
     border-color: var(--color-stone-600);
     color: var(--foreground);
+}
+
+.admin-layout .ant-layout-sider-children {
+    display: flex;
+    flex-direction: column;
+}
+
+.admin-layout .ant-menu-item-selected {
+    font-weight: 600;
+}
+
+.admin-layout .ant-table {
+    font-variant-numeric: tabular-nums;
+}
+
+.admin-layout .ant-form-inline {
+    row-gap: 8px;
+}
+
+.admin-layout .ant-pro-table-list-toolbar-container {
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+@media (max-width: 640px) {
+    .admin-layout .ant-form-inline .ant-form-item {
+        width: 100%;
+        margin-inline-end: 0;
+        margin-bottom: 0;
+    }
+
+    .admin-layout .ant-form-inline .ant-form-item-label {
+        flex: 0 0 56px;
+        text-align: left;
+    }
+
+    .admin-layout .ant-form-inline .ant-picker {
+        width: 100%;
+    }
 }
 
 ::view-transition-old(root),

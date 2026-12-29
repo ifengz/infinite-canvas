@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Download, PencilLine, Search, Trash2 } from "lucide-react";
+import { Copy, Download, PencilLine, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Card, Drawer, Empty, Image, Input, Modal, Pagination, Select, Space, Tag, Typography } from "antd";
 import { saveAs } from "file-saver";
@@ -119,19 +119,15 @@ export default function AssetsPage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-stone-900 dark:text-stone-100">
-            <main className="page-dot-grid min-h-0 flex-1 overflow-y-auto px-6 py-8">
-                <div className="pb-8">
-                    <div className="mx-auto max-w-5xl text-center">
-                        <h1 className="text-4xl font-semibold tracking-tight text-stone-950 dark:text-stone-100">我的素材</h1>
-                        <p className="mt-3 text-sm text-stone-500 dark:text-stone-400">收藏和管理常用素材，按类型、标题、分类和标签快速查找。</p>
-                    </div>
-
-                    <div className="mx-auto mt-8 w-full max-w-2xl">
+            <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-7">
+                <div className="mx-auto mb-5 max-w-7xl border-b border-border pb-5">
+                    <h1 className="sr-only">我的素材</h1>
+                    <div className="flex flex-wrap items-center gap-3">
                         <Input.Search
-                            className="w-full"
+                            aria-label="搜索我的素材"
+                            className="w-full! sm:max-w-lg"
                             size="large"
                             allowClear
-                            prefix={<Search className="size-4 text-stone-400" />}
                             value={keyword}
                             placeholder="搜索标题、内容、分类、标签或来源"
                             onChange={(event) => {
@@ -143,55 +139,34 @@ export default function AssetsPage() {
                                 setKeyword(value);
                             }}
                         />
+                        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+                            <Button onClick={() => void exportAllAssets()}>导出素材</Button>
+                            <Button onClick={() => assetInputRef.current?.click()}>导入素材</Button>
+                            <Button type="primary" onClick={openCreate}>新增素材</Button>
+                        </div>
                     </div>
-
-                    <div className="mx-auto mt-6 grid max-w-6xl gap-3 text-left">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-center">
-                                <div className="text-xs font-medium text-stone-500 dark:text-stone-400">类型</div>
-                                <div className="flex flex-wrap gap-2">
-                                    {kindOptions.map((option) => (
-                                        <Tag.CheckableTag
-                                            key={option.value}
-                                            checked={kindFilter === option.value}
-                                            className={cn("prompt-filter-tag", kindFilter === option.value && "is-active")}
-                                            onChange={() => {
-                                                setPage(1);
-                                                setKindFilter(option.value as AssetKind | "all");
-                                            }}
-                                        >
-                                            {option.label}
-                                        </Tag.CheckableTag>
-                                    ))}
-                                </div>
-                            </div>
-                            <div className="flex flex-wrap gap-4">
-                                <button
-                                    type="button"
-                                    className="cursor-pointer text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-stone-300"
-                                    onClick={() => void exportAllAssets()}
-                                >
-                                    导出素材
-                                </button>
-                                <button
-                                    type="button"
-                                    className="cursor-pointer text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-stone-300"
-                                    onClick={() => assetInputRef.current?.click()}
-                                >
-                                    导入素材
-                                </button>
-                                <button
-                                    type="button"
-                                    className="cursor-pointer text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-stone-300"
-                                    onClick={openCreate}
-                                >
-                                    新增素材
-                                </button>
+                    <div className="mt-5 grid gap-3">
+                        <div className="grid grid-cols-[44px_minmax(0,1fr)] items-start gap-2">
+                            <div className="py-1 text-sm font-medium text-muted-foreground">类型</div>
+                            <div className="flex flex-wrap gap-2">
+                                {kindOptions.map((option) => (
+                                    <Tag.CheckableTag
+                                        key={option.value}
+                                        checked={kindFilter === option.value}
+                                        className={cn("prompt-filter-tag", kindFilter === option.value && "is-active")}
+                                        onChange={() => {
+                                            setPage(1);
+                                            setKindFilter(option.value as AssetKind | "all");
+                                        }}
+                                    >
+                                        {option.label}
+                                    </Tag.CheckableTag>
+                                ))}
                             </div>
                         </div>
-                        <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-center">
-                            <div className="text-xs font-medium text-stone-500 dark:text-stone-400">分类</div>
-                            <div className="thin-scrollbar flex max-h-[112px] flex-wrap gap-2 overflow-y-auto pr-1">
+                        <div className="grid grid-cols-[44px_minmax(0,1fr)] items-start gap-2">
+                            <div className="py-1 text-sm font-medium text-muted-foreground">分类</div>
+                            <div className="thin-scrollbar flex max-h-[106px] flex-wrap gap-2 overflow-y-auto pr-1">
                                 {["", ...categories].map((category) => (
                                     <Tag.CheckableTag key={category || "all"} checked={categoryFilter === category} className={cn("prompt-filter-tag", categoryFilter === category && "is-active")} onChange={() => {
                                         setPage(1);
@@ -202,9 +177,9 @@ export default function AssetsPage() {
                                 ))}
                             </div>
                         </div>
-                        <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-center">
-                            <div className="text-xs font-medium text-stone-500 dark:text-stone-400">标签</div>
-                            <div className="thin-scrollbar flex max-h-[112px] flex-wrap gap-2 overflow-y-auto pr-1">
+                        <div className="grid grid-cols-[44px_minmax(0,1fr)] items-start gap-2">
+                            <div className="py-1 text-sm font-medium text-muted-foreground">标签</div>
+                            <div className="thin-scrollbar flex max-h-[106px] flex-wrap gap-2 overflow-y-auto pr-1">
                                 <Tag.CheckableTag checked={tagFilters.length === 0} className={cn("prompt-filter-tag", tagFilters.length === 0 && "is-active")} onChange={() => {
                                     setPage(1);
                                     setTagFilters([]);
@@ -225,13 +200,13 @@ export default function AssetsPage() {
                 </div>
 
                 <div className="mx-auto flex max-w-7xl flex-col gap-5">
-                    <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                         {visibleAssets.map((asset) => (
                             <AssetCard key={asset.id} asset={asset} onOpen={() => setPreviewAsset(asset)} onEdit={() => openEdit(asset)} onCopy={copyAssetText} onDownload={downloadAsset} onDelete={() => setDeletingAsset(asset)} />
                         ))}
                     </div>
 
-                    {!visibleAssets.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有找到素材" className="py-20" /> : null}
+                    {!visibleAssets.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有找到素材" className="py-12" /> : null}
 
                     <div className="flex justify-center">
                         <Pagination

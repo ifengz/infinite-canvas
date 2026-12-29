@@ -306,7 +306,7 @@ function Director({ account }: { account: string }) {
                 event.target.value = "";
                 if (files.length) void add(files);
             }} />
-            <div className="flex flex-wrap items-center gap-1 text-xs">
+            <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2 text-sm">
                 <select aria-label="Amazon 视频用途和尺寸" className={`${field} max-w-full`} value={preset} disabled={busy} onChange={event => { setPicture(undefined); setClip(undefined); setDraft({ ...draft, preset: Number(event.target.value) }); }}>
                     <optgroup label="Amazon · 常用视频尺寸">{presets.map((item, position) => <option value={position} key={item.label}>{item.label} · {item.width}×{item.height}</option>)}</optgroup>
                 </select>
@@ -353,7 +353,7 @@ function Director({ account }: { account: string }) {
                     <button onClick={() => upload.current?.click()} disabled={busy} className="flex aspect-video w-full max-w-lg flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-current/20 bg-background/45 transition hover:bg-background/75">
                         <ImagePlus size={32} strokeWidth={1.4} />
                         <span className="font-medium">{importing ? "正在处理商品图…" : "添加商品图"}</span>
-                        <span className="text-xs text-muted-foreground">JPG、PNG、WebP · 最多 6 张</span>
+                        <span className="text-sm text-muted-foreground">JPG、PNG、WebP · 最多 6 张</span>
                     </button>
                 </div>}
             {(rendering || frames !== null) && <div className="flex flex-wrap items-center gap-3 text-xs" role="status">
@@ -413,7 +413,7 @@ function Director({ account }: { account: string }) {
                     <button disabled={busy || !!camera} className="h-9 w-full rounded-md bg-primary text-primary-foreground! disabled:opacity-40">应用部件修改</button>
                 </form>}
             </> : <>
-                <div className="text-xs text-muted-foreground">创作方向</div>
+                <div className="text-sm font-semibold">创作方向</div>
                 {['家庭实景 · 按当地家居习惯布置，保留使用空间和自然光','结构细节 · 分开建立支架、接合件和配件，保持比例','商品棚拍 · 浅色无缝背景，突出材质和边缘反光'].map(direction => <button key={direction} disabled={busy} className="border-b pb-3 text-left hover:text-primary" onClick={() => setPrompt(`${prompt}${prompt ? '\n' : ''}${direction}。以实物参考为准，不增加商品功能。`)}>{direction}</button>)}
             </>}
         </aside>}

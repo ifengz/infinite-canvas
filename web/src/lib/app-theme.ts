@@ -31,11 +31,11 @@ const neutral = {
 };
 
 export const adminLayoutStyle = {
-    siderWidth: 232,
+    siderWidth: 208,
     headerHeight: 56,
     brandHeight: 56,
-    menu: { borderInlineEnd: 0, padding: "18px 12px", fontSize: 15 } satisfies CSSProperties,
-    menuItem: { height: 44, lineHeight: "44px", marginBlock: 4, borderRadius: 8 } satisfies CSSProperties,
+    menu: { borderInlineEnd: 0, padding: "12px 8px", flex: 1, minHeight: 0, overflowY: "auto", fontSize: 14 } satisfies CSSProperties,
+    menuItem: { height: 40, lineHeight: "40px", marginBlock: 2, borderRadius: 8 } satisfies CSSProperties,
 };
 
 export function getAntThemeConfig(dark: boolean, pathname = ""): ThemeConfig {
@@ -47,6 +47,10 @@ export function getAntThemeConfig(dark: boolean, pathname = ""): ThemeConfig {
         algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
         cssVar: { key: workspace ? `workbench-${pathname.slice(1)}-${mode}` : `infinite-canvas-${mode}` },
         token: {
+            fontFamily: "var(--font-ui)",
+            colorTextSecondary: dark ? "#bababa" : "#626262",
+            colorTextTertiary: dark ? "#aaa" : "#686868",
+            colorTextPlaceholder: dark ? "#aaa" : "#707070",
             colorPrimary: color.primary,
             colorInfo: color.primary,
             colorLink: color.primary,
@@ -58,11 +62,8 @@ export function getAntThemeConfig(dark: boolean, pathname = ""): ThemeConfig {
                 colorBgContainer: "#252525",
                 colorBgElevated: "#2b2b2b",
                 colorBgSpotlight: "#353535",
-                colorTextBase: "#e0e0e0",
-                colorText: "#e0e0e0",
-                colorTextSecondary: "#acacac",
-                colorTextTertiary: "#959595",
-                colorTextPlaceholder: "#959595",
+                colorTextBase: "#ededed",
+                colorText: "#ededed",
                 colorBorder: "#494949",
                 colorBorderSecondary: "#393939",
                 colorPrimaryHover: "#bebebe",
@@ -124,6 +125,13 @@ export function getAntThemeConfig(dark: boolean, pathname = ""): ThemeConfig {
             },
             Table: {
                 ...(dark && { headerBg: "#2b2b2b", rowHoverBg: color.selectActiveBg }),
+                ...(pathname.startsWith("/admin") && {
+                    cellPaddingBlockMD: 11,
+                    cellPaddingInlineMD: 14,
+                    cellPaddingBlockSM: 9,
+                    cellPaddingInlineSM: 12,
+                    headerSplitColor: "transparent",
+                }),
                 rowSelectedBg: color.tableSelectedBg,
                 rowSelectedHoverBg: color.tableSelectedHoverBg,
             },

@@ -1636,7 +1636,7 @@ function ResultsPanel({
             <UserPageTools layoutAction={layoutAction} summary={pendingCount > 0 ? `${pendingCount} 个生成中` : null}>{tools}</UserPageTools>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
                 {!current ? (
-                    <button type="button" className="m-auto flex flex-col items-center gap-3 text-sm text-muted-foreground hover:text-foreground" onClick={onBrowsePrompts}>
+                    <button type="button" className="m-auto flex flex-col items-center gap-2 rounded-lg p-4 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" onClick={onBrowsePrompts}>
                         <BookOpen size={24} />浏览提示词灵感
                     </button>
                 ) : <>
@@ -1691,7 +1691,7 @@ function ResultsPanel({
                         <Button type="text" size="small" title="收起历史" icon={<PanelRightClose size={15} />} onClick={toggleHistory} />
                     </div>
                     <div className="thin-scrollbar min-h-0 overflow-y-auto px-1">
-                        {!groups.length && <div className="pt-3 text-center text-xs text-muted-foreground">暂无记录</div>}
+                        {!groups.length && <div className="pt-3 text-center text-[13px] text-muted-foreground">暂无记录</div>}
                         {groups.map(({ id, day, cover, frames: batch }, offset) => {
                             const pending = batch.some(({ item }) => item.status === "pending" || item.status === "生成中");
                             return <div key={id} className="mb-2">

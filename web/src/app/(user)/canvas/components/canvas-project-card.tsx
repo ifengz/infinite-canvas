@@ -34,14 +34,14 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
     };
 
     return (
-        <article className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10" onPointerEnter={prefetch} onClick={() => !editing && open()}>
+        <article className="group flex min-h-36 min-w-0 cursor-pointer flex-col justify-between rounded-xl border border-border bg-card p-4 transition-colors hover:border-muted-foreground" onPointerEnter={prefetch} onClick={() => !editing && open()}>
             <div className="flex items-start gap-3">
                 <input
                     type="checkbox"
                     checked={selected}
                     onClick={(event) => event.stopPropagation()}
                     onChange={(event) => toggleSelected(project.id, event.target.checked)}
-                    className="mt-1 size-4 accent-stone-950 dark:accent-stone-100"
+                    className="mt-1 size-4 shrink-0 accent-foreground"
                     aria-label={`选择 ${project.title}`}
                 />
                 {editing ? (
@@ -56,15 +56,15 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
                             open();
                         }}
                     >
-                        <h2 className="truncate text-xl font-semibold">{project.title}</h2>
-                        <p aria-live="polite" aria-busy={opening} className="mt-3 text-sm leading-6 text-stone-600 dark:text-stone-400">
+                        <h2 title={project.title} className="truncate text-base font-semibold leading-6">{project.title}</h2>
+                        <p aria-live="polite" aria-busy={opening} className="mt-1 text-sm leading-6 text-muted-foreground tabular-nums">
                             {opening ? "正在打开…" : `${project.nodes.length} 个节点 · ${project.connections.length} 条连线`}
                         </p>
                     </button>
                 )}
             </div>
-            <div className="mt-8 flex items-end justify-between gap-3">
-                <p className="text-xs text-stone-500">更新于 {new Date(project.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                <p className="text-[13px] text-muted-foreground tabular-nums">更新于 {new Date(project.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>
                 <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
                     {editing ? (
                         <>

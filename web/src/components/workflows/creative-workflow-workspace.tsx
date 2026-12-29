@@ -1,7 +1,7 @@
 "use client";
 
 import { App, Button, Checkbox, Empty, Image, Input, Modal, Select, Space, Switch, Tag, Typography } from "antd";
-import { AlertCircle, ArrowDown, ArrowUp, Bot, CheckCircle2, Copy, Download, Edit3, FilePlus2, Globe2, Layers3, LoaderCircle, LockKeyhole, Play, Plus, Sparkles, Trash2, WandSparkles } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, Bot, CheckCircle2, Copy, Download, Edit3, FilePlus2, Globe2, Layers3, LoaderCircle, LockKeyhole, Play, Plus, Sparkles, Trash2 } from "lucide-react";
 import localforage from "localforage";
 import { nanoid } from "nanoid";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -945,26 +945,22 @@ export function CreativeWorkflowWorkspace({
     };
 
     return (
-        <main className={`${embedded ? "h-full" : "h-full overflow-y-auto bg-stone-50 p-4 dark:bg-stone-950"} text-stone-950 dark:text-stone-50`}>
+        <main className={`${embedded ? "h-full" : "h-full overflow-y-auto bg-background px-4 py-5 sm:px-6 sm:py-7"} text-stone-950 dark:text-stone-50`}>
             <div className={`${embedded ? "h-full overflow-y-auto p-4" : "mx-auto max-w-7xl"} flex flex-col gap-4`}>
-                <section
-                    className={`${embedded ? "border-b border-stone-200 pb-4 dark:border-stone-800" : "rounded-lg border border-stone-200 bg-white/80 p-4 shadow-sm backdrop-blur dark:border-stone-800 dark:bg-stone-900/70"} flex flex-wrap items-center justify-between gap-3`}
-                >
-                    <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-lg font-semibold">
-                            <WandSparkles className="size-5" />
-                            创作工作流
-                        </div>
-                        <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{embedded ? "选择模板并启动任务，结果会写入生图历史。" : "把固定提示词和参数沉淀成模板，每次只填写变量即可批量复用。"}</p>
+                <section className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+                    <div>
+                        <h2 className="text-lg font-semibold">工作流模板</h2>
+                        {embedded && <p className="mt-1 text-sm text-muted-foreground">运行结果保存到生图历史</p>}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                         <Select
                             className="w-36"
+                            aria-label="工作流分类"
                             value={workflowCategory}
                             options={[{ value: "all", label: "全部分类" }, ...workflowCategories.map((category) => ({ value: category, label: category }))]}
                             onChange={setWorkflowCategory}
                         />
-                        <Input.Search allowClear placeholder="搜索名称、分类、描述" className="w-72 max-w-full" value={query} onChange={(event) => setQuery(event.target.value)} />
+                        <Input.Search aria-label="搜索工作流" allowClear placeholder="搜索名称、分类、描述" className="w-full! sm:w-64!" value={query} onChange={(event) => setQuery(event.target.value)} />
                         <Button icon={<Bot className="size-4" />} onClick={() => setAgentOpen(true)}>
                             AI 创建
                         </Button>

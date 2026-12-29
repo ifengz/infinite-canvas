@@ -1,8 +1,8 @@
 "use client";
 
-import { BarChartOutlined, DollarOutlined, FileTextOutlined, HomeOutlined, LogoutOutlined, PictureOutlined, SettingOutlined, ToolOutlined, TransactionOutlined, UserOutlined, VideoCameraOutlined } from "@ant-design/icons";
+import { BarChartOutlined, DollarOutlined, FileTextOutlined, HomeOutlined, LogoutOutlined, MenuOutlined, PictureOutlined, SettingOutlined, ToolOutlined, TransactionOutlined, UserOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import { ProConfigProvider } from "@ant-design/pro-components";
-import { Button, Flex, Layout, Menu, Typography, theme } from "antd";
+import { Button, Dropdown, Flex, Layout, Menu, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -61,8 +61,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     }
 
     return (
-        <Layout hasSider style={{ height: "100vh", overflow: "hidden", background: antToken.colorBgLayout }}>
-            <Layout.Sider width={adminLayoutStyle.siderWidth} style={{ height: "100vh", overflow: "hidden", background: antToken.colorBgContainer, borderRight: `1px solid ${antToken.colorBorder}` }}>
+        <Layout hasSider className="admin-layout" style={{ height: "100dvh", overflow: "hidden", background: antToken.colorBgLayout }}>
+            <Layout.Sider className="hidden! lg:block!" width={adminLayoutStyle.siderWidth} style={{ background: antToken.colorBgContainer, borderRight: `1px solid ${antToken.colorBorderSecondary}` }}>
                 <Flex align="center" gap={12} style={{ height: adminLayoutStyle.brandHeight, padding: "0 20px", borderBottom: `1px solid ${antToken.colorBorderSecondary}` }}>
                     <span aria-hidden style={{ display: "inline-block", width: 30, height: 30, background: antToken.colorText, WebkitMask: "url(/logo.svg) center / contain no-repeat", mask: "url(/logo.svg) center / contain no-repeat" }} />
                     <Typography.Text strong style={{ fontSize: 18, letterSpacing: 0 }}>
@@ -83,7 +83,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                         style: adminLayoutStyle.menuItem,
                     }))}
                 />
-                <Flex vertical gap={8} style={{ position: "absolute", bottom: 0, insetInline: 0, padding: 12, borderTop: `1px solid ${antToken.colorBorder}`, background: antToken.colorBgContainer }}>
+                <Flex vertical gap={8} style={{ padding: 12, borderTop: `1px solid ${antToken.colorBorderSecondary}`, background: antToken.colorBgContainer }}>
                     <Button block icon={<HomeOutlined />} href="/canvas" target="_blank" rel="noreferrer">
                         前往画布
                     </Button>
@@ -93,12 +93,19 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                 </Flex>
             </Layout.Sider>
             <Layout style={{ background: antToken.colorBgLayout }}>
-                <Layout.Header
-                    style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: adminLayoutStyle.headerHeight, padding: "0 24px", background: antToken.colorBgContainer, borderBottom: `1px solid ${antToken.colorBorder}` }}
+                <Layout.Header className="px-3! md:px-6!"
+                    style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: adminLayoutStyle.headerHeight, padding: 0, background: antToken.colorBgContainer, borderBottom: `1px solid ${antToken.colorBorderSecondary}` }}
                 >
-                    <Typography.Title level={5} style={{ margin: 0 }}>
-                        {pageTitle}
-                    </Typography.Title>
+                    <Flex align="center" gap={8}>
+                        <Dropdown trigger={["click"]} menu={{
+                            selectedKeys: [activeKey],
+                            items: [...adminMenus, { key: "/canvas", icon: <HomeOutlined />, label: "前往画布" }],
+                            onClick: ({ key }) => router.push(key),
+                        }}>
+                            <Button className="lg:hidden!" type="text" aria-label="后台导航" icon={<MenuOutlined />} />
+                        </Dropdown>
+                        <Typography.Title level={1} style={{ margin: 0, fontSize: 18, lineHeight: "26px" }}>{pageTitle}</Typography.Title>
+                    </Flex>
                     <Flex align="center" gap={4}>
                         <UserStatusActions showConfig={false} />
                     </Flex>

@@ -1073,7 +1073,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
 
     return (
         <motion.div
-            className="flex shrink-0"
+            className="flex max-w-full shrink-0 max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:z-[100]"
             initial={{ opacity: 0 }}
             animate={{ width: closing ? 0 : width + 1, opacity: closing ? 0 : 1 }}
             transition={{ duration: resizing ? 0 : PANEL_MOTION_SECONDS, ease: [0.22, 1, 0.36, 1] }}
@@ -1082,17 +1082,17 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             <motion.aside
                 data-canvas-agent-panel
                 data-canvas-no-zoom
-                className="relative flex shrink-0 flex-col border-l"
+                className="relative flex max-w-[100vw] shrink-0 flex-col border-l"
                 initial={{ x: 48 }}
                 animate={{ x: closing ? 28 : 0 }}
                 transition={{ duration: resizing ? 0 : PANEL_MOTION_SECONDS, ease: [0.22, 1, 0.36, 1] }}
                 style={{ width, background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text }}
             >
-                <button type="button" className="absolute inset-y-0 left-0 z-40 w-4 -translate-x-1/2 cursor-col-resize" onMouseDown={(event) => { event.preventDefault(); startResize(); }} aria-label="调整右侧面板宽度" />
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3" style={{ borderColor: theme.node.stroke }}>
+                <button type="button" className="absolute inset-y-0 left-0 z-40 hidden w-4 -translate-x-1/2 cursor-col-resize md:block" onMouseDown={(event) => { event.preventDefault(); startResize(); }} aria-label="调整右侧面板宽度" />
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2" style={{ borderColor: theme.node.stroke }}>
                     <div className="flex items-center gap-2 text-sm font-medium">
                         <Bot className="size-4" />
-                        {view === "history" ? "历史记录" : mode === "codex" ? "Codex" : "AI设计师"}
+                        {view === "history" ? "历史记录" : mode === "codex" ? "Codex" : "AI 设计师"}
                         <Tooltip title={mode === "codex" ? "切换回AI设计师" : "切换到 Codex"}>
                             <Button size="small" className="!h-7 !rounded-md !px-2.5 !shadow-none" style={{ font: "inherit", color: theme.node.text, background: "transparent", borderColor: theme.node.stroke }} icon={<ArrowLeftRight className="size-3.5" />} disabled={isRunning || pasting} onClick={switchMode}>{mode === "codex" ? "AI设计师" : "Codex"}</Button>
                         </Tooltip>
@@ -1133,14 +1133,14 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<CirclePlay className="size-4" />} aria-label="观看 AI 设计师演示" onClick={() => setGuideOpen(true)} />
                         </Tooltip>
                         <Tooltip title="收起对话">
-                            <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<PanelRightClose className="size-4" />} disabled={pasting} onClick={collapse} />
+                            <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<PanelRightClose className="size-4" />} disabled={pasting} aria-label="收起助手" onClick={collapse} />
                         </Tooltip>
                     </div>
                 </div>
 
                 <div
                     ref={messageListRef}
-                    className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4"
+                    className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto p-3 [overflow-wrap:anywhere] sm:p-4"
                     onScroll={(event) => {
                         if (view !== "chat" || showCodexConnection) return;
                         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;

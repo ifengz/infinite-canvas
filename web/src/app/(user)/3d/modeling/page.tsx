@@ -110,8 +110,8 @@ function Studio({ account }: { account: string }) {
 
     return (
         <main className="relative flex h-full min-h-0 flex-col bg-[#f3f0f8] dark:bg-[#1e1b23]">
-            <div className="flex flex-wrap items-center justify-between gap-1 px-2 pt-2 sm:px-5 sm:pt-3">
-                <div className="flex items-center gap-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 sm:px-5">
+                <div className="flex flex-wrap items-center gap-1">
                     {shapes.map((item) => (
                         <button key={item.name} type="button" className={tool} disabled={objects.length >= 64} title={`添加${item.name}`} aria-label={`添加${item.name}`} onClick={() => add(item)}>
                             <item.Icon size={17} strokeWidth={1.7} />
@@ -131,7 +131,7 @@ function Studio({ account }: { account: string }) {
             <div className="relative min-h-0 flex-1">
                 <Viewport objects={objects} selectedId={selectedId} onSelect={select} dark={dark} fitId={fitId} />
                 {objects.length > 0 && (
-                    <aside className="absolute top-3 right-2 max-h-[calc(100%-1rem)] w-60 max-w-[95%] overflow-auto rounded-lg border border-border bg-background/95 text-xs shadow-sm sm:right-5">
+                    <aside className="absolute top-3 right-2 max-h-[calc(100%-1rem)] w-60 max-w-[95%] overflow-auto rounded-lg border border-border bg-background text-sm shadow-sm sm:right-5">
                         <div className="flex items-center gap-1 p-1">
                             <select className="h-8 min-w-0 flex-1 truncate bg-transparent px-2" aria-label="场景对象" value={selectedId ?? ""} onChange={(event) => select(event.target.value || null)}>
                                 <option value="">全部对象 · {objects.length}</option>

@@ -64,7 +64,7 @@ export const UserPageHeader = memo(function UserPageHeader({ pathname, toolsRef 
     }));
 
     return (
-        <header className={`flex shrink-0 items-center gap-1 whitespace-nowrap px-2 ${toolsRef ? "h-16 @min-[500px]/main:px-4" : "h-13 bg-background sm:px-5"}`}>
+        <header className={`flex shrink-0 items-center gap-1 whitespace-nowrap px-2 ${toolsRef ? "h-16 @min-[500px]/main:px-4" : "h-14 border-b border-border bg-background sm:px-5"}`}>
             {toolsRef ? (
                 <div className="flex shrink-0 items-center gap-1 @min-[500px]/main:gap-3">
                     <Dropdown trigger={["click"]} placement="bottomLeft" menu={{
@@ -75,7 +75,7 @@ export const UserPageHeader = memo(function UserPageHeader({ pathname, toolsRef 
                             {pending ? <LoaderCircle className="size-5 animate-spin" /> : <Menu className="size-5" />}
                         </button>
                     </Dropdown>
-                    <span className="text-[15px] font-semibold @min-[500px]/main:text-lg">{title}</span>
+                    <span className="text-base font-semibold @min-[500px]/main:text-lg">{title}</span>
                 </div>
             ) : (
                 <Link href="/" aria-label="返回首页" title="返回首页" className="inline-flex h-9 min-w-9 items-center justify-center gap-2 rounded-lg px-2 text-sm !text-muted-foreground transition-colors hover:bg-muted hover:!text-foreground">
@@ -85,7 +85,7 @@ export const UserPageHeader = memo(function UserPageHeader({ pathname, toolsRef 
             )}
             {title && !toolsRef && (
                 <Dropdown trigger={["click"]} placement="bottomLeft" menu={{ items, onClick: ({ key }) => startTransition(() => router.push(key)) }}>
-                    <button type="button" aria-label={`切换页面，当前：${title}`} aria-haspopup="menu" aria-busy={pending} className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-[15px] font-semibold transition-colors hover:bg-muted">
+                    <button type="button" aria-label={`切换页面，当前：${title}`} aria-haspopup="menu" aria-busy={pending} className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-base font-semibold transition-colors hover:bg-muted">
                         {title}
                         {pending ? <LoaderCircle className="size-4 animate-spin" /> : <ChevronDown className="size-4 text-muted-foreground" />}
                     </button>

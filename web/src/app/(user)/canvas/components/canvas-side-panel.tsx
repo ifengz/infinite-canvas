@@ -204,7 +204,7 @@ export function CreationSidePanel({ tab, open, pinned, width, onWidthChange, onP
                     const { label, Icon } = tabs[key];
                     const active = open && key === tab;
                     const className = "flex h-12 w-10 shrink-0 flex-col items-center justify-center gap-1 rounded-lg hover:bg-current/5";
-                    const content = <><Icon className="size-[18px] shrink-0" strokeWidth={active ? 2.2 : 1.65} /><span className="text-[11px] leading-4 whitespace-nowrap">{label}</span></>;
+                    const content = <><Icon className="size-[18px] shrink-0" strokeWidth={active ? 2 : 1.75} /><span className="text-xs leading-4 whitespace-nowrap">{label}</span></>;
                     if (workbench && (key === "canvas" || key === "inspiration")) {
                         return <a key={key} href={key === "canvas" ? "/canvas" : "/#gallery"} target="_blank" rel="noopener noreferrer" title={key === "canvas" ? "我的画布（新标签页）" : "灵感画廊（新标签页）"} className={className} style={{ color: theme.toolbar.item }}>{content}</a>;
                     }
@@ -213,7 +213,7 @@ export function CreationSidePanel({ tab, open, pinned, width, onWidthChange, onP
             </nav>
             <aside aria-label={titleFor(tab)} className={cn("h-full shrink-0 flex-col border-r", workbench && pinned ? "max-w-[calc(100vw-408px)]" : "max-w-[calc(100vw-48px)]", open ? "flex" : "hidden", pinned ? "relative" : "absolute left-full top-0 shadow-lg")} style={{ width, background: theme.node.panel, borderColor: theme.toolbar.border }}>
                 <header className="flex h-12 shrink-0 items-center px-3">
-                    <h2 className="mr-auto text-sm font-semibold">{titleFor(tab)}{tab === "canvas" && <span className="ml-2 text-xs font-normal opacity-60">{nodeCount}</span>}</h2>
+                    <h2 className="mr-auto text-sm font-semibold">{titleFor(tab)}{tab === "canvas" && <span className="ml-2 text-xs font-normal text-muted-foreground">{nodeCount}</span>}</h2>
                     <button type="button" title={pinned ? "取消固定" : "固定面板"} aria-pressed={pinned} className={toolClass} onClick={() => onPin(!pinned)}>{pinned ? <PinOff size={15} /> : <Pin size={15} />}</button>
                     <button type="button" title="收起左侧面板" className={toolClass} onClick={onClose}><PanelLeftClose size={16} /></button>
                 </header>
@@ -339,7 +339,7 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme, visible }:
                         </div>
                     </div>
                 ) : (
-                    <div className="pt-16 text-center text-sm opacity-40">{nodes.length ? "无匹配节点" : "画布暂无节点"}</div>
+                    <div className="pt-16 text-center text-sm text-muted-foreground">{nodes.length ? "无匹配节点" : "画布暂无节点"}</div>
                 )}
             </div>
         </div>
@@ -734,7 +734,7 @@ export const CanvasPromptsTab = memo(function CanvasPromptsTab({ userId, theme, 
                                 [label, section, ...tags].some((text) => text.toLowerCase().includes(search.toLowerCase())));
                             if (!folders.length) return null;
                             return <section key={section} className="bg-inherit">
-                                <h3 className="m-0 px-2 pb-1 pt-3 text-xs font-medium opacity-55 only:hidden">{section}</h3>
+                                <h3 className="m-0 px-2 pb-1 pt-3 text-xs font-medium text-muted-foreground only:hidden">{section}</h3>
                                 {folders.map(([label, tags]) => <PromptGroup key={label} label={label} tags={tags} open={Boolean(expanded[label])} onToggle={toggle} row={row} />)}
                             </section>;
                         })}
