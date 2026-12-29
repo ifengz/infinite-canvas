@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { FileUp, Pencil, Search, Sparkles, Trash2, Wrench } from "lucide-react";
+import {
+    Box, Captions, Clapperboard, FileUp, Film, Gamepad2, GalleryVerticalEnd, ImagePlus, Images,
+    type LucideIcon, Pencil, ScanEye, Scissors, Search, Shapes, ShoppingBag, Sparkles, Trash2, Video, Wrench,
+} from "lucide-react";
 import { App, Button, Empty, Form, Input, Modal, Popover, Spin } from "antd";
 
 import { AgentSkillCover, AgentSkillCoverEditor } from "@/components/agent-skill-cover";
@@ -20,6 +23,27 @@ type CanvasAgentSkillPopoverProps = {
     onSelect: (skill: CanvasAgentSkillSelection) => void;
     onDeleteSelected: (id: string, source: CanvasAgentSkillSelection["source"]) => void;
 };
+
+const skillTabs = ["常用", "视频创作", "我的"] as const;
+type SkillTab = typeof skillTabs[number];
+
+// 系统预设在不同环境的 ID 不同。展示文案按预设名匹配，执行时仍按 ID 和来源读取原指令。
+const skillPresets = new Map<string, { title: string; description: string; icon: LucideIcon; video?: boolean }>([
+    ["电商主图策划", { title: "电商主图策划", description: "规划白底主图、场景图和细节图，附拍摄提示词", icon: ShoppingBag }],
+    ["电商详情页策划", { title: "电商详情页策划", description: "按买家关心的问题写分屏文案和配图建议", icon: GalleryVerticalEnd }],
+    ["图片提示词反推", { title: "图片提示词反推", description: "分析参考图的构图与光线，提取中英文提示词", icon: ScanEye }],
+    ["电商场景技能", { title: "电商场景生成", description: "生成商品背景图，在指定位置留出展示空间", icon: ImagePlus }],
+    ["提取场景技能", { title: "场景复刻与换风格", description: "保留原图机位和构图，替换材质、配色与陈设", icon: Images }],
+    ["图标设计技能", { title: "图标设计", description: "生成单个图标或风格统一的图标套组", icon: Shapes }],
+    ["H3视频提示词技能", { title: "视频提示词与分镜", description: "根据创意或画布素材编写分镜和运镜提示词", icon: Clapperboard }],
+    ["H3 3D动画短片生成器", { title: "3D 动画分镜", description: "把故事拆成角色设定、场景和逐镜头脚本", icon: Box, video: true }],
+    ["H3 品牌宣传视频生成器", { title: "品牌宣传片策划", description: "根据品牌素材规划宣传重点、镜头和时间分配", icon: Film, video: true }],
+    ["H3 合作游戏开场动画生成器", { title: "双人游戏开场设计", description: "设计角色和菜单布局，生成开场首帧图", icon: Gamepad2, video: true }],
+    ["H3 音乐视频字幕生成器", { title: "音乐视频字幕设计", description: "为歌词或文案编排字幕时间轴和画面提示词", icon: Captions, video: true }],
+    ["H3 剪纸定格动画", { title: "剪纸定格动画设计", description: "编写纸片动作脚本，生成定格动画首帧图", icon: Scissors, video: true }],
+    ["H3 极简产品广告生成器", { title: "极简产品广告策划", description: "从产品图提炼卖点，编写英文广告运镜提示词", icon: Video, video: true }],
+    ["H3 官方默认 Skill", { title: "H3 模式提示词", description: "按文生视频、图生视频等模式编写结构化提示词", icon: Wrench, video: true }],
+]);
 
 const CANVAS_RECORD_TYPE_LABELS: Record<string, string> = {
     image: "图片",
@@ -69,7 +93,7 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, actionLog
     const [form] = Form.useForm<Pick<AgentSkill, "name" | "description" | "coverUrl" | "coverStorageKey" | "content">>();
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [open, setOpen] = useState(false);
-    const [tab, setTab] = useState<"system" | "user">("system");
+    const [tab, setTab] = useState<SkillTab>("常用");
     const [query, setQuery] = useState("");
     const [editingSkill, setEditingSkill] = useState<AgentSkill | null>(null);
     const [editorOpen, setEditorOpen] = useState(false);
@@ -91,15 +115,26 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, actionLog
         if (open) void loadSkills().catch((error) => message.error(error instanceof Error ? error.message : "Skill 加载失败"));
     }, [loadSkills, message, open, token]);
 
+    const keyword = query.trim().toLowerCase();
     const skills = useMemo(() => {
-        const keyword = query.trim().toLowerCase();
-        return (tab === "system" ? systemSkills : userSkills).filter((skill) => !keyword || `${skill.name} ${skill.description}`.toLowerCase().includes(keyword));
-    }, [query, systemSkills, tab, userSkills]);
+        return [...systemSkills, ...userSkills].map((skill) => {
+            const preset = skill.source === "system" ? skillPresets.get(skill.name) : undefined;
+            const category = skill.source === "user" ? "我的" : preset?.video ? "视频创作" : "常用";
+            const title = preset?.video ? preset.title : skill.name;
+            const description = preset?.description || skill.description || "自定义创作工作流";
+            return { skill, category, title, description, alias: preset?.title, Icon: preset?.icon };
+        }).filter(({ skill, category, alias, description }) => {
+            if (!keyword) return category === tab;
+            return [alias, description, skill.name, skill.description].some((text) => text?.toLowerCase().includes(keyword));
+        });
+    }, [keyword, systemSkills, tab, userSkills]);
 
     const canvasRecordCount = useMemo(() => buildCanvasSkillRecords(canvasNodes).length, [canvasNodes]);
 
-    const selectSkill = (skill: AgentSkill) => {
-        onSelect({ id: skill.id, name: skill.name, source: skill.source });
+    const selectSkill = (skill: AgentSkill, title: string) => {
+        const hasPersonalCopy = skill.source === "system" && userSkills.some((item) => item.name === title);
+        onSelect({ id: skill.id, name: hasPersonalCopy ? `${title}（通用）` : title, source: skill.source });
+        setQuery("");
         setOpen(false);
     };
 
@@ -180,43 +215,60 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, actionLog
         <div className="w-[420px] max-w-[calc(100vw-24px)]" onPointerDown={(event) => event.stopPropagation()}>
             <div className="relative mb-3">
                 <div className="text-sm font-semibold">Skill</div>
-                {tab === "user" ? (
+                {tab === "我的" && !keyword ? (
                     <div className="absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-1">
                         <Button size="small" icon={<Sparkles className="size-3.5" />} onClick={openAi}>AI 生成</Button>
                         <Button size="small" icon={<FileUp className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>导入</Button>
                     </div>
                 ) : null}
             </div>
-            <div className="mb-3 flex items-center gap-2">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
                 <div className="flex shrink-0 rounded-lg p-0.5" style={{ background: theme.node.fill }}>
-                    <button type="button" className="rounded-md px-3 py-1.5 text-xs" style={tab === "system" ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.node.muted }} onClick={() => setTab("system")}>通用</button>
-                    <button type="button" className="rounded-md px-3 py-1.5 text-xs" style={tab === "user" ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.node.muted }} onClick={() => setTab("user")}>我的</button>
+                    {skillTabs.map((name) => (
+                        <button
+                            key={name}
+                            type="button"
+                            aria-pressed={!keyword && tab === name}
+                            className="rounded-md px-3 py-1.5 text-xs"
+                            style={!keyword && tab === name ? { background: theme.node.panel, color: theme.node.text } : { color: theme.node.muted }}
+                            onClick={() => { setTab(name); setQuery(""); }}
+                        >
+                            {name}
+                        </button>
+                    ))}
                 </div>
-                <Input allowClear size="small" prefix={<Search className="size-3.5 opacity-55" />} placeholder="搜索 Skill" value={query} onChange={(event) => setQuery(event.target.value)} />
+                <Input allowClear size="small" className="flex-1 basis-36" prefix={<Search className="size-3.5 opacity-55" />} placeholder="搜索全部 Skill" value={query} onChange={(event) => setQuery(event.target.value)} />
             </div>
-            <div className="thin-scrollbar h-[260px] overflow-y-auto">
+            <div key={tab} className="thin-scrollbar h-[min(364px,55dvh)] overflow-y-auto">
                 <Spin spinning={isLoading}>
-                    {skills.length ? skills.map((skill) => (
+                    {skills.length ? skills.map(({ skill, title, description, category, Icon }) => (
                         <div
                             key={skill.id}
                             className="group flex items-center gap-2 rounded-xl px-2 py-2 transition hover:bg-[var(--skill-hover-bg)]"
                             style={{ "--skill-hover-bg": theme.toolbar.itemHover } as CSSProperties}
                         >
-                            <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => selectSkill(skill)}>
-                                <AgentSkillCover name={skill.name} coverUrl={skill.coverUrl} coverStorageKey={skill.coverStorageKey} borderColor={theme.node.stroke} background={theme.node.fill} />
+                            <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => selectSkill(skill, title)}>
+                                {Icon && !skill.coverUrl && !skill.coverStorageKey ? (
+                                    <span className="grid size-8 shrink-0 place-items-center rounded-lg" style={{ background: theme.node.fill }}>
+                                        <Icon aria-hidden className="size-4" />
+                                    </span>
+                                ) : (
+                                    <AgentSkillCover name={title} coverUrl={skill.coverUrl} coverStorageKey={skill.coverStorageKey} borderColor={theme.node.stroke} background={theme.node.fill} />
+                                )}
                                 <span className="min-w-0 flex-1">
-                                    <span className="block truncate text-sm font-medium">{skill.name}</span>
-                                    <span className="block truncate text-xs opacity-55">{skill.description || "自定义创作工作流"}</span>
+                                    <span className="block truncate text-sm font-medium">{title}</span>
+                                    <span className="block truncate text-xs" style={{ color: theme.node.muted }} title={description}>{description}</span>
                                 </span>
+                                {keyword && <span className="shrink-0 text-xs" style={{ color: theme.node.muted }}>{category}</span>}
                             </button>
-                            {tab === "user" ? (
-                                <span className="flex shrink-0 opacity-0 transition group-hover:opacity-100">
+                            {skill.source === "user" ? (
+                                <span className="flex shrink-0 transition pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                                     <Button type="text" shape="circle" size="small" icon={<Pencil className="size-3.5" />} aria-label={`编辑 ${skill.name}`} onClick={() => editSkill(skill)} />
                                     <Button type="text" shape="circle" size="small" icon={<Trash2 className="size-3.5" />} aria-label={`删除 ${skill.name}`} onClick={() => removeSkill(skill)} />
                                 </span>
                             ) : null}
                         </div>
-                    )) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tab === "system" ? "暂无通用 Skill" : "导入 Markdown、文本或 Skill 压缩包创建"} />}
+                    )) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={keyword ? "没有匹配的 Skill" : tab === "我的" ? "导入 Markdown、文本或 Skill 压缩包创建" : "暂无可用 Skill"} />}
                 </Spin>
             </div>
             <input
@@ -245,11 +297,15 @@ export function CanvasAgentSkillPopover({ selectedSkills, canvasNodes, actionLog
         <>
             <Popover
                 trigger="click"
-                placement="topLeft"
+                placement="top"
+                arrow={false}
                 open={open}
                 onOpenChange={setOpen}
                 content={content}
-                styles={{ container: { padding: 14, background: theme.toolbar.panel, color: theme.node.text, border: `1px solid ${theme.node.stroke}`, borderRadius: 16 } }}
+                styles={{
+                    root: { paddingBlock: 10 },
+                    container: { padding: 14, background: theme.node.panel, color: theme.node.text, border: `1px solid ${theme.node.stroke}`, borderRadius: 16 },
+                }}
             >
                 <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={{ color: theme.node.text }} icon={<Wrench className="size-4" />} title="Skill" aria-label="Skill" />
             </Popover>
