@@ -263,7 +263,7 @@ export const CANVAS_AGENT_TOOLS: CanvasAgentToolDefinition[] = [
     ),
     defineTool(
         "edit_image_region",
-        "局部重绘并创建关联子图。按本轮附图视觉定位，三选一：Qwen3-VL 的 bbox_2d=[左,上,右,下] 或 Gemini 的 box_2d=[上,左,下,右] 均为 0-1000 整数；已知区域用 regions 数组，每项 x、y、width、height 均为 0-1。prompt 描述修改。遵循自动生成设置。",
+        "局部重绘并创建关联子图。用户要求只改局部、保留面板数字/文字/图标等其他区域不变时优先用本工具，不要用 edit_image 或 generate_image 整图重画。按本轮附图视觉定位，三选一：Qwen3-VL 的 bbox_2d=[左,上,右,下] 或 Gemini 的 box_2d=[上,左,下,右] 均为 0-1000 整数；已知区域用 regions 数组，每项 x、y、width、height 均为 0-1。prompt 描述修改。遵循自动生成设置。",
         { nodeId: STRING, prompt: STRING, bbox_2d: VISION_BOX, box_2d: VISION_BOX, regions: { type: "array", items: IMAGE_RECT, minItems: 1, maxItems: 50 }, title: STRING },
         ["nodeId", "prompt"],
     ),

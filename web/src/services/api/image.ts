@@ -4,7 +4,7 @@ import { executeParameterTranslation, findParameterTranslation, normalizeTransla
 import { isMiniMaxChannel, miniMaxModels } from "@/lib/minimax-video";
 import { dataUrlToFile, detectedImageMime, imageMime, readImageMeta } from "@/lib/image-utils";
 import { hasTransparentPixels } from "@/app/(user)/canvas/utils/canvas-pixel-geometry";
-import { IMAGE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
+import { IMAGE_MASK_EDIT_PROMPT_PREFIX, IMAGE_NATIVE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
 import { objectId, repairedImageURLs, taskImageURLs } from "@/app/(user)/canvas/utils/canvas-archive-repair";
 import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
 import { isMimoChannel, mimoModels } from "@/lib/mimo-tts";
@@ -1152,7 +1152,15 @@ export async function requestGeneration(config: AiConfig & { seedIndex?: number;
     }
 }
 
-async function prepareImageEdit(prompt: string, references: ReferenceImage[]) {
+// 只对 OpenAI gpt-image 系模型且纯 multipart 透传、走服务端代理的链路发原生 mask；
+// 其余模型/协议/参数翻译链路保持蓝标 + 服务端合成，避免上游静默忽略 mask 或模型不支持。
+function supportsNativeMaskEdit(config: AiConfig, hasTranslation: boolean) {
+    return !hasTranslation && usesAccountProxy(config) && channelProtocolForConfig(config) === "openai"
+        && /^gpt-image-/i.test(config.model.trim())
+        && config.apiMode !== "chat" && config.apiMode !== "responses" && !config.codexCli;
+}
+
+async function prepareImageEdit(prompt: string, references: ReferenceImage[], nativeMask = false) {
     if (!prompt.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX)) {
         return { references: await Promise.all(references.map(flattenReferenceOnWhite)) };
     }
@@ -1179,6 +1187,20 @@ async function prepareImageEdit(prompt: string, references: ReferenceImage[]) {
     ctx.fillStyle = "white";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const marked = { id: ref.id, name: "marked.png", type: "image/png", dataUrl: canvas.toDataURL() };
+    // 原生 mask 模式给模型干净原图，不再盖蓝膜糊住小字；蓝标图留给后端回退兜底。
+    const nativeMaskDataUrl = (() => {
+        if (!nativeMask) return "";
+        const maskCanvas = document.createElement("canvas");
+        maskCanvas.width = canvas.width;
+        maskCanvas.height = canvas.height;
+        const maskCtx = maskCanvas.getContext("2d");
+        if (!maskCtx) throw new ImageRequestError("无法创建局部编辑选区");
+        maskCtx.fillStyle = "#ffffff";
+        maskCtx.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
+        maskCtx.globalCompositeOperation = "destination-out";
+        maskCtx.drawImage(selection, 0, 0);
+        return maskCanvas.toDataURL("image/png");
+    })();
     const compose = async (image: GeneratedImage): Promise<GeneratedImage> => {
         const result = new Image();
         result.src = await imageToDataUrl(image);
@@ -1191,7 +1213,10 @@ async function prepareImageEdit(prompt: string, references: ReferenceImage[]) {
         ctx.drawImage(base, 0, 0);
         return { id: image.id, seed: image.seed, dataUrl: canvas.toDataURL(), mimeType: "image/png", width: canvas.width, height: canvas.height };
     };
-    return { references: [marked], edit: { original, mask, compose } };
+    return {
+        references: nativeMaskDataUrl ? [{ ...ref, name: "original.png", type: "image/png", dataUrl: original }] : [marked],
+        edit: { original, mask, nativeMaskDataUrl, markedDataUrl: marked.dataUrl, compose },
+    };
 }
 
 export async function requestEdit(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[]) {
@@ -1246,10 +1271,18 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
             throw new ImageRequestError(`提示词引用了 ${match[0]}，实际有 ${references.length} 张参考图，请重新选择`);
         }
     }
-    // 仅展平含透明的参考图；不透明图原样传，零改动零重编码。
-    const prepared = await prepareImageEdit(prompt, references);
+    const hasMaskPrefix = prompt.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX);
+    // 局部编辑意图一律锁定蒙版流程：缺选区直接报错，绝不静默退化成整图重画。
+    if (hasMaskPrefix || options.feature === "局部编辑") {
+        if (!hasMaskPrefix) prompt = `${IMAGE_MASK_EDIT_PROMPT_PREFIX}${prompt.trim()}`;
+        options = { ...options, feature: "局部编辑" };
+    }
+    const originalKey = references[0]?.storageKey || "";
+    const maskKey = references[0]?.maskStorageKey || "";
+    const translation = await findParameterTranslation(config);
+    const useNativeMask = Boolean(options.feature === "局部编辑") && supportsNativeMaskEdit(config, Boolean(translation));
+    const prepared = await prepareImageEdit(prompt, references, useNativeMask);
     references = prepared.references;
-	const translation = await findParameterTranslation(config);
 	const layerDecomposition = Boolean(options.layerDecomposition) || isKIESeedreamLayerDecompositionModel(config.model);
 	if (!usesAccountProxy(config)) {
 		let images = await requestImages({ ...config, count: "1", layerDecomposition }, prompt, references, options.signal);
@@ -1272,17 +1305,27 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
         }, image.id);
     }
     if (!translation && (config.imageOutputFormat === "gif" || config.imageOutputFormat === "svg")) config = { ...config, streamImages: "" };
-    const params = createImageRequestParams({ ...config, count: "1" });
-    const request: RequestInit = translation ? {method:"POST",headers:translationHeaders(config,translation),body:JSON.stringify({endpoint:references.length ? "/images/edits" : "/images/generations",nodeId:options.nodeId || "",source:options.source || "canvas",sourceId:options.sourceId || "",clientTaskId:options.clientTaskId || "",feature:options.feature || "",prompt,request:translationBody(config,await imageTranslationInput(config,prompt,references,params))})} : await createCanvasImageTaskRequest({ ...config, count: "1", layerDecomposition }, prompt, references, params, options);
+    // 仅原生 mask 强制 PNG 无损与 auto 尺寸（有 400/422 回退兜底）；蓝标路径保持原格式与尺寸参数不变。
+    const taskConfig = prepared.edit && useNativeMask
+        ? { ...config, count: "1", imageOutputFormat: "png", size: "auto", layerDecomposition }
+        : { ...config, count: "1", layerDecomposition };
+    const params = createImageRequestParams(taskConfig);
+    const request: RequestInit = translation ? {method:"POST",headers:translationHeaders(config,translation),body:JSON.stringify({endpoint:references.length ? "/images/edits" : "/images/generations",nodeId:options.nodeId || "",source:options.source || "canvas",sourceId:options.sourceId || "",clientTaskId:options.clientTaskId || "",feature:options.feature || "",prompt,request:translationBody(config,await imageTranslationInput(config,prompt,references,params))})} : await createCanvasImageTaskRequest(taskConfig, prompt, references, params, options);
     if (prepared.edit) {
-        const { original, mask } = prepared.edit;
-        const originalKey = references[0]?.storageKey || "";
-        const maskKey = references[0]?.maskStorageKey || "";
+        const { original, mask, nativeMaskDataUrl, markedDataUrl } = prepared.edit;
         if (request.body instanceof FormData) {
             request.body.set("_canvas_original", dataUrlToFile({ ...references[0], dataUrl: original }));
             request.body.set("_canvas_mask", dataUrlToFile({ ...references[0], dataUrl: mask }));
             if (originalKey.startsWith("server:")) request.body.set("_canvas_edit_original_key", originalKey);
             if (maskKey.startsWith("server:")) request.body.set("_canvas_edit_mask_key", maskKey);
+            if (nativeMaskDataUrl) {
+                request.body.set("mask", dataUrlToFile({ id: "native-mask", name: "mask.png", type: "image/png", dataUrl: nativeMaskDataUrl }));
+                const userPrompt = prompt.slice(IMAGE_MASK_EDIT_PROMPT_PREFIX.length);
+                request.body.set("prompt", withPromptGuard(config, withSystemPrompt(config, IMAGE_NATIVE_MASK_EDIT_PROMPT_PREFIX + userPrompt)));
+                request.body.set("_canvas_native_mask", "1");
+                request.body.set("_canvas_marked_prompt", withPromptGuard(config, withSystemPrompt(config, prompt)));
+                if (markedDataUrl) request.body.set("_canvas_marked_fallback", dataUrlToFile({ id: "marked-fallback", name: "marked.png", type: "image/png", dataUrl: markedDataUrl }));
+            }
         } else {
             const localEdit = { original: original.split(",")[1], mask: mask.split(",")[1] };
             request.body = JSON.stringify({ ...JSON.parse(String(request.body)), localEdit, editOriginalKey: originalKey, editMaskKey: maskKey });

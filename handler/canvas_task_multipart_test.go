@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"mime"
@@ -189,5 +190,119 @@ func TestLocalEditStorageKeysStayOutOfUpstreamAndEnterSummary(t *testing.T) {
 	}
 	if _, ok := parsedCleaned["localEditMaskUrl"]; ok {
 		t.Fatalf("client-supplied mask url was not removed: %s", cleaned)
+	}
+}
+
+func TestNativeMaskMultipartPassthroughAndFallback(t *testing.T) {
+	encodePNG := func(fill color.NRGBA) []byte {
+		img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+		for y := 0; y < 8; y++ {
+			for x := 0; x < 8; x++ {
+				img.SetNRGBA(x, y, fill)
+			}
+		}
+		buf := &bytes.Buffer{}
+		if err := png.Encode(buf, img); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	origBytes := encodePNG(color.NRGBA{R: 200, G: 200, B: 200, A: 255})
+	selectionMaskBytes := encodePNG(color.NRGBA{A: 255})
+	nativeMaskBytes := encodePNG(color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+	markedBytes := encodePNG(color.NRGBA{B: 235, A: 255})
+
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	for key, value := range map[string]string{
+		"model":                 "test-model",
+		"prompt":                "native-prompt",
+		"output_format":         "png",
+		"_canvas_endpoint":      "/images/edits",
+		"_canvas_native_mask":   "1",
+		"_canvas_marked_prompt": "marked-prompt",
+	} {
+		_ = writer.WriteField(key, value)
+	}
+	for field, content := range map[string][]byte{
+		"image":                   origBytes,
+		"mask":                    nativeMaskBytes,
+		"_canvas_original":        origBytes,
+		"_canvas_mask":            selectionMaskBytes,
+		"_canvas_marked_fallback": markedBytes,
+	} {
+		part, err := writer.CreateFormFile(field, field+".png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write(content)
+	}
+	_ = writer.Close()
+
+	var info imageRequestInfo
+	cleanBody, cleanCT, _, err := stripCanvasTaskMultipartFields(bytes.NewReader(body.Bytes()), writer.FormDataContentType(), &info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.nativeMask || info.markedPrompt != "marked-prompt" || !bytes.Equal(info.markedFallback, markedBytes) || info.edit == nil {
+		t.Fatalf("native mask info not captured: %+v", info)
+	}
+
+	_, params, err := mime.ParseMediaType(cleanCT)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstreamForm, err := multipart.NewReader(bytes.NewReader(cleanBody), params["boundary"]).ReadForm(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstreamForm.RemoveAll()
+	if len(upstreamForm.File["mask"]) != 1 || len(upstreamForm.File["image"]) != 1 {
+		t.Fatalf("expected native mask and one image upstream: %+v", upstreamForm.File)
+	}
+	if len(upstreamForm.File["_canvas_original"]) != 0 || len(upstreamForm.File["_canvas_mask"]) != 0 || len(upstreamForm.File["_canvas_marked_fallback"]) != 0 {
+		t.Fatalf("private files leaked to upstream: %+v", upstreamForm.File)
+	}
+	if len(upstreamForm.Value["_canvas_native_mask"]) != 0 || len(upstreamForm.Value["_canvas_marked_prompt"]) != 0 || upstreamForm.Value["prompt"][0] != "native-prompt" {
+		t.Fatalf("private fields leaked or prompt changed: %+v", upstreamForm.Value)
+	}
+
+	if !shouldFallbackNativeMask(400, []byte(`{"error":{"message":"Unsupported parameter: mask"}}`)) {
+		t.Fatal("expected unsupported mask error to match")
+	}
+	if !shouldFallbackNativeMask(422, []byte(`{"detail":[{"type":"extra_forbidden","loc":["body","mask"],"msg":"Extra inputs are not permitted"}]}`)) {
+		t.Fatal("expected FastAPI 422 extra_forbidden mask error to match")
+	}
+	if shouldFallbackNativeMask(500, []byte(`{"error":{"message":"Internal error mentioning mask"}}`)) || shouldFallbackNativeMask(422, []byte(`{"detail":[{"msg":"Invalid size"}]}`)) {
+		t.Fatal("500 or non-mask 422 must not trigger native mask fallback")
+	}
+	if isNativeMaskUnsupportedError([]byte(`{"error":{"message":"Invalid prompt: content_policy violation"}}`)) {
+		t.Fatal("policy error must not trigger native mask fallback")
+	}
+
+	fbBody, fbCT, err := nativeMaskFallbackBody(cleanBody, cleanCT, &info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fbParams, err := mime.ParseMediaType(fbCT)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fbForm, err := multipart.NewReader(bytes.NewReader(fbBody), fbParams["boundary"]).ReadForm(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fbForm.RemoveAll()
+	if len(fbForm.File["mask"]) != 0 || len(fbForm.File["image"]) != 1 {
+		t.Fatalf("fallback should drop mask and keep single image: %+v", fbForm.File)
+	}
+	imgFile, err := fbForm.File["image"][0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotImg, _ := io.ReadAll(imgFile)
+	imgFile.Close()
+	if !bytes.Equal(gotImg, markedBytes) || fbForm.Value["prompt"][0] != "marked-prompt" || fbForm.Value["output_format"][0] != "png" {
+		t.Fatalf("fallback content wrong: prompt=%v format=%v", fbForm.Value["prompt"], fbForm.Value["output_format"])
 	}
 }

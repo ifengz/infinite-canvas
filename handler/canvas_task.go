@@ -357,6 +357,21 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 		if ctx.Err() != nil {
 			return
 		}
+		// 原生 mask 被中转/模型拒绝（400/422 且报错指向 mask）时，换预生成的蓝标图与提示词回退重试一次。
+		if info.nativeMask && len(info.markedFallback) > 0 && shouldFallbackNativeMask(status, payload) {
+			if fallbackBody, fallbackCT, fbErr := nativeMaskFallbackBody(requestBody, task.ContentType, &info); fbErr == nil {
+				log.Printf("native mask unsupported, fallback to marked edit: task=%q model=%q channel=%q", task.ID, task.Model, task.ChannelID)
+				recorder.refundImageFailure()
+				recorder.charged, recorder.refund = false, nil
+				info.nativeMask = false
+				task.ContentType = fallbackCT
+				requestBody = fallbackBody
+				payload, status, responseContentType, execErr = executeCanvasAIRequest(ctx, user, task.Endpoint, requestBody, task.ContentType, task.ChannelID, task.UserChannelID, recorder, onProgress)
+				if ctx.Err() != nil {
+					return
+				}
+			}
+		}
 		// 部分中转（如 Grsai nano-banana）只注册了文生图端点，/images/edits 报模型未注册但支持参考图生图：
 		// 自动改用 /images/generations 携带原参考图重试一次，局部编辑仍走原有遮罩合成。
 		if task.Endpoint == "/images/edits" && info.edit == nil && isImageEditModelUnregistered(status, execErr, payload) {
@@ -660,16 +675,19 @@ func runCanvasAudioTask(task model.CanvasAudioTask, user model.AuthUser, body []
 type mediaTaskKey struct{}
 
 type imageRequestInfo struct {
-	edit                         *service.ImageEditMask
+	edit                          *service.ImageEditMask
 	model, size, quality, summary string
 	editOriginalKey, editMaskKey  string
-	count                        int
+	nativeMask                    bool
+	markedFallback                []byte
+	markedPrompt                  string
+	count                         int
 }
 
 type canvasTaskRecorder struct {
 	*httptest.ResponseRecorder
-	image       *imageRequestInfo
-	imageTaskID string
+	image           *imageRequestInfo
+	imageTaskID     string
 	charged         bool
 	refund          func()
 	transferErr     error
@@ -906,6 +924,96 @@ func validateEditJSON(payload map[string]any, prompt string) error {
 	return service.ValidateImageReferences(prompts, nil, refs)
 }
 
+func shouldFallbackNativeMask(status int, payload []byte) bool {
+	return (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) && isNativeMaskUnsupportedError(payload)
+}
+
+func isNativeMaskUnsupportedError(payload []byte) bool {
+	sample := strings.ToLower(readUpstreamAIErrorMessage(payload, http.StatusBadRequest) + " " + string(payload[:min(len(payload), 2048)]))
+	if !strings.Contains(sample, "mask") {
+		return false
+	}
+	if strings.Contains(sample, "content_policy") || strings.Contains(sample, "safety system") {
+		return false
+	}
+	for _, kw := range []string{"unsupported", "not support", "unknown", "unrecognized", "invalid", "unexpected", "not allowed", "extra field", "extra_forbidden", "not permitted"} {
+		if strings.Contains(sample, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// 原生 mask 兜底：去掉 mask 文件、image 换成前端预生成的蓝标图、prompt 换回蓝标提示词，输出保持 PNG。
+func nativeMaskFallbackBody(body []byte, contentType string, info *imageRequestInfo) ([]byte, string, error) {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return nil, "", err
+	}
+	form, err := multipart.NewReader(bytes.NewReader(body), params["boundary"]).ReadForm(32 << 20)
+	if err != nil {
+		return nil, "", err
+	}
+	defer form.RemoveAll()
+	var buffer bytes.Buffer
+	writer := multipart.NewWriter(&buffer)
+	for key, values := range form.Value {
+		if key == "prompt" || key == "output_format" {
+			continue
+		}
+		for _, value := range values {
+			_ = writer.WriteField(key, value)
+		}
+	}
+	prompt := info.markedPrompt
+	if prompt == "" && len(form.Value["prompt"]) > 0 {
+		prompt = form.Value["prompt"][0]
+	}
+	_ = writer.WriteField("prompt", prompt)
+	_ = writer.WriteField("output_format", "png")
+	wroteImage := false
+	for key, headers := range form.File {
+		if key == "mask" {
+			continue
+		}
+		for _, header := range headers {
+			if key == "image" {
+				if wroteImage {
+					continue
+				}
+				wroteImage = true
+				partHeader := make(textproto.MIMEHeader)
+				partHeader.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": "image", "filename": "marked.png"}))
+				partHeader.Set("Content-Type", "image/png")
+				part, err := writer.CreatePart(partHeader)
+				if err != nil {
+					return nil, "", err
+				}
+				if _, err := part.Write(info.markedFallback); err != nil {
+					return nil, "", err
+				}
+				continue
+			}
+			if err := writeCanvasTaskMultipartFile(writer, key, header, false); err != nil {
+				return nil, "", err
+			}
+		}
+	}
+	if !wroteImage {
+		part, err := writer.CreateFormFile("image", "marked.png")
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err := part.Write(info.markedFallback); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, "", err
+	}
+	return buffer.Bytes(), writer.FormDataContentType(), nil
+}
+
 func stripCanvasTaskMultipartFields(raw io.Reader, contentType string, info *imageRequestInfo) ([]byte, string, map[string]string, error) {
 	_, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
@@ -916,6 +1024,18 @@ func stripCanvasTaskMultipartFields(raw io.Reader, contentType string, info *ima
 		return nil, "", nil, err
 	}
 	defer form.RemoveAll()
+	if info != nil {
+		for _, file := range form.File["_canvas_marked_fallback"] {
+			if file.Size <= 32<<20 {
+				if f, openErr := file.Open(); openErr == nil {
+					info.markedFallback, _ = io.ReadAll(f)
+					f.Close()
+				}
+			}
+		}
+		// 内部兜底图绝不发给上游渠道。
+		delete(form.File, "_canvas_marked_fallback")
+	}
 	if info != nil && (form.File["_canvas_original"] != nil || form.File["_canvas_mask"] != nil) {
 		info.edit = &service.ImageEditMask{}
 		for key, dst := range map[string]*[]byte{"_canvas_original": &info.edit.Original, "_canvas_mask": &info.edit.Mask} {
@@ -973,6 +1093,11 @@ func stripCanvasTaskMultipartFields(raw io.Reader, contentType string, info *ima
 		return nil, "", nil, err
 	}
 	if info != nil {
+		info.markedPrompt = meta["_canvas_marked_prompt"]
+		info.nativeMask = meta["_canvas_native_mask"] == "1" && info.edit != nil && len(info.markedFallback) > 0 && info.markedPrompt != ""
+		if !info.nativeMask {
+			info.markedPrompt = ""
+		}
 		fields := url.Values(form.Value)
 		info.model = fields.Get("model")
 		info.readOptions(fields.Get)

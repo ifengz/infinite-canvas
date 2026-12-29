@@ -5,6 +5,24 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 局部编辑原生 mask 根修与伪局部拦截
+
+### 本轮变更
+
+- **局部编辑走原生 `mask` inpainting**（`web/src/services/api/image.ts`）：仅 `gpt-image` 系模型且为纯 OpenAI 兼容 multipart 透传渠道（`channelProtocolForConfig === "openai"`、无参数翻译、非 chat/responses 模式、走服务端代理）不再给原图盖 38% 蓝膜，而是给模型传干净原图 `image` + OpenAI 标准 alpha 蒙版 `mask`（选区透明、其余不透明白，尺寸与原图一致）以及不含「蓝色高亮」措辞的原生局部提示词；任务记录与画布节点 prompt 仍保留原蓝标前缀，前端各入口显示与重试判断不变。
+- **无损与原比例仅限原生路径**：原生 mask 模式强制 `output_format=png`、`size` 省略（跟随原图）；蓝标路径保持原 `imageOutputFormat` 与 `size` 参数完全不变，避免不支持 `output_format` 字段的上游新增 400。服务端 `ImageEditMask.Composite` 像素贴回保留，蒙版外像素与原图严格一致。
+- **后端原生 mask 自动回退兜底**（`handler/canvas_task.go`）：`_canvas_marked_fallback`（蓝标兜底图）、`_canvas_native_mask`、`_canvas_marked_prompt` 均剥离留存，不发给上游；原生 mask 请求遇上游 HTTP **400 或 422** 且错误信息指向 `mask` 参数不支持（含 FastAPI `extra_forbidden`）时，自动退点并换用蓝标图、蓝标提示词、去掉 `mask` 字段重试一次。非原生 mask 渠道/模型保持原蓝标 + 合成链路。
+- **修复局部编辑留档 storageKey 丢失**：`createCanvasImageTask` 在 `references` 被替换为模型参考图前提前保存 `originalKey`/`maskKey`，修复此前 `_canvas_edit_original_key` 恒为空导致任务摘要缺少 `localEditOriginalUrl`/`localEditMaskUrl` 的问题。
+- **封死伪蒙版降级整图重画漏洞**：`createCanvasImageTask` 遇到蓝标前缀或 `feature === "局部编辑"` 时统一锁定局部编辑流程并校正任务 `feature`，缺有效 `maskStorageKey` 直接报错，不再退化为普通整图重画（修复线上出现的带蓝标提示词却记为「图片生成」整图重跑的任务）。
+- **单图伪局部意图确认拦截（仅人类手动入口）**（`web/src/lib/image-reference-prompt.ts` + `canvas-client-page.tsx`）：新增 `hasStrongLocalEditIntent` 识别「只/仅改某处、将X改为Y + 其他不要动、严禁整图重绘」等强局部保护意图（排除全图意图、否定句、疑问句与多图候选场景）；仅通过提示词面板手动点生成（`confirmPartialEdit: true`）且只有一个候选源图时弹确认框，主按钮「去涂选局部区域」自动打开该源图涂选弹窗并预填提示词，次按钮「仍要整图生成」继续原流程；**AI 助手 `generate_image`/`edit_image` 工具、`run_canvas_flow` 自动流水线、批量草稿确认、重试与局部编辑节点均不弹窗不阻塞**；助手工具 `edit_image_region` 描述已补充引导局部保护需求优先调用它。规则用 riley 线上数据回放可命中多数非蒙版整图重画（多图参考由候选数过滤不弹）。
+- 测试：新增 `web/src/lib/image-reference-prompt.test.ts`（bun 2/2 通过）与 `handler/canvas_task_multipart_test.go` 的 `TestNativeMaskMultipartPassthroughAndFallback`（覆盖上游收到原生 mask 且无内部字段泄漏、400/422 回退判定、回退 body 换蓝标图去 mask 并还原提示词）。`go test ./handler` 全包、`canvas-visual-prompt.test.ts`（34 个）均通过。
+
+### 待验证
+
+- Go 测试已执行通过：`go test ./handler` 全包通过（含新增 `TestNativeMaskMultipartPassthroughAndFallback` 与既有局部编辑用例）。
+- 在共享开发环境用固定测试账号打开原画布项目，分别用支持原生 mask 的渠道与不支持 mask 的中转渠道各做一笔局部编辑：核对上游请求体 `image` 无蓝膜且带 `mask`、结果面板 LED 数字在选区外 100% 不变；模拟上游 400 拒绝 mask 时任务自动回退成功不失败。后台任务详情核对 `localEditOriginalUrl`/`localEditMaskUrl` 可打开。
+- 在画布普通图片节点输入「将面板 107 改成 105，其他不要改动」点击生成，确认弹出引导框且点「去涂选局部区域」能带提示词打开涂选弹窗；多图合成或点「仍要整图生成」按原流程执行。
+
 ## 发布前评审修复
 
 ### 本轮变更

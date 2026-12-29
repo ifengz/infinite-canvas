@@ -2,6 +2,23 @@ import type { ReferenceImage } from "@/types/image";
 
 export const IMAGE_MASK_EDIT_PROMPT_PREFIX = "参考图中蓝色高亮覆盖区域是需要修改的位置，蓝色只是编辑标记，不要保留在最终图像中。只修改蓝色高亮区域，其他区域的构图、人物、文字、光影和风格保持不变。修改要求：";
 
+export const IMAGE_NATIVE_MASK_EDIT_PROMPT_PREFIX = "仅修改遮罩指定的编辑区域，其余区域保持原样，不要保留遮罩痕迹。修改要求：";
+
+// 单图整图改图前的强局部意图识别：用户明确要求只改局部、其他保持不变，但尚未涂选蒙版。
+export function hasStrongLocalEditIntent(prompt: string) {
+    const text = prompt.trim();
+    if (!text || text.length > 600 || text.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX)) return false;
+    if (/怎么|如何|为什么|[？?]/.test(text)) return false;
+    const clauses = text.split(/[，。；,;\n]/).map(item => item.trim()).filter(Boolean);
+    const positive = clauses.filter(item => !/不要|别|无需|禁止|严禁|不用|请勿|不可|不允许|不(?:修改|更改|改变|改动|动|换|变)/.test(item)).join("，");
+    if (/整张|整幅|全图|全局|整体(?:风格|色调|画面|背景)?|重新生成|重新设计|重做/.test(positive)) return false;
+    if (/局部重绘|局部修改|严禁整图|禁止整图/.test(text)) return true;
+    const localAction = /(?:只|仅)(?:需要|需)?(?:修改|更改|改动|编辑|调整|改|换)/.test(positive)
+        || /[将把][^，。；]{1,16}(?:修改为|改成|改为|换成|替换为)/.test(positive);
+    const preserve = /其他[^，。；]{0,10}(?:不要|别|不动|不变|保持|严禁)|其余[^，。；]{0,8}(?:不要|不动|不变|保持)|不要改(?:动)?其他|保持[^，。；]{0,10}(?:原样|不变|不动)|(?:面板|数字|文字|图标|logo|LED)[^，。；]{0,8}(?:不要|不能|别动|保持)/i.test(text);
+    return Boolean(localAction && preserve);
+}
+
 export function imageReferenceLabel(index: number) {
     return `图片${index + 1}`;
 }

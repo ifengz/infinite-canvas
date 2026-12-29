@@ -56,7 +56,7 @@ import { isGrok2APITtsConfig } from "@/lib/grok-tts";
 import { isGeminiConfig, isGeminiTtsModel } from "@/lib/gemini";
 import { isMiniMaxTtsConfig } from "@/lib/minimax-tts";
 import { KIE_RECRAFT_UPSCALE_MODEL, isKIESeedreamLayerDecompositionModel, isLayerDecompositionModel, isNanoBanana3Model } from "@/lib/kie-models";
-import { IMAGE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
+import { IMAGE_MASK_EDIT_PROMPT_PREFIX, hasStrongLocalEditIntent } from "@/lib/image-reference-prompt";
 import { NODE_DEFAULT_SIZE, getNodeSpec } from "../constants";
 import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-connections";
 import { CanvasConfigComposer, CONFIG_REFERENCE_PATTERN } from "../components/canvas-config-composer";
@@ -446,7 +446,7 @@ function NodeCreateMenu({
 const validSnapPreference = (value: unknown): value is boolean => typeof value === "boolean";
 
 function InfiniteCanvasPage({ projectId }: { projectId: string }) {
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const router = useRouter();
     const containerRef = useRef<HTMLDivElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
@@ -4213,7 +4213,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     };
 
     const handleGenerateNode = useCallback(
-        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false, workflowOverride?: WorkflowRef, workflowInputs?: { signal?: AbortSignal; mask?: string; size?: string; fieldValues?: Record<string, unknown> }) => {
+        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false, workflowOverride?: WorkflowRef, workflowInputs?: { signal?: AbortSignal; mask?: string; size?: string; fieldValues?: Record<string, unknown>; confirmPartialEdit?: boolean }) => {
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
             if (workflowInputs?.size) generationConfig.size = workflowInputs.size;
@@ -4223,6 +4223,38 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 if (issue) {
                     message.warning(issue);
                     return { ok: false, code: "invalid_prompt", message: issue, nodeId } as const;
+                }
+            }
+            // 仅人类在提示词面板手动点生成时弹确认引导涂选；Agent 工具、run_canvas_flow 与批量循环不弹，避免阻塞自动化。
+            if (workflowInputs?.confirmPartialEdit && mode === "image" && !retry && !draftTaskId && !workflowOverride && !sourceNode?.metadata?.workflowRef
+                && sourceNode?.metadata?.feature !== "局部编辑" && hasStrongLocalEditIntent(prompt)) {
+                const candidates = new Map<string, CanvasNodeData>();
+                const addImageNode = (id: string) => {
+                    const item = nodesRef.current.find(node => node.id === id);
+                    if (item?.type === CanvasNodeType.Image && item.metadata?.content) candidates.set(item.id, item);
+                };
+                addImageNode(nodeId);
+                for (const link of connectionsRef.current) {
+                    if (link.toNodeId === nodeId) addImageNode(link.fromNodeId);
+                }
+                if (candidates.size === 1) {
+                    const sourceImage = [...candidates.values()][0];
+                    const goMaskEdit = await new Promise<boolean>((resolve) => {
+                        modal.confirm({
+                            title: "检测到只改局部的需求，当前会整图重绘",
+                            content: "提示词要求只修改部分区域、保留其他区域不变。直接整图生成会让模型重画全图，面板数字、LED 和图标很容易被改乱。建议先涂选要修改的区域。",
+                            okText: "去涂选局部区域",
+                            cancelText: "仍要整图生成",
+                            closable: false,
+                            keyboard: false,
+                            onOk: () => resolve(true),
+                            onCancel: () => resolve(false),
+                        });
+                    });
+                    if (goMaskEdit) {
+                        openMaskEdit(sourceImage, prompt);
+                        return { ok: false, code: "switched_to_mask_edit", message: "已打开局部涂选弹窗，请涂选区域后确认生成", nodeId } as const;
+                    }
                 }
             }
             if (draftTaskId) Object.assign(generationConfig, { videoMode: "normal", vquality: "1080p" });
@@ -4782,7 +4814,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 if (runningRequestRef.current === runningRequest) setRunningNodeId(null);
             }
         },
-        [effectiveConfig, openConfigDialog, isNodeTaskActive, submitNodeTask, handleStopNode],
+        [effectiveConfig, modal, openConfigDialog, openMaskEdit, isNodeTaskActive, submitNodeTask, handleStopNode],
     );
 
     const getAgentView = useCallback(() => {
@@ -6178,7 +6210,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             onConfigChange={handleConfigNodeChange}
             onGenerate={(nodeId, mode, prompt) => {
                 if (panelNode.metadata?.status === "stopped" && !prompt.trim()) void retryNode(panelNode);
-                else void handleGenerateNode(nodeId, mode, prompt);
+                else void handleGenerateNode(nodeId, mode, prompt, undefined, false, undefined, { confirmPartialEdit: true });
             }}
             onStop={handleStopNode}
             onDisconnectReference={disconnectNodeReference}
