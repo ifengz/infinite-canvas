@@ -1453,18 +1453,24 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
     };
 }
 
-export async function requestImageQuestion(config: AiConfig, messages: ChatCompletionMessage[], onDelta: (text: string) => void, signal?: AbortSignal) {
+export async function requestImageQuestion(config: AiConfig, messages: ChatCompletionMessage[], onDelta: (text: string) => void, signal?: AbortSignal, options?: { disableThinking?: boolean }) {
     if (isGeminiConfig(config)) return requestGeminiText(config, messages, onDelta, signal);
     let answer = "";
 
     try {
         await withTimeout(IMAGE_REQUEST_TIMEOUT_SECONDS, signal, async (requestSignal) => {
-            const response = await fetch(aiApiUrl(config, "/chat/completions"), {
+            const postChat = (disableThinking: boolean) => fetch(aiApiUrl(config, "/chat/completions"), {
                 method: "POST",
                 headers: { ...aiHeaders(config, "application/json"), ...(signal && usesAccountProxy(config) ? { "X-Canvas-Node-Request": "true" } : {}) },
-                body: JSON.stringify({ model: config.model, messages: withSystemMessage(config, messages), stream: true }),
+                body: JSON.stringify({ model: config.model, messages: withSystemMessage(config, messages), stream: true, ...(disableThinking ? { thinking: { type: "disabled" } } : {}) }),
                 signal: requestSignal,
             });
+            let response = await postChat(Boolean(options?.disableThinking));
+            // 部分渠道不支持 thinking 参数，400 明确报参数问题时去掉重试一次，避免优化直接失败。
+            if (options?.disableThinking && response.status === 400) {
+                const detail = await response.clone().text().catch(() => "");
+                if (/thinking/i.test(detail)) response = await postChat(false);
+            }
             if (!response.ok) {
                 const error = await fetchErrorDetail(response, "请求失败");
                 throw new ImageRequestError(

@@ -40,6 +40,8 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
     const [requirements, setRequirements] = useState<string[]>([]);
     const [previous, setPrevious] = useState<{ result: Result; requirements: string[] } | null>(null);
     const [loading, setLoading] = useState(true);
+    const [elapsedSeconds, setElapsedSeconds] = useState(0);
+    const [receiving, setReceiving] = useState(false);
     const [error, setError] = useState("");
     const [instruction, setInstruction] = useState("");
     const [choice, setChoice] = useState("");
@@ -62,6 +64,8 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
         const controller = new AbortController();
         request.current = controller;
         setLoading(true);
+        setElapsedSeconds(0);
+        setReceiving(false);
         setError("");
         try {
             if (!attached.current) {
@@ -104,7 +108,13 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
                 ...followUp,
             ].join("\n");
             const messages = buildNodeChatMessages({ prompt: task, referenceImages: attached.current });
-            const answer = await requestImageQuestion({ ...config, systemPrompt: "", systemPrompts: { ...config.systemPrompts, text: "" } }, messages, () => {}, controller.signal);
+            const answer = await requestImageQuestion(
+                { ...config, systemPrompt: "", systemPrompts: { ...config.systemPrompts, text: "" } },
+                messages,
+                (text) => { if (text) setReceiving(true); },
+                controller.signal,
+                { disableThinking: true },
+            );
             if (controller.signal.aborted) return;
             const parsed = parseCanvasPromptResult(answer);
             if (!base) initialResult.current = parsed;
@@ -123,13 +133,19 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
         }
     }
 
-    // 点击时跳过防抖，复用已经开始的请求。取消、换图或改字卸载时中断请求。
+    // 仅在弹窗打开时发起请求，避免后台静默预取占用渠道并发。取消、换图或改字卸载时中断请求。
     useEffect(() => {
-        if (request.current || result || error) return;
-        const timer = window.setTimeout(() => void optimize(), open ? 0 : 650);
+        if (!open || request.current || result || error) return;
+        const timer = window.setTimeout(() => void optimize(), 0);
         return () => window.clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
+
+    useEffect(() => {
+        if (!open || !loading) return;
+        const timer = window.setInterval(() => setElapsedSeconds(value => value + 1), 1000);
+        return () => window.clearInterval(timer);
+    }, [open, loading]);
 
     useEffect(() => () => request.current?.abort(), []);
 
@@ -137,6 +153,14 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
         request.current?.abort();
         request.current = null;
         onCancel(Boolean(result && result === initialResult.current && !previous && !loading && !error && !instruction && maskChoice === null));
+    }
+
+    function skipOptimization() {
+        request.current?.abort();
+        request.current = null;
+        if (submitted.current) return;
+        submitted.current = true;
+        onConfirm(original.trim(), maskEdit);
     }
 
     const { token } = theme.useToken();
@@ -171,15 +195,23 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
                         <div className="h-full w-1/3 rounded-full motion-safe:animate-[prompt-opt-slide_1.5s_ease-in-out_infinite]" style={{ background: `linear-gradient(90deg, transparent, ${token.colorPrimary}, transparent)` }} />
                     </div>
                     <div className="flex items-center gap-1 text-xs" style={{ color: token.colorTextSecondary }}>
-                        <span>AI 正在理解画面与意图</span>
+                        <span>{receiving ? "已收到模型回复，正在生成优化稿" : "AI 正在理解画面与意图"}（已等待 {elapsedSeconds}s）</span>
                         {[0, 1, 2].map(i => <span key={i} className="inline-block size-1 rounded-full motion-safe:animate-[prompt-opt-dot_1.2s_ease-in-out_infinite]" style={{ background: token.colorPrimary, animationDelay: `${i * 0.15}s` }} />)}
                     </div>
+                    {elapsedSeconds >= 15 && <p className="m-0 text-xs" style={{ color: token.colorTextSecondary }}>模型响应较慢，可继续等待，或直接跳过优化用原文生成</p>}
+                </div>
+                <Button size="small" onClick={skipOptimization} disabled={!original.trim()}>跳过优化直接生成</Button>
+            </div>}
+            {error && <div role="alert" className="flex flex-col gap-3">
+                <p className="m-0">{error}</p>
+                <div className="flex flex-wrap gap-2">
+                    <Button onClick={() => {
+                        const last = lastRequest.current;
+                        void optimize(last.extra, last.base, last.requirements, last.answeredQuestion);
+                    }} disabled={loading}>重试</Button>
+                    <Button onClick={skipOptimization} disabled={loading || !original.trim()}>跳过优化直接生成</Button>
                 </div>
             </div>}
-            {error && <div role="alert"><p>{error}</p><Button onClick={() => {
-                const last = lastRequest.current;
-                void optimize(last.extra, last.base, last.requirements, last.answeredQuestion);
-            }} disabled={loading}>重试</Button></div>}
             {result && <>
                 {result.question ? (
                     <div className="flex flex-wrap gap-2">{result.options?.map(option => <Button

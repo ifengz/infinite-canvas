@@ -5,6 +5,26 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 提示词优化关闭深度思考、防假死出口与后台默认模型分组布局
+
+### 本轮变更
+
+- **提示词优化固定关闭深度思考**（`web/src/services/api/image.ts`）：`requestImageQuestion` 新增可选参数 `options?: { disableThinking?: boolean }`。开启时在 OpenAI 兼容 `/chat/completions` 请求体中带 `thinking: { type: "disabled" }`（Gemini 分支不受影响）；若上游返回 HTTP 400 且报文包含 `thinking`（不识别该参数），自动去掉该参数重试一次。其他调用方未传该选项，请求体保持不变。测试补充：新增 `web/src/services/api/image-request-question.test.ts` 覆盖开启时带参、400 参数错误自动去参重试成功、非 thinking 类 400 不重试、未传选项不带参不重试四类断言。
+- **优化弹窗防假死反馈与跳过出口**（`canvas-prompt-confirm.tsx`）：
+  - 请求带 `{ disableThinking: true }`，`onDelta` 收到首段正文后状态文案从「AI 正在理解画面与意图」切换为「已收到模型回复，正在生成优化稿」，全程显示「已等待 Xs」秒表；等待满 15 秒追加「模型响应较慢，可继续等待，或直接跳过优化用原文生成」提示。
+  - loading 与失败区域均提供「跳过优化直接生成」按钮：中断当前请求并直接把原始提示词（及当前局部修改勾选状态）交给 `onConfirm` 生成，无需在慢渠道上反复重试。
+  - 自动优化改为仅在 `open` 为 true 时触发，去掉原先 `open=false` 挂载后 650ms 的后台静默预取，避免预取请求抢占渠道并发或让打开的弹窗继承已开始很久的旧请求。
+- **后台「默认模型」分组布局**（`admin/settings/page.tsx`）：原先平铺的 10 个下拉项改为四个带说明的分组——「生成类默认模型」（图片/视频/音频/拆图层）、「文本对话基础模型」（文本对话模型 + 标注为旧配置项的通用兜底）、「输入框『提示词优化』」（提示词优化模型 + 原「识图模型」改名为「优化时可看图模型（多选）」）、「侧栏『AI 设计师』Agent」（主模型 + 备用模型）；每项下方用 `extra` 直接写明控制位置和留空行为，不只藏在 tooltip 里。字段 name 与保存结构完全未变。
+
+### 待人工/E2E 验证项
+
+- 本机按 AGENTS 规则未执行前端构建与浏览器 E2E（工作区混有其他会话未提交改动），待部署或共享环境复测。
+- 用 `deepseek-v4.1-flash`（Opencode）与 DeepSeek 官 key `deepseek-flash` 分别作为「提示词优化」模型实测：请求体含 `thinking: { type: "disabled" }` 且不再返回长篇 `reasoning_content`，弹窗在几秒内出优化稿；确认优化质量（改字、换色、追问选项、局部修改 maskEdit）无明显退化。
+- 选一个不识别 `thinking` 参数的 OpenAI 兼容模型（或模拟返回 400 含 thinking 字样）验证自动去掉参数重试一次成功；选名称含 `gpt-` 等模型确认不误发非兼容请求导致直接报错。
+- 弹窗 loading 时观察秒表走动、收到正文后文案切换；点击「跳过优化直接生成」确认当前请求被 abort、节点直接用原文发起生图/视频任务；失败后点「跳过优化直接生成」同样生效。
+- 在图片节点输入框打字停顿 1 秒以上但未打开弹窗，确认后台不再静默产生「创作提示词编辑」的 AI 调用日志；打开弹窗后正常发起一次请求，追问/再润色/重试功能正常。
+- 后台「系统设置 → 默认模型」新布局在浅色/深色主题下分组与说明清晰可读；重新保存后 `defaultModel`、`defaultTextModel`、`defaultPromptModel`、`visionModels`、`defaultAgentModel` 等字段值与改前一致，无错位或丢失。
+
 ## AI 设计师规划 JSON 容错与备用模型过滤
 
 ### 本轮变更

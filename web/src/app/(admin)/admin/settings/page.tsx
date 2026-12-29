@@ -555,43 +555,66 @@ export default function AdminSettingsPage() {
                                     </Col>
                                     <Col span={24} className="border-t border-[var(--ant-color-border-secondary)] pt-5">
                                         <Typography.Title level={5}>默认模型</Typography.Title>
-                                        <Typography.Paragraph type="secondary">基础默认仅对未自行选择模型的用户生效；助手与提示词优化模型对使用云端渠道的用户生效。</Typography.Paragraph>
+                                        <Typography.Paragraph type="secondary">按使用场景分组，下方小字标明每项控制画布哪个位置。基础默认主要对未自行选择模型的用户生效；提示词优化与 AI 设计师对使用云端渠道的用户生效。</Typography.Paragraph>
                                         {defaultModelOptions.length === 0 ? (
                                             <Typography.Paragraph type="warning">{settingsLoaded ? "暂无可选模型，请在私有配置中启用渠道并选择模型。" : isLoading ? "正在读取设置…" : "设置未读取成功，请刷新或重新登录。"}</Typography.Paragraph>
                                         ) : null}
+                                        {[
+                                            {
+                                                title: "生成类默认模型",
+                                                desc: "画布上新建或编辑图片、视频、音频节点时，用户没手动选模型就默认用这里的模型。",
+                                                items: [
+                                                    { field: "defaultImageModel", label: "图片生成", extra: "图片节点文生图、改图的默认模型", options: defaultModelOptions, placeholder: "自动识别" },
+                                                    { field: "defaultVideoModel", label: "视频生成", extra: "视频节点生成视频的默认模型", options: defaultModelOptions, placeholder: "自动识别" },
+                                                    { field: "defaultAudioModel", label: "音频 / 配音", extra: "音频节点和 AI 设计师 TTS 配音使用", options: audioDefaultOptions, placeholder: "自动识别可用语音模型" },
+                                                    { field: "defaultLayerModel", label: "拆图层", extra: "拆图层（PSD 分层）工具专用模型", options: layerModelOptions, placeholder: layerModelOptions.length ? "自动识别" : "暂无拆层模型" },
+                                                ],
+                                            },
+                                            {
+                                                title: "文本对话基础模型",
+                                                desc: "文本节点默认使用这里的模型；下方「提示词优化」和「AI 设计师」留空时也会回退到它。",
+                                                items: [
+                                                    { field: "defaultTextModel", label: "文本对话模型", extra: "文本节点默认模型，也是其他文本类功能留空时的兜底", options: textDefaultOptions, placeholder: "自动选择可用文本模型" },
+                                                    { field: "defaultModel", label: "通用兜底（旧配置项）", extra: "旧版「通用」模型，仅在文本模型失效时兜底，一般留空即可", options: defaultModelOptions, placeholder: "跟随文本模型" },
+                                                ],
+                                            },
+                                            {
+                                                title: "输入框「提示词优化」",
+                                                desc: "在图片/视频节点下方输入提示词后点「生成」时，先弹窗润色提示词再确认。此功能已固定关闭深度思考以加快响应。",
+                                                items: [
+                                                    { field: "defaultPromptModel", label: "提示词优化模型", extra: "负责润色提示词的模型；留空则跟随上面的「文本对话模型」", options: textDefaultOptions, placeholder: "跟随文本模型" },
+                                                    { field: "visionModels", label: "优化时可看图模型（多选）", extra: "勾选的模型优化时一定附带参考图；未勾选的按模型名自动识别（如含 gemini 会自动带图）", options: textDefaultOptions, placeholder: "按模型名自动判断", multiple: true },
+                                                ],
+                                            },
+                                            {
+                                                title: "侧栏「AI 设计师」Agent",
+                                                desc: "画布侧栏 AI 设计师对话、规划画布步骤、自动生图与改图使用的模型。",
+                                                items: [
+                                                    { field: "defaultAgentModel", label: "AI 设计师主模型", extra: "负责需求规划、调用工具与成图检查；留空跟随文本对话模型", options: textDefaultOptions, placeholder: "跟随文本模型" },
+                                                    { field: "defaultAgentFallbackModel", label: "AI 设计师备用模型", extra: "主模型限流或报错时自动切换；留空自动挑选其他文本模型", options: textDefaultOptions, placeholder: "自动选择" },
+                                                ],
+                                            },
+                                        ].map((group, index) => (
+                                            <div key={group.title} className={index === 0 ? "mt-2" : "mt-4 border-t border-[var(--ant-color-border-secondary)] pt-4"}>
+                                                <div className="mb-3">
+                                                    <Typography.Text strong>{group.title}</Typography.Text>
+                                                    <Typography.Text type="secondary" className="block text-xs">{group.desc}</Typography.Text>
+                                                </div>
+                                                <Row gutter={[16, 0]}>
+                                                    {group.items.map((item) => {
+                                                        const multiple = "multiple" in item && item.multiple === true;
+                                                        return (
+                                                            <Col key={item.field} xs={24} md={12} xl={6}>
+                                                                <Form.Item name={["public", "modelChannel", item.field]} label={item.label} extra={item.extra}>
+                                                                    <Select mode={multiple ? "multiple" : undefined} maxTagCount={multiple ? "responsive" : undefined} showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={item.placeholder} options={item.options.map((model) => ({ label: modelSourceLabel(model), value: model }))} />
+                                                                </Form.Item>
+                                                            </Col>
+                                                        );
+                                                    })}
+                                                </Row>
+                                            </div>
+                                        ))}
                                     </Col>
-                                    {[
-                                        ["defaultModel", "通用"], ["defaultImageModel", "图片"],
-                                        ["defaultVideoModel", "视频"], ["defaultTextModel", "文本"],
-                                    ].map(([field, label]) => (
-                                        <Col key={field} xs={24} md={12} xl={6}>
-                                            <Form.Item name={["public", "modelChannel", field]} label={label}>
-                                                <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={defaultModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
-                                            </Form.Item>
-                                        </Col>
-                                    ))}
-                                    <Col xs={24} md={12} xl={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultLayerModel"]} label="拆图层" tooltip="拆图层工具使用的模型；留空则由用户按渠道自动识别">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={layerModelOptions.length ? "自动识别" : "暂无拆层模型"} options={layerModelOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col xs={24} md={12} xl={6}>
-                                        <Form.Item name={["public", "modelChannel", "visionModels"]} label="识图模型" tooltip="勾选的模型在提示词优化时附带图片；未勾选的模型按模型名自动判断">
-                                            <Select mode="multiple" maxTagCount="responsive" showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder="按模型名自动判断" options={textDefaultOptions.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
-                                        </Form.Item>
-                                    </Col>
-                                    {[
-                                        { field: "defaultAudioModel", label: "音频", tooltip: "音频节点和 AI设计师 TTS 配音使用的模型；留空则自动识别可用语音模型", options: audioDefaultOptions, placeholder: "自动识别" },
-                                        { field: "defaultPromptModel", label: "提示词优化", tooltip: "图片/视频节点下方输入框的「优化提示词」和生图草稿优化使用的文本模型；留空则使用文本模型", options: textDefaultOptions, placeholder: "跟随文本模型" },
-                                        { field: "defaultAgentModel", label: "助手主模型", tooltip: "AI设计师 的需求规划、工具执行、成图看图检查、上下文总结统一使用的模型（不再固定 DeepSeek 优先）；留空则跟随用户文本模型", options: textDefaultOptions, placeholder: "跟随文本模型" },
-                                        { field: "defaultAgentFallbackModel", label: "助手备用模型", tooltip: "AI设计师 主模型限流/报错时切换及冷却期内使用的模型；留空则自动选择其他可用文本模型", options: textDefaultOptions, placeholder: "自动选择" },
-                                    ].map(({ field, label, tooltip, options, placeholder }) => (
-                                        <Col key={field} xs={24} md={12} xl={6}>
-                                            <Form.Item name={["public", "modelChannel", field]} label={label} tooltip={tooltip}>
-                                                <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={placeholder} options={options.map((item) => ({ label: modelSourceLabel(item), value: item }))} />
-                                            </Form.Item>
-                                        </Col>
-                                    ))}
                                     <Col span={24} className="border-t border-[var(--ant-color-border-secondary)] pt-5 pb-3">
                                         <Typography.Title level={5}>用户权限</Typography.Title>
                                         {[
