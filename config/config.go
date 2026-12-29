@@ -33,12 +33,38 @@ func Load() error {
 		return err
 	}
 	normalizeDockerSQLiteDSN("/app/data")
-	if strings.TrimSpace(Cfg.JWTSecret) == "" || Cfg.JWTSecret == "infinite-canvas" {
-		secret, err := randomSecret()
-		if err != nil {
-			return err
+	return resolveJWTSecret()
+}
+
+// resolveJWTSecret 在未显式配置 JWT_SECRET 时复用本地持久化的随机密钥，避免后端重启导致全部登录态失效。
+func resolveJWTSecret() error {
+	if strings.TrimSpace(Cfg.JWTSecret) != "" && Cfg.JWTSecret != "infinite-canvas" {
+		return nil
+	}
+	dsn := Cfg.DatabaseDSN
+	if index := strings.Index(dsn, "?"); index >= 0 {
+		dsn = dsn[:index]
+	}
+	dir := "data"
+	driver := strings.ToLower(strings.TrimSpace(Cfg.StorageDriver))
+	if (driver == "" || driver == "sqlite") && dsn != "" && dsn != ":memory:" && !strings.HasPrefix(dsn, "file:") {
+		dir = filepath.Dir(dsn)
+	}
+	path := filepath.Join(dir, ".jwt-secret")
+	if raw, err := os.ReadFile(path); err == nil {
+		if saved := strings.TrimSpace(string(raw)); saved != "" {
+			Cfg.JWTSecret = saved
+			return nil
 		}
-		Cfg.JWTSecret = secret
+	}
+	secret, err := randomSecret()
+	if err != nil {
+		return err
+	}
+	Cfg.JWTSecret = secret
+	// 持久化失败（如只读文件系统）时退化为当前进程内有效，不阻塞启动。
+	if err := os.MkdirAll(dir, 0755); err == nil {
+		_ = os.WriteFile(path, []byte(secret), 0600)
 	}
 	return nil
 }

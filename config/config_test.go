@@ -35,3 +35,34 @@ func TestNormalizeDockerSQLiteDSNLeavesLocalPathWithoutMountedDataDir(t *testing
 		t.Fatalf("DatabaseDSN = %q, want relative local path", Cfg.DatabaseDSN)
 	}
 }
+
+func TestResolveJWTSecretPersistsAndReusesGeneratedSecret(t *testing.T) {
+	previous := Cfg
+	t.Cleanup(func() { Cfg = previous })
+	dsn := filepath.Join(t.TempDir(), "data", "infinite-canvas.db") + "?_pragma=busy_timeout(5000)"
+
+	Cfg = Config{StorageDriver: "sqlite", DatabaseDSN: dsn, JWTSecret: "infinite-canvas"}
+	if err := resolveJWTSecret(); err != nil {
+		t.Fatal(err)
+	}
+	generated := Cfg.JWTSecret
+	if generated == "" || generated == "infinite-canvas" {
+		t.Fatalf("JWTSecret = %q, want generated secret", generated)
+	}
+
+	Cfg = Config{StorageDriver: "sqlite", DatabaseDSN: dsn, JWTSecret: ""}
+	if err := resolveJWTSecret(); err != nil {
+		t.Fatal(err)
+	}
+	if Cfg.JWTSecret != generated {
+		t.Fatalf("reloaded JWTSecret = %q, want %q", Cfg.JWTSecret, generated)
+	}
+
+	Cfg = Config{StorageDriver: "sqlite", DatabaseDSN: dsn, JWTSecret: "explicit-secret"}
+	if err := resolveJWTSecret(); err != nil {
+		t.Fatal(err)
+	}
+	if Cfg.JWTSecret != "explicit-secret" {
+		t.Fatalf("explicit JWTSecret = %q, want explicit-secret", Cfg.JWTSecret)
+	}
+}

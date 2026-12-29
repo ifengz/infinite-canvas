@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { App } from "antd";
 
+import { AUTH_EXPIRED_EVENT } from "@/services/api/auth-expired";
 import { fetchUserConfig } from "@/services/api/user-config";
 import { replaceWorkflowChannels } from "@/services/workflow-channel-storage";
 import { STORAGE_SYNC_FAILED_EVENT, defaultUserStorageProvider, defaultUserWebDAVStorageProvider, saveUserStorageProvider, saveUserWebDAVStorageProvider } from "@/services/image-storage";
@@ -40,6 +41,12 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
         };
         window.addEventListener(STORAGE_SYNC_FAILED_EVENT, onSyncFailed);
         return () => window.removeEventListener(STORAGE_SYNC_FAILED_EVENT, onSyncFailed);
+    }, [message]);
+
+    useEffect(() => {
+        const onAuthExpired = () => message.warning({ key: AUTH_EXPIRED_EVENT, content: "登录状态已失效，请重新登录" });
+        window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+        return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
     }, [message]);
 
     useEffect(() => {

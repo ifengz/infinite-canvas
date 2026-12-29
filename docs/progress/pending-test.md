@@ -5,6 +5,22 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 登录态失效反馈与 JWT 密钥跨重启复用
+
+### 本轮变更
+
+- **默认 JWT 密钥跨重启复用**（`config/config.go`）：未显式设置非默认 `JWT_SECRET` 时，首次启动生成的随机密钥会写入数据库同目录的 `.jwt-secret`（权限 `0600`，默认 SQLite 路径即 `data/.jwt-secret`，Docker 挂载数据卷时随卷持久化），后续启动优先读取复用，不再每次重启全员掉线；显式配置了非默认 `JWT_SECRET` 时仍以环境变量为准；密钥文件写入失败（如只读文件系统）退化为当前进程内有效，不阻塞启动。`.gitignore` 增加 `.jwt-secret`，`config/config_test.go` 补充复用与显式配置优先级用例。
+- **统一 401 会话失效处理**（新增 `web/src/services/api/auth-expired.ts`，由 `client-root-init.tsx` 挂载）：对发往本站同源 `/api/` 接口（排除 `/api/auth/`）且携带当前 Bearer token 的 HTTP 401（覆盖全局 `fetch` 包装与 axios 默认实例拦截器）统一认定为登录态失效，同步 `clearSession()` 清理本地假登录态并广播提示事件。带旧 token 的迟到 401 不清新 token；另一标签页已写入新 token 时改为同步新 token；第三方渠道直连、WebDAV、对象存储等外部 401 不触发退出登录。
+- **失效后页面反馈闭环**：清会话触发 `use-canvas-store` 的 `switchAccount` 取消全部保存定时器并释放旧会话，画布保存不再继续「云端保存失败，正在自动重试」；`(user)/layout.tsx` 全局守卫自动跳转 `/login?redirect=当前路径`，`ClientRootInit` 弹出「登录状态已失效，请重新登录」；重新登录后自动跳回原页面，本地 localforage 中未同步的画布草稿自动重新上云（冲突时另存为冲突草稿）。
+- 测试补充：`web/src/services/api/auth-expired.test.ts` 覆盖当前 token 401 清会话去重、第三方/登录接口/迟到旧 token 401 不清会话、跨标签页新 token 同步、`fetch` 包装链路，已执行 `bun test src/services/api/auth-expired.test.ts`（4 pass）。未执行完整构建、浏览器 E2E 或 Go 测试（本机 PATH 无 go），相关验收仍待进行。
+
+### 待人工/E2E 验证项
+
+- 不显式设置 `JWT_SECRET` 启动后端，用固定账号登录后重启后端进程/容器，确认无需重新登录，画布保存与提示词优化均正常；确认 `data/.jwt-secret`（或数据库同目录 `.jwt-secret`）已生成且内容非空。
+- 显式设置自定义 `JWT_SECRET` 启动后端，确认登录态使用该密钥签发；改回未设置状态时生成新的本地密钥文件。
+- 模拟当前会话 token 被后端拒绝（如改密钥重启模拟旧会话失效、禁用测试账号或篡改 localStorage 中的 token 后触发任意后端请求），确认：不再长时间停留在「显示用户名但保存自动重试 / 提示词优化弹未登录错误重试」的状态，而是提示「登录状态已失效，请重新登录」并跳转登录页；重新登录后回到原画布，未同步修改恢复并保存成功。
+- 配置错误的直连第三方模型 API Key 触发渠道侧 401，确认只提示渠道请求失败，不会被退出系统登录；在另一个标签页重新登录后再让旧标签页发出旧 token 请求，确认不会把新 token 清掉。
+
 ## 生图任务内自动切换备用渠道与 loading 提示
 
 ### 本轮变更
