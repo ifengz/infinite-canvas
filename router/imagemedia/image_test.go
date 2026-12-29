@@ -1315,6 +1315,62 @@ func TestImageArchive(t *testing.T) {
 		attempt.Finish(true, false)
 		t.Log("MiniMax official skipped Metaso and selected compatible official channel")
 	})
+	t.Run("async image rejection stays on primary", func(t *testing.T) {
+		var submitted, polled, backupCalls atomic.Int32
+		primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/images/generations"):
+				submitted.Add(1)
+				fmt.Fprint(w, `{"code":200,"data":[{"task_id":"review","status":"pending"}]}`)
+			case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/tasks/review"):
+				polled.Add(1)
+				fmt.Fprint(w, `{"code":200,"data":{"status":"failed","error":{"message":"content policy violation"}}}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer primary.Close()
+		backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			backupCalls.Add(1)
+			http.Error(w, "unexpected retry", http.StatusBadRequest)
+		}))
+		defer backup.Close()
+		primaryID := rand.Text()
+		routes := settings
+		routes.Private.Channels = []model.ModelChannel{
+			{ID: primaryID, Name: "异步主渠道", Enabled: true, Protocol: "apimart", Models: []string{"gpt-image-2.6"}, BaseURL: primary.URL, APIKey: rand.Text()},
+			{ID: rand.Text(), Name: "异步备用渠道", Enabled: true, Protocol: "apimart", Models: []string{"gpt-image-2.6"}, BaseURL: backup.URL, APIKey: rand.Text()},
+		}
+		save := func(value model.Settings) {
+			if _, err := repository.SaveSettings(value, time.Now().Format(time.RFC3339)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save(routes)
+		defer save(settings)
+		var result struct {
+			ID, Status, ChannelID, ProgressNote string
+			Error                               struct{ Message string }
+		}
+		body := fmt.Sprintf(`{"source":"image-workbench","channelId":%q,"request":{"model":"gpt-image-2.6","prompt":"异步审核拒图"}}`, primaryID)
+		call("POST", "/api/v1/canvas/image-tasks", body, user.Token, &result)
+		taskID := result.ID
+		deadline := time.Now().Add(5 * time.Second)
+		for result.Status != "failed" && result.Status != "completed" {
+			if time.Now().After(deadline) || result.ProgressNote != "" {
+				t.Fatal(result)
+			}
+			time.Sleep(20 * time.Millisecond)
+			call("GET", "/api/v1/canvas/image-tasks/"+taskID, "", user.Token, &result)
+		}
+		if result.ID != taskID || result.Status != "failed" || result.ChannelID != primaryID || result.ProgressNote != "" || result.Error.Message != "content policy violation" {
+			t.Fatal("unexpected rejection result", result)
+		}
+		if submitted.Load() != 1 || polled.Load() != 1 || backupCalls.Load() != 0 {
+			t.Fatal("unexpected request counts", submitted.Load(), polled.Load(), backupCalls.Load())
+		}
+	})
 	t.Run("in-task image failover loading note", func(t *testing.T) {
 		gate := make(chan struct{})
 		var releaseOnce sync.Once

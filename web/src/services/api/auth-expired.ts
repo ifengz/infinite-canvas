@@ -1,11 +1,9 @@
 import axios from "axios";
 
-import { AUTH_TOKEN_KEY, type AuthUser } from "@/services/api/auth";
-import { AUTH_USER_CACHE_KEY, useUserStore } from "@/stores/use-user-store";
+import { AUTH_TOKEN_KEY } from "@/services/api/auth";
+import { expireSession, syncChangedSession, useUserStore } from "@/stores/use-user-store";
 
-export const AUTH_EXPIRED_EVENT = "infinite-canvas:auth-expired";
-
-let lastHandledToken = "";
+export { AUTH_EXPIRED_EVENT } from "@/stores/use-user-store";
 
 function headerToken(headers: unknown): string {
     if (!headers || typeof headers !== "object") return "";
@@ -25,39 +23,16 @@ export function handleUnauthorized(url: string | undefined, baseURL: string | un
     }
     if (target.origin !== window.location.origin || !target.pathname.startsWith("/api/") || target.pathname.startsWith("/api/auth/")) return;
 
-    const store = useUserStore.getState();
-    if (store.token !== requestToken) return;
-
-    // 其他标签页已登录拿到新 token 时同步新会话，不清掉新会话。
-    try {
-        const raw = window.localStorage.getItem(AUTH_TOKEN_KEY);
-        const saved = raw ? (JSON.parse(raw) as { state?: { token?: string } }).state?.token : "";
-        if (saved && saved !== requestToken) {
-            const cachedRaw = window.localStorage.getItem(AUTH_USER_CACHE_KEY);
-            const cached = cachedRaw ? (JSON.parse(cachedRaw) as AuthUser | null) : null;
-            if (cached?.id) {
-                // token 与用户必须一起替换，避免另一标签页换账号后旧账号缓存配新身份。
-                useUserStore.getState().setSession(saved, cached);
-            } else {
-                store.clearSession();
-                window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
-            }
-            return;
-        }
-    } catch {
-        // localStorage 不可用时按当前内存会话处理
-    }
-
-    if (lastHandledToken === requestToken) return;
-    lastHandledToken = requestToken;
-    store.clearSession();
-    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    if (!syncChangedSession(requestToken)) expireSession();
 }
 
 export function installAuthExpiredGuard() {
     const win = window as Window & { __authExpiredGuardInstalled?: boolean };
     if (win.__authExpiredGuardInstalled) return;
     win.__authExpiredGuardInstalled = true;
+    window.addEventListener("storage", (event) => {
+        if (event.key === AUTH_TOKEN_KEY || event.key === null) syncChangedSession(useUserStore.getState().token);
+    });
 
     const originalFetch = window.fetch.bind(window);
     window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {

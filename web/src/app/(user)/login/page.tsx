@@ -7,7 +7,7 @@ import { Suspense, useEffect, useState } from "react";
 
 import { fetchCurrentUser } from "@/services/api/auth";
 import { useConfigStore } from "@/stores/use-config-store";
-import { useUserStore } from "@/stores/use-user-store";
+import { syncChangedSession, useUserStore } from "@/stores/use-user-store";
 
 type LoginFormValues = {
     username: string;
@@ -51,12 +51,22 @@ function LoginContent() {
         const error = searchParams.get("error");
         if (error) message.error(error);
         if (!token) return;
+        const previousToken = useUserStore.getState().token;
+        let canceled = false;
         void fetchCurrentUser(token).then((user) => {
+            if (canceled || syncChangedSession(previousToken)) return;
+            if (!user?.id || user.role === "guest") {
+                message.error("登录状态已失效，请重新登录");
+                return;
+            }
             setSession(token, user);
             message.success("登录成功");
             router.replace(redirect);
             router.refresh();
+        }).catch((error) => {
+            if (!canceled && !syncChangedSession(previousToken)) message.error(error instanceof Error ? error.message : "登录失败");
         });
+        return () => { canceled = true; };
     }, [message, redirect, router, searchParams, setSession]);
 
     useEffect(() => {
