@@ -22,7 +22,7 @@ import type {
     CanvasAssistantReference,
 } from "../types";
 import { serializeCanvasAgentContext, type CanvasAgentContext } from "./canvas-agent-context";
-import { DESIGNER_PLAN_PROMPT, designerPrompt, parseDesignerPlan, type DesignerPlan } from "./canvas-agent-skills";
+import { DESIGNER_PLAN_PROMPT, designerPlanSourceError, designerPrompt, parseDesignerPlan, type DesignerPlan } from "./canvas-agent-skills";
 import {
     compactCanvasAgentHistory,
     estimateCanvasAgentInputTokens,
@@ -101,6 +101,26 @@ export function createCanvasAgentState(): CanvasAgentState {
     };
 }
 
+// 本轮允许作为图片来源的节点：本轮引用、同一会话历史引用/成品、正式参考、未移除的选中节点和画布方位。
+export function designerAllowedSourceIds(input: {
+    references?: CanvasAssistantReference[];
+    messages?: CanvasAssistantMessage[];
+    agentState: CanvasAgentState;
+    selectedNodeIds: Iterable<string>;
+    removedReferenceIds?: ReadonlySet<string>;
+    dismissed?: ReadonlySet<string>;
+    cornerId?: string;
+}) {
+    return new Set([
+        ...(input.references?.map(ref => ref.id) ?? []),
+        ...(input.messages ?? []).flatMap(item => [...(item.references?.map(ref => ref.id) ?? []), ...(item.outputNodeIds ?? [])]),
+        ...input.agentState.referenceNodeIds,
+        ...input.agentState.approvedNodeIds,
+        ...Array.from(input.selectedNodeIds).filter(id => !input.removedReferenceIds?.has(id) && !input.dismissed?.has(id)),
+        ...(input.cornerId ? [input.cornerId] : []),
+    ]);
+}
+
 type DesignerModels = {
     current: AiConfig;
     fallback?: AiConfig;
@@ -150,8 +170,9 @@ function structuredTurnConfig(config: AiConfig & { textStreaming?: boolean }): A
     return { ...config, systemPrompt: "", systemPrompts: { ...config.systemPrompts, text: "" } };
 }
 
-export async function planCanvasTurn(models: DesignerModels, message: CanvasAssistantMessage, context: CanvasAgentContext, recent: CanvasAssistantMessage[], signal: AbortSignal) {
-    const { view, nodes, selectedNodeIds, connections } = context;
+export async function planCanvasTurn(models: DesignerModels, message: CanvasAssistantMessage, context: CanvasAgentContext, recent: CanvasAssistantMessage[], signal: AbortSignal, allowedSourceIds?: ReadonlySet<string>) {
+    const { view, nodes, connections } = context;
+    const selectedNodeIds = allowedSourceIds ? context.selectedNodeIds.filter(id => allowedSourceIds.has(id)) : context.selectedNodeIds;
     const turns = recent.filter(item => item.status !== "error").slice(-8);
     const anchors = message.references?.map(item => item.id) ?? [];
     if (!anchors.length) {
@@ -169,22 +190,32 @@ export async function planCanvasTurn(models: DesignerModels, message: CanvasAssi
         references: message.references?.map(({ id, title, label }) => ({ id, title, label })),
         skills: message.skills?.map(skill => skill.name), text: message.text,
     });
+    let feedback = "";
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const turn = await requestCanvasAgentTurn({
                 config: structuredTurnConfig({ ...models.current, textStreaming: false }), signal, tools: [], toolMode: "prompt-json",
-                systemPrompt: DESIGNER_PLAN_PROMPT + (attempt ? "\n上次输出无效，请严格按字段返回 JSON。" : ""),
+                systemPrompt: DESIGNER_PLAN_PROMPT + (feedback ? "\n上次输出无效：" + feedback + "。只能使用本轮引用、选中图片、同一对话承接或画布方位占位，独立生成请填 []。" : attempt ? "\n上次输出无效，请严格按字段返回 JSON。" : ""),
                 messages: [{ role: "user", content }],
             });
             signal.throwIfAborted();
             const plan = parseDesignerPlan(turn.content);
-            if (plan && !turn.toolError && !turn.toolCalls.length) return plan;
+            if (plan && !turn.toolError && !turn.toolCalls.length) {
+                const sourceError = allowedSourceIds ? designerPlanSourceError(plan, context, allowedSourceIds) : "";
+                if (!sourceError) return plan;
+                feedback = sourceError;
+                continue;
+            }
+            feedback = "";
             switchDesignerModel(models, "未返回有效计划");
         } catch (error) {
             signal.throwIfAborted();
             if (!switchDesignerModel(models, canvasAgentModelFailure(error))) throw error;
+            // 切换模型后继续尝试，不占用原来的重试次数。
+            attempt -= 1;
         }
     }
+    if (feedback) return { task: "clarify", imageCount: 0, outputs: [], skills: [], sourceNodeIds: [], goal: "本轮没有引用要使用的画布图片，请点选要使用的素材，或直接说明要生成的全新画面。" };
     throw new Error("助手未能确认本轮需求，请重试。画布未执行操作。");
 }
 

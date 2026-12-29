@@ -772,6 +772,17 @@ export function validateDesignerSources(action: CanvasAgentAction, images: strin
     }
 }
 
+const mediaSourceActions = new Set<CanvasAgentActionName>(["generate_image", "edit_image", "generate_video", "generate_audio", "crop_image", "layout_image", "upscale_image", "split_image", "angle_image", "edit_image_region"]);
+
+// 媒体和图片工具的直接来源只能是本轮允许的来源，不能从画布节点索引里自选旧图。
+export function designerToolSourceError(action: CanvasAgentAction, allowedSourceIds: ReadonlySet<string>) {
+    if (!mediaSourceActions.has(action.name)) return "";
+    const { sourceNodeIds, nodeId } = action.arguments;
+    const ids = Array.isArray(sourceNodeIds) ? sourceNodeIds.filter((id): id is string => typeof id === "string") : typeof nodeId === "string" ? [nodeId] : [];
+    const blocked = ids.find(id => !allowedSourceIds.has(id));
+    return blocked ? "节点 " + blocked + " 不是本轮引用、选中或同一对话承接的图片，请先让用户点选或引用该图片" : "";
+}
+
 function extractJsonObject(content: string) {
     const trimmed = stripJsonFence(content);
     const start = trimmed.indexOf("{");

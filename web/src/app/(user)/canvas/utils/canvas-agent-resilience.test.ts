@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultConfig } from "@/stores/use-config-store";
+import { defaultConfig, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { canvasAgentModelFailure, requestCanvasAgentTurn } from "@/services/api/canvas-agent";
 import { planCanvasTurn, reviewDesignerImages, runCanvasAgent } from "../agent/canvas-agent-runtime";
@@ -120,6 +120,56 @@ test("review keeps source/result order without mixing persona and arrange sends 
     });
     const userMessage = (bodies[0].messages as Array<{ role: string; content: unknown }>).findLast(message => message.role === "user");
     assert.equal(typeof userMessage?.content, "string");
+});
+
+test("规划误选未引用的画布旧图时带反馈重规划，仍不合法则转为追问", async () => {
+    const localConfig: AiConfig = {
+        ...defaultConfig, channelMode: "local", apiMode: "chat", textChannelId: "test", activeChannelId: "test",
+        textModel: "gpt-4o", model: "gpt-4o", models: ["gpt-4o"],
+        localChannels: [{ id: "test", name: "test", protocol: "openai", models: ["gpt-4o"], baseUrl: "https://test.invalid/v1", apiKey: "test" }],
+    };
+    const context = { view: { x: 0, y: 0, width: 100, height: 100, visibleCount: 0, visibleNodeIds: [] }, nodes: [], selectedNodeIds: [], connections: [] };
+    const plan = (sourceNodeIds: string[]) => JSON.stringify({ task: "image", imageCount: 1, outputs: [{ goal: "印度风格场景图", count: 1, sourceNodeIds }], skills: [], sourceNodeIds, goal: "印度风格场景图" });
+    const responses: string[][] = [["old-image"], [], ["old-image"], ["old-image"]];
+    const prompts: string[] = [];
+    await withMockFetch(async (_url, init) => {
+        prompts.push(JSON.parse(String(init?.body)).messages[0].content);
+        return jsonTurn(plan(responses.shift() || []));
+    }, async () => {
+        const retried = await planCanvasTurn({ current: localConfig }, { id: "u", role: "user", text: "生成一张电商场景图，要求印度风格", references: [] } as never, context as never, [], new AbortController().signal, new Set());
+        assert.deepEqual(retried.sourceNodeIds, []);
+        const clarified = await planCanvasTurn({ current: localConfig }, { id: "u", role: "user", text: "生成一张电商场景图", references: [] } as never, context as never, [], new AbortController().signal, new Set());
+        assert.equal(clarified.task, "clarify");
+        assert.deepEqual(clarified.sourceNodeIds, []);
+    });
+    assert.equal(prompts.length, 4);
+    assert.match(prompts[1], /不是本轮引用/);
+});
+
+test("来源被拒后第二次请求报错时切换备用模型继续规划", async () => {
+    const localConfig: AiConfig = {
+        ...defaultConfig, channelMode: "local", apiMode: "chat", textChannelId: "test", activeChannelId: "test",
+        textModel: "gpt-4o", model: "gpt-4o", models: ["gpt-4o", "gpt-4o-mini"],
+        localChannels: [{ id: "test", name: "test", protocol: "openai", models: ["gpt-4o", "gpt-4o-mini"], baseUrl: "https://test.invalid/v1", apiKey: "test" }],
+    };
+    const context = { view: { x: 0, y: 0, width: 100, height: 100, visibleCount: 0, visibleNodeIds: [] }, nodes: [], selectedNodeIds: [], connections: [] };
+    const plan = (sourceNodeIds: string[]) => JSON.stringify({ task: "image", imageCount: 1, outputs: [{ goal: "场景图", count: 1, sourceNodeIds }], skills: [], sourceNodeIds, goal: "场景图" });
+    const responses: Array<string | Response> = [
+        plan(["old-image"]),
+        new Response(JSON.stringify({ error: { message: "service unavailable" } }), { status: 503, headers: { "Content-Type": "application/json" } }),
+        plan([]),
+    ];
+    const seen: string[] = [];
+    await withMockFetch(async (_url, init) => {
+        seen.push(JSON.parse(String(init?.body)).model);
+        const next = responses.shift()!;
+        return typeof next === "string" ? jsonTurn(next) : next;
+    }, async () => {
+        const models = { current: localConfig, fallback: { ...localConfig, model: "gpt-4o-mini", textModel: "gpt-4o-mini" } };
+        const result = await planCanvasTurn(models, { id: "u", role: "user", text: "生成一张场景图", references: [] } as never, context as never, [], new AbortController().signal, new Set());
+        assert.deepEqual(result.sourceNodeIds, []);
+    });
+    assert.deepEqual(seen, ["gpt-4o", "gpt-4o", "gpt-4o-mini"]);
 });
 
 test("session cooldown skips failing primary until expiry or channel change", () => {

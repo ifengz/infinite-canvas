@@ -48,13 +48,13 @@ import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { canvasModelConfig, designerModelsForTurn, type DesignerModelCooldown } from "../utils/canvas-model-selection";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { createCanvasAgentState, planCanvasTurn, reviewDesignerImages, runCanvasAgent } from "../agent/canvas-agent-runtime";
+import { createCanvasAgentState, designerAllowedSourceIds, planCanvasTurn, reviewDesignerImages, runCanvasAgent } from "../agent/canvas-agent-runtime";
 import { referenceStyleIntent } from "../agent/canvas-agent-skills";
 import { useCodexAgent } from "../agent/use-codex-agent";
 import { useCanvasStore } from "../stores/use-canvas-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
 import { canvasCornerImage, designerOutputIds, imageAtCanvasCorner, type CanvasAgentContext } from "../agent/canvas-agent-context";
-import { deduplicateCanvasImageCalls, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
+import { deduplicateCanvasImageCalls, designerToolSourceError, type CanvasAgentAction, type CanvasAgentToolResult } from "../agent/canvas-agent-tools";
 import {
     MAX_CANVAS_AGENT_SKILLS,
     CanvasNodeType,
@@ -443,8 +443,17 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         return () => { disposed = true; };
     }, [activeSession, mode, effectiveConfig, isRunning, canvasId]);
 
-    const startChatSession = () => {
+    const resetComposer = (clearPrompt = false) => {
+        if (clearPrompt) setPrompt("");
+        setComposerReferenceIds([]);
         setSelectedSkills([]);
+        setRemovedReferenceIds(new Set());
+        dismissedReferences.current.clear();
+        setReplyPreview(null);
+    };
+
+    const startChatSession = () => {
+        resetComposer(true);
         if (activeSession && activeSession.messages.length === 0) {
             commitSessions(sessionsRef.current, activeSession.id);
             return;
@@ -457,11 +466,13 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         const removing = sessionsRef.current.filter((session) => (session.provider || "api") === mode && ids.includes(session.id));
         await Promise.all(removing.filter((session) => session.codexThreadId).map((session) => codex.archive(session.codexThreadId!, session.codexServiceId)));
         removing.forEach(session => modelCooldowns.current.delete(session.id));
+        const removingActive = removing.some((session) => session.id === activeSessionIdRef.current);
         const next = sessionsRef.current.filter((session) => !removing.some((item) => item.id === session.id));
         let selected = next.find((session) => session.id === activeSessionIdRef.current)
             || next.find((session) => (session.provider || "api") === mode);
         if (!selected) { selected = createSession(mode); next.unshift(selected); }
         commitSessions(next, selected.id);
+        if (removingActive) resetComposer();
         if (!next.some((session) => (session.provider || "api") === mode && session.messages.length)) {
             const draft = drafts.current[mode];
             if (draft?.skills === selectedSkills) draft.skills = [];
@@ -733,7 +744,12 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             const context = getAgentContext({ ...session.agentState, referenceNodeIds: [
                 ...references.map(ref => ref.id), ...previousOutputs, ...session.agentState.referenceNodeIds,
             ] });
-            const plan = mode === "api" ? await planCanvasTurn(models, userMessage, context, session.messages, controller.signal) : undefined;
+            const cornerId = canvasCornerImage(text, context);
+            const allowedSourceIds = designerAllowedSourceIds({
+                references, messages: session.messages, agentState: session.agentState,
+                selectedNodeIds, removedReferenceIds, dismissed, cornerId,
+            });
+            const plan = mode === "api" ? await planCanvasTurn(models, userMessage, context, session.messages, controller.signal, allowedSourceIds) : undefined;
             controller.signal.throwIfAborted();
             if (plan) {
                 const clarify = (question: string) => updateMessage(session.id, assistantId, { text: question, status: "waiting" });
@@ -745,6 +761,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     if (!id) return clarify("请点选要处理的那张图，当前视野无法唯一定位目标。");
                     if (dismissed.has(id)) return clarify("这张图已从引用中移除，请重新点选要使用的素材。");
                     resolvedIds.set(source, id);
+                    allowedSourceIds.add(id);
                     if (!references.some(ref => ref.id === id)) implicitIds.add(id);
                 }
                 if (implicitIds.size) {
@@ -856,12 +873,17 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             }
                         }
                         runningFlow = action.name === "run_canvas_flow";
+                        const sourceError = designerToolSourceError(action, allowedSourceIds);
+                        if (sourceError) return { ok: false, code: "source_not_referenced", message: sourceError };
                         // 并行任务的回执可能乱序。按调用顺序预留位置，让下一轮的“第二张”与验收顺序一致。
                         const group: string[] = [];
                         outputGroups.push(group);
                         const result = await execute(action, signal);
                         signal.throwIfAborted();
                         runningFlow = false;
+                        if (Array.isArray(result.createdNodeIds)) {
+                            for (const id of result.createdNodeIds) if (typeof id === "string") allowedSourceIds.add(id);
+                        }
                         if (Array.isArray(result.createdNodeIds) && (result.ok || plan?.task === "image")) {
                             for (const id of result.createdNodeIds) if (typeof id === "string") group.push(id);
                             outputs = designerOutputIds(outputGroups.flat(), currentNodesRef.current);
@@ -1112,7 +1134,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             onToggleChecked={(id, checked) => setCheckedChatIds((previous) => (checked ? [...new Set([...previous, id])] : previous.filter((item) => item !== id)))}
                             onOpen={(id) => {
                                 commitSessions(sessionsRef.current, id);
-                                setSelectedSkills([]);
+                                resetComposer();
                                 setView("chat");
                             }}
                             onRename={(id, title) => updateSession(id, (session) => ({ ...session, title, updatedAt: new Date().toISOString() }))}

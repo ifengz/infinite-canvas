@@ -5,6 +5,21 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 新对话不再自动选用画布旧图作为图片来源
+
+### 本轮变更
+
+- **规划来源白名单**（`canvas-agent-skills.ts`、`canvas-agent-runtime.ts`）：`planCanvasTurn` 新增 `allowedSourceIds`，规划前由侧栏按「本轮引用 + 同一会话历史引用/成品 + `agentState.referenceNodeIds/approvedNodeIds` + 未被移除的当前选中 + `canvasCornerImage` 唯一解析的画布方位」计算允许来源（`designerAllowedSourceIds` 纯函数）；规划结果里的 `sourceNodeIds` 若包含白名单外的画布节点，会带反馈重规划一次，仍不合法则转为 `clarify` 追问，不执行任何画布操作；第二次请求报错并切换备用模型时继续用备用模型重试。规划输入中的 `selectedNodeIds` 也同步过滤掉已移除/已取消的节点。
+- **工具执行层来源校验**（`canvas-agent-tools.ts` 的 `designerToolSourceError`、`canvas-assistant-panel.tsx` 的 `executeAction`）：图片/视频/音频工具传入的 `sourceNodeIds`/`nodeId` 不在允许集合时返回 `source_not_referenced`，不创建节点或连线；覆盖 API 模式的 media 任务与 Codex 模式。本轮新建节点的 ID 会加入允许集合，同一轮后续裁剪/编辑仍可用；规划中 `@方位` 解析出的节点也会补入允许集合。
+- **规划提示词**（`canvas-agent-skills.ts`）：明确 `sourceNodeIds` 只能取本轮 `references`、同一对话此前引用或最近 `outputs` 中明确承接的 ID、或画布方位占位；新对话没有上文，不承接旧对话和画布上未引用的旧图，独立生成必须填 `[]`。
+- **新对话/切换会话清理引用状态**（`canvas-assistant-panel.tsx`）：点击「新对话」清空输入框文字、已附引用 `composerReferenceIds`、`removedReferenceIds`、`dismissedReferences` 和已选 Skill；在历史记录中切换会话或删除当前会话时只清引用/Skill/已移除状态，保留输入框里已输入的文字。
+- 单测：`canvas-visual-prompt.test.ts` 补规划来源白名单、`designerAllowedSourceIds` 与 `designerToolSourceError` 用例；`canvas-agent-resilience.test.ts` 补误选旧图带反馈重规划、两次仍不合法转追问、以及来源被拒后第二次报错切备用模型继续规划用例。两文件 39 项全过。
+
+### 线上回放与待验证项
+
+- 线上 AI 日志只读回放（2026-12-27 17:45Z ~ 2026-12-29 11:03Z，`192.168.1.4:2325` 管理端 `/api/admin/ai-logs`）：共 48 条规划请求，36 条返回有效 JSON 计划。按新规则回放，6/36 的计划含本轮引用/选中/同会话承接之外的画布节点来源；其中 2 条为本次用户反馈案例（`luomingming`，新会话 `recent/references/selectedNodeIds` 均为空，规划仍从 `nodes` 选取旧图 `image-1798539144590-zdemw`，随后被 `implicitIds` 自动附进 references 并执行 `edit_image` 连到旧图），2 条为管理端“画布右上角/左下角那张图”角落测试（模型直接返回节点 ID 而非 `@右上/@左下`，用 `canvasCornerImage` 放行后不误拦），另 2 条分别为选中节点与计划来源不一致、以及 task=media 流程节点来源。扣除画布方位放行后，新规则会拦截 4/36（11.1%）有效规划，本次反馈案例在覆盖范围内。回放日志见 `.ego-tmp/agent-old-image-1229/`。
+- 待共享开发环境复测：新对话直接发送「生成一张电商场景图，要求印度风格」不附引用时，不再连接画布旧图（应独立生成或追问）；选中节点/引用 chip 正常作为来源；「画布右上角那张图」角落指代仍可用；切换历史会话和新对话后输入框不再保留上一对话的引用小图。
+
 ## 提示词优化关闭深度思考、防假死出口与后台默认模型分组布局
 
 ### 本轮变更

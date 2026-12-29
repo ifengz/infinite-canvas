@@ -4,12 +4,12 @@ import { defaultConfig, type AiConfig } from "@/stores/use-config-store";
 import { canvasDesignerModels } from "./canvas-model-selection";
 import { imageToolSuggestion, productImageDraft } from "@/lib/image-reference-prompt";
 import { buildCanvasAgentContext, canvasAgentView, canvasAgentWindow, canvasCornerImage, designerOutputIds } from "../agent/canvas-agent-context";
-import { buildCanvasAgentSkillPrompt, designerPrompt, parseDesignerPlan, referenceStyleIntent } from "../agent/canvas-agent-skills";
-import { createCanvasAgentState, designerSourceHistory, parseImageReview, runCanvasAgent } from "../agent/canvas-agent-runtime";
-import { deduplicateCanvasImageCalls, designerImageBatchError, designerImageCount, designerTools, normalizeCanvasAgentAction, validateDesignerSources } from "../agent/canvas-agent-tools";
+import { buildCanvasAgentSkillPrompt, designerPlanSourceError, designerPrompt, parseDesignerPlan, referenceStyleIntent } from "../agent/canvas-agent-skills";
+import { createCanvasAgentState, designerAllowedSourceIds, designerSourceHistory, parseImageReview, runCanvasAgent } from "../agent/canvas-agent-runtime";
+import { deduplicateCanvasImageCalls, designerImageBatchError, designerImageCount, designerToolSourceError, designerTools, normalizeCanvasAgentAction, validateDesignerSources, type CanvasAgentActionName } from "../agent/canvas-agent-tools";
 import { CORE_SKILL } from "../agent/skills/core";
 import { VIDEO_SINGLE_SHOT_SKILL } from "../agent/skills/video-single-shot";
-import { CanvasNodeType, type CanvasNodeData } from "../types";
+import { CanvasNodeType, type CanvasAssistantMessage, type CanvasAssistantReference, type CanvasNodeData } from "../types";
 import { buildNodeGenerationContext } from "../components/canvas-node-generation";
 import { availableCanvasReferences, buildAllCanvasResourceReferences, remapPromptReferences } from "./canvas-resource-references";
 import { mediaPromptReferences, preservePromptReferences, promptIssue, togglePromptLine, visualPresets } from "./canvas-visual-prompt";
@@ -198,6 +198,44 @@ test("只有明确且唯一的画布方位才自动附图，截断或多解时�
     assert.equal(canvasCornerImage("画布右上角", { ...context, view: { ...view, visibleCount: 121 } }), undefined);
     context.nodes[1].bounds.x = 230;
     assert.equal(canvasCornerImage("画布右上角", context), undefined);
+});
+
+test("规划来源只接受本轮引用、同会话承接、当前选中和画布方位，拒绝自选画布旧图", () => {
+    const view = canvasAgentView(nodes, new Set(), { x: 0, y: 0, k: 1 }, { width: 400, height: 300 });
+    const context = buildCanvasAgentContext({ projectId: "project", projectTitle: "test", nodes, selectedNodeIds: [], connections: [], view, config: defaultConfig, autoGenerateMedia: false,
+        agentState: { phase: "intake", approvedNodeIds: [], referenceNodeIds: [], pendingTaskIds: [], completedTaskIds: [] } });
+    context.nodes[0].bounds.x = 250;
+    const plan = (sourceNodeIds: string[]) => ({ task: "image" as const, imageCount: 1, outputs: [{ goal: "新场景", count: 1, sourceNodeIds }], skills: [], sourceNodeIds, goal: "新场景" });
+    const allowed = new Set(["side", "front"]);
+    assert.equal(designerPlanSourceError(plan(["side"]), context, allowed), "");
+    assert.match(designerPlanSourceError(plan(["target"]), context, allowed), /不是本轮引用/);
+    assert.equal(designerPlanSourceError(plan(["@右上"]), context, allowed), "");
+    assert.match(designerPlanSourceError(plan(["@左上"]), context, allowed), /无法唯一定位/);
+});
+
+test("本轮允许来源按引用、会话历史、正式参考、选中与画布方位计算，已移除或取消的选中节点不算", () => {
+    const references: CanvasAssistantReference[] = [{ id: "ref", type: CanvasNodeType.Image, title: "引用", label: "图片1" }];
+    const messages = [
+        { id: "m1", role: "user", text: "改图", references: [{ id: "old-ref", type: CanvasNodeType.Image, title: "旧引用", label: "图片2" }] },
+        { id: "m2", role: "assistant", text: "好了", outputNodeIds: ["out"] },
+    ] as CanvasAssistantMessage[];
+    const agentState = { ...createCanvasAgentState(), referenceNodeIds: ["formal"], approvedNodeIds: ["approved"] };
+    const allowed = designerAllowedSourceIds({
+        references, messages, agentState,
+        selectedNodeIds: ["selected", "removed", "dismissed"], removedReferenceIds: new Set(["removed"]), dismissed: new Set(["dismissed"]), cornerId: "corner",
+    });
+    for (const id of ["ref", "old-ref", "out", "formal", "approved", "selected", "corner"]) assert.ok(allowed.has(id), id);
+    for (const id of ["removed", "dismissed", "other"]) assert.ok(!allowed.has(id), id);
+});
+
+test("工具来源校验拦住未引用的画布节点，放行允许来源和非媒体工具", () => {
+    const allowed = new Set(["ref", "new-node"]);
+    const action = (name: CanvasAgentActionName, args: Record<string, unknown>) => ({ id: "a", name, arguments: args });
+    assert.equal(designerToolSourceError(action("generate_image", { prompt: "p", sourceNodeIds: ["ref"] }), allowed), "");
+    assert.match(designerToolSourceError(action("generate_video", { prompt: "p", sourceNodeIds: ["old"] }), allowed), /不是本轮引用/);
+    assert.match(designerToolSourceError(action("crop_image", { nodeId: "old" }), allowed), /不是本轮引用/);
+    assert.equal(designerToolSourceError(action("crop_image", { nodeId: "new-node" }), allowed), "");
+    assert.equal(designerToolSourceError(action("create_connection", { fromNodeId: "old", toNodeId: "new-node" }), allowed), "");
 });
 
 test("两种视觉框与手绘矩形归一化结果一致，拒绝越界、空框、混用坐标", () => {
