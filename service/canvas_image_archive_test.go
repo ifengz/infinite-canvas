@@ -162,6 +162,29 @@ func TestImageChannelFailure(t *testing.T) {
 	}
 }
 
+func TestShouldSwitchImageChannel(t *testing.T) {
+	for _, test := range []struct {
+		status          int
+		message         string
+		transportFailed bool
+		want            bool
+	}{
+		{429, "rate limit", false, true},
+		{503, "", false, true},
+		{408, "timeout", false, true},
+		{400, "excessive system load", false, true},
+		{200, "insufficient credits", false, true},
+		{413, "request too large", false, false},
+		{400, "generate failed", false, false},
+		{502, "生图渠道请求失败：请求超时", true, false},
+		{200, "partial body", true, false},
+	} {
+		if got := ShouldSwitchImageChannel(test.status, test.message, test.transportFailed); got != test.want {
+			t.Errorf("status=%d message=%q transportFailed=%v: got %v, want %v", test.status, test.message, test.transportFailed, got, test.want)
+		}
+	}
+}
+
 func TestImageChannelRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reserve := func() *ImageChannelAttempt { return reserveImageChannel("primary", "image-test") }

@@ -1654,7 +1654,10 @@ function ResultsPanel({
                                     <Image width="100%" height="100%" style={{ objectFit: "contain" }} src={image.dataUrl} alt="当前图片" />
                                     <ImageTools image={image} index={index} onEdit={onEdit} onDownload={onDownload} />
                                 </> : pending ? (
-                                    <span className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle size={16} className="animate-spin" />生成中 {progress ? `${progress}%` : formatDuration(Math.max(0, now - item.createdAt))}</span>
+                                    <div className="flex flex-col items-center gap-2 px-3 text-center text-xs text-muted-foreground">
+                                        <span className="flex items-center gap-2"><LoaderCircle size={16} className="animate-spin" />生成中 {progress ? `${progress}%` : formatDuration(Math.max(0, now - item.createdAt))}</span>
+                                        {item.task?.progressNote && <span className="max-w-xs leading-5">{item.task.progressNote}</span>}
+                                    </div>
                                 ) : <div className="flex max-w-sm flex-col items-center gap-2 text-sm">
                                     <span className="line-clamp-2 break-all">{("errors" in item ? item.errors[0] : item.error) || "没有可显示的图片"}</span>
                                     <Button icon={<RotateCcw size={14} />} onClick={retry}>重试</Button>
@@ -1944,6 +1947,7 @@ function PendingImageCard({ result, now, onCopyPrompt }: { result: GenerationRes
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-stone-500 dark:text-stone-400">
                     <LoaderCircle className="size-6 animate-spin" />
                     <span>生成中</span>
+                    {result.task?.progressNote && <span className="max-w-[90%] px-2 text-center text-xs leading-5">{result.task.progressNote}</span>}
                     <span className="rounded-full bg-white/80 px-2 py-1 text-xs text-stone-600 shadow-sm dark:bg-stone-950/70 dark:text-stone-300">{formatDuration(Math.max(0, now - result.createdAt))}</span>
                 </div>
             </div>

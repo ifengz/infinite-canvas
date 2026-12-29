@@ -357,6 +357,9 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 		}
 		if imageTask {
 			saveAIProxyLog(logContext, 0, "", message)
+			if recorder, ok := w.(*canvasTaskRecorder); ok {
+				recorder.transportFailed = true
+			}
 			FailWithStatus(w, http.StatusBadGateway, message)
 			return
 		}
@@ -442,6 +445,7 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 		message = "上游响应传输中断"
 		if recorder, ok := w.(*canvasTaskRecorder); ok && imageTask {
 			recorder.transferErr = fmt.Errorf("生图渠道响应未接收完整：%s（已收到 %d 字节）", service.ImageNetworkError(err), recorder.Body.Len())
+			recorder.transportFailed = true
 		}
 	}
 	saveAIProxyLog(logContext, response.StatusCode, responseBody, message)

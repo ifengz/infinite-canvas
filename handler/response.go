@@ -21,6 +21,9 @@ func OK(w http.ResponseWriter, data any) {
 }
 
 func Fail(w http.ResponseWriter, msg string) {
+	if recorder, ok := w.(*canvasTaskRecorder); ok {
+		recorder.localFailed = true
+	}
 	writeJSON(w, response{Code: 1, Data: nil, Msg: msg})
 }
 

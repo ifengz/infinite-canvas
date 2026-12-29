@@ -290,6 +290,7 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 | `workflow_ref` | text | 仅新工作流任务使用的渠道/条目精确引用；旧图片任务为空 |
 | `status` | string | 状态：`queued`、`processing`、`completed`、`failed` |
 | `progress` | number | 生成进度 |
+| `progress_note` | string | 生成中的临时提示（如原渠道故障后已切换备用渠道继续生成）；完成或失败时清空 |
 | `prompt` | text | 提示词 |
 | `generation_type` | string | `generation` 或 `edit` |
 | `feature` | string | 用户点击的功能类型，例如 `图片生成`、`局部编辑`、`AI超分`、`拆图层`、`换视角`、`全景生成`、`工作流`；空表示旧记录未记录 |

@@ -688,7 +688,7 @@ function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" |
     const currentNow = localNow;
     const startedAt = typeof node.metadata?.startedAt === "number" ? node.metadata.startedAt : startTimeRef.current;
     const elapsedMs = Math.max(0, currentNow - startedAt);
-    const { status, errorDetails, queuePosition, queued, progress } = node.metadata || {};
+    const { status, errorDetails, queuePosition, queued, progress, progressNote } = node.metadata || {};
     const stopping = status === "stopping";
     const waiting = queued || (queuePosition ?? 0) > 0;
     const percent = typeof progress === "number" && progress >= 1 && progress < 100 ? Math.floor(progress) : null;
@@ -700,6 +700,7 @@ function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" |
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke, transform: contentScaleTransform(node) }}>
             <div className="size-10 rounded-full border-2 motion-safe:animate-spin" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
             <span role="status" className="text-sm tabular-nums">{label}</span>
+            {progressNote && !stopping && !waiting && <span className="max-w-[85%] px-2 text-center text-xs leading-5" style={{ color: theme.node.text }}>{progressNote}</span>}
             <span className="rounded-full border px-2 py-1 text-xs tabular-nums" style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke, color: theme.node.text }}>
                 {formatDuration(elapsedMs)}
             </span>

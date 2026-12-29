@@ -70,18 +70,18 @@ func RouteImageChannel(preferred model.ModelChannel, modelName string) (model.Mo
 	if attempt := reserveImageChannel(preferred.ID, modelName); attempt != nil {
 		return preferred, attempt, nil
 	}
+	return NextImageChannel(preferred, modelName)
+}
+
+// NextImageChannel 在任务执行中切换：复用同一套兼容与冷却规则挑选另一个可用渠道。
+func NextImageChannel(preferred model.ModelChannel, modelName string) (model.ModelChannel, *ImageChannelAttempt, error) {
 	settings, err := repository.GetSettings()
 	if err != nil {
 		return model.ModelChannel{}, nil, err
 	}
 	channels := normalizePrivateSetting(settings.Private).Channels
 	for _, candidate := range modelChannelsForModel(channels, modelName) {
-		if candidate.ID == preferred.ID || candidate.Protocol != preferred.Protocol || candidate.ParameterTranslation != "" || candidate.ModelCapabilities[modelName] != preferred.ModelCapabilities[modelName] {
-			continue
-		}
-		// 同一 minimax 协议下，官方与 Metaso 的尺寸字段和返回格式不同。
-		if IsMiniMaxOfficialImageChannel(candidate, modelName) != IsMiniMaxOfficialImageChannel(preferred, modelName) ||
-			IsMiniMaxMetasoImageChannel(candidate, modelName) != IsMiniMaxMetasoImageChannel(preferred, modelName) {
+		if candidate.ID == preferred.ID || !compatibleImageRoute(candidate, preferred, modelName) {
 			continue
 		}
 		if attempt := reserveImageChannel(candidate.ID, modelName); attempt != nil {
@@ -90,6 +90,15 @@ func RouteImageChannel(preferred model.ModelChannel, modelName string) (model.Mo
 		}
 	}
 	return model.ModelChannel{}, nil, safeMessageError{message: "该模型的可用渠道正在冷却或恢复中，请稍后重试或更换模型"}
+}
+
+func compatibleImageRoute(candidate, preferred model.ModelChannel, modelName string) bool {
+	if candidate.Protocol != preferred.Protocol || candidate.ParameterTranslation != "" || candidate.ModelCapabilities[modelName] != preferred.ModelCapabilities[modelName] {
+		return false
+	}
+	// 同一 minimax 协议下，官方与 Metaso 的尺寸字段和返回格式不同。
+	return IsMiniMaxOfficialImageChannel(candidate, modelName) == IsMiniMaxOfficialImageChannel(preferred, modelName) &&
+		IsMiniMaxMetasoImageChannel(candidate, modelName) == IsMiniMaxMetasoImageChannel(preferred, modelName)
 }
 
 // Finish 仅统计真实的渠道故障。取消、输入错误和本地异常只释放试用名额。
@@ -139,6 +148,23 @@ var imageChannelFailureText = regexp.MustCompile(`(?i)excessive system load|insu
 func IsImageChannelFailure(status int, message string) bool {
 	return status >= http.StatusInternalServerError || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
 		imageChannelFailureText.MatchString(message)
+}
+
+// ShouldSwitchImageChannel 只切上游已明确拒绝的故障（429/5xx/408/负载/余额）；
+// 超时和断流可能已在上游出图扣费，不在任务内自动重试。
+func ShouldSwitchImageChannel(status int, message string, transportFailed bool) bool {
+	return !transportFailed && IsImageChannelFailure(status, message)
+}
+
+// EstimateImageUpstreamCost 计算渠道规则优先、成本价表兜底的上游预估成本。
+func EstimateImageUpstreamCost(billing *model.ModelChannelBilling, costProvider, modelName, size, quality string, count int) (points, amount float64, label, source string) {
+	points, amount, label = ChannelUpstreamCost(billing, count, 0)
+	if label != "" {
+		source = UpstreamCostSourceChannel
+	} else if amount, label = PriceUpstreamCost(modelName, costProvider, size, quality, max(count, 1)); label != "" {
+		source = UpstreamCostSourcePrice
+	}
+	return points, amount, label, source
 }
 
 func ValidateImageReferences(prompts []string, images []*multipart.FileHeader, values []string) error {
@@ -290,12 +316,7 @@ func CreateCanvasImageTask(input CanvasImageTaskCreateInput) (model.CanvasImageT
 	points, amount, label := 0.0, 0.0, ""
 	source := ""
 	if input.WorkflowRef == "" {
-		points, amount, label = ChannelUpstreamCost(input.Billing, input.Count, 0)
-		if label != "" {
-			source = UpstreamCostSourceChannel
-		} else if amount, label = PriceUpstreamCost(input.Model, input.CostProvider, input.Size, input.Quality, max(input.Count, 1)); label != "" {
-			source = UpstreamCostSourcePrice
-		}
+		points, amount, label, source = EstimateImageUpstreamCost(input.Billing, input.CostProvider, input.Model, input.Size, input.Quality, input.Count)
 	}
 	credits := normalizeCredits(input.Credits)
 	if credits <= 0 && input.WorkflowRef == "" && strings.TrimSpace(input.UserChannelID) == "" {
@@ -498,6 +519,7 @@ func CanvasImageTaskResponse(task model.CanvasImageTask) map[string]any {
 		"channelName":    task.ChannelName,
 		"status":         task.Status,
 		"progress":       task.Progress,
+		"progressNote":   task.ProgressNote,
 		"prompt":         task.Prompt,
 		"generationType": task.GenerationType,
 		"feature":        task.Feature,

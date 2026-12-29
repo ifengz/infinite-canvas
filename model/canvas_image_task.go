@@ -20,6 +20,7 @@ type CanvasImageTask struct {
 	CostSource      string   `json:"costSource,omitempty" gorm:"size:16"`
 	Status          string   `json:"status" gorm:"size:32;index:idx_canvas_image_tasks_status_completed_at,priority:1;index:idx_canvas_image_tasks_user_source_status_created_at,priority:3"`
 	Progress        int      `json:"progress"`
+	ProgressNote    string   `json:"progressNote,omitempty" gorm:"size:255"`
 	Prompt          string   `json:"prompt" gorm:"type:text"`
 	GenerationType  string   `json:"generationType" gorm:"size:32"`
 	Feature         string   `json:"feature" gorm:"size:32"`

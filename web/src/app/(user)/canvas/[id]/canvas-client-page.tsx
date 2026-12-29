@@ -7611,6 +7611,7 @@ function canvasTaskProgress(task: CanvasImageTask | CanvasAudioTask | VideoRespo
         queued: queued || undefined,
         queuePosition: queued ? task.queuePosition : undefined,
         progress: typeof task.progress === "number" && Number.isFinite(task.progress) ? Math.max(0, Math.min(100, task.progress)) : previousProgress,
+        progressNote: "progressNote" in task ? task.progressNote || undefined : undefined,
     };
 }
 

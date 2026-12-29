@@ -164,7 +164,7 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 		attempt.Finish(false, false)
 		return
 	}
-	go runCanvasImageTask(task, user, body, info, channel.Billing, attempt)
+	go runCanvasImageTask(task, user, body, info, channel, attempt)
 }
 
 func GetCanvasImageTask(w http.ResponseWriter, r *http.Request, id string) {
@@ -313,14 +313,22 @@ func GetCanvasAudioTask(w http.ResponseWriter, r *http.Request, id string) {
 	OK(w, service.CanvasAudioTaskResponse(task))
 }
 
-func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []byte, info imageRequestInfo, billing *model.ModelChannelBilling, attempt *service.ImageChannelAttempt) {
-	var success, upstreamFailure bool
-	defer func() { attempt.Finish(success, upstreamFailure) }()
+const maxImageChannelSwitches = 1
+
+func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []byte, info imageRequestInfo, channel model.ModelChannel, attempt *service.ImageChannelAttempt) {
 	ctx, cleanup, err := service.CanvasTaskContext("image", task.UserID, task.ID)
 	if err != nil {
+		attempt.Finish(false, false)
 		return
 	}
 	defer cleanup()
+	var activeAttempt *service.ImageChannelAttempt = attempt
+	defer func() {
+		if activeAttempt != nil {
+			activeAttempt.Finish(false, false)
+		}
+	}()
+
 	current := taskTime()
 	task.Status = "processing"
 	task.Progress = 10
@@ -334,63 +342,125 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 			task, _ = service.SaveCanvasImageTask(task)
 		}
 	}
-	payload, status, responseContentType, err := executeCanvasAIRequest(ctx, user, task.Endpoint, body, task.ContentType, task.ChannelID, task.UserChannelID, recorder, onProgress)
-	if ctx.Err() != nil {
-		return
-	}
-	// 部分中转（如 Grsai nano-banana）只注册了文生图端点，/images/edits 报模型未注册但支持参考图生图：
-	// 自动改用 /images/generations 携带原参考图重试一次，局部编辑仍走原有遮罩合成。
-	if task.Endpoint == "/images/edits" && info.edit == nil && isImageEditModelUnregistered(status, err, payload) {
-		if fallbackBody, buildErr := imageGenerationFallbackFromEditBody(body, task.ContentType); buildErr == nil {
-			log.Printf("image edit fallback to generations: task=%q model=%q channel=%q", task.ID, task.Model, task.ChannelID)
-			recorder.refundImageFailure()
-			recorder.charged = false
-			task.Endpoint = "/images/generations"
-			task.ContentType = "application/json"
-			payload, status, responseContentType, err = executeCanvasAIRequest(ctx, user, task.Endpoint, fallbackBody, "application/json", task.ChannelID, task.UserChannelID, recorder, onProgress)
-			if ctx.Err() != nil {
-				return
-			}
-		}
-	}
-	failureMessage := ""
-	if status >= http.StatusBadRequest {
-		failureMessage = readUpstreamAIErrorMessage(payload, status)
-	}
-	upstreamFailure = err != nil || service.IsImageChannelFailure(status, failureMessage)
-	if err != nil || status >= http.StatusBadRequest {
-		log.Printf("image task transport: task=%q model=%q channel=%q status=%d interrupted=%t", task.ID, task.Model, task.ChannelID, status, err != nil)
-	}
-	if err != nil {
-		recorder.refundImageFailure()
-		saveFailedCanvasImageTask(task, err.Error(), err.Error(), recorder.charged)
-		return
-	}
-	responseDetail := fmt.Sprintf("响应大小：%d bytes；Content-Type：%s", len(payload), responseContentType)
-	if status >= http.StatusBadRequest {
-		saveFailedCanvasImageTask(task, failureMessage, fmt.Sprintf("HTTP %d；%s", status, responseDetail), recorder.charged)
-		return
-	}
-	// 部分中转的负载、余额类故障是 HTTP 200 包着错误体，同样计入渠道故障。
-	if message := readWrappedTaskError(payload); message != "" {
-		upstreamFailure = service.IsImageChannelFailure(status, message)
-		saveFailedCanvasImageTask(task, message, responseDetail, true)
-		return
-	}
-	translationInput, _ := service.ReadParameterTranslationInput(body)
-	collectAll := translationInput != nil || allAIProtocolImageResults(task.Model)
-	imageURLs, mimeType, imageBytes, err := imageURLsFromAIResponse(payload, responseContentType, collectAll, task.Endpoint == "/chat/completions")
-	if err != nil {
-		var syntax *json.SyntaxError
-		if len(bytes.TrimSpace(payload)) == 0 || errors.As(err, &syntax) {
-			upstreamFailure = true
-			recorder.refundImageFailure()
-			err = errors.New("生图渠道返回的 JSON 无效或不完整")
-			saveFailedCanvasImageTask(task, err.Error(), responseDetail, recorder.charged)
+	billing := channel.Billing
+	requestBody := body
+	canSwitch := attempt != nil && task.UserChannelID == ""
+	switches := 0
+
+	var finalPayload []byte
+	var imageURLs []string
+	var mimeType string
+	var imageBytes int64
+	var responseDetail string
+	for {
+		payload, status, responseContentType, execErr := executeCanvasAIRequest(ctx, user, task.Endpoint, requestBody, task.ContentType, task.ChannelID, task.UserChannelID, recorder, onProgress)
+		if ctx.Err() != nil {
 			return
 		}
-		saveFailedCanvasImageTask(task, err.Error(), responseDetail, true)
-		return
+		// 部分中转（如 Grsai nano-banana）只注册了文生图端点，/images/edits 报模型未注册但支持参考图生图：
+		// 自动改用 /images/generations 携带原参考图重试一次，局部编辑仍走原有遮罩合成。
+		if task.Endpoint == "/images/edits" && info.edit == nil && isImageEditModelUnregistered(status, execErr, payload) {
+			if fallbackBody, buildErr := imageGenerationFallbackFromEditBody(body, task.ContentType); buildErr == nil {
+				log.Printf("image edit fallback to generations: task=%q model=%q channel=%q", task.ID, task.Model, task.ChannelID)
+				recorder.refundImageFailure()
+				recorder.charged, recorder.refund = false, nil
+				task.Endpoint = "/images/generations"
+				task.ContentType = "application/json"
+				requestBody = fallbackBody
+				payload, status, responseContentType, execErr = executeCanvasAIRequest(ctx, user, task.Endpoint, requestBody, task.ContentType, task.ChannelID, task.UserChannelID, recorder, onProgress)
+				if ctx.Err() != nil {
+					return
+				}
+			}
+		}
+		if execErr != nil || status >= http.StatusBadRequest {
+			log.Printf("image task transport: task=%q model=%q channel=%q status=%d interrupted=%t", task.ID, task.Model, task.ChannelID, status, execErr != nil)
+		}
+		if execErr != nil {
+			activeAttempt.Finish(false, true)
+			activeAttempt = nil
+			recorder.refundImageFailure()
+			saveFailedCanvasImageTask(task, execErr.Error(), execErr.Error(), recorder.charged)
+			return
+		}
+		responseDetail = fmt.Sprintf("响应大小：%d bytes；Content-Type：%s", len(payload), responseContentType)
+		wrappedMessage := ""
+		if status < http.StatusBadRequest {
+			wrappedMessage = readWrappedTaskError(payload)
+		}
+		if status < http.StatusBadRequest && wrappedMessage == "" {
+			translationInput, _ := service.ReadParameterTranslationInput(requestBody)
+			collectAll := translationInput != nil || allAIProtocolImageResults(task.Model)
+			var parseErr error
+			imageURLs, mimeType, imageBytes, parseErr = imageURLsFromAIResponse(payload, responseContentType, collectAll, task.Endpoint == "/chat/completions")
+			if parseErr == nil {
+				finalPayload = payload
+				break
+			}
+			var syntax *json.SyntaxError
+			invalidJSON := len(bytes.TrimSpace(payload)) == 0 || errors.As(parseErr, &syntax)
+			activeAttempt.Finish(false, invalidJSON)
+			activeAttempt = nil
+			if invalidJSON {
+				recorder.refundImageFailure()
+				saveFailedCanvasImageTask(task, "生图渠道返回的 JSON 无效或不完整", responseDetail, recorder.charged)
+			} else {
+				saveFailedCanvasImageTask(task, parseErr.Error(), responseDetail, true)
+			}
+			return
+		}
+		var msg, detail string
+		if status >= http.StatusBadRequest {
+			msg = readUpstreamAIErrorMessage(payload, status)
+			detail = fmt.Sprintf("HTTP %d；%s", status, responseDetail)
+		} else {
+			msg, detail = wrappedMessage, responseDetail
+		}
+		if recorder.localFailed {
+			activeAttempt.Finish(false, false)
+			activeAttempt = nil
+			saveFailedCanvasImageTask(task, msg, msg, recorder.charged)
+			return
+		}
+		chargedRecord := true
+		if status >= http.StatusBadRequest {
+			chargedRecord = recorder.charged
+		}
+		uf := service.IsImageChannelFailure(status, msg)
+		activeAttempt.Finish(false, uf)
+		activeAttempt = nil
+		switched := false
+		if canSwitch && switches < maxImageChannelSwitches && service.ShouldSwitchImageChannel(status, msg, recorder.transportFailed) {
+			nextChannel, nextAttempt, nextErr := service.NextImageChannel(channel, task.Model)
+			if nextErr == nil && nextAttempt != nil {
+				// 当前失败尝试的平台扣费退回，下一次请求会按原逻辑重新计费，用户最终只扣一次。
+				recorder.refundImageFailure()
+				recorder.charged, recorder.refund = false, nil
+				oldName := channel.Name
+				channel, billing = nextChannel, nextChannel.Billing
+				activeAttempt = nextAttempt
+				switches++
+				task.ChannelID, task.ChannelName = channel.ID, channel.Name
+				task.Status, task.Progress = "processing", 10
+				task.ProgressNote = fmt.Sprintf("原渠道「%s」繁忙或故障，已切换至「%s」继续生成，耗时可能稍长", oldName, channel.Name)
+				task.Error, task.ErrorDetail = "", ""
+				if task.WorkflowRef == "" {
+					task.UpstreamPoints, task.AmountCNY, task.UpstreamBilling, task.CostSource = service.EstimateImageUpstreamCost(channel.Billing, channel.CostProvider, task.Model, info.size, info.quality, info.count)
+				}
+				task, _ = service.SaveCanvasImageTask(task)
+				log.Printf("image task failover switched: task=%q model=%q from=%q to=%q", task.ID, task.Model, oldName, channel.Name)
+				switched = true
+			} else {
+				detail += "；无可用备用渠道继续重试"
+			}
+		}
+		if !switched {
+			if switches > 0 {
+				msg += "（已切换备用渠道重试仍失败）"
+			}
+			saveFailedCanvasImageTask(task, msg, detail, chargedRecord)
+			return
+		}
 	}
 	if info.edit != nil {
 		for i, source := range imageURLs {
@@ -409,13 +479,13 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 			}
 		}
 	}
-	success = true
-	if points, amount, label, ok := service.ActualUpstreamCost(billing, payload); ok {
+	if points, amount, label, ok := service.ActualUpstreamCost(billing, finalPayload); ok {
 		task.UpstreamPoints, task.AmountCNY, task.UpstreamBilling, task.CostSource = points, amount, label, service.UpstreamCostSourceActual
 	}
 	task.Status = "completed"
 	task.Progress = 100
 	task.CompletedAt = taskTime()
+	task.ProgressNote = ""
 	task.ImageURL = imageURLs[0]
 	if len(imageURLs) > 1 {
 		task.ImageURLs = imageURLs
@@ -427,6 +497,8 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 	task.Height = 0
 	task.Error = ""
 	task.ErrorDetail = ""
+	activeAttempt.Finish(true, false)
+	activeAttempt = nil
 	if err := service.CompleteCanvasImageTask(ctx, task); err != nil {
 		log.Printf("save completed image task failed: task=%q error=%T", task.ID, err)
 	}
@@ -598,9 +670,11 @@ type canvasTaskRecorder struct {
 	*httptest.ResponseRecorder
 	image       *imageRequestInfo
 	imageTaskID string
-	charged     bool
-	refund      func()
-	transferErr error
+	charged         bool
+	refund          func()
+	transferErr     error
+	transportFailed bool
+	localFailed     bool
 }
 
 func canvasImageTaskID(w http.ResponseWriter) string {
@@ -633,6 +707,8 @@ func executeCanvasAIRequest(ctx context.Context, user model.AuthUser, endpoint s
 		request.Header.Set("X-Model-Channel-ID", channelID)
 	}
 	recorder.ResponseRecorder = httptest.NewRecorder()
+	recorder.transferErr, recorder.transportFailed, recorder.localFailed = nil, false, false
+	recorder.refund, recorder.charged = nil, false
 	if recorder.image != nil {
 		proxyParsedAIRequest(recorder, request, endpoint, time.Now(), body, contentType, recorder.image.model)
 	} else {
@@ -647,6 +723,7 @@ func executeCanvasAIRequest(ctx context.Context, user model.AuthUser, endpoint s
 // 上游报错会退还算力点，记录里的扣点也要一起清掉。
 func saveFailedCanvasImageTask(task model.CanvasImageTask, message string, detail string, charged bool) {
 	task.Status = "failed"
+	task.ProgressNote = ""
 	task.CompletedAt = taskTime()
 	task.Error = firstNonEmpty(message, "图片生成失败")
 	task.ErrorDetail = detail

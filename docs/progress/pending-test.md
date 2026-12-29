@@ -5,6 +5,25 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 生图任务内自动切换备用渠道与 loading 提示
+
+### 本轮变更
+
+- 服务端 `/canvas/image-tasks` 生图/改图任务（画布、工作台、侧栏草稿确认等统一任务链路）在原渠道失败且属于明确渠道故障时，不再直接落失败，而是在**同一个任务 ID** 内自动切换一个兼容备用渠道继续生成：**同一任务最多切换 1 次（共试 2 个渠道）**。
+- **可自动切换的故障**：HTTP 429、408、5xx（如 502/503），以及 HTTP 400 或 HTTP 200 响应体中的 `excessive system load` / `insufficient credits`。用户输入类问题（413、`generate failed`、审核拒图、普通 4xx）不切换。
+- **保守不切的错误**：已发出请求后的超时、传输中断/断流（`err != nil` / `transferErr`）不在任务内自动换渠道，避免上游已出图扣费后换渠道产生第二笔供应商成本；这类任务仍按原逻辑直接失败。直连代理 `/api/v1/images/*`、用户自建渠道、参数转换渠道沿用原边界，不走这套切换。
+- **渠道健康度与计费**：每次尝试结束立即结算 `ImageChannelAttempt.Finish`（不再整任务只 defer 一次），失败尝试的平台算力点先按现有钩子退回，下一渠道按原逻辑重新计费（成功时用户净扣一次）；任务 `channelId/channelName`、成本字段、`billing` 同步更新为实际成功渠道。局部编辑仍走原有蒙版合成。
+- **loading 明示原因**：新增任务字段 `progress_note`（`model`/`AutoMigrate`/`UpdateCanvasImageTask`/单查/批量查询/响应 `progressNote` 全链路）。切换期间文案为：`原渠道「A」繁忙或故障，已切换至「B」继续生成，耗时可能稍长`；完成或失败后清空。画布图片节点 loading、工作台 `/image` 主图 loading 和待生成卡片均展示该说明（画布节点颜色取自画布主题）。
+- 传输失败识别：`canvasTaskRecorder` 记录 `transportFailed`（覆盖 `client.Do` 超时/连接失败返回 HTTP 502 包装体但 `transferErr` 为空的情况，以及响应体断流）与 `localFailed`（代理本地 `Fail` 的 HTTP 200 `code:1`，不当上游包装错误处理）；每次尝试开始前清空旧的退款闭包和 charged 标记。上游预估成本提取为 `service.EstimateImageUpstreamCost` 供创建与切换共用。
+- 测试补充：`service` 新增 `TestShouldSwitchImageChannel`（429/503/408/负载/余额可切，413/generate failed/传输失败不可切，含 502 包装超时报文）；`router/imagemedia` 更新原 `image channel failover` 预期（i=1..3 的 413 仍失败在原渠道，i=4..6 的 503/400 负载/200 余额在同任务内切到备用渠道成功，i=7 由原渠道冷却直接路由备用渠道），新增 `in-task image failover loading note` 用慢备用渠道验证切换中同任务 ID、单查与批量接口均返回提示、备用渠道成本入账及完成后提示清空，并用 `Channel.Timeout=1` 秒 + 上游 2 秒响应验证真实超时留在原渠道失败、备用渠道 0 调用。按 `AGENTS.md` 本轮未执行构建或测试，本机无 Go 工具链，交由 CI/用户构建验证。
+
+### 待生产/共享环境验证
+
+- 部署后确认 `canvas_image_tasks` 自动新增 `progress_note` 列；主渠道在冷却时新任务仍走原有创建前路由（无感落到可用渠道），运行中主渠道返回 503/429/负载/余额时同一任务自动切到备用渠道完成，失败尝试与成功尝试的平台扣费净额为 1 次成功任务费用。
+- 在备用渠道响应较慢期间观察画布节点与 `/image` 工作台 loading，能看到「原渠道…已切换至…继续生成，耗时可能稍长」，且不会弹「已切换」消息打扰；任务完成后文案消失，后台记录的最终渠道与上游成本属于备用渠道。
+- 验证超时/断流任务不自动切、不出现重复上游生成；用户自建渠道与参数转换渠道不参与切换。
+
+
 ## 局部编辑原图与蒙版强制服务端留档与可审计
 
 ### 本轮变更

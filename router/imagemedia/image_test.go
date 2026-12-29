@@ -1199,8 +1199,8 @@ func TestImageArchive(t *testing.T) {
 		body := fmt.Sprintf(`{"source":"image-workbench","channelId":%q,"request":{"model":"gpt-image-2.6","prompt":"渠道验证"}}`, primaryID)
 		for i := 1; i <= 7; i++ {
 			var result struct {
-				ID, Status, ChannelID, ChannelName string
-				Detail                             string `json:"error_detail"`
+				ID, Status, ChannelID, ChannelName, ProgressNote string
+				Detail                                           string `json:"error_detail"`
 			}
 			call("POST", "/api/v1/canvas/image-tasks", body, user.Token, &result)
 			deadline := time.Now().Add(5 * time.Second)
@@ -1215,24 +1215,20 @@ func TestImageArchive(t *testing.T) {
 			if err != nil || !found || task.ChannelID != result.ChannelID || task.ChannelName != result.ChannelName {
 				t.Fatal("route mismatch", result, err)
 			}
-			if i <= 6 {
-				status := "HTTP 413"
-				if i == 5 {
-					status = "HTTP 400"
-				} else if i == 6 {
-					// HTTP 200 的错误体没有状态码可记，这条按上游已扣费处理。
-					status = "响应大小"
-				} else if i > 3 {
-					status = "HTTP 503"
-				}
-				if result.Status != "failed" || result.ChannelID != primaryID || i < 6 && task.Credits != 0 || !strings.Contains(result.Detail, status) {
+			if i <= 3 {
+				// 413 属于请求输入问题，不触发自动切换。
+				if result.Status != "failed" || result.ChannelID != primaryID || task.Credits != 0 || !strings.Contains(result.Detail, "HTTP 413") {
 					t.Fatal(i, result, task.Credits)
 				}
-			} else if result.Status != "completed" || result.ChannelID != channel.ID || task.AmountCNY != 0.25 || primary.Load() != 6 || backup.Load() != 1 {
-				t.Fatal(result, task.AmountCNY, primary.Load(), backup.Load())
+			} else if result.Status != "completed" || result.ChannelID != channel.ID || task.AmountCNY != 0.25 || result.ProgressNote != "" {
+				// i=4..6 在任务内从 primary 切到 backup 成功；primary 因此被计入 3 次故障暂停，i=7 创建时即路由到 backup。
+				t.Fatal(i, result, task.AmountCNY, result.ProgressNote)
 			}
 		}
-		t.Log("3x413 ignored; 503+400(load)+200(credits) paused primary; next task used compatible backup once, cost 0.25")
+		if primary.Load() != 6 || backup.Load() != 4 {
+			t.Fatal("unexpected upstream counts", primary.Load(), backup.Load())
+		}
+		t.Log("3x413 ignored; 503+400(load)+200(credits) each failed over inside the same task to backup; next task routed to backup by cooling; cost 0.25")
 		routes.Private.Channels = routes.Private.Channels[:2]
 		save(routes)
 		request := httptest.NewRequest("POST", "/api/v1/canvas/image-tasks", strings.NewReader(body))
@@ -1245,7 +1241,7 @@ func TestImageArchive(t *testing.T) {
 			Code int
 			Msg  string
 		}
-		if err := json.Unmarshal(recorder.Body.Bytes(), &rejection); err != nil || rejection.Code == 0 || !strings.Contains(rejection.Msg, "冷却") || primary.Load() != 6 || backup.Load() != 1 {
+		if err := json.Unmarshal(recorder.Body.Bytes(), &rejection); err != nil || rejection.Code == 0 || !strings.Contains(rejection.Msg, "冷却") || primary.Load() != 6 || backup.Load() != 4 {
 			t.Fatal("expected fast refusal without compatible route", err, rejection)
 		}
 		t.Logf("all compatible routes cooling down: zero upstream calls, returned in %v", time.Since(started))
@@ -1269,6 +1265,107 @@ func TestImageArchive(t *testing.T) {
 		}
 		attempt.Finish(true, false)
 		t.Log("MiniMax official skipped Metaso and selected compatible official channel")
+	})
+	t.Run("in-task image failover loading note", func(t *testing.T) {
+		gate := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(gate) }) }
+		var flakyCalls, backupCalls atomic.Int32
+		flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			flakyCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"error":{"message":"too many requests"}}`)
+		}))
+		defer flaky.Close()
+		good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			backupCalls.Add(1)
+			<-gate
+			fmt.Fprintf(w, `{"data":[{"url":"%s/stored.png"}]}`, upstream.URL)
+		}))
+		defer good.Close()
+		defer release()
+		flakyID, goodID := rand.Text(), rand.Text()
+		routes := settings
+		routes.Private.Channels = []model.ModelChannel{
+			{ID: flakyID, Name: "测试主渠道", Enabled: true, Protocol: "openai", Models: []string{"gpt-image-2.6"}, BaseURL: flaky.URL, APIKey: rand.Text()},
+			{ID: goodID, Name: "测试备用渠道", Enabled: true, Protocol: "openai", Models: []string{"gpt-image-2.6"}, BaseURL: good.URL, APIKey: rand.Text(), Billing: &model.ModelChannelBilling{Unit: "image", UnitPriceCNY: 0.5}},
+		}
+		save := func(value model.Settings) {
+			if _, err := repository.SaveSettings(value, time.Now().Format(time.RFC3339)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save(routes)
+		defer save(settings)
+
+		var result struct {
+			ID, Status, ChannelID, ChannelName, ProgressNote string
+		}
+		body := fmt.Sprintf(`{"source":"image-workbench","channelId":%q,"request":{"model":"gpt-image-2.6","prompt":"切换提示验证"}}`, flakyID)
+		call("POST", "/api/v1/canvas/image-tasks", body, user.Token, &result)
+		taskID := result.ID
+		deadline := time.Now().Add(5 * time.Second)
+		for result.ChannelID != goodID || result.ProgressNote == "" {
+			if time.Now().After(deadline) || result.Status == "failed" {
+				t.Fatal("expected in-task switch with loading note", result)
+			}
+			time.Sleep(20 * time.Millisecond)
+			call("GET", "/api/v1/canvas/image-tasks/"+taskID, "", user.Token, &result)
+		}
+		if result.ID != taskID || !strings.Contains(result.ProgressNote, "测试主渠道") || !strings.Contains(result.ProgressNote, "测试备用渠道") || !strings.Contains(result.ProgressNote, "耗时可能稍长") {
+			t.Fatal("unexpected task id or note", taskID, result)
+		}
+		var batch []struct {
+			ID, ProgressNote, ChannelID string
+		}
+		call("POST", "/api/v1/canvas/image-tasks/status", fmt.Sprintf(`{"ids":[%q]}`, taskID), user.Token, &batch)
+		if len(batch) != 1 || batch[0].ID != taskID || batch[0].ChannelID != goodID || batch[0].ProgressNote != result.ProgressNote {
+			t.Fatal("batch status missing loading note", batch, result.ProgressNote)
+		}
+		release()
+		deadline = time.Now().Add(5 * time.Second)
+		for result.Status != "completed" && result.Status != "failed" {
+			if time.Now().After(deadline) {
+				t.Fatal("task did not finish after failover", result)
+			}
+			time.Sleep(20 * time.Millisecond)
+			call("GET", "/api/v1/canvas/image-tasks/"+taskID, "", user.Token, &result)
+		}
+		task, found, err := repository.GetUserCanvasImageTask(user.User.ID, taskID)
+		if err != nil || !found || result.Status != "completed" || result.ProgressNote != "" || task.ProgressNote != "" || task.ChannelID != goodID || task.AmountCNY != 0.5 || flakyCalls.Load() != 1 || backupCalls.Load() != 1 {
+			t.Fatal("final failover result mismatch", result, task.AmountCNY, task.ProgressNote, err)
+		}
+		t.Log("same task switched after 429, single and batch polling exposed loading note, completed on backup and cleared note")
+
+		// client.Do 超时在 recorder 里表现为 HTTP 502 包装错误（transferErr 为空），也必须识别为传输失败而不切换。
+		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(2 * time.Second)
+			fmt.Fprintf(w, `{"data":[{"url":"%s/stored.png"}]}`, upstream.URL)
+		}))
+		defer slow.Close()
+		slowID := rand.Text()
+		routes.Private.Channels = []model.ModelChannel{
+			{ID: slowID, Name: "超时主渠道", Enabled: true, Protocol: "openai", Models: []string{"gpt-image-2.6"}, BaseURL: slow.URL, APIKey: rand.Text(), Timeout: 1},
+			{ID: goodID, Name: "测试备用渠道", Enabled: true, Protocol: "openai", Models: []string{"gpt-image-2.6"}, BaseURL: good.URL, APIKey: rand.Text()},
+		}
+		save(routes)
+		timeoutBody := fmt.Sprintf(`{"source":"image-workbench","channelId":%q,"request":{"model":"gpt-image-2.6","prompt":"超时禁止切换验证"}}`, slowID)
+		result.ID, result.Status, result.ChannelID, result.ProgressNote = "", "", "", ""
+		call("POST", "/api/v1/canvas/image-tasks", timeoutBody, user.Token, &result)
+		taskID = result.ID
+		deadline = time.Now().Add(8 * time.Second)
+		for result.Status != "failed" && result.Status != "completed" {
+			if time.Now().After(deadline) {
+				t.Fatal("timeout task did not finish", result)
+			}
+			time.Sleep(20 * time.Millisecond)
+			call("GET", "/api/v1/canvas/image-tasks/"+taskID, "", user.Token, &result)
+		}
+		if result.Status != "failed" || result.ChannelID != slowID || backupCalls.Load() != 1 {
+			t.Fatal("transport timeout must not switch channels", result, backupCalls.Load())
+		}
+		t.Log("upstream client.Do timeout kept task on primary and made zero backup calls")
 	})
 	backup := settings.Private.Channels[0]
 	backup.ID, backup.Name = "fixture-backup", "E2E 备用"

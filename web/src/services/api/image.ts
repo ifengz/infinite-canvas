@@ -61,6 +61,8 @@ export type CanvasImageTask = {
     prompt?: string;
     status: "queued" | "processing" | "completed" | "failed" | string;
     progress?: number;
+    /** 任务执行中自动切换备用渠道时的 loading 说明，完成或失败后为空。 */
+    progressNote?: string;
     queuePosition?: number;
     url?: string;
     image_url?: string;
