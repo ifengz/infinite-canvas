@@ -4886,7 +4886,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const handleGenerateDraftNode = useCallback((nodeId: string, prompt: string) => handleGenerateNode(nodeId, "image", prompt), [handleGenerateNode]);
 
     const executeCanvasAgentAction = useCallback(
-        async (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void): Promise<CanvasAgentToolResult> => {
+        async (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void, requireImageConfirmation = false): Promise<CanvasAgentToolResult> => {
             const args = action.arguments;
             const stringValue = (key: string) => (typeof args[key] === "string" ? (args[key] as string).trim() : "");
             const stringValues = (key: string) =>
@@ -5188,6 +5188,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         && node.metadata?.status === "idle" && !node.metadata?.content && Boolean(node.metadata?.prompt)
                         && (!requestedIds.length || requestedIds.includes(node.id)));
                     if (!pending.length) return { ok: true, executed: [], message: "没有找到待生成的媒体节点" };
+                    if (requireImageConfirmation && pending.some(node => node.type === CanvasNodeType.Image)) {
+                        return { ok: false, code: "image_confirmation_required", message: "流程包含待确认的图片，请先在提示词卡片或图片节点上确认生图。" };
+                    }
                     const order = canvasFlowOrder(pending.map(node => node.id), connectionsRef.current);
                     if (order.length !== pending.length) return { ok: false, code: "cycle", message: "连线存在循环，请检查后重试" };
                     const waitForCompletion = args.waitForCompletion !== false;
@@ -5390,7 +5393,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     commitConnections([...connectionsRef.current, ...createdConnections]);
                     selectOnly(childId);
 
-                    if (!resolvedAgentConfig.autoGenerateMedia) {
+                    if (requireImageConfirmation || !resolvedAgentConfig.autoGenerateMedia) {
                         return { ok: true, submitted: false, message: "图片节点已创建并完成参数配置，尚未提交生成", nodeId: childId, createdNodeIds: [childId], connectionIds: createdConnections.map((connection) => connection.id) };
                     }
 
@@ -5545,7 +5548,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     commitConnections([...connectionsRef.current, ...createdConnections]);
                     selectOnly(node.id);
 
-                    if (!resolvedAgentConfig.autoGenerateMedia) {
+                    if (!resolvedAgentConfig.autoGenerateMedia || (mode === "image" && requireImageConfirmation)) {
                         return {
                             ok: true,
                             message: "媒体节点已创建并完成参数配置，尚未提交生成",
@@ -6152,8 +6155,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [message]);
     const clearInitialAgentRequest = useCallback(() => setInitialAgentRequest(null), []);
     const executeAgentAction = useCallback(
-        async (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void) => {
-            const result = await executeCanvasAgentAction(action, messageReferenceNodeIds, signal, onProgress);
+        async (...args: Parameters<typeof executeCanvasAgentAction>) => {
+            const [action] = args;
+            const result = await executeCanvasAgentAction(...args);
             const log = agentActionToLog(action, result.ok);
             if (log) appendActions(projectId, [log]);
             return result;
@@ -8316,7 +8320,7 @@ function buildAngleLabel(params: CanvasImageAngleParams) {
 }
 
 function buildAnglePrompt(params: CanvasImageAngleParams) {
-    return `基于参考图重新生成同一主体的新视角，保持主体、颜色、材质和画面风格一致，不要只做透视变形。${buildAngleLabel(params)}。`;
+    return `修改：重新生成同一主体的新视角，${buildAngleLabel(params)}。\n保留：主体、颜色、材质和画面风格一致，不要只做透视变形。`;
 }
 
 /** 连线和节点单独订阅“看得见的节点”：平移缩放跨过裁剪档位时只有这一块重渲染，页面不跟着重渲染。 */

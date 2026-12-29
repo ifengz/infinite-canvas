@@ -4,7 +4,7 @@ import { defaultConfig, type AiConfig } from "@/stores/use-config-store";
 import { canvasDesignerModels } from "./canvas-model-selection";
 import { imageToolSuggestion, productImageDraft } from "@/lib/image-reference-prompt";
 import { buildCanvasAgentContext, canvasAgentView, canvasAgentWindow, canvasCornerImage, designerOutputIds } from "../agent/canvas-agent-context";
-import { buildCanvasAgentSkillPrompt, designerPlanSourceError, designerPrompt, parseDesignerPlan, referenceStyleIntent } from "../agent/canvas-agent-skills";
+import { buildCanvasAgentSkillPrompt, designerPlanSourceError, designerPrompt, imagePromptSections, parseDesignerPlan, referenceStyleIntent } from "../agent/canvas-agent-skills";
 import { createCanvasAgentState, designerAllowedSourceIds, designerSourceHistory, parseImageReview, runCanvasAgent } from "../agent/canvas-agent-runtime";
 import { deduplicateCanvasImageCalls, designerImageBatchError, designerImageCount, designerToolSourceError, designerTools, normalizeCanvasAgentAction, parseAgentAskQuestions, validateDesignerSources, type CanvasAgentActionName } from "../agent/canvas-agent-tools";
 import { CORE_SKILL } from "../agent/skills/core";
@@ -340,18 +340,22 @@ test("视野满载时优先保留三层上游和最新修订，长稿省略必�
     assert.equal(history[0].truncated, true);
 });
 
-test("要求出图时纯文本不能报完成，只纠正一次，咨询仍可正常答复", async () => {
+function imageTurnInput() {
     const config: AiConfig = {
         ...defaultConfig, channelMode: "local", apiMode: "chat", textChannelId: "test", activeChannelId: "test",
         textModel: "gpt-4o", model: "gpt-4o", models: ["gpt-4o"],
         localChannels: [{ id: "test", name: "test", protocol: "openai", models: ["gpt-4o"], baseUrl: "https://test.invalid/v1", apiKey: "test" }],
     };
     const initialState = createCanvasAgentState();
-    const input = { config, initialState, protocolMessages: [], userText: "做张海报", references: [],
+    return { config, initialState, protocolMessages: [], userText: "做张海报", references: [],
         getContext: () => buildCanvasAgentContext({ projectId: "p", projectTitle: "test", nodes: [], selectedNodeIds: [], connections: [],
             config, autoGenerateMedia: true, agentState: initialState }),
         executeAction: async () => { throw new Error("不应执行操作"); },
     };
+}
+
+test("要求出图时纯文本不能报完成，只纠正一次，咨询仍可正常答复", async () => {
+    const input = imageTurnInput();
     const original = globalThis.fetch;
     let calls = 0;
     try {
@@ -383,6 +387,43 @@ test("要求出图时纯文本不能报完成，只纠正一次，咨询仍可�
     } finally {
         globalThis.fetch = original;
     }
+});
+
+test("Skill 问卷与生图指令同时返回时保留方案并等待回答，残缺问卷整批拦截", async () => {
+    const input = {
+        ...imageTurnInput(),
+        activeSkillContents: [{ id: "icon", source: "system" as const, name: "图标设计技能", content: "先问风格" }],
+        plan: { task: "image" as const, sourceNodeIds: [], goal: "海报", skills: [], imageCount: 1, outputs: [{ goal: "海报", count: 1 }] },
+    };
+    const original = globalThis.fetch;
+    const fence = "```";
+    let content = "方案为蓝色帆船。\n" + fence + 'agent-ask\n{"question":"风格？","options":["手绘","线稿"]}\n' + fence;
+    try {
+        globalThis.fetch = Object.assign(async () => Response.json({ choices: [{ finish_reason: "tool_calls", message: {
+            role: "assistant", content, tool_calls: [{ id: "one", type: "function", function: {
+                name: "generate_image", arguments: JSON.stringify({ prompt: "直接生图", sourceNodeIds: [] }),
+            } }],
+        } }] }), original);
+        const result = await runCanvasAgent(input);
+        assert.equal(result.status, "waiting");
+        assert.equal(result.questions?.[0].question, "风格？");
+        assert.equal(result.protocolMessages.at(-1)?.content, content);
+        assert.ok(!JSON.stringify(result.protocolMessages).includes("直接生图"));
+        content += "\n" + fence + "agent-ask\n{bad}";
+        await assert.rejects(runCanvasAgent(input), /问卷格式不完整/);
+        content += "\n" + fence;
+        await assert.rejects(runCanvasAgent(input), /问卷格式不完整/);
+    } finally {
+        globalThis.fetch = original;
+    }
+});
+
+test("普通图片草稿至少有两个不同分项，保留多行文案与数字", () => {
+    assert.equal(imagePromptSections("只有一段"), null);
+    assert.equal(imagePromptSections("修改：背景\n修改：光线"), null);
+    assert.deepEqual(imagePromptSections("修改：背景\r\n保留: 50%\n第二行"), [
+        { label: "修改", content: "背景" }, { label: "保留", content: "50%\n第二行" },
+    ]);
 });
 
 test("同图多候选按子图顺序定位，父节点和重复回执不占交付序号", () => {

@@ -330,14 +330,16 @@ export function parseAgentAskQuestions(text: string) {
             const data = JSON.parse(body);
             const items = Array.isArray(data) ? data : [data];
             const parsed = items.map(normalizeAssistantQuestion).filter((item): item is CanvasAssistantQuestion => Boolean(item));
-            if (!parsed.length) return match;
+            if (!parsed.length || parsed.length !== items.length) return match;
             questions.push(...parsed);
             return "";
         } catch {
             return match;
         }
     });
-    return { questions, text: cleaned.replace(/\n{3,}/g, "\n\n").trim() };
+    // 未闭合或解析失败的题块仍在原文中，避免只显示部分题目。
+    if (cleaned.includes("```agent-ask")) return { questions: [], text, invalid: true };
+    return { questions, text: cleaned.replace(/\n{3,}/g, "\n\n").trim(), invalid: false };
 }
 
 export function normalizeCanvasAgentAction(name: unknown, args: unknown, id = nanoid()): CanvasAgentAction {

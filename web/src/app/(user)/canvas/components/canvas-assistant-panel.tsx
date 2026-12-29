@@ -49,7 +49,7 @@ import { canvasModelConfig, designerModelsForTurn, type DesignerModelCooldown } 
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { createCanvasAgentState, designerAllowedSourceIds, planCanvasTurn, reviewDesignerImages, runCanvasAgent } from "../agent/canvas-agent-runtime";
-import { referenceStyleIntent, type DesignerPlan } from "../agent/canvas-agent-skills";
+import { imagePromptSections, referenceStyleIntent, type DesignerPlan } from "../agent/canvas-agent-skills";
 import { useCodexAgent } from "../agent/use-codex-agent";
 import { useCanvasStore } from "../stores/use-canvas-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
@@ -122,7 +122,7 @@ type CanvasAssistantPanelProps = {
     onOpenUpload: () => void;
     onOpenAssets: () => void;
     getAgentContext: (state: CanvasAgentState) => CanvasAgentContext;
-    onExecuteAction: (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void) => Promise<CanvasAgentToolResult>;
+    onExecuteAction: (action: CanvasAgentAction, messageReferenceNodeIds: string[], signal: AbortSignal, onProgress?: (label: string) => void, requireImageConfirmation?: boolean) => Promise<CanvasAgentToolResult>;
     onCollapseStart: () => void;
     onCollapse: () => void;
     open: boolean;
@@ -519,7 +519,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 return { ok: false, code: "skill_file_not_found", message: error instanceof Error ? error.message : "Skill 文件读取失败" };
             }
         }
-        if (action.name !== "delete_node") return onExecuteAction(action, messageReferenceNodeIds, signal, onProgress);
+        if (action.name !== "delete_node") {
+            const requireImageConfirmation = provider === "api" && !activeSkills.length;
+            return onExecuteAction(action, messageReferenceNodeIds, signal, onProgress, requireImageConfirmation);
+        }
         const nodeId = typeof action.arguments.nodeId === "string" ? action.arguments.nodeId : "";
         const node = nodes.find((item) => item.id === nodeId);
         let confirmed: boolean;
@@ -956,6 +959,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             });
             if (mode === "codex" && activeSkills.length) {
                 const parsed = parseAgentAskQuestions(result.reply);
+                if (parsed.invalid) throw new Error("Skill 问卷格式不完整，请重试。");
                 if (parsed.questions.length) {
                     questions = parsed.questions;
                     result = { ...result, reply: parsed.text || "请确认以下选项。", status: "waiting" };
@@ -1341,7 +1345,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                     <div className="flex items-center justify-between gap-6 py-2">
                         <div className="min-w-0">
                             <div className="text-sm font-medium">自动生成图片/视频/音频</div>
-                            <div className="mt-1 text-xs leading-5 opacity-55">开启后，AI设计师可直接提交图片/视频/音频生成，无需再次确认</div>
+                            <div className="mt-1 text-xs leading-5 opacity-55">{mode === "api" ? "普通生图和改图始终先确认提示词。Skill 按自身流程执行，开启后可自动提交生成。" : "开启后，Codex 可直接提交图片、视频和音频生成。"}</div>
                         </div>
                         <Switch checked={agentConfig.autoGenerateMedia} onChange={(autoGenerateMedia) => onAgentConfigChange({ autoGenerateMedia })} />
                     </div>
@@ -1503,6 +1507,7 @@ const AssistantDraftImageCard = memo(function AssistantDraftImageCard({ node, co
     const { message: appMessage } = App.useApp();
     const prompt = node.metadata?.prompt || "";
     const displayPrompt = prompt.startsWith(IMAGE_MASK_EDIT_PROMPT_PREFIX) ? prompt.slice(IMAGE_MASK_EDIT_PROMPT_PREFIX.length) : prompt;
+    const sections = useMemo(() => imagePromptSections(displayPrompt), [displayPrompt]);
     const [editing, setEditing] = useState(false);
     const [draftText, setDraftText] = useState(displayPrompt);
     const [submitting, setSubmitting] = useState(false);
@@ -1540,6 +1545,7 @@ const AssistantDraftImageCard = memo(function AssistantDraftImageCard({ node, co
                 <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="min-w-0 truncate font-medium" title={node.title}>{node.title || "待生成图片"}</span>
                     <span className="flex shrink-0 items-center gap-1 opacity-60">
+                        {node.metadata?.count || 1} 张 ·
                         {busy ? <><LoaderCircle className="size-3 motion-safe:animate-spin" />生成中…</> : failed ? "生成失败" : "待确认"}
                     </span>
                 </div>
@@ -1555,6 +1561,15 @@ const AssistantDraftImageCard = memo(function AssistantDraftImageCard({ node, co
                 <div className="py-2" onKeyDown={event => event.stopPropagation()} onKeyUp={event => event.stopPropagation()}>
                     {editing ? (
                         <Input.TextArea autoFocus autoSize={{ minRows: 2, maxRows: 8 }} value={draftText} disabled={busy} onChange={event => setDraftText(event.target.value)} />
+                    ) : sections ? (
+                        <dl className="m-0 max-h-72 space-y-2 overflow-y-auto text-sm leading-5">
+                            {sections.map(({ label, content }, index) => (
+                                <div key={index} className="flex gap-3">
+                                    <dt className="w-14 shrink-0 text-xs leading-5" style={{ color: theme.node.muted }}>{label}</dt>
+                                    <dd className="m-0 min-w-0 whitespace-pre-wrap break-words">{content}</dd>
+                                </div>
+                            ))}
+                        </dl>
                     ) : (
                         <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-5 opacity-85">{displayPrompt || "（未填写提示词）"}</p>
                     )}

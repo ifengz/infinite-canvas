@@ -23,7 +23,7 @@ import type {
     CanvasAssistantReference,
 } from "../types";
 import { serializeCanvasAgentContext, type CanvasAgentContext } from "./canvas-agent-context";
-import { DESIGNER_PLAN_PROMPT, designerPlanSourceError, designerPrompt, parseDesignerPlan, type DesignerPlan } from "./canvas-agent-skills";
+import { DESIGNER_PLAN_PROMPT, designerPlanSourceError, designerPrompt, imagePromptSections, parseDesignerPlan, type DesignerPlan } from "./canvas-agent-skills";
 import {
     compactCanvasAgentHistory,
     estimateCanvasAgentInputTokens,
@@ -297,7 +297,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
     let contextCheckpoint = input.contextCheckpoint;
     const skillActive = Boolean(input.activeSkillContents?.length);
     const activeSkillContents = input.activeSkillContents?.map((skill, index) => `【完整 Skill ${index + 1}：${skill.name}（${skill.source === "system" ? "系统 Skill" : "用户 Skill"} ID：${skill.id}）】\n${skill.content}`).join("\n\n");
-    const skillFileToolAvailable = Boolean(input.activeSkillContents?.length);
+    const skillFileToolAvailable = input.activeSkillContents?.some(skill => skill.hasFiles) ?? false;
     let agentTools = skillActive ? CANVAS_AGENT_TOOLS.filter(({ function: tool }) => !["present_choices", "generate_video", "generate_audio", "delete_node", "delete_connection"].includes(tool.name)) : designerTools(plan.task);
     if (skillFileToolAvailable) agentTools = [...agentTools, CANVAS_AGENT_SKILL_FILE_TOOL];
     if (input.enableVideoAnalysis) agentTools = [...agentTools, CANVAS_AGENT_VIDEO_TOOL];
@@ -421,6 +421,16 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
 
         const parsedJson = await parseCanvasAgentJson(turn.content, { allowRepair: toolMode !== "native" });
         if (toolMode !== "native" && parsedJson.parsed) usedJsonFallbackMode = toolMode;
+        const reply = (parsedJson.parsed ? parsedJson.reply : turn.content).trim();
+        // 问卷优先于同轮工具，保留用户看到的方案和题目，丢弃未执行的调用。
+        if (skillActive) {
+            const parsed = parseAgentAskQuestions(reply);
+            if (parsed.invalid) throw new Error("Skill 问卷格式不完整，本批操作未执行，请重试。");
+            if (parsed.questions.length) {
+                protocolMessages = [...protocolMessages, { role: "assistant" as const, content: reply }];
+                return { reply: parsed.text || "请确认以下选项。", status: "waiting", questions: parsed.questions, state, protocolMessages: persistCanvasAgentProtocolMessages(protocolMessages), contextCheckpoint, jsonFallbackMode: usedJsonFallbackMode };
+            }
+        }
         const assistantToolMessage: CanvasAgentProtocolMessage = {
             role: "assistant",
             content: turn.content || undefined,
@@ -481,7 +491,13 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
             const nonImages = input.references.filter(ref => ref.type !== CanvasNodeType.Image).map(ref => ref.id);
             const sourceError = !skillActive && plan.task === "image" && actions.map(action => validateDesignerSources(action, plan.sourceNodeIds, nonImages)).find(Boolean);
             const countError = !skillActive && plan.task === "image" && designerImageBatchError(actions, plan, nonImages);
-            const batchError = sourceError || countError || validateCanvasAgentActionBatch(actions, context);
+            const unstructured = !skillActive && actions.some(action => {
+                if (!isDesignerImageRequest(action)) return false;
+                if (action.name === "angle_image" && !String(action.arguments.prompt ?? "").trim()) return false;
+                return !imagePromptSections(String(action.arguments.prompt));
+            });
+            const formatError = unstructured && "请将图片工具的 prompt 改为至少两行，每行用不同的中文标签和冒号开头。新图分主体、场景等，改图分修改、保留。";
+            const batchError = sourceError || countError || formatError || validateCanvasAgentActionBatch(actions, context);
             if (batchError) {
                 if (toolMode === "structured-json") {
                     toolMode = "prompt-json";
@@ -513,7 +529,6 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
                 step -= 1;
                 continue;
             }
-            const reply = (parsedJson.parsed ? parsedJson.reply : turn.content).trim();
             if (!reply) {
                 const fallbackMode = nextCanvasAgentToolFallbackMode(toolMode);
                 if (!fallbackMode) throw new Error(hasWritten
@@ -526,13 +541,6 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
                 }
                 step -= 1;
                 continue;
-            }
-            if (skillActive) {
-                const parsed = parseAgentAskQuestions(reply);
-                if (parsed.questions.length) {
-                    protocolMessages = [...protocolMessages, { role: "assistant" as const, content: JSON.stringify(parsed.questions) }];
-                    return { reply: parsed.text || "请确认以下选项。", status: "waiting", questions: parsed.questions, state, protocolMessages: persistCanvasAgentProtocolMessages(protocolMessages), contextCheckpoint, jsonFallbackMode: usedJsonFallbackMode };
-                }
             }
             protocolMessages = [...protocolMessages, { role: "assistant" as const, content: reply, ...(turn.responseItems?.length ? { responseItems: turn.responseItems } : {}) }];
             return { reply, state, protocolMessages: persistCanvasAgentProtocolMessages(protocolMessages), contextCheckpoint, jsonFallbackMode: usedJsonFallbackMode };
@@ -596,7 +604,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
             const failed = receipts.find(result => !result.ok);
             if (failed) return finish((receipts.some(result => result.submitted) ? "部分任务已提交。" : "") + (failed.message || "图片任务失败。"), "error");
             if (receipts.every(result => result.submitted === false)) {
-                return finish("提示词已准备好，可在下方卡片核对或编辑后点击「确认生图」。", "waiting");
+                return finish("已为你整理好图片提示词。", "waiting");
             }
             const ids = [...new Set(receipts.flatMap(result => Array.isArray(result.createdNodeIds)
                 ? result.createdNodeIds.filter((id): id is string => typeof id === "string") : []))];

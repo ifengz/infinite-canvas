@@ -50,6 +50,7 @@ export type DesignerPlan = {
 // 规划只读取简短的对话和节点索引。模型确认用途后才向执行轮附图、开放工具。
 export const DESIGNER_PLAN_PROMPT = `你负责理解画布用户这一轮的真实意图。只返回一个 JSON 对象，字段全部必填。
 {"task":"answer","imageCount":0,"outputs":[],"skills":[],"sourceNodeIds":[],"goal":"本轮目标、修改边界与沿用的要求"}
+goal 和 outputs 只记录用户明确要求、引用事实与已确认的上下文。简单主题沿用用户原话，不补写人物关系、人数、场景剧情、服装或物件，不描述未引用的旧图。
 imageCount 是本轮需要生成或重绘的成品总张数。单图修改默认 1，多图参考同一张成品也是 1。逐张处理、系列图按实际交付总数。仅咨询、澄清和本地裁剪排版填 0。
 outputs 按交付顺序列出每种独立画面，每项格式 {"goal":"画面目的、指定文案与可见验收要求","count":1,"sourceNodeIds":["该画面直接来源的图片ID"]}。count 是同一画面的候选数，各项之和为 imageCount。三种场景放在同一页是一项一张，每个场景单独出图则是三项。只返工其中一张就只列该张。无需生成时用空数组。
 逐项按附图顺序填写 sourceNodeIds。两款各一张时分别填各自的 ID，同款多张可以重复使用同一 ID，底图加配色参考时两者都填。纯文生图、本轮没有引用且不是承接的独立生成填 []，禁止把画布 nodes 里已有的旧图当作来源。顶层 sourceNodeIds 列出全部直接来源。history 中 truncated 表示部分原稿被省略，关键条件不明时只追问缺失项。
@@ -134,37 +135,48 @@ const SKILL_HOST_ADAPTER = `【当前项目 Skill 执行适配】
 2. Skill 中的工具名按当前项目映射执行：canvas_get_selection → get_selected_nodes；canvas_read_node → get_node；canvas_list_nodes → query_canvas_nodes；canvas_list_edges → get_canvas_summary；canvas_create_node(kind=generate) / canvas_create_generate_node → generate_image；canvas_create_text_node → create_text_node；canvas_update_text_node → update_text_node；canvas_set_generate_params → 参数直接传给 generate_image（size、count；比例/质量/分辨率沿用画布生图设置）；canvas_run_generation → run_canvas_flow（nodeIds: [节点 ID]）；canvas_auto_layout → arrange_nodes；canvas_fit_view → focus_canvas；canvas_connect_nodes_batch → create_connection（或 generate_image 的 sourceNodeIds 自动连线）；assistant_list_references → get_selected_nodes 或本轮引用；assistant_attach_references → generate_image 的 sourceNodeIds；read_agent_skill_file({id, path}) → read_skill_file({skillId: 当前激活 Skill 的 ID, path})。
 3. Skill 正文里写的 skill id（如 ecommerce-scene、icon-design、H3视频提示词技能）是原平台的；本项目中一律使用上方【完整 Skill】标题里的 Skill ID 调用 read_skill_file。
 4. Skill 没要求创建节点或生成之前保持只读；需要提交生成时按 Skill 的确认步骤执行。
-5. 进入 Skill 后先检查本轮选中图/引用图、画布生图设置（比例、尺寸、数量）和用户已给出的信息；已有的原图、比例、用途、张数直接写进方案，不再发对应卡片；只对真正缺失、会影响结果的项提问。`;
+5. 严格遵循 Skill 的阶段顺序、分组和等待条件。用户已给的信息可作为推荐选项，画布默认值不代表用户已确认。只有 Skill 明确允许时才能跳题。发出问卷或确认卡就停下等待回答，同轮不执行写入。续聊从上次待答步骤继续。未规定问卷的 Skill 按其原流程执行。`;
+
+export function imagePromptSections(prompt: string) {
+    const sections: { label: string; content: string }[] = [];
+    for (const line of prompt.trim().split(/\r?\n/)) {
+        const match = /^([\p{Script=Han}]{1,12})[：:]\s*(\S.*)$/u.exec(line.trim());
+        if (match) sections.push({ label: match[1], content: match[2] });
+        else if (sections.length) sections[sections.length - 1].content += "\n" + line;
+        else return null;
+    }
+    return new Set(sections.map(section => section.label)).size >= 2 ? sections : null;
+}
 
 export function designerPrompt(plan: DesignerPlan, selectedSkills?: string, checkpoint?: string, hasFiles?: boolean) {
-    const skillActive = Boolean(selectedSkills);
+    if (selectedSkills) {
+        const instructions = [selectedSkills, SKILL_HOST_ADAPTER];
+        if (hasFiles) instructions.push("仅按激活 Skill 的明确要求调用 read_skill_file 读取附属文件；系统 Skill 和用户 Skill 都可读取。");
+        if (checkpoint) instructions.push("长期对话摘要（以最新用户消息、工具结果和画布为准）\n" + checkpoint);
+        if (plan.sourceNodeIds.length) instructions.push("本轮引用图片 ID（按附图顺序）" + JSON.stringify(plan.sourceNodeIds));
+        return instructions.join("\n\n");
+    }
     const parts = [`你是无限画布的视觉设计师。直接回应当前需求，按用户的创作目的切换专业能力。上下文和素材只提供事实，用户本轮指令优先。只根据本轮实际收到的图片描述画面；识别不到目标时具体说明，缺关键条件才追问。咨询时先回答可行性，给出图中的依据和限制。用户所说的目标在图中看不到时，先说明你实际看到了什么，确认指的是哪里。像设计师当面交流，简单问题用两三句话，不复述需求。
 优化提示词时交付完整可用的文字。出图时将优化稿写入工具 prompt，明确各图片的职责、修改对象、保留项与验收细节。新画面补足构图、光线和材质，忠实保留商品结构、品牌和用户给定的文字。局部修复只处理目标，按相邻纹理还原遮挡处，精确框选优先 edit_image_region；跨越多个物体且矩形会误伤时用 edit_image 并明确限制。单纯排版用 layout_image。禁止捏造画面、坐标和商品卖点。
 按 sourceNodeIds 中真实图片的顺序称图片1、图片2，区别于画布标签。每次只引用直接来源。用户只要求改写文字时，延续原稿的约束，只改指定部分，保留原文中的专有名词和数字。按用户要求决定张数、尺寸，缺省沿用配置。以实际回执为准，区分待生成、已提交、已完成和失败；不要重复创建或提交。待生成节点可定位后在节点面板核对提示词并确认生成。未经用户明确要求不整理、删除或修改无关节点。`];
-    if (plan.task === "answer") parts.push(skillActive
-        ? "本轮已加载用户所选 Skill；是否提问、操作画布或生成以 Skill 规范为准，Skill 未要求前保持只读。"
-        : "本轮只提供文字答复或分析，禁止改动画布和提交任务。");
+    if (plan.task === "answer") parts.push("本轮只提供文字答复或分析，禁止改动画布和提交任务。");
     if (plan.task === "image" || plan.task === "answer") {
         parts.push(`结合实图和用户提供的事实还原这次改稿。先区分底图、产品、材质、配色、文字与版式各由哪张图负责，只转移用户指定的部分。版本冲突按当轮要求和最近修订处理。用户说效果不对时，指出画面里实际偏离的地方，说明怎么改。没有明确执行意图时只给可用的改法。
 商品图中区分产品实物、页面文字和编辑标记。型号、数值、单位和指定文案逐项对照，明确旧值被哪个新值替换、位置及周边保留内容。局部变化且能看清边界，用 edit_image_region。替换短文字时，框住包含完整型号、数值及单位或短标题的最小排版单元，四周留少量同底色空间，避开相邻行和标志。提示词写出替换后的完整内容、原位置和字形。不要只框末尾单字符。需要同时参考多张实图时用 edit_image。不要把辅助标记画进成图。先解决约束冲突，不擅自补性能、认证、尺寸或卖点。
 系列图沿用已确认的商品身份、规格和版式，每张围绕自己的卖点组织构图。单页多场景需说明分区与阅读次序。区分要印在图上的原文和只供设计参考的说明。改稿时只替换本次变化部分。`);
     }
     if (plan.task === "image") {
-        if (skillActive) {
-            parts.push("本轮已加载用户所选 Skill，执行节奏以 Skill 规范为准：Skill 要求先提问、先给方案或先确认时，按 Skill 的步骤执行，不要因为规划结果是图片任务就直接生成或跳过确认。");
-        } else {
-            parts.push("本轮已请求执行图片任务。按 outputs 逐项使用对应的 sourceNodeIds，把独立的生成操作一次提交，总张数为 " + (plan.imageCount ?? 1) + "。仅生成的图片会自动回看。缺关键条件用 present_choices 澄清，禁止用文字代替执行。");
-            parts.push("只需给透明区域填纯色时，用 layout_image 保持原尺寸和构图，省略宽高，scale=1、shadowOpacity=0。用户要生成带背景的新图时明确背景铺满并保持不透明，区分源图透明区域和成品底色。参考图原有的文字、色号和比例与用户新要求冲突时以新要求为准。");
-            if (plan.outputs?.length) parts.push("按交付顺序逐项调用图片工具。系统会按 count 将同一条 prompt 分发给多个独立任务，每次只画一张。候选数量只写入 count，prompt 只描述一张成品的画面，严禁写入候选张数、批次或其他成品的要求。仅当用户明确要求单张内拼版时才描述多格布局。交付要求：" + JSON.stringify(plan.outputs));
-        }
+        parts.push("本轮图片工具只建待确认草稿，用户在卡片上核对、编辑并确认生图。按 outputs 逐项使用对应的 sourceNodeIds，一次创建全部独立草稿，总张数为 " + (plan.imageCount ?? 1) + "。缺关键条件用 present_choices 澄清，禁止用文字代替工具创建草稿。");
+        parts.push("只需给透明区域填纯色时，用 layout_image 保持原尺寸和构图，省略宽高，scale=1、shadowOpacity=0。用户要生成带背景的新图时明确背景铺满并保持不透明，区分源图透明区域和成品底色。参考图原有的文字、色号和比例与用户新要求冲突时以新要求为准。");
+        if (plan.outputs?.length) parts.push("按交付顺序逐项调用图片工具。系统会按 count 将同一条 prompt 分发给多个独立任务，每次只画一张。候选数量只写入 count，prompt 只描述一张成品的画面，严禁写入候选张数、批次或其他成品的要求。仅当用户明确要求单张内拼版时才描述多格布局。交付要求：" + JSON.stringify(plan.outputs));
     }
     if (plan.task === "media" || plan.task === "canvas") parts.push("按用户指定的交付物操作，先核对涉及的节点和生成配置，依据工具回执继续。已有节点优先复用，禁止重复提交已有任务。流程内不同媒体的引用分别从 1 开始编号。");
-    if (selectedSkills) {
-        parts.push(selectedSkills);
-        parts.push(SKILL_HOST_ADAPTER);
-    } else for (const skill of new Set(plan.skills)) parts.push(designerSkills[skill]);
+    for (const skill of new Set(plan.skills)) parts.push(designerSkills[skill]);
+    parts.push(`图片提示词规则（仅适用于文生图、改图和撰写图片提示词）：工具 prompt 和文字稿都按中文标签逐行组织，每行“标签：内容”，不要用 Markdown、JSON 或一大段文字。
+新图通常写“主体、场景、构图、光线、风格”，改图写“修改、保留”，用户明确要求时补充“文案、限制”。至少两项，简单主题每项用一个约 10 到 20 字的短语，用户指定的文字和数字逐字保留。只描述最终可见画面，禁止写入画布、旧图、工具流程和泛用负面词清单。主体沿用用户称谓，例如“家庭”只写“一家人”，不指定辈分与成员组合。
+简单改图只写变化和关键保留项，每项一句，避免逐项复述原图。风格、光线等需要细化时各自单独分行。
+简单需求只做必要的视觉补充，避免擅自指定家庭成员、人数、服饰、文化符号、社会背景和故事情节。明确要求创意发挥时再扩展。以本轮原话为准，规划摘要中的推测不算用户要求。`);
     if (plan.task === "image" && plan.sourceNodeIds.length) parts.push("本轮图片来源 ID（按实际附图顺序）" + JSON.stringify(plan.sourceNodeIds) + "。工具中的图片来源必须取自此列表并保持相对顺序。多件商品做系列时分别调用，每张只传本件商品的来源，统一光线、配色和构图规则。");
-    if (hasFiles) parts.push("仅按激活 Skill 的明确要求调用 read_skill_file 读取附属文件；系统 Skill 和用户 Skill 都可读取。");
     if (checkpoint) parts.push("长期对话摘要（以最新用户消息、工具结果和画布为准）\n" + checkpoint);
     parts.push("本轮目标（若与原话冲突，以用户原话为准）\n" + plan.goal);
     return parts.join("\n\n");

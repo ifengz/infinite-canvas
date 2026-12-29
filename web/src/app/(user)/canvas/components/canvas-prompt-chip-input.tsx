@@ -516,7 +516,7 @@ function MentionMenu({
                         <span className="block truncate opacity-65">{"nodeId" in item ? item.text || item.title : "name" in item ? item.description : item.prompt}</span>
                     </span>
                     {"nodeId" in item && !item.active && <span className="shrink-0 text-xs opacity-65">连线引用</span>}
-                    {!("nodeId" in item) && <span className="shrink-0 text-xs opacity-65">{"name" in item ? "技能" : "提示词"}</span>}
+                    {!("nodeId" in item) && <span className="shrink-0 text-xs opacity-65">{"name" in item ? (item.source === "system" ? "通用" : "我的") : "提示词"}</span>}
                 </button>
             ))}
         </div>,
