@@ -51,11 +51,9 @@ func resolveJWTSecret() error {
 		dir = filepath.Dir(dsn)
 	}
 	path := filepath.Join(dir, ".jwt-secret")
-	if raw, err := os.ReadFile(path); err == nil {
-		if saved := strings.TrimSpace(string(raw)); saved != "" {
-			Cfg.JWTSecret = saved
-			return nil
-		}
+	if saved := readJWTSecret(path); saved != "" {
+		Cfg.JWTSecret = saved
+		return nil
 	}
 	secret, err := randomSecret()
 	if err != nil {
@@ -64,9 +62,37 @@ func resolveJWTSecret() error {
 	Cfg.JWTSecret = secret
 	// 持久化失败（如只读文件系统）时退化为当前进程内有效，不阻塞启动。
 	if err := os.MkdirAll(dir, 0755); err == nil {
-		_ = os.WriteFile(path, []byte(secret), 0600)
+		// 先写临时文件再硬链接到目标，避免崩溃留下残缺密钥；多实例并发时只有第一个链接成功，其余复用已有密钥。
+		tmp, tmpErr := os.CreateTemp(dir, ".jwt-secret-*")
+		if tmpErr == nil {
+			_, writeErr := tmp.WriteString(secret)
+			closeErr := tmp.Close()
+			if writeErr == nil && closeErr == nil {
+				if linkErr := os.Link(tmp.Name(), path); linkErr != nil {
+					if saved := readJWTSecret(path); saved != "" {
+						Cfg.JWTSecret = saved
+					} else {
+						_ = os.WriteFile(path, []byte(secret), 0600)
+					}
+				}
+			}
+			_ = os.Remove(tmp.Name())
+		}
 	}
 	return nil
+}
+
+func readJWTSecret(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	saved := strings.TrimSpace(string(raw))
+	decoded, err := base64.RawURLEncoding.DecodeString(saved)
+	if err != nil || len(decoded) != 32 {
+		return ""
+	}
+	return saved
 }
 
 func normalizeDockerSQLiteDSN(appDataDir string) {

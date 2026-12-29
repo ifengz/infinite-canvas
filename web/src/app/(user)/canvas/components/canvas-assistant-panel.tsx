@@ -570,6 +570,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         },
         executeTool: async (action, signal) => {
             if (action.name === "arrange_nodes" && !(await confirmCodex("允许 Codex 整理画布？", <pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(action.arguments, null, 2)}</pre>, signal))) return { ok: false, code: "action_not_requested", message: "未允许整理画布" };
+            // 外部 MCP 调用没有面板会话引用，来源只取调用方显式传入的 sourceNodeIds，不套用会话白名单。
             return executeCanvasTool(action, [], [], "codex", signal);
         },
         onApproval: async ({ method, params }, signal) => {

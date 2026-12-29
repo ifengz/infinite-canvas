@@ -63,8 +63,7 @@ skills 仅按需选择，按内容选择专业能力，文字交付也适用。�
 function parseDesignerPlanJson(text: string) {
     const cleaned = text.replace(/(?:<\/?br\s*\/?\s*>)+$/i, "").trim();
     const candidates = [cleaned.startsWith("```json") && cleaned.endsWith("```") ? cleaned.slice(7, -3) : cleaned];
-    const start = cleaned.indexOf("{");
-    if (start >= 0) {
+    for (let start = cleaned.indexOf("{"); start >= 0; start = cleaned.indexOf("{", start + 1)) {
         let depth = 0;
         let inString = false;
         let escaped = false;

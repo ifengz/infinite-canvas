@@ -5,6 +5,21 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 发布前评审修复
+
+### 本轮变更
+
+- **跨标签页登录同步**（`web/src/services/api/auth-expired.ts`、`web/src/stores/use-user-store.ts`）：另一标签页拿到新 token 时，同时读取用户缓存并调用 `setSession(saved, cached)`，避免只换 token 导致旧账号缓存配新身份；缺少用户缓存时清空会话并广播失效。`auth-expired.test.ts` 补跨账号同步与缺少用户缓存用例。
+- **异步生图任务失败不换渠道**（`handler/apimart_image.go`）：新增 `asyncImageTaskFailed`，上游已受理但任务失败（如审核拒图）时标记 `localFailed`，不再因 502 被误判为渠道故障而切换备用渠道；余额/负载类故障仍可切换。补 `handler/apimart_image_test.go`。
+- **JWT 密钥原子写入**（`config/config.go`）：`.jwt-secret` 先写临时文件再硬链接到目标，多实例并发时复用已有密钥；读取时校验 32 字节密钥格式，残缺文件会被替换。`config_test.go` 补残缺密钥恢复用例。
+- **规划 JSON 容错**（`canvas-agent-skills.ts`）：`parseDesignerPlanJson` 遍历所有 `{` 起点提取完整 JSON，前置文字含花括号时也能解析；`canvas-visual-prompt.test.ts` 补用例。
+- **Codex 外部 MCP 边界**（`canvas-assistant-panel.tsx`）：外部 MCP 调用没有面板会话引用，来源只取调用方显式传入的 `sourceNodeIds`，注释说明不套用会话白名单。
+- 文档：`pending-test.md` 侧栏展开缺口已标注修复；`CHANGELOG.md` 补侧栏修复与本次评审修复归纳。
+
+### 待验证
+
+- 待共享开发环境/可构建环境复测：`go test ./config ./handler`、`bun test src/services/api/auth-expired.test.ts src/app/(user)/canvas/utils/canvas-visual-prompt.test.ts src/app/(user)/canvas/utils/canvas-agent-resilience.test.ts`；跨标签页换账号同步、异步任务失败不切换、侧栏展开与提示词优化弹窗等页面级验证。
+
 ## 新对话不再自动选用画布旧图作为图片来源
 
 ### 本轮变更
@@ -52,7 +67,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 - 共享开发环境 `http://127.0.0.1:2325`、`admin`、持久渠道 `walker-100`（`codex-auto-review`）：真实对话 12.15s 仅文字回复成功；故障注入复测「尾部 `</br>` 合法规划」请求序列 `codex-auto-review → codex-auto-review` 无切换提示；注入空 `content` + `reasoning_content` 后显示 `codex-auto-review 未返回有效计划，已切换至 gpt-5.2` 且备用模型接管成功；退出重登后项目直链 `http://127.0.0.1:2325/canvas/ProdE2EWK1229Loading01` 对话与节点仍在。证据 `.ego-tmp/agent-plan-e2e-1229/final-relogin.png`。
 - 线上 AI 日志只读回放 3390 条：规划轮 44 条，当前规则 32 通过 / 12 失败；容错可挽回 1 条（`deepseek-v4.1-flash` 合法 JSON 尾部多 `</br>`，即用户反馈案例），其余 11 条为 HTTP 400/403/429 或字段非法，不由本次修复覆盖。
-- 未修复缺口：侧栏展开动画在 E2E 中停在 `width: 0px`，刷新后侧栏不可见且顶部 Agent 入口消失，需临时调整 DOM 宽度才能操作侧栏；本次未改动动画逻辑。
+- 侧栏展开动画停在 `width: 0px` 的缺口已修复（`canvas-assistant-panel.tsx` 去掉 `motion.div` 的 `initial.width: 0`，展开宽度由 `animate` 立即生效，opacity 仍走 500ms 过渡；顶部 Agent 入口在面板展开时本就隐藏、由面板内收起按钮收起）。共享开发环境实测：展开后侧栏与发送按钮均在视口内，正常收起与 500ms 动画窗口内快速重开均通过。
 
 ## 登录态失效反馈与 JWT 密钥跨重启复用
 

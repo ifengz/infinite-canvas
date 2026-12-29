@@ -8,7 +8,7 @@ import { AUTH_TOKEN_KEY, fetchCurrentUser, login, register, type AuthPayload, ty
 // 单独缓存用户信息，仅用于刷新时先放行首屏。
 // 不放进 zustand 持久化状态：持久化会在 React 水合前同步回填 user，
 // 导致侧边栏、后台布局等组件首帧与服务端渲染不一致（hydration mismatch）。
-const AUTH_USER_CACHE_KEY = "infinite-canvas-auth-user-v1";
+export const AUTH_USER_CACHE_KEY = "infinite-canvas-auth-user-v1";
 
 function readCachedUser(): AuthUser | null {
     if (typeof window === "undefined") return null;

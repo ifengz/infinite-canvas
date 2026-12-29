@@ -434,6 +434,7 @@ test("规划 JSON 容忍尾部 </br> 与夹杂文字，仍拒绝字段非法", (
     const json = JSON.stringify(plan);
     assert.deepEqual(parseDesignerPlan(json + "</br>"), plan);
     assert.deepEqual(parseDesignerPlan("规划结果：\n" + json + "\n</br>"), plan);
+    assert.deepEqual(parseDesignerPlan("示例 {x} 结果：\n" + json + "\n</br>"), plan);
     assert.deepEqual(parseDesignerPlan("```json\n" + json + "\n```</br>"), plan);
     assert.equal(parseDesignerPlan(json.slice(0, -10)), undefined);
     assert.equal(parseDesignerPlan(JSON.stringify({ ...plan, skills: ["unknown"] }) + "</br>"), undefined);

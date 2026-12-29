@@ -450,8 +450,18 @@ func writeAsyncImagesResponse(w http.ResponseWriter, statusCode int, imageURLs [
 	saveAIProxyLog(logContext, statusCode, string(encoded), "")
 }
 
+// 上游已受理但异步任务失败（如审核拒图）不算渠道故障，禁止自动换渠道重提；余额/负载类故障仍按原规则切换。
+func asyncImageTaskFailed(statusCode int, message string) bool {
+	return statusCode < http.StatusBadRequest && !service.IsImageChannelFailure(statusCode, message)
+}
+
 func writeAsyncImageError(w http.ResponseWriter, statusCode int, message string, logContext aiLogContext) {
 	if statusCode < http.StatusBadRequest {
+		if asyncImageTaskFailed(statusCode, message) {
+			if recorder, ok := w.(*canvasTaskRecorder); ok {
+				recorder.localFailed = true
+			}
+		}
 		statusCode = http.StatusBadGateway
 	}
 	body, _ := json.Marshal(map[string]any{

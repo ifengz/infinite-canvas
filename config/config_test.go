@@ -66,3 +66,20 @@ func TestResolveJWTSecretPersistsAndReusesGeneratedSecret(t *testing.T) {
 		t.Fatalf("explicit JWTSecret = %q, want explicit-secret", Cfg.JWTSecret)
 	}
 }
+
+func TestResolveJWTSecretReplacesTruncatedSecret(t *testing.T) {
+	previous := Cfg
+	t.Cleanup(func() { Cfg = previous })
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".jwt-secret")
+	if err := os.WriteFile(path, []byte("truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	Cfg = Config{StorageDriver: "sqlite", DatabaseDSN: filepath.Join(dir, "infinite-canvas.db"), JWTSecret: "infinite-canvas"}
+	if err := resolveJWTSecret(); err != nil {
+		t.Fatal(err)
+	}
+	if Cfg.JWTSecret == "truncated" || Cfg.JWTSecret == "infinite-canvas" || readJWTSecret(path) != Cfg.JWTSecret {
+		t.Fatalf("JWTSecret = %q, saved = %q, want replaced valid secret", Cfg.JWTSecret, readJWTSecret(path))
+	}
+}

@@ -44,11 +44,24 @@ test("第三方渠道 401、登录接口 401、过期请求的迟到 401 都不�
     assert.equal(events.length, 0);
 });
 
-test("另一标签页已写入新 token 时同步新 token 而不是清空", () => {
+test("另一标签页已写入新 token 时同步新 token 和对应用户，避免账号与缓存混用", () => {
     signIn("token-old");
     storeBox.set("infinite-canvas-auth-token-v1", JSON.stringify({ state: { token: "token-other-tab" } }));
+    storeBox.set("infinite-canvas-auth-user-v1", JSON.stringify({ id: "u2", username: "other", role: "user" }));
     handleUnauthorized("/api/v1/chat/completions", undefined, 401, "token-old");
     assert.equal(useUserStore.getState().token, "token-other-tab");
+    assert.equal(useUserStore.getState().user?.id, "u2");
+    assert.equal(events.length, 0);
+});
+
+test("另一标签页有新 token 但缺少用户缓存时清空会话，避免新旧身份混用", () => {
+    signIn("token-old");
+    storeBox.set("infinite-canvas-auth-token-v1", JSON.stringify({ state: { token: "token-other-tab" } }));
+    storeBox.delete("infinite-canvas-auth-user-v1");
+    handleUnauthorized("/api/v1/chat/completions", undefined, 401, "token-old");
+    assert.equal(useUserStore.getState().token, "");
+    assert.equal(useUserStore.getState().user, null);
+    assert.deepEqual(events, [AUTH_EXPIRED_EVENT]);
 });
 
 test("安装守卫后 fetch 返回 401 会同步清理会话", async () => {
