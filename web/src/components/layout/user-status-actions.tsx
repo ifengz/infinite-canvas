@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, type CSSProperties, type RefObject } from "react";
-import { Avatar, Dropdown, Tooltip } from "antd";
+import { Avatar, Dropdown } from "antd";
 import { Keyboard, LogOut, Moon, Settings2, Shield, Sun } from "lucide-react";
 import type { ItemType } from "antd/es/menu/interface";
 import Link from "next/link";
@@ -32,7 +32,7 @@ export const UserStatusActions = memo(function UserStatusActions({ showConfig = 
     const signedIn = useUserStore((state) => Boolean(state.user));
     const role = useUserStore((state) => state.user?.role);
     const userName = useUserStore((state) => state.user?.displayName || state.user?.username || "");
-    const credits = useUserStore((state) => variant === "canvas" ? state.user?.credits ?? 0 : 0);
+    const credits = useUserStore((state) => state.user?.credits ?? 0);
     const avatarUrl = useUserStore((state) => state.user?.avatarUrl?.trim());
     const logout = useUserStore((state) => state.clearSession);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
@@ -44,11 +44,10 @@ export const UserStatusActions = memo(function UserStatusActions({ showConfig = 
     const gitHubClassName = "size-7 text-base";
     const gitHubStyle = iconStyle;
     const avatarStyle: CSSProperties | undefined = variant === "canvas" ? { borderColor: canvasTheme.toolbar.border, color: canvasTheme.node.text, background: "transparent" } : undefined;
-    const canvasMenu = variant === "canvas" && signedIn && Boolean(onOpenShortcuts);
     const themeLabel = theme === "dark" ? "切换到浅色主题" : "切换到深色主题";
     const menuItems: ItemType[] = [
         { key: "user", disabled: true, label: <span className="font-medium text-current">{userName}</span> },
-        ...(canvasMenu ? [
+        ...(signedIn ? [
             {
                 key: "credits", disabled: true, icon: <CreditSymbol className="text-base" />,
                 label: <span className="flex items-center justify-between gap-4" style={iconStyle}>算力点余额 <span className="tabular-nums">{credits.toLocaleString()}</span></span>,
@@ -71,20 +70,12 @@ export const UserStatusActions = memo(function UserStatusActions({ showConfig = 
                     <Settings2 className="size-4" />
                 </button>
             ) : null}
-            {!canvasMenu && <AnimatedThemeToggler theme={theme} onThemeChange={setTheme} className={naturalIconClass} style={iconStyle} aria-label={themeLabel} title={themeLabel} />}
+            {!signedIn && <AnimatedThemeToggler theme={theme} onThemeChange={setTheme} className={naturalIconClass} style={iconStyle} aria-label={themeLabel} title={themeLabel} />}
             {showVersionAndGitHub ? (
                 <>
                     <VersionReleaseModal style={versionStyle} />
                     <GitHubLink className={cn("bg-transparent hover:bg-transparent dark:hover:bg-transparent", gitHubClassName)} style={gitHubStyle} />
                 </>
-            ) : null}
-            {variant === "canvas" && signedIn && !canvasMenu ? (
-                <Tooltip title="当前算力点余额" placement="bottom">
-                    <div className="flex h-8 shrink-0 items-center gap-1.5 px-1.5 text-xs font-medium tabular-nums opacity-75 transition hover:opacity-100 @max-[400px]/main:hidden" style={{ color: canvasTheme.node.text }}>
-                        <CreditSymbol className="text-sm leading-none" />
-                        <span>{credits.toLocaleString()}</span>
-                    </div>
-                </Tooltip>
             ) : null}
             {!signedIn && onOpenShortcuts ? (
                 <button type="button" className={naturalIconClass} style={iconStyle} onClick={onOpenShortcuts} aria-label="快捷键" title="快捷键">
