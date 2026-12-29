@@ -131,7 +131,7 @@ export function designerPlanSourceError(plan: DesignerPlan, context: CanvasAgent
 
 const SKILL_HOST_ADAPTER = `【当前项目 Skill 执行适配】
 用户已显式选择并激活 Skill，本轮按该 Skill 的规范执行：Skill 要求的提问、方案确认、费用确认、生成步骤都要执行，默认设计师流程不得覆盖或跳过。没有选择 Skill 时才走默认 AI 设计师流程。
-1. 需要向用户提问或确认时，按 Skill 中定义的 agent-ask 代码块原样输出（每道题一个代码块，保留 question、hint、options 的 label/description、step、total；不要合并题目，不要改写成普通文本）。系统会把它们解析成选项卡，不要调用 present_choices 工具。
+1. 需要向用户提问或确认时，每道题用一个 agent-ask 代码块，块内只写严格 JSON，例如 {"question":"选择比例","options":[{"label":"16:9","description":"横屏"},{"label":"9:16","description":"竖屏"}]}。保留 Skill 的原题、hint、选项及描述、step、total，不合并题目。系统会把它们解析成选项卡，不要调用 present_choices 工具。
 2. Skill 中的工具名按当前项目映射执行：canvas_get_selection → get_selected_nodes；canvas_read_node → get_node；canvas_list_nodes → query_canvas_nodes；canvas_list_edges → get_canvas_summary；canvas_create_node(kind=generate) / canvas_create_generate_node → generate_image；canvas_create_text_node → create_text_node；canvas_update_text_node → update_text_node；canvas_set_generate_params → 参数直接传给 generate_image（size、count；比例/质量/分辨率沿用画布生图设置）；canvas_run_generation → run_canvas_flow（nodeIds: [节点 ID]）；canvas_auto_layout → arrange_nodes；canvas_fit_view → focus_canvas；canvas_connect_nodes_batch → create_connection（或 generate_image 的 sourceNodeIds 自动连线）；assistant_list_references → get_selected_nodes 或本轮引用；assistant_attach_references → generate_image 的 sourceNodeIds；read_agent_skill_file({id, path}) → read_skill_file({skillId: 当前激活 Skill 的 ID, path})。
 3. Skill 正文里写的 skill id（如 ecommerce-scene、icon-design、H3视频提示词技能）是原平台的；本项目中一律使用上方【完整 Skill】标题里的 Skill ID 调用 read_skill_file。
 4. Skill 没要求创建节点或生成之前保持只读；需要提交生成时按 Skill 的确认步骤执行。

@@ -68,6 +68,7 @@ export type RunCanvasAgentInput = {
     skillsSelected?: boolean;
     activeSkillContents?: Array<{ id: string; source: "system" | "user"; name: string; content: string; hasFiles?: boolean }>;
     enableVideoAnalysis?: boolean;
+    enableRegionEdit?: boolean;
     contextCheckpoint?: string;
     preferredJsonMode?: CanvasAgentJsonFallbackMode;
     getContext: (state: CanvasAgentState) => CanvasAgentContext;
@@ -299,6 +300,8 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
     const activeSkillContents = input.activeSkillContents?.map((skill, index) => `【完整 Skill ${index + 1}：${skill.name}（${skill.source === "system" ? "系统 Skill" : "用户 Skill"} ID：${skill.id}）】\n${skill.content}`).join("\n\n");
     const skillFileToolAvailable = input.activeSkillContents?.some(skill => skill.hasFiles) ?? false;
     let agentTools = skillActive ? CANVAS_AGENT_TOOLS.filter(({ function: tool }) => !["present_choices", "generate_video", "generate_audio", "delete_node", "delete_connection"].includes(tool.name)) : designerTools(plan.task);
+    const regionUnavailable = !input.enableRegionEdit && agentTools.some(tool => tool.function.name === "edit_image_region");
+    if (regionUnavailable) agentTools = agentTools.filter(tool => tool.function.name !== "edit_image_region");
     if (skillFileToolAvailable) agentTools = [...agentTools, CANVAS_AGENT_SKILL_FILE_TOOL];
     if (input.enableVideoAnalysis) agentTools = [...agentTools, CANVAS_AGENT_VIDEO_TOOL];
 
@@ -349,6 +352,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput, models: Designe
         const context = input.getContext(state);
         const canvasContext = serializeCanvasAgentContext(context);
         const buildPrompt = () => designerPrompt(plan, activeSkillContents, contextCheckpoint, skillFileToolAvailable)
+            + (regionUnavailable ? "\n本轮没有可用的局部蒙版编辑工具。普通改图可用 edit_image 引用原图并写明保留项。若用户明确要求蒙版或选区外像素完全不变，说明限制并等待确认。" : "")
             + (summarizeOnly ? "\n本轮已有操作回执，只根据实际结果回复，禁止重新操作。" : "")
             + (input.enableVideoAnalysis
                 ? "\n\n用户要求看懂视频画面时，对引用的真实节点调用 analyze_video。"

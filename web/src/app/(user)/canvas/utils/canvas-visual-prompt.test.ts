@@ -389,6 +389,29 @@ test("要求出图时纯文本不能报完成，只纠正一次，咨询仍可�
     }
 });
 
+test("Skill 只在支持保存蒙版时提供局部编辑，两种环境都可普通改图", async () => {
+    const original = globalThis.fetch;
+    try {
+        for (const enableRegionEdit of [false, true]) {
+            let tools: string[] = [];
+            globalThis.fetch = Object.assign(async (_url: unknown, init?: RequestInit) => {
+                const request = JSON.parse(String(init?.body));
+                tools = request.tools.map((tool: { function: { name: string } }) => tool.function.name);
+                return Response.json({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "请选择颜色" } }] });
+            }, original);
+            await runCanvasAgent({
+                ...imageTurnInput(), enableRegionEdit,
+                activeSkillContents: [{ id: "icon", source: "system", name: "图标设计技能", content: "先问颜色" }],
+                plan: { task: "answer", sourceNodeIds: [], goal: "确认颜色", skills: [] },
+            });
+            assert.ok(tools.includes("edit_image"));
+            assert.equal(tools.includes("edit_image_region"), enableRegionEdit);
+        }
+    } finally {
+        globalThis.fetch = original;
+    }
+});
+
 test("Skill 问卷与生图指令同时返回时保留方案并等待回答，残缺问卷整批拦截", async () => {
     const input = {
         ...imageTurnInput(),
@@ -480,6 +503,18 @@ test("规划 JSON 容忍尾部 </br> 与夹杂文字，仍拒绝字段非法", (
     assert.deepEqual(parseDesignerPlan("```json\n" + json + "\n```</br>"), plan);
     assert.equal(parseDesignerPlan(json.slice(0, -10)), undefined);
     assert.deepEqual(parseDesignerPlan(JSON.stringify({ ...plan, skills: ["unknown"] }) + "</br>"), { ...plan, skills: [] });
+});
+
+test("分镜 YAML 问卷保留比例和说明，混入残缺 JSON 时整批拦截", () => {
+    const ask = [
+        "```agent-ask", "question: 选择比例", "hint: 画面尺寸", "options:",
+        "  - label: 16:9", "    description: 横屏", "  - label: 9:16", "```",
+    ].join("\n");
+    const result = parseAgentAskQuestions(ask);
+    assert.equal(result.invalid, false);
+    assert.equal(result.questions[0].hint, "画面尺寸");
+    assert.deepEqual(result.questions[0].options, [{ label: "16:9", description: "横屏" }, "9:16"]);
+    assert.equal(parseAgentAskQuestions(ask + "\n```agent-ask\n{bad}\n```").invalid, true);
 });
 
 test("Skill 的 agent-ask 代码块解析为带 hint 与选项描述的题目", () => {

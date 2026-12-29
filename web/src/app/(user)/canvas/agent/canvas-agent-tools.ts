@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { parseDocument } from "yaml";
 
 import { CanvasNodeType, type CanvasAgentPhase, type CanvasAssistantQuestion, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
@@ -327,7 +328,15 @@ export function parseAgentAskQuestions(text: string) {
     const questions: CanvasAssistantQuestion[] = [];
     const cleaned = text.replace(/```agent-ask[^\n]*\n([\s\S]*?)```/g, (match, body: string) => {
         try {
-            const data = JSON.parse(body);
+            const source = body.trim();
+            let data: unknown;
+            if (source.startsWith("{") || source.startsWith("[")) {
+                data = JSON.parse(source);
+            } else {
+                const doc = parseDocument(source, { schema: "failsafe", maxAliasCount: 0 });
+                if (doc.errors.length || doc.warnings.length) return match;
+                data = doc.toJSON();
+            }
             const items = Array.isArray(data) ? data : [data];
             const parsed = items.map(normalizeAssistantQuestion).filter((item): item is CanvasAssistantQuestion => Boolean(item));
             if (!parsed.length || parsed.length !== items.length) return match;

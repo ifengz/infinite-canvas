@@ -41,7 +41,7 @@ import { cn } from "@/lib/utils";
 import { fetchSystemAgentSkillFile, fetchUserAgentSkillFile } from "@/services/api/agent-skills";
 import { analyzeCanvasVideo } from "@/services/api/canvas-video-analysis";
 import { downloadRemoteMedia, resolveMediaUrl } from "@/services/file-storage";
-import { imageToDataUrl } from "@/services/image-storage";
+import { canUseGlobalStorage, imageToDataUrl, loadStorageConfig, loadUserStorageProvider } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useAgentSkillStore } from "@/stores/use-agent-skill-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
@@ -172,6 +172,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const sessions = useCanvasChatStore((state) => state.sessions);
     const effectiveConfig = useEffectiveConfig();
+    const loadingInitialSettings = useConfigStore((state) => !state.publicSettings && state.isPublicSettingsLoading);
     const actionLog = useCanvasStore((state) => state.projects.find((project) => project.id === canvasId)?.actionLog);
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
@@ -830,6 +831,12 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             if (styleIntent && !visualIds.size && (styleIntent === "inspect" || references.length || /参考图|第.张|图[一二三四五六七八九0-9]/.test(text))) {
                 throw new Error("请引用要分析的图片，并选择支持识图的助手模型");
             }
+            let enableRegionEdit = false;
+            if (mode === "api" && (activeSkills.length || plan?.task === "image" || plan?.task === "media") &&
+                Array.from(allowedSourceIds).some(id => nodeById.get(id)?.type === CanvasNodeType.Image)) {
+                const storage = await loadStorageConfig();
+                enableRegionEdit = canUseGlobalStorage(storage) || Boolean(storage.allowUserProvider && loadUserStorageProvider());
+            }
             const execute = deduplicateCanvasImageCalls((action, signal) => executeCanvasTool(action, messageReferenceNodeIds, activeSkills, mode, signal,
                 activity => updateMessage(session.id, assistantId, { status: "running", activity })));
             const run = mode === "codex" ? (input: Parameters<typeof runCanvasAgent>[0]) => codex.run({
@@ -846,6 +853,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                 userText: text,
                 references: modelReferences,
                 activeSkillContents,
+                enableRegionEdit,
                 ...(enableVideoAnalysis ? { enableVideoAnalysis: true } : {}),
                 skillsSelected: userMessage.skillsSelected,
                 contextCheckpoint: session.contextCheckpoint,
@@ -1008,10 +1016,11 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
 
     useEffect(() => {
         if (!initialRequest || consumedInitialRequestRef.current === initialRequest) return;
+        if (mode === "api" && loadingInitialSettings) return;
         consumedInitialRequestRef.current = initialRequest;
         onInitialRequestConsumed?.();
         void sendMessage(initialRequest.prompt, initialRequest.references, initialRequest.skills, initialRequest.skills.length > 0);
-    }, [initialRequest, onInitialRequestConsumed]);
+    }, [initialRequest, loadingInitialSettings, mode, onInitialRequestConsumed]);
 
     const submit = async (nextPrompt = prompt, referenceIds = composerReferenceIds) => {
         const text = nextPrompt.trim();
