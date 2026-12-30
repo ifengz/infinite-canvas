@@ -872,6 +872,31 @@ func TestImageArchive(t *testing.T) {
 	}
 	unavailable.Store(false)
 	t.Log("worker and preview shared one download; expired staged copy removed after final attempt")
+	setSync := func(enabled bool) {
+		t.Helper()
+		settings.Private.Storage.AutoSyncAllAssets = enabled
+		if _, err := repository.SaveSettings(settings, time.Now().Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setSync(false)
+	inlineID := newResult("data:image/png;base64," + base64.StdEncoding.EncodeToString(original.Bytes()))
+	stopInline := start()
+	defer stopInline()
+	local := await(inlineID, "pending", 1, 1)[0]
+	stopInline()
+	inlineBytes, _, readErr := service.AdminCanvasImageFile(inlineID, 0)
+	if local.Error != repository.ArchiveWaitingForWebDAV || local.ObjectID != "" || readErr != nil || !bytes.Equal(inlineBytes, original.Bytes()) {
+		t.Fatal("inline original unavailable while sync disabled", local, readErr)
+	}
+	setSync(true)
+	resumeStop := start()
+	defer resumeStop()
+	resumed := await(inlineID, "ready", 1, 2)[0]
+	resumeStop()
+	if resumed.ObjectID != shared.ID {
+		t.Fatal("inline archive did not resume", resumed)
+	}
 	recovered := newResult(upstream.URL + "/result.png")
 	payload := fmt.Sprintf(`{"images":[{"storageKey":"server:%s"}]}`, objectID)
 	if err := database.Create(&model.ImageGenerationLog{ID: rand.Text(), UserID: user.User.ID, TaskID: recovered, PayloadJSON: payload}).Error; err != nil {

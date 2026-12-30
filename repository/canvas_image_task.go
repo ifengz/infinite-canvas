@@ -63,6 +63,25 @@ func ImageArchiveOwner(taskID string) (model.AuthUser, error) {
 	return owner, err
 }
 
+// 等待 WebDAV 的任务已有可读的内嵌原图，启用同步后才需要重新领取。
+const ArchiveWaitingForWebDAV = "原图已保存在任务中，等待启用 WebDAV"
+
+func ResumeImageArchives(enabled bool) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	jobs := db.Model(&model.ImageArchive{})
+	if enabled {
+		jobs = jobs.Where("status = ? AND error = ?", "pending", ArchiveWaitingForWebDAV)
+	} else {
+		// 只恢复因关闭同步而失败的内嵌图，外链和其他错误沿用原重试规则。
+		jobs = jobs.Where("status IN ? AND error LIKE ?", []string{"pending", "failed"}, "全局 WebDAV 同步未启用%").
+			Where("EXISTS (SELECT 1 FROM canvas_image_tasks WHERE id = image_archives.task_id AND status = 'completed' AND image_url LIKE 'data:image/%')")
+	}
+	return jobs.Updates(map[string]any{"status": "pending", "next_at": time.Now().UnixMilli(), "error": ""}).Error
+}
+
 // RequeueFailedImageArchive 每次只补一个五次失败的结果。条件更新避免多个 worker 重复入队。
 func RequeueFailedImageArchive() error {
 	db, err := DB()

@@ -100,7 +100,7 @@ export default function AdminImageTasksPage() {
                                 <TaskImage item={item} position={position} />
                                 <Tooltip title={error}>
                                     <Typography.Text style={{ fontSize: 12 }} type={status === "failed" ? "danger" : error ? "warning" : "secondary"}>
-                                        {status === "ready" ? "已归档" : status === "failed" ? "归档失败" : error ? "待重试" : "归档中"}
+                                        {status === "ready" ? "已归档" : status === "failed" ? "归档失败" : error === "原图已保存在任务中，等待启用 WebDAV" ? "已存本地" : error ? "待重试" : "归档中"}
                                     </Typography.Text>
                                 </Tooltip>
                             </Flex>

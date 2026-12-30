@@ -12,6 +12,7 @@ import (
 	"image"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path"
@@ -43,6 +44,9 @@ func lockImageContent(digest string) func() {
 }
 
 func StartImageArchives(ctx context.Context) func() {
+	if err := repository.ResumeImageArchives(false); err != nil {
+		log.Printf("image archive local recovery failed: %v", err)
+	}
 	var workers sync.WaitGroup
 	for worker := range 2 {
 		workers.Go(func() {
@@ -59,6 +63,14 @@ func StartImageArchives(ctx context.Context) func() {
 					continue
 				} else if worker == 0 && time.Now().After(nextRecovery) {
 					nextRecovery = time.Now().Add(time.Minute)
+					settings, loadErr := repository.GetSettings()
+					if loadErr != nil {
+						log.Printf("image archive settings read failed: %v", loadErr)
+					} else if activeInspirationProvider(settings.Private.Storage).ID != "" {
+						if err := repository.ResumeImageArchives(true); err != nil {
+							log.Printf("image archive resume failed: %v", err)
+						}
+					}
 					if err := repository.RequeueFailedImageArchive(); err != nil {
 						log.Printf("image archive recovery failed: %T", err)
 					}
@@ -120,7 +132,7 @@ func archiveSource(job model.ImageArchive, wait time.Duration) ([]byte, error) {
 	result := archiveReads.DoChan(archivePath(job), func() (any, error) {
 		data, err := loadArchiveSource(job)
 		// 预览先读完（包括前台等待超时）时，保留这次下载，供稍后的归档复用。
-		if err == nil && wait > 0 && job.Status == "pending" {
+		if err == nil && wait > 0 && job.Status == "pending" && job.Error != repository.ArchiveWaitingForWebDAV {
 			name := archivePath(job)
 			if stageErr := stageArchive(name, data); stageErr != nil {
 				log.Printf("image preview staging failed: task=%q position=%d error=%T", job.TaskID, job.Position, stageErr)
@@ -128,7 +140,7 @@ func archiveSource(job model.ImageArchive, wait time.Duration) ([]byte, error) {
 				log.Printf("image preview status lookup failed: task=%q error=%T", job.TaskID, lookupErr)
 			} else {
 				// 等待前取到的任务状态可能已过期。避免在 worker 清理后留下孤儿文件。
-				if job.Position >= len(jobs) || jobs[job.Position].Status != "pending" {
+				if job.Position >= len(jobs) || jobs[job.Position].Status != "pending" || jobs[job.Position].Error == repository.ArchiveWaitingForWebDAV {
 					if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
 						log.Printf("image preview cleanup failed: task=%q error=%T", job.TaskID, err)
 					}
@@ -194,16 +206,41 @@ func LogImageTiming(fields map[string]any) {
 	log.Printf("image_timing %s", data)
 }
 
+var errArchiveDisabled = errors.New("全局 WebDAV 同步未启用")
+
+// 删除暂存前独立核对任务中的原图，不能用临时文件本身证明可恢复。
+func hasInlineArchive(job model.ImageArchive, data []byte) bool {
+	task, found, err := repository.GetAdminCanvasImageTaskImage(job.TaskID)
+	if err != nil || !found || task.Status != "completed" {
+		return false
+	}
+	source := task.ImageURL
+	if job.Position > 0 {
+		if job.Position >= len(task.ImageURLs) {
+			return false
+		}
+		source = task.ImageURLs[job.Position]
+	}
+	if !strings.HasPrefix(source, "data:image/") {
+		return false
+	}
+	stored, err := readImageSource(source, 0)
+	return err == nil && bytes.Equal(stored, data)
+}
+
 func processImageArchive(job model.ImageArchive) {
 	started := time.Now()
 	job.Attempts++
 	data, err := archiveSource(job, 0)
 	sourced := time.Now()
 	var stageErr error
+	inline := err == nil && hasInlineArchive(job, data)
 	if err == nil {
-		stageErr = stageArchive(archivePath(job), data)
-		if stageErr != nil {
-			log.Printf("image archive staging unavailable: task=%q position=%d error=%T", job.TaskID, job.Position, stageErr)
+		if !inline {
+			stageErr = stageArchive(archivePath(job), data)
+			if stageErr != nil {
+				log.Printf("image archive staging unavailable: task=%q position=%d error=%T", job.TaskID, job.Position, stageErr)
+			}
 		}
 		digest := sha256Hex(data)
 		defer lockImageContent(digest)()
@@ -211,7 +248,10 @@ func processImageArchive(job model.ImageArchive) {
 	}
 	var next int64
 	job.Status, job.Error = "ready", ""
-	if err != nil {
+	deferred := errors.Is(err, errArchiveDisabled) && inline
+	if deferred {
+		job.Status, job.Error, next = "pending", repository.ArchiveWaitingForWebDAV, math.MaxInt64
+	} else if err != nil {
 		job.Status, job.Error = "failed", err.Error()
 		delays := [...]time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 		if job.Attempts <= len(delays) {
@@ -236,7 +276,7 @@ func processImageArchive(job model.ImageArchive) {
 	finishErr := repository.FinishImageArchive(job, next)
 	if finishErr != nil {
 		log.Printf("image archive finish failed: task=%q error=%T", job.TaskID, finishErr)
-	} else if job.Status != "pending" {
+	} else if job.Status != "pending" || deferred {
 		if err := os.Remove(archivePath(job)); err != nil && !os.IsNotExist(err) {
 			log.Printf("image archive cleanup failed: task=%q error=%T", job.TaskID, err)
 		}
@@ -276,7 +316,7 @@ func persistImage(taskID, digest string, data []byte) (string, error) {
 				return "", errors.New("WebDAV 容量超限")
 			}
 		}
-		return "", errors.New("全局 WebDAV 同步未启用")
+		return "", errArchiveDisabled
 	}
 	object, found, err := repository.StoredImage(user.ID, provider.ID, digest)
 	if err != nil {
