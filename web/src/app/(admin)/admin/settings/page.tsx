@@ -2,7 +2,7 @@
 
 import { CheckCircleOutlined, DeleteOutlined, DownOutlined, FormatPainterOutlined, LoadingOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SaveOutlined, SearchOutlined } from "@ant-design/icons";
 import { json } from "@codemirror/lang-json";
-import { App, Button, Card, Col, Drawer, Dropdown, Empty, Flex, Form, Input, InputNumber, Modal, Row, Segmented, Select, Space, Switch, Table, Tabs, Tag, Typography } from "antd";
+import { App, Button, Card, Checkbox, Col, Drawer, Dropdown, Empty, Flex, Form, Input, InputNumber, Modal, Row, Segmented, Select, Space, Switch, Table, Tabs, Tag, Typography } from "antd";
 import dynamic from "next/dynamic";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { EditorView } from "@uiw/react-codemirror";
@@ -54,6 +54,7 @@ const emptySettings: AdminSettings = {
             defaultAgentFallbackModel: "",
             defaultAgentImageModel: "",
             defaultPromptModel: "",
+            promptThinkingEnabled: false,
             defaultAudioModel: "",
             systemPrompt: "",
             systemPrompts: { image: "", video: "", text: "", workflow: "", workflowAgent: "" },
@@ -586,7 +587,7 @@ export default function AdminSettingsPage() {
                                             },
                                             {
                                                 title: "输入框「提示词优化」",
-                                                desc: "在图片或视频节点下方点「优化提示词」，让 AI 先润色文字。",
+                                                desc: "在图片或视频节点下方点「优化提示词」，让 AI 先润色文字。开启思考后可能需要等更久。",
                                                 items: [
                                                     { field: "defaultPromptModel", label: "提示词优化模型", extra: "留空时使用画布当前的文本模型。", options: textDefaultOptions, placeholder: "跟随文本模型" },
                                                     { field: "visionModels", label: "优化时向哪些模型发送参考图（多选）", extra: "通常留空，系统会自动识别。若优化模型支持看图却没收到图，在这里选中它。", options: textDefaultOptions, placeholder: "自动识别", multiple: true },
@@ -612,10 +613,23 @@ export default function AdminSettingsPage() {
                                                         const multiple = "multiple" in item && item.multiple === true;
                                                         return (
                                                             <Col key={item.field} xs={24} md={12} xl={6}>
-                                                                <Form.Item name={["public", "modelChannel", item.field]} label={item.label} extra={item.extra}
-                                                                    getValueProps={item.field === "defaultAgentImageModel" ? value => ({ value: value || undefined }) : undefined}>
-                                                                    <Select mode={multiple ? "multiple" : undefined} maxTagCount={multiple ? "responsive" : undefined} showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={item.placeholder} options={item.options.map((model) => ({ label: modelSourceLabel(model), value: model }))} />
-                                                                </Form.Item>
+                                                                {item.field === "defaultPromptModel" ? (
+                                                                    <Form.Item label={item.label} extra={item.extra}>
+                                                                        <div className="flex items-center gap-2">
+                                                                            <Form.Item name={["public", "modelChannel", item.field]} noStyle>
+                                                                                <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={item.placeholder} options={item.options.map((model) => ({ label: modelSourceLabel(model), value: model }))} />
+                                                                            </Form.Item>
+                                                                            <Form.Item name={["public", "modelChannel", "promptThinkingEnabled"]} noStyle valuePropName="checked">
+                                                                                <Checkbox className="!shrink-0 !whitespace-nowrap" title="勾选后提示词优化允许模型深度思考，响应可能变慢">开启思考</Checkbox>
+                                                                            </Form.Item>
+                                                                        </div>
+                                                                    </Form.Item>
+                                                                ) : (
+                                                                    <Form.Item name={["public", "modelChannel", item.field]} label={item.label} extra={item.extra}
+                                                                        getValueProps={item.field === "defaultAgentImageModel" ? value => ({ value: value || undefined }) : undefined}>
+                                                                        <Select mode={multiple ? "multiple" : undefined} maxTagCount={multiple ? "responsive" : undefined} showSearch={{ optionFilterProp: ["label", "value"] }} allowClear placeholder={item.placeholder} options={item.options.map((model) => ({ label: modelSourceLabel(model), value: model }))} />
+                                                                    </Form.Item>
+                                                                )}
                                                             </Col>
                                                         );
                                                     })}

@@ -113,7 +113,7 @@ export default function CanvasPromptConfirm({ open, original, mode, config, refe
                 messages,
                 (text) => { if (text) setReceiving(true); },
                 controller.signal,
-                { disableThinking: true },
+                { disableThinking: config.promptThinkingEnabled !== true },
             );
             if (controller.signal.aborted) return;
             const parsed = parseCanvasPromptResult(answer);

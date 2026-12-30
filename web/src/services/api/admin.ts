@@ -244,6 +244,7 @@ export type AdminPublicModelChannelSettings = {
     defaultAgentFallbackModel: string;
     defaultAgentImageModel: string;
     defaultPromptModel: string;
+    promptThinkingEnabled?: boolean;
     defaultAudioModel: string;
     systemPrompt: string;
     systemPrompts: {

@@ -45,6 +45,7 @@ export type AiConfig = {
     agentFallbackModel: string;
     agentImageModel: string;
     promptModel: string;
+    promptThinkingEnabled?: boolean;
     visionModels?: string[];
     imageWorkflowRef?: WorkflowRef;
     videoWorkflowRef?: WorkflowRef;
@@ -139,6 +140,7 @@ export const defaultConfig: AiConfig = {
     agentFallbackModel: "",
     agentImageModel: "",
     promptModel: "",
+    promptThinkingEnabled: false,
     visionModels: [],
     recentModels: [],
     audioVoice: "alloy",
@@ -239,6 +241,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
             agentFallbackModel: "",
             agentImageModel: "",
             promptModel: "",
+            promptThinkingEnabled: false,
             visionModels: [],
             publicChannels: modelChannel?.channels || [],
         };
@@ -271,6 +274,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
         agentFallbackModel: validDefault(modelChannel.defaultAgentFallbackModel || "", textModels),
         agentImageModel: validDefault(modelChannel.defaultAgentImageModel || "", imageModels),
         promptModel: validDefault(modelChannel.defaultPromptModel || "", textModels),
+        promptThinkingEnabled: modelChannel.promptThinkingEnabled === true,
         visionModels: modelChannel.visionModels || [],
         systemPrompt: "",
         systemPrompts: { ...defaultConfig.systemPrompts, ...(modelChannel.systemPrompts || {}) },
