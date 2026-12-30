@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
@@ -58,6 +59,7 @@ func StopCanvasTask(w http.ResponseWriter, r *http.Request) {
 const imageTaskFormLimit = 96 << 20
 
 func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
+	received := time.Now()
 	user, ok := service.UserFromContext(r.Context())
 	if !ok {
 		Fail(w, "未登录或权限不足")
@@ -70,6 +72,8 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, imageTaskFormLimit)
 	}
+	input := &imageUpload{ReadCloser: r.Body, sent: &atomic.Int64{}}
+	r.Body = input
 	var info imageRequestInfo
 	body, contentType, endpoint, source, nodeID, sourceID, clientTaskID, prompt, channelID, feature, err := readCanvasTaskAIRequest(r, "/images/generations", &info)
 	if err != nil {
@@ -130,6 +134,7 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	info.trace = &imageTrace{received: received, prepared: time.Now(), inputBytes: input.sent.Load()}
 	task, created, err := service.CreateCanvasImageTask(service.CanvasImageTaskCreateInput{
 		UserID:          user.ID,
 		UserDisplayName: firstNonEmpty(user.DisplayName, user.Username),
@@ -159,6 +164,7 @@ func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 		Fail(w, "AI 接口请求失败")
 		return
 	}
+	info.trace.queued = time.Now()
 	OK(w, service.CanvasImageTaskResponse(task))
 	if !created {
 		attempt.Finish(false, false)
@@ -316,6 +322,10 @@ func GetCanvasAudioTask(w http.ResponseWriter, r *http.Request, id string) {
 const maxImageChannelSwitches = 1
 
 func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []byte, info imageRequestInfo, channel model.ModelChannel, attempt *service.ImageChannelAttempt) {
+	trace := info.trace
+	trace.started = time.Now()
+	trace.outcome = "interrupted"
+	defer trace.finish(&task, &info)
 	ctx, cleanup, err := service.CanvasTaskContext("image", task.UserID, task.ID)
 	if err != nil {
 		attempt.Finish(false, false)
@@ -395,7 +405,7 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 			activeAttempt.Finish(false, true)
 			activeAttempt = nil
 			recorder.refundImageFailure()
-			saveFailedCanvasImageTask(task, execErr.Error(), execErr.Error(), recorder.charged)
+			trace.saveFailedCanvasImageTask(task, execErr.Error(), execErr.Error(), recorder.charged)
 			return
 		}
 		responseDetail = fmt.Sprintf("响应大小：%d bytes；Content-Type：%s", len(payload), responseContentType)
@@ -407,7 +417,9 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 			translationInput, _ := service.ReadParameterTranslationInput(requestBody)
 			collectAll := translationInput != nil || allAIProtocolImageResults(task.Model)
 			var parseErr error
+			parseStart := time.Now()
 			imageURLs, mimeType, imageBytes, parseErr = imageURLsFromAIResponse(payload, responseContentType, collectAll, task.Endpoint == "/chat/completions")
+			trace.parse += time.Since(parseStart)
 			if parseErr == nil {
 				finalPayload = payload
 				break
@@ -418,9 +430,9 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 			activeAttempt = nil
 			if invalidJSON {
 				recorder.refundImageFailure()
-				saveFailedCanvasImageTask(task, "生图渠道返回的 JSON 无效或不完整", responseDetail, recorder.charged)
+				trace.saveFailedCanvasImageTask(task, "生图渠道返回的 JSON 无效或不完整", responseDetail, recorder.charged)
 			} else {
-				saveFailedCanvasImageTask(task, parseErr.Error(), responseDetail, true)
+				trace.saveFailedCanvasImageTask(task, parseErr.Error(), responseDetail, true)
 			}
 			return
 		}
@@ -434,7 +446,7 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 		if recorder.localFailed {
 			activeAttempt.Finish(false, false)
 			activeAttempt = nil
-			saveFailedCanvasImageTask(task, msg, msg, recorder.charged)
+			trace.saveFailedCanvasImageTask(task, msg, msg, recorder.charged)
 			return
 		}
 		chargedRecord := true
@@ -473,7 +485,7 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 			if switches > 0 {
 				msg += "（已切换备用渠道重试仍失败）"
 			}
-			saveFailedCanvasImageTask(task, msg, detail, chargedRecord)
+			trace.saveFailedCanvasImageTask(task, msg, detail, chargedRecord)
 			return
 		}
 	}
@@ -485,7 +497,7 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 			}
 			if err != nil {
 				recorder.refundImageFailure()
-				saveFailedCanvasImageTask(task, "局部编辑合成失败："+err.Error(), responseDetail, recorder.charged)
+				trace.saveFailedCanvasImageTask(task, "局部编辑合成失败："+err.Error(), responseDetail, recorder.charged)
 				return
 			}
 			imageURLs[i] = result
@@ -514,9 +526,13 @@ func runCanvasImageTask(task model.CanvasImageTask, user model.AuthUser, body []
 	task.ErrorDetail = ""
 	activeAttempt.Finish(true, false)
 	activeAttempt = nil
+	storeStart := time.Now()
+	trace.outcome = "completed"
 	if err := service.CompleteCanvasImageTask(ctx, task); err != nil {
+		trace.outcome = "store_error"
 		log.Printf("save completed image task failed: task=%q error=%T", task.ID, err)
 	}
+	trace.storage = time.Since(storeStart)
 }
 
 func isImageEditModelUnregistered(status int, _ error, payload []byte) bool {
@@ -675,6 +691,7 @@ func runCanvasAudioTask(task model.CanvasAudioTask, user model.AuthUser, body []
 type mediaTaskKey struct{}
 
 type imageRequestInfo struct {
+	trace                         *imageTrace
 	edit                          *service.ImageEditMask
 	model, size, quality, summary string
 	editOriginalKey, editMaskKey  string
@@ -739,7 +756,7 @@ func executeCanvasAIRequest(ctx context.Context, user model.AuthUser, endpoint s
 
 // saveFailedCanvasImageTask 记录失败任务；charged 表示这次上游是否真的扣了费，
 // 上游报错会退还算力点，记录里的扣点也要一起清掉。
-func saveFailedCanvasImageTask(task model.CanvasImageTask, message string, detail string, charged bool) {
+func (trace *imageTrace) saveFailedCanvasImageTask(task model.CanvasImageTask, message string, detail string, charged bool) {
 	task.Status = "failed"
 	task.ProgressNote = ""
 	task.CompletedAt = taskTime()
@@ -752,9 +769,13 @@ func saveFailedCanvasImageTask(task model.CanvasImageTask, message string, detai
 	if !charged && task.WorkflowRef == "" {
 		task.Credits = 0
 	}
+	storeStart := time.Now()
+	trace.outcome = "failed"
 	if _, err := service.SaveCanvasImageTask(task); err != nil {
+		trace.outcome = "store_error"
 		log.Printf("save failed image task: task=%q error=%T", task.ID, err)
 	}
+	trace.storage = time.Since(storeStart)
 }
 
 func saveFailedCanvasAudioTask(task model.CanvasAudioTask, message string, detail string, charged bool) {

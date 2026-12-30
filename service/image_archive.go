@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/maphash"
+	"image"
 	"io"
 	"log"
 	"net/http"
@@ -183,9 +185,20 @@ func loadArchiveSource(job model.ImageArchive) ([]byte, error) {
 	return validatedImage(bytes.NewReader(saved))
 }
 
+func LogImageTiming(fields map[string]any) {
+	data, err := json.Marshal(fields)
+	if err != nil {
+		log.Printf("image_timing encode_failed=%T", err)
+		return
+	}
+	log.Printf("image_timing %s", data)
+}
+
 func processImageArchive(job model.ImageArchive) {
+	started := time.Now()
 	job.Attempts++
 	data, err := archiveSource(job, 0)
+	sourced := time.Now()
 	var stageErr error
 	if err == nil {
 		stageErr = stageArchive(archivePath(job), data)
@@ -220,13 +233,26 @@ func processImageArchive(job model.ImageArchive) {
 		}
 		log.Printf("image archive %s task=%q position=%d attempt=%d reason=%s", job.Status, job.TaskID, job.Position, job.Attempts, job.Error)
 	}
-	if err := repository.FinishImageArchive(job, next); err != nil {
-		log.Printf("image archive finish failed: task=%q error=%T", job.TaskID, err)
+	finishErr := repository.FinishImageArchive(job, next)
+	if finishErr != nil {
+		log.Printf("image archive finish failed: task=%q error=%T", job.TaskID, finishErr)
 	} else if job.Status != "pending" {
 		if err := os.Remove(archivePath(job)); err != nil && !os.IsNotExist(err) {
 			log.Printf("image archive cleanup failed: task=%q error=%T", job.TaskID, err)
 		}
 	}
+	fields := map[string]any{
+		"event": "archive", "task_id": job.TaskID, "position": job.Position, "attempt": job.Attempts,
+		"status": job.Status, "finish_failed": finishErr != nil, "stage_failed": stageErr != nil,
+		"source_ms": sourced.Sub(started).Milliseconds(), "archive_store_ms": time.Since(sourced).Milliseconds(),
+	}
+	if len(data) > 0 {
+		fields["image_bytes"] = len(data)
+		if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+			fields["width"], fields["height"] = cfg.Width, cfg.Height
+		}
+	}
+	LogImageTiming(fields)
 }
 
 func persistImage(taskID, digest string, data []byte) (string, error) {

@@ -339,7 +339,9 @@ func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.
 	imageTask := logContext.MediaTask && (logContext.Endpoint == "/images/edits" || logContext.Endpoint == "/images/generations")
 	var response *http.Response
 	var err error
-	if imageTask {
+	if recorder, ok := w.(*canvasTaskRecorder); imageTask && ok && recorder.image != nil && recorder.image.trace != nil {
+		response, err = recorder.sendTracedImage(client, request, channel.ID, logContext)
+	} else if imageTask {
 		response, err = service.SendImageRequest(client, request)
 	} else {
 		response, err = client.Do(request)
