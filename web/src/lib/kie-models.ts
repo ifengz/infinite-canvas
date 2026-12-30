@@ -1,3 +1,5 @@
+export const DESKTOP_LAYERS = "gemini-desktop-layers";
+
 export const KIE_SEEDREAM_LAYER_DECOMPOSITION_MODEL = "seedream/5-pro-layer-decomposition";
 export const KIE_SEEDREAM_LAYER_DECOMPOSITION_FLASH_MODEL = "seedream/5-flash-layer-decomposition";
 

@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-import { isLayerDecompositionModel } from "@/lib/kie-models";
+import { DESKTOP_LAYERS, isLayerDecompositionModel } from "@/lib/kie-models";
 import { directAIProviderForProtocol, isWorkflowProtocol, miniMaxImageModels, type DirectAIProvider, type ModelChannelProtocol } from "@/lib/model-channel";
 import type { WorkflowRef, WorkflowSummary } from "@/lib/workflow-channel";
 import { apiGet } from "@/services/api/request";
@@ -269,7 +269,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
         videoModel: videoModels.includes(config.videoModel) ? config.videoModel : fallbackVideoModel,
         textModel: textModels.includes(config.textModel) ? config.textModel : fallbackTextModel || fallbackModel,
         audioModel: audioModels.includes(config.audioModel) ? config.audioModel : fallbackAudioModel,
-        layerModel: validDefault(modelChannel.defaultLayerModel, models) || "",
+        layerModel: modelChannel.defaultLayerModel === DESKTOP_LAYERS ? DESKTOP_LAYERS : validDefault(modelChannel.defaultLayerModel, models) || "",
         agentModel: validDefault(modelChannel.defaultAgentModel || "", textModels),
         agentFallbackModel: validDefault(modelChannel.defaultAgentFallbackModel || "", textModels),
         agentImageModel: validDefault(modelChannel.defaultAgentImageModel || "", imageModels),

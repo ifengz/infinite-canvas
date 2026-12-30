@@ -13,6 +13,7 @@ import type { WorkflowRef } from "@/lib/workflow-channel";
 import { useConfigStore } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { DESKTOP_LAYERS } from "@/lib/kie-models";
 import { getResizeSizeFor, useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
@@ -43,7 +44,7 @@ type CanvasNodeHoverToolbarProps = {
     onSplit: (node: CanvasNodeData) => void;
     onUpscale: (node: CanvasNodeData) => void;
     onSuperResolve: (node: CanvasNodeData) => void;
-    onDecomposeLayers: (node: CanvasNodeData) => void;
+    onDecomposeLayers: (node: CanvasNodeData, desktop?: boolean) => void;
     onAngle: (node: CanvasNodeData) => void;
     onLayout: (node: CanvasNodeData) => void;
     onViewImage: (node: CanvasNodeData) => void;
@@ -108,6 +109,9 @@ export function CanvasNodeHoverToolbar({
     const { toolbar: toolbarTheme } = canvasThemes[useThemeStore((state) => state.theme)];
     const comfyChannel = useConfigStore((state) => state.publicSettings?.modelChannel.channels.find((channel) => channel.protocol === "comfyui"));
     const localWorkflowToken = useUserStore((state) => Boolean(state.token));
+    const desktopEnabled = useConfigStore((state) => state.publicSettings?.modelChannel.defaultLayerModel === DESKTOP_LAYERS);
+    const allowRemote = useConfigStore((state) => state.publicSettings?.modelChannel.allowUserRemoteChannel);
+    const canUseDesktop = useUserStore((state) => desktopEnabled && (state.user?.role === "admin" || allowRemote));
     const localWorkflows = useMemo(() => (comfyChannel?.workflows || [])
         .filter((entry) => entry.enabled && entry.provider === "comfyui" && entry.capability === "image")
         .sort((first, second) => (first.sortOrder || 0) - (second.sortOrder || 0) || (first.shortName || first.title || first.workflowId).localeCompare(second.shortName || second.title || second.workflowId, "zh")), [comfyChannel]);
@@ -235,9 +239,15 @@ export function CanvasNodeHoverToolbar({
     // 第三行：本地排版按钮常驻，工作流按钮按宽度依次平铺，放不下的收进末尾「…」下拉。
     const localLabelWidth = viewportSize.width >= 260 ? 100 : 0;
     let localRemaining = Math.min(520, viewportSize.width - 16) - localLabelWidth - (isPanorama ? 0 : 76);
-    const visibleLocalWorkflows: typeof workflowItems = [];
-    const overflowLocalWorkflows: typeof workflowItems = [];
-    for (const entry of workflowItems) {
+    const localItems = workflowItems.map(({ key, label, title, workflow }) => ({
+        key, label, title, run: () => onRunLocalWorkflow?.(node, workflow),
+    }));
+    if (!isPanorama && canUseDesktop) {
+        localItems.splice(1, 0, { key: DESKTOP_LAYERS, label: "Gemini 拆图层", title: "Gemini 拆图层", run: () => onDecomposeLayers(node, true) });
+    }
+    const visibleLocalWorkflows: typeof localItems = [];
+    const overflowLocalWorkflows: typeof localItems = [];
+    for (const entry of localItems) {
         const width = 36 + entry.label.length * 12;
         if (width <= localRemaining) {
             visibleLocalWorkflows.push(entry);
@@ -246,8 +256,8 @@ export function CanvasNodeHoverToolbar({
             overflowLocalWorkflows.push(entry);
         }
     }
-    const localWorkflowButton = (entry: (typeof workflowItems)[number]) => (
-        <button key={entry.key} type="button" title={entry.title} aria-label={entry.title} className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 transition-colors hover:bg-current/5" style={{ color: toolbarTheme.localAccent }} onClick={() => onRunLocalWorkflow?.(node, entry.workflow)}>
+    const localWorkflowButton = (entry: (typeof localItems)[number]) => (
+        <button key={entry.key} type="button" title={entry.title} aria-label={entry.title} className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 transition-colors hover:bg-current/5" style={{ color: toolbarTheme.localAccent }} onClick={entry.run}>
             <Sparkles className="size-4" />{entry.label}
         </button>
     );
@@ -270,7 +280,7 @@ export function CanvasNodeHoverToolbar({
                             label: entry.label,
                             title: entry.title,
                             icon: <Sparkles className="size-4" style={{ color: toolbarTheme.localAccent }} />,
-                            onClick: () => onRunLocalWorkflow(node, entry.workflow),
+                            onClick: entry.run,
                         })),
                     }}
                 >

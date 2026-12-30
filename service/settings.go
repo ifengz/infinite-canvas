@@ -373,7 +373,7 @@ func normalizePublicSettingWithChannels(setting model.PublicSetting, channels []
 	setting.ModelChannel.DefaultVideoModel = repairDefaultModel(setting.ModelChannel.DefaultVideoModel, setting.ModelChannel.AvailableModels, isVideoModelName)
 	// 拆层模型没配、不是拆层模型或不在任何已启用渠道里时留空，由用户侧按渠道自动识别；不要像其它默认模型那样兜底挑一个不相关模型。
 	// 渠道列表为空时保留已设值，避免一次没读到渠道列表的保存把配置清空（同 repairDefaultModel）。
-	if setting.ModelChannel.DefaultLayerModel != "" {
+	if setting.ModelChannel.DefaultLayerModel != "" && setting.ModelChannel.DefaultLayerModel != DesktopLayers {
 		channelModels := enabledChannelModels(channels)
 		if !isLayerDecompositionModelName(setting.ModelChannel.DefaultLayerModel) || (len(channelModels) > 0 && len(filterEnabledModels([]string{setting.ModelChannel.DefaultLayerModel}, channelModels)) == 0) {
 			setting.ModelChannel.DefaultLayerModel = ""

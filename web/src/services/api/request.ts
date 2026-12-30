@@ -32,10 +32,11 @@ export async function apiGet<T>(url: string, params?: ApiParams, token?: string,
     });
 }
 
-export async function apiPost<T>(url: string, body?: unknown, token?: string) {
+export async function apiPost<T>(url: string, body?: unknown, token?: string, signal?: AbortSignal) {
     return apiRequest<T>({
         url,
         method: "POST",
+        signal,
         data: body ?? {},
         headers: {
             "Content-Type": "application/json",

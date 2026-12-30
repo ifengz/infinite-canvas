@@ -55,6 +55,7 @@ func New() *gin.Engine {
 	v1.GET("/tts/voices", gin.WrapF(handler.AITTSVoices))
 	v1.POST("/canvas/tasks/stop", gin.WrapF(handler.StopCanvasTask))
 	v1.POST("/canvas/image-tasks", gin.WrapF(handler.CreateCanvasImageTask))
+	v1.POST("/canvas/desktop-layers", gin.WrapF(handler.CreateDesktopLayers))
 	v1.GET("/canvas/image-tasks", gin.WrapF(handler.UserCanvasImageTasks))
 	v1.POST("/canvas/image-tasks/status", gin.WrapF(handler.BatchCanvasImageTasks))
 	v1.GET("/canvas/image-tasks/:id", func(c *gin.Context) {

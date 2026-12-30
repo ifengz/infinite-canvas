@@ -55,7 +55,7 @@ import { isGlmTtsModel } from "@/lib/audio-generation";
 import { isGrok2APITtsConfig } from "@/lib/grok-tts";
 import { isGeminiConfig, isGeminiTtsModel } from "@/lib/gemini";
 import { isMiniMaxTtsConfig } from "@/lib/minimax-tts";
-import { KIE_RECRAFT_UPSCALE_MODEL, isKIESeedreamLayerDecompositionModel, isLayerDecompositionModel, isNanoBanana3Model } from "@/lib/kie-models";
+import { DESKTOP_LAYERS, KIE_RECRAFT_UPSCALE_MODEL, isKIESeedreamLayerDecompositionModel, isLayerDecompositionModel, isNanoBanana3Model } from "@/lib/kie-models";
 import { IMAGE_MASK_EDIT_PROMPT_PREFIX, hasStrongLocalEditIntent } from "@/lib/image-reference-prompt";
 import { NODE_DEFAULT_SIZE, getNodeSpec } from "../constants";
 import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-connections";
@@ -635,6 +635,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const nodeTaskRunsRef = useRef(new Map<string, CanvasNodeTaskRun>());
     const pollingVideoNodeIdsRef = useRef(new Map<string, AbortController>());
     const pollingImageNodeIdsRef = useRef(new Map<string, AbortController>());
+    const desktopPollFailures = useRef(new Map<string, number>());
     const archiveRepairAtRef = useRef(new Map<string, number>());
     const pollingAudioNodeIdsRef = useRef(new Map<string, AbortController>());
 
@@ -689,7 +690,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         try {
             if (run.backend && kind !== "text") {
                 if (kind !== "video" || run.backend === "workflow") await run.submission?.catch(() => undefined);
-                const result = await stopCanvasTask(kind, id, run.backend === "workflow");
+                const stopSignal = node.metadata?.model === DESKTOP_LAYERS ? AbortSignal.timeout(15000) : undefined;
+                const result = await stopCanvasTask(kind, id, run.backend === "workflow", "canvas", stopSignal);
                 if (!result.stopped) {
                     updateTaskNodes((prev) => prev.map((item) =>
                         ((item.id === nodeId && item.metadata?.clientTaskId === id)
@@ -1036,17 +1038,38 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 const workflowToken = node.metadata.workflowRef ? useUserStore.getState().token : "";
                 const controller = new AbortController();
                 pollingImageNodeIdsRef.current.set(node.id, controller);
+                const desktop = node.metadata.model === DESKTOP_LAYERS;
+                const taskId = node.metadata.imageTaskId;
+                const signal = desktop ? AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]) : controller.signal;
                 void (node.metadata.workflowRef
                     ? getWorkflowTask(workflowToken, node.metadata.imageTaskId, controller.signal).then((task) => workflowImageTask(task, workflowToken))
-                    : pollCanvasImageTaskStatus(node.metadata.imageTaskId, controller.signal))
+                    : pollCanvasImageTaskStatus(taskId, signal))
                     .then((result) => {
                         if (controller.signal.aborted) return;
+                        if (desktop) {
+                            if (result.id !== taskId || result.node_id !== node.id || result.source_id !== projectId || result.model !== DESKTOP_LAYERS || !result.status) throw new Error("拆层任务不匹配");
+                            if (["processing", "queued"].includes(result.status) && Date.now() - (node.metadata?.startedAt || Date.now()) > 20 * 60000) throw new Error("拆层已超时");
+                            desktopPollFailures.current.delete(taskId);
+                        }
                         const task = rememberNodeTask(node.metadata?.clientTaskId ? node.id : node.metadata?.primaryImageId || node.id, node.metadata?.clientTaskId || node.metadata?.imageTaskId, result);
                         if (!node.metadata?.isBatchRoot && !isNodeTaskActive(node.id, node.metadata?.clientTaskId)) return;
                         setPolledNodes((prev) => applyCanvasImageTaskUpdate(prev, node.id, task, node.metadata?.startedAt || Date.now(), { width: node.width, height: node.height }, node.metadata?.clientTaskId));
                         setConnections((prev) => node.metadata?.isBatchRoot || isNodeTaskActive(node.id, node.metadata?.clientTaskId) ? applyCanvasImageTaskConnections(prev, node.id, task, node.metadata?.batchRootId) : prev);
                     })
-                    .catch(() => undefined)
+                    .catch(() => {
+                        if (!desktop || controller.signal.aborted || !isNodeTaskActive(node.id, taskId)) return;
+                        const since = desktopPollFailures.current.get(taskId) ?? Date.now();
+                        const expired = Date.now() - since >= 45000;
+                        if (expired) desktopPollFailures.current.delete(taskId);
+                        else desktopPollFailures.current.set(taskId, since);
+                        setPolledNodes(items => items.map(item => {
+                            if (item.id !== node.id || item.metadata?.imageTaskId !== taskId || item.metadata.status !== NODE_STATUS_LOADING) return item;
+                            const change = expired
+                                ? { status: NODE_STATUS_ERROR, errorDetails: "无法确认拆层结果，请检查网络后重试，系统会先查询原任务" }
+                                : { queued: false, progressNote: "暂时无法读取拆层进度，正在重新连接（最多 45 秒）" };
+                            return { ...item, metadata: { ...item.metadata, ...change } };
+                        }));
+                    })
                     .finally(() => {
                         pollingImageNodeIdsRef.current.delete(node.id);
                     });
@@ -3679,19 +3702,20 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     );
 
     const decomposeImageNodeLayers = useCallback(
-        async (node: CanvasNodeData) => {
+        async (node: CanvasNodeData, desktop = false) => {
             if (!node.metadata?.content) return;
             // 后台「拆图层」下拉选中的模型优先；没配则按渠道自动识别拆层模型（兼容 NB3 / Seedream 拆层版 / Qwen）
             const channels = [...effectiveConfig.publicChannels, ...effectiveConfig.localChannels];
             const configured = effectiveConfig.layerModel;
             const autoModel = channels.map((channel) => channel.models?.find(isLayerDecompositionModel)).find(Boolean);
-            const model = (configured && channels.some((channel) => channel.models?.includes(configured)) ? configured : autoModel) || "";
-            const channelId = model ? channels.find((channel) => channel.models?.includes(model))?.id : undefined;
+            const useConfigured = configured && configured !== DESKTOP_LAYERS && channels.some(channel => channel.models?.includes(configured));
+            const model = desktop ? DESKTOP_LAYERS : useConfigured ? configured : autoModel || "";
+            const channelId = desktop ? DESKTOP_LAYERS : channels.find(channel => channel.models?.includes(model))?.id;
             if (!channelId) {
                 message.error("没有可用的拆层模型，请先在后台为渠道添加拆层模型（如 gemini-nano-banana-3），或在设置里指定拆图层模型");
                 return;
             }
-            const prompt = buildLayerDecompositionPrompt();
+            const prompt = desktop ? "按原图位置拆分为背景、中景和主体三个图层" : buildLayerDecompositionPrompt();
             const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), model, ...(isNanoBanana3Model(model) ? { apiMode: "chat" } : {}), activeChannelId: channelId, imageChannelId: channelId, count: "1", quality: "auto", size: "auto" };
             const childId = nanoid();
             const clientTaskId = `client_image_task_${nanoid()}`;
@@ -3714,6 +3738,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
             setSelectedNodeIds(new Set([childId]));
             setSelectedConnectionId(null);
+            if (desktop) {
+                const k = Math.min(useCanvasStageStore.getState().viewport.k, size.width * 0.8 / childNode.width, size.height * 0.62 / childNode.height);
+                setViewport({ x: size.width / 2 - (childNode.position.x + childNode.width / 2) * k, y: size.height / 2 - (childNode.position.y + childNode.height / 2) * k, k });
+            }
             try {
                 const task = await submitNodeTask(childId, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, [reference], { signal, onServerTask, nodeId: childId, sourceId: projectId, clientTaskId, layerDecomposition: true, feature: "拆图层" }));
                 if (!isNodeTaskActive(childId, clientTaskId)) return;
@@ -3727,7 +3755,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 if (runningRequestRef.current === runningRequest) setRunningNodeId(null);
             }
         },
-        [effectiveConfig, isNodeTaskActive, message, projectId, submitNodeTask],
+        [effectiveConfig, isNodeTaskActive, message, projectId, setViewport, size.height, size.width, submitNodeTask],
     );
 
     const updateNodeLayers = useCallback((nodeId: string, update: (layers: CanvasNodeLayer[]) => CanvasNodeLayer[]) => {
@@ -5626,7 +5654,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const previousId = node.metadata?.imageTaskId || node.metadata?.clientTaskId;
             let retryId: string | undefined;
             if (isCanvasImageNodeType(node.type) && node.metadata?.status === NODE_STATUS_ERROR && previousId && !retryWorkflowRef && !node.metadata.isBatchRoot) {
-                const [prior] = await batchCanvasImageTaskStatus(effectiveConfig, [previousId]);
+                const retrySignal = node.metadata.model === DESKTOP_LAYERS ? AbortSignal.timeout(20000) : undefined;
+                const [prior] = await batchCanvasImageTaskStatus(effectiveConfig, [previousId], retrySignal);
                 const current = nodesRef.current.find(item => item.id === node.id)?.metadata;
                 if (current?.status !== NODE_STATUS_ERROR || current.clientTaskId !== node.metadata.clientTaskId || current.imageTaskId !== node.metadata.imageTaskId) return;
                 if (prior && (prior.id !== previousId || prior.node_id !== node.id || prior.source_id !== projectId || prior.source !== "canvas" || !prior.status)) {
@@ -5663,7 +5692,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 message.warning("当前视频模型不支持绑定的首尾帧，请切换模型");
                 return;
             }
-            if (!retryWorkflowRef && (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model))) {
+            if (!retryWorkflowRef && generationConfig.model !== DESKTOP_LAYERS && (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model))) {
                 openConfigDialog(true);
                 return;
             }
@@ -6536,7 +6565,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onSplit={(node) => setSplitNodeId(node.id)}
                     onUpscale={(node) => setUpscaleNodeId(node.id)}
                     onSuperResolve={(node) => void superResolveImageNode(node)}
-                    onDecomposeLayers={(node) => void decomposeImageNodeLayers(node)}
+                    onDecomposeLayers={decomposeImageNodeLayers}
                     onAngle={(node) => setAngleNodeId(node.id)}
                     onLayout={(node) => setLayoutNodeId(node.id)}
                     onViewImage={viewNodeImage}

@@ -12,7 +12,7 @@ import { ComfyUISettingsPanel } from "@/app/(admin)/admin/settings/components/co
 import { videoResolutionOptions } from "@/components/video-settings-panel";
 import type { WorkflowChannelSettings } from "@/components/workflow/workflow-channel-pane";
 import { useAutoDLWorkflowNames } from "@/hooks/use-autodl-workflow";
-import { isLayerDecompositionModel } from "@/lib/kie-models";
+import { DESKTOP_LAYERS, isLayerDecompositionModel } from "@/lib/kie-models";
 import { isWorkflowProtocol, modelChannelApiKeyUrls, modelChannelDefaultBaseUrls, modelChannelProtocolOptions } from "@/lib/model-channel";
 import { startTokenDanceOAuth } from "@/lib/tokendance-oauth";
 import { fetchAdminSettings, fetchChannelModels, measureAdminStorageProvider, saveAdminSettings, saveModelCapabilities, testChannelModel, type AdminModelChannel, type AdminModelCost, type AdminSettings, type AdminStorageProvider } from "@/services/api/admin";
@@ -148,7 +148,7 @@ export default function AdminSettingsPage() {
     // 默认模型下拉同时列进渠道里已有的模型：还没发布任何可用模型时也能先把默认值设好。
     const defaultModelOptions = useMemo(() => uniqueModels([...publicModels, ...channelModels]), [channelModels, publicModels]);
     // 拆图层下拉只列识别为拆层的模型，避免选到普通生图模型
-    const layerModelOptions = useMemo(() => defaultModelOptions.filter(isLayerDecompositionModel), [defaultModelOptions]);
+    const layerModelOptions = useMemo(() => [...defaultModelOptions.filter(isLayerDecompositionModel), DESKTOP_LAYERS], [defaultModelOptions]);
     // 助手、提示词优化、音频下拉与后端启用普通渠道候选一致（过滤停用渠道，避免选中后被后端清空）。
     const enabledNormalChannels = useMemo(() => channels.filter((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol)), [channels]);
     const textDefaultOptions = useMemo(() => filterChannelModelsByCapability(enabledNormalChannels, "text", publicModels.length ? publicModels : undefined), [enabledNormalChannels, publicModels]);
@@ -156,6 +156,7 @@ export default function AdminSettingsPage() {
     const audioDefaultOptions = useMemo(() => filterChannelModelsByCapability(enabledNormalChannels, "audio", publicModels.length ? publicModels : undefined), [enabledNormalChannels, publicModels]);
     // 默认模型下拉带上来源渠道名，避免同名模型分不清是哪家渠道提供的。
     const modelSourceLabel = (model: string) => {
+        if (model === DESKTOP_LAYERS) return "Gemini Desktop · 后端所在的 Windows 电脑";
         const source = channels.find((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol) && (channel.models || []).includes(model));
         const label = publicModelLabel(model);
         return source?.name ? `${label} · ${source.name}` : label;

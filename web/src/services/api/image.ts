@@ -6,7 +6,7 @@ import { dataUrlToFile, detectedImageMime, imageMime, readImageMeta } from "@/li
 import { hasTransparentPixels } from "@/app/(user)/canvas/utils/canvas-pixel-geometry";
 import { IMAGE_MASK_EDIT_PROMPT_PREFIX, IMAGE_NATIVE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
 import { objectId, repairedImageURLs, taskImageURLs } from "@/app/(user)/canvas/utils/canvas-archive-repair";
-import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
+import { DESKTOP_LAYERS, isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
 import { isMimoChannel, mimoModels } from "@/lib/mimo-tts";
 import { isMiniMaxOfficialBaseUrl, miniMaxImageModels, modelChannelAttributionHeaders, modelChannelDefaultBaseUrls } from "@/lib/model-channel";
 import { dataUrlToGeminiInlineData, geminiActionUrl, geminiDirectHeaders, geminiErrorMessage, isGeminiConfig, normalizeGeminiBaseUrl } from "@/lib/gemini";
@@ -1265,6 +1265,27 @@ async function flattenReferenceOnWhite(ref: ReferenceImage): Promise<ReferenceIm
 }
 
 export async function createCanvasImageTask(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[], options: CanvasImageTaskOptions = {}): Promise<CanvasImageTask> {
+    if (config.model === DESKTOP_LAYERS) {
+        const token = useUserStore.getState().token;
+        if (!token || !options.layerDecomposition || references.length !== 1 || !options.sourceId || !options.nodeId || !options.clientTaskId) {
+            throw new Error("Gemini Desktop 需要登录并选择一张画布图片拆层");
+        }
+        const query = new URLSearchParams({ project: options.sourceId, node: options.nodeId, task: options.clientTaskId });
+        const signal = AbortSignal.any([AbortSignal.timeout(45000), ...(options.signal ? [options.signal] : [])]);
+        const image = await Promise.race([imageToDataUrl(references[0]), new Promise<never>((_, reject) => {
+            signal.addEventListener("abort", () => reject(new Error("读取图片超时或已停止")), { once: true });
+        })]);
+        signal.throwIfAborted();
+        options.onServerTask?.();
+        const response = await fetch(`/api/v1/canvas/desktop-layers?${query}`, {
+            method: "POST", signal, headers: { Authorization: `Bearer ${token}` },
+            body: dataUrlToFile({ ...references[0], dataUrl: image }),
+        });
+        if (!response.ok) throw new Error("Gemini 拆层提交失败，请检查连接后重试");
+        const payload = await response.json();
+        if (payload.code !== 0 || payload.data?.id !== options.clientTaskId) throw new Error(payload.msg || "拆层任务返回异常");
+        return syncCanvasImageTask(payload.data);
+    }
     for (const match of prompt.matchAll(/@图片([0-9]+)/g)) {
         const index = Number(match[1]);
         if (index < 1 || index > references.length) {
@@ -1883,11 +1904,12 @@ export async function listCanvasImageTasks(config: AiConfig, sources: Array<"ima
     return payload.data;
 }
 
-export async function batchCanvasImageTaskStatus(config: AiConfig, ids: string[]) {
+export async function batchCanvasImageTaskStatus(config: AiConfig, ids: string[], signal?: AbortSignal) {
     const taskIds = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
     if (!usesAccountProxy(config) || !taskIds.length) return [];
     const response = await fetch("/api/v1/canvas/image-tasks/status", {
         method: "POST",
+        signal,
         headers: aiHeaders(config, "application/json"),
         body: JSON.stringify({ ids: taskIds }),
     });

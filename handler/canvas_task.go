@@ -58,6 +58,26 @@ func StopCanvasTask(w http.ResponseWriter, r *http.Request) {
 
 const imageTaskFormLimit = 96 << 20
 
+func CreateDesktopLayers(w http.ResponseWriter, r *http.Request) {
+	user, ok := service.UserFromContext(r.Context())
+	if !ok {
+		Fail(w, "请登录后再拆层")
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 24<<20))
+	if err != nil {
+		Fail(w, "原图上传失败，请检查网络和 24 MB 大小限制")
+		return
+	}
+	q := r.URL.Query()
+	task, err := service.CreateDesktopLayers(user, q.Get("project"), q.Get("node"), q.Get("task"), data)
+	if err != nil {
+		Fail(w, err.Error())
+		return
+	}
+	OK(w, service.CanvasImageTaskResponse(task))
+}
+
 func CreateCanvasImageTask(w http.ResponseWriter, r *http.Request) {
 	received := time.Now()
 	user, ok := service.UserFromContext(r.Context())
