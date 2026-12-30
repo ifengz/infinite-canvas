@@ -1,8 +1,10 @@
 param([string]$Format)
 $ErrorActionPreference='Stop'
+$script:lastBeat=[datetime]::MinValue
 function Write-Stage($progress,$label){
     $script:percent=$progress
     $script:note=$label
+    $script:lastBeat=Get-Date
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'status'),"$progress|$label")
 }
 try {
@@ -12,7 +14,11 @@ try {
     if($win.Count -ne 1){throw 'Expected one Gemini window'}
     $win=$win[0]
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($win.MainWindowHandle)
-    function elements($base=$root){$base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)}
+    function elements($base=$root){
+        # 全树扫描很慢，复用当前阶段文案刷新心跳，避免下载核对菜单时被误判 35 秒无响应。
+        if(((Get-Date)-$script:lastBeat).TotalSeconds -ge 5){Write-Stage $script:percent $script:note}
+        $base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+    }
     $ErrorActionPreference='Stop'
     if($win.Path -notlike "$env:LOCALAPPDATA\Google\Gemini\*\Gemini.exe"){throw 'Wrong app'}
     function Find-Control($name,$base=$root){

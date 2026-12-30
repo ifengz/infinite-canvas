@@ -1056,8 +1056,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         setPolledNodes((prev) => applyCanvasImageTaskUpdate(prev, node.id, task, node.metadata?.startedAt || Date.now(), { width: node.width, height: node.height }, node.metadata?.clientTaskId));
                         setConnections((prev) => node.metadata?.isBatchRoot || isNodeTaskActive(node.id, node.metadata?.clientTaskId) ? applyCanvasImageTaskConnections(prev, node.id, task, node.metadata?.batchRootId) : prev);
                     })
-                    .catch(() => {
+                    .catch((error) => {
                         if (!desktop || controller.signal.aborted || !isNodeTaskActive(node.id, taskId)) return;
+                        if (error instanceof Error && error.message === "拆层已超时") {
+                            desktopPollFailures.current.delete(taskId);
+                            setPolledNodes(items => items.map(item => item.id === node.id && item.metadata?.imageTaskId === taskId && item.metadata.status === NODE_STATUS_LOADING
+                                ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: "拆层超过 20 分钟未完成，请检查后重试" } }
+                                : item));
+                            return;
+                        }
                         const since = desktopPollFailures.current.get(taskId) ?? Date.now();
                         const expired = Date.now() - since >= 45000;
                         if (expired) desktopPollFailures.current.delete(taskId);
