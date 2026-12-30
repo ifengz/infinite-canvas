@@ -125,7 +125,7 @@ export default function AdminSettingsPage() {
     const [testResults, setTestResults] = useState<Record<string, { status: "success" | "error"; duration?: string; message: string }>>({});
     const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
-    const [settingsLoaded, setSettingsLoaded] = useState(false);
+    const [baseline, setBaseline] = useState<Awaited<ReturnType<typeof fetchAdminSettings>> | null>(null);
     const [isSaving, setIsSaving] = useState(false);
     const [measuringProviderIndex, setMeasuringProviderIndex] = useState<number | null>(null);
     const [modelCosts, setModelCosts] = useState<AdminModelCost[]>([]);
@@ -170,21 +170,27 @@ export default function AdminSettingsPage() {
     const activeJsonText = jsonText[activeTab];
     const jsonError = activeMode === "json" ? getJsonError(activeJsonText) : "";
 
+    function applySettings(snapshot: Awaited<ReturnType<typeof fetchAdminSettings>>, savedChannels?: AdminModelChannel[]) {
+        const normalized = normalizeSettings(snapshot);
+        const data = savedChannels ? mergeChannelApiKeys(savedChannels, normalized) : normalized;
+        setBaseline({ ...structuredClone(data), publicVersion: snapshot.publicVersion, privateVersion: snapshot.privateVersion });
+        form.setFieldsValue(data);
+        setChannels(data.private.channels);
+        setModelCosts(data.public.modelChannel.modelCosts);
+        if (savedChannels) rememberKnownModels(data);
+        else setKnownModels(collectKnownModels(data));
+        setJsonText({
+            public: JSON.stringify(data.public, null, 2),
+            private: JSON.stringify(data.private, null, 2),
+            comfyui: JSON.stringify(data.private.comfyui, null, 2),
+        });
+    }
+
     const loadSettings = async () => {
         if (!token) return;
         setIsLoading(true);
         try {
-            const data = normalizeSettings(await fetchAdminSettings(token));
-            form.setFieldsValue(data);
-            setChannels(data.private.channels);
-            setModelCosts(data.public.modelChannel.modelCosts);
-            setKnownModels(collectKnownModels(data));
-            setJsonText({
-                public: JSON.stringify(data.public, null, 2),
-                private: JSON.stringify(data.private, null, 2),
-                comfyui: JSON.stringify(data.private.comfyui, null, 2),
-            });
-            setSettingsLoaded(true);
+            applySettings(await fetchAdminSettings(token));
         } catch (error) {
             message.error(error instanceof Error ? error.message : "读取设置失败");
         } finally {
@@ -237,36 +243,63 @@ export default function AdminSettingsPage() {
         setActiveTab(nextTab);
     };
 
-    const saveSettings = async () => {
-        if (!token) return;
-        // 没读到服务端设置就保存，会把整份公开配置覆盖成空，直接拦住。
-        if (!settingsLoaded) {
+    const saveSettings = async (nextChannels?: AdminModelChannel[]) => {
+        if (!token || isSaving || isLoading) return false;
+        if (!baseline) {
             message.error("设置还没读取成功，请刷新页面后再保存");
-            return;
+            return false;
         }
-        const values = await collectSettings(form, editorMode, jsonText, message);
-        if (!values) {
-            return;
-        }
+        const values = nextChannels ? baseline : await collectSettings(form, editorMode, jsonText, message);
+        if (!values) return false;
+        // 只提交本页改过的部分。渠道变更后的模型交集由服务端基于最新公开配置计算。
+        const publicChanged = !nextChannels && JSON.stringify(values.public) !== JSON.stringify(baseline.public);
+        const privateChanged = !nextChannels && JSON.stringify(values.private) !== JSON.stringify(baseline.private);
         setIsSaving(true);
         try {
-            const saved = normalizeSettings(await saveAdminSettings(token, values));
+            if (!nextChannels && !publicChanged && !privateChanged) {
+                message.info("配置没有变化");
+                return true;
+            }
+            const saved = await saveAdminSettings(token, {
+                publicVersion: baseline.publicVersion,
+                privateVersion: baseline.privateVersion,
+                channels: nextChannels,
+                public: publicChanged ? values.public : undefined,
+                private: privateChanged ? values.private : undefined,
+            });
             clearImageStorageConfigCache();
             clearMediaStorageConfigCache();
-            const merged = mergeChannelApiKeys(values.private.channels, saved);
-            form.setFieldsValue(merged);
-            setChannels(merged.private.channels);
-            setModelCosts(merged.public.modelChannel.modelCosts);
-            rememberKnownModels(merged);
-            setJsonText({
-                public: JSON.stringify(merged.public, null, 2),
-                private: JSON.stringify(merged.private, null, 2),
-                comfyui: JSON.stringify(merged.private.comfyui, null, 2),
-            });
-            await useConfigStore.getState().loadPublicSettings().catch(() => undefined);
-            message.success("已保存");
+            if (nextChannels) {
+                const data = mergeChannelApiKeys(nextChannels, normalizeSettings(saved));
+                const publicDraft = editorMode.public === "json"
+                    ? jsonText.public !== JSON.stringify(baseline.public, null, 2)
+                    : JSON.stringify(normalizePublicSetting(form.getFieldValue("public"))) !== JSON.stringify(baseline.public);
+                // 保留其他页签的草稿及其原版本，避免把旧草稿标为最新。
+                const next = { ...baseline, private: data.private, privateVersion: saved.privateVersion };
+                form.setFieldValue(["private", "channels"], data.private.channels);
+                setChannels(data.private.channels);
+                rememberKnownModels(data);
+                if (!publicDraft) {
+                    next.public = data.public;
+                    next.publicVersion = saved.publicVersion;
+                    form.setFieldValue("public", data.public);
+                    setModelCosts(data.public.modelChannel.modelCosts);
+                    setJsonText(current => ({ ...current, public: JSON.stringify(data.public, null, 2) }));
+                }
+                setBaseline(structuredClone(next));
+            } else {
+                applySettings(saved, privateChanged ? values.private.channels : undefined);
+            }
+            try {
+                await useConfigStore.getState().loadPublicSettings();
+                message.success("已保存");
+            } catch {
+                message.warning("已保存，公开配置刷新失败，请刷新页面后查看");
+            }
+            return true;
         } catch (error) {
             message.error(error instanceof Error ? error.message : "保存失败");
+            return false;
         } finally {
             setIsSaving(false);
         }
@@ -347,8 +380,7 @@ export default function AdminSettingsPage() {
         const nextChannels = [...channels];
         if (editingChannelIndex === null) nextChannels.push(channel);
         else nextChannels[editingChannelIndex] = channel;
-        await persistChannels(nextChannels);
-        closeChannelDrawer();
+        if (await saveSettings(nextChannels)) closeChannelDrawer();
     };
 
     const fetchChannelModelList = async () => {
@@ -439,38 +471,16 @@ export default function AdminSettingsPage() {
         form.setFieldValue(["private", "channels"], next);
         setModelDrawer(null);
         try {
+            const latest = await fetchAdminSettings(token);
+            const expected = baseline && { ...baseline.private, channels: next };
+            if (baseline && expected && JSON.stringify(normalizePrivateSetting(latest.private)) === JSON.stringify(expected)) {
+                setBaseline({ ...baseline, private: structuredClone(expected), privateVersion: latest.privateVersion });
+            }
             await useConfigStore.getState().loadPublicSettings();
             message.success("模型分类已保存");
         } catch {
             message.warning("模型分类已保存，公开配置刷新失败，请刷新页面后查看");
         }
-    }
-
-    async function persistChannels(nextChannels: AdminModelChannel[]) {
-        if (!token) throw new Error("请先登录");
-        const values = normalizeSettings(form.getFieldsValue(true) as AdminSettings);
-        const nextChannelModels = collectChannelModels(nextChannels);
-        const nextChannelWorkflows = collectChannelWorkflows(nextChannels, form.getFieldValue(["private", "comfyui", "workflows"]) || []);
-        const nextSettings = normalizeSettings({
-            ...values,
-            public: { ...values.public, modelChannel: { ...values.public.modelChannel, availableModels: filterModels(values.public.modelChannel.availableModels, nextChannelModels), availableWorkflows: filterModels(values.public.modelChannel.availableWorkflows, nextChannelWorkflows.map((item) => item.value)) } },
-            private: { ...values.private, channels: nextChannels },
-        });
-        const saved = normalizeSettings(await saveAdminSettings(token, nextSettings));
-        clearImageStorageConfigCache();
-        clearMediaStorageConfigCache();
-        const merged = mergeChannelApiKeys(nextChannels, saved);
-        setChannels(merged.private.channels);
-        setModelCosts(merged.public.modelChannel.modelCosts);
-        rememberKnownModels(merged);
-        form.setFieldsValue(merged);
-        setJsonText({
-            public: JSON.stringify(merged.public, null, 2),
-            private: JSON.stringify(merged.private, null, 2),
-            comfyui: JSON.stringify(merged.private.comfyui, null, 2),
-        });
-        await useConfigStore.getState().loadPublicSettings().catch(() => undefined);
-        message.success("已保存");
     }
 
     async function measureStorageProviderAt(index: number) {
@@ -479,9 +489,7 @@ export default function AdminSettingsPage() {
         setMeasuringProviderIndex(index);
         try {
             const result = await measureAdminStorageProvider(token, { index, provider });
-            const next = normalizeSettings(await fetchAdminSettings(token));
-            form.setFieldsValue(next);
-            setJsonText({ public: JSON.stringify(next.public, null, 2), private: JSON.stringify(next.private, null, 2), comfyui: JSON.stringify(next.private.comfyui, null, 2) });
+            applySettings(await fetchAdminSettings(token));
             message.success(`容量统计完成：${formatStorageBytes(result.bytes)}${result.overLimit ? "，已达到上限并禁用" : ""}`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "容量统计失败");
@@ -564,7 +572,7 @@ export default function AdminSettingsPage() {
                                             <Typography.Text type="secondary" className="min-w-0 !text-xs !leading-[18px]">按使用场景分组，下方小字标明每项控制画布哪个位置。基础默认主要对未自行选择模型的用户生效；提示词优化与 AI 设计师对使用云端渠道的用户生效。</Typography.Text>
                                         </div>
                                         {defaultModelOptions.length === 0 ? (
-                                            <Typography.Paragraph type="warning">{settingsLoaded ? "暂无可选模型，请在私有配置中启用渠道并选择模型。" : isLoading ? "正在读取设置…" : "设置未读取成功，请刷新或重新登录。"}</Typography.Paragraph>
+                                            <Typography.Paragraph type="warning">{baseline ? "暂无可选模型，请在私有配置中启用渠道并选择模型。" : isLoading ? "正在读取设置…" : "设置未读取成功，请刷新或重新登录。"}</Typography.Paragraph>
                                         ) : null}
                                         {[
                                             {
@@ -875,7 +883,7 @@ export default function AdminSettingsPage() {
                                                         onClick={() => {
                                                             const nextChannels = [...channels];
                                                             nextChannels.splice(item._index, 1);
-                                                            void persistChannels(nextChannels);
+                                                            void saveSettings(nextChannels);
                                                         }}
                                                     />
                                                 </Space>
@@ -1184,7 +1192,7 @@ export default function AdminSettingsPage() {
                     extra={
                         <Space>
                             <Button onClick={closeChannelDrawer}>取消</Button>
-                            <Button type="primary" disabled={isLoading} onClick={() => void saveChannel()}>
+                            <Button type="primary" disabled={isLoading} loading={isSaving} onClick={() => void saveChannel()}>
                                 保存
                             </Button>
                         </Space>

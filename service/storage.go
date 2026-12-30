@@ -454,7 +454,8 @@ func MeasureAdminStorageProvider(index int, providerInput *model.StorageProvider
 	if index < 0 || index >= len(storage.Providers) {
 		return StorageCapacityResult{}, errors.New("对象存储配置不存在")
 	}
-	provider := storage.Providers[index]
+	before := storage.Providers[index]
+	provider := before
 	if providerInput != nil {
 		provider = normalizeStorageProvider(*providerInput)
 		provider.SecretAccessKey = storage.Providers[index].SecretAccessKey
@@ -481,12 +482,23 @@ func MeasureAdminStorageProvider(index int, providerInput *model.StorageProvider
 	if provider.CapacityExceeded {
 		provider.Enabled = false
 	}
-	storage.Providers[index] = provider
-	settings.Private.Storage = storage
-	if _, err := repository.SaveSettings(settings, now()); err != nil {
+	if err := saveMeasuredProvider(index, before, provider, limit); err != nil {
 		return StorageCapacityResult{}, err
 	}
 	return StorageCapacityResult{Bytes: bytes, LimitBytes: limit, OverLimit: provider.CapacityExceeded, CheckedAt: checkedAt, ProviderName: provider.Name}, nil
+}
+
+// 容量查询在事务外执行，期间修改或重排过的存储配置不能被旧结果覆盖。
+func saveMeasuredProvider(index int, before, measured model.StorageProvider, limit int64) error {
+	return repository.UpdatePrivateSetting(now(), func(current *model.PrivateSetting) (bool, error) {
+		storage := normalizePrivateStorageSetting(current.Storage)
+		if index >= len(storage.Providers) || storage.Providers[index] != before || storage.CapacityLimitBytes != limit {
+			return false, safeMessageError{"存储配置已更新，请刷新后重新统计"}
+		}
+		storage.Providers[index] = measured
+		current.Storage = storage
+		return true, nil
+	})
 }
 
 // MeasureAllEnabledStorageProviders 统计所有启用的存储提供商的容量。
@@ -498,7 +510,6 @@ func MeasureAllEnabledStorageProviders() {
 	}
 	settings = normalizeSettings(settings)
 	storage := settings.Private.Storage
-	changed := false
 	for i, provider := range storage.Providers {
 		if !provider.Enabled {
 			continue
@@ -514,12 +525,7 @@ func MeasureAllEnabledStorageProviders() {
 		if provider.CapacityExceeded {
 			provider.Enabled = false
 		}
-		storage.Providers[i] = provider
-		changed = true
-	}
-	if changed {
-		settings.Private.Storage = storage
-		if _, err := repository.SaveSettings(settings, now()); err != nil {
+		if err := saveMeasuredProvider(i, storage.Providers[i], provider, storage.CapacityLimitBytes); err != nil {
 			log.Printf("storage capacity settings save failed err=%v", err)
 		}
 	}

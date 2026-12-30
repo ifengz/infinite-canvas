@@ -545,12 +545,15 @@ export type AdminSettings = {
     private: AdminPrivateSettings;
 };
 
+type SettingsVersions = { publicVersion: string; privateVersion: string };
+
 export async function fetchAdminSettings(token: string) {
-    return apiGet<AdminSettings>("/api/admin/settings", undefined, token);
+    return apiGet<AdminSettings & SettingsVersions>("/api/admin/settings", undefined, token);
 }
 
-export async function saveAdminSettings(token: string, settings: AdminSettings) {
-    return apiPost<AdminSettings>("/api/admin/settings", settings, token);
+export async function saveAdminSettings(token: string, settings: Partial<AdminSettings> & SettingsVersions & { channels?: AdminModelChannel[] }) {
+    if (!settings.publicVersion || !settings.privateVersion) throw new Error("缺少配置版本，请刷新页面后重试");
+    return apiPost<AdminSettings & SettingsVersions>("/api/admin/settings", settings, token);
 }
 
 export async function listComfyUIWorkflows(token: string, url?: string) {

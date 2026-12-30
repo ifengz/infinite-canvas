@@ -37,8 +37,11 @@ func AdminSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func AdminSaveSettings(w http.ResponseWriter, r *http.Request) {
-	var settings model.Settings
-	_ = json.NewDecoder(r.Body).Decode(&settings)
+	var settings service.SettingsChange
+	if err := json.NewDecoder(r.Body).Decode(&settings); err != nil {
+		Fail(w, "设置参数无效")
+		return
+	}
 	result, err := service.SaveSettings(settings)
 	if err != nil {
 		FailError(w, err)

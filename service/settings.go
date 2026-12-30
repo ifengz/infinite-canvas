@@ -42,20 +42,98 @@ func UserCanUseRemoteModelChannel(user model.AuthUser) bool {
 	return err == nil && settings.ModelChannel.AllowUserRemoteChannel != nil && *settings.ModelChannel.AllowUserRemoteChannel
 }
 
-func AdminSettings() (model.Settings, error) {
-	settings, err := repository.GetSettings()
-	return hidePrivateAPIKeys(normalizeSettings(settings)), err
+type AdminSettingsSnapshot struct {
+	model.Settings
+	PublicVersion  string `json:"publicVersion"`
+	PrivateVersion string `json:"privateVersion"`
 }
 
-func SaveSettings(settings model.Settings) (model.Settings, error) {
-	saved, err := repository.GetSettings()
+type SettingsChange struct {
+	Public         *model.PublicSetting  `json:"public"`
+	Private        *model.PrivateSetting `json:"private"`
+	Channels       []model.ModelChannel  `json:"channels"`
+	PublicVersion  string                `json:"publicVersion"`
+	PrivateVersion string                `json:"privateVersion"`
+}
+
+func settingsVersion(section any) (string, error) {
+	data, err := json.Marshal(section)
 	if err != nil {
-		return model.Settings{}, err
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func adminSnapshot(settings model.Settings) (AdminSettingsSnapshot, error) {
+	public, err := settingsVersion(settings.Public)
+	if err != nil {
+		return AdminSettingsSnapshot{}, err
+	}
+	private, err := settingsVersion(settings.Private)
+	if err != nil {
+		return AdminSettingsSnapshot{}, err
+	}
+	return AdminSettingsSnapshot{Settings: hidePrivateAPIKeys(settings), PublicVersion: public, PrivateVersion: private}, nil
+}
+
+func AdminSettings() (AdminSettingsSnapshot, error) {
+	settings, err := repository.GetSettings()
+	if err != nil {
+		return AdminSettingsSnapshot{}, err
+	}
+	return adminSnapshot(normalizeSettings(settings))
+}
+
+func SaveSettings(change SettingsChange) (AdminSettingsSnapshot, error) {
+	if change.Public == nil && change.Private == nil && change.Channels == nil {
+		return AdminSettingsSnapshot{}, safeMessageError{"缺少待保存的配置"}
+	}
+	if change.Channels != nil && change.Private != nil {
+		return AdminSettingsSnapshot{}, safeMessageError{"请单独保存渠道列表"}
+	}
+	result, err := repository.UpdateSettings(now(), change.apply)
+	if err != nil {
+		return AdminSettingsSnapshot{}, err
+	}
+	RefreshPromptSyncScheduler()
+	RefreshModelPriceSyncScheduler()
+	RefreshStorageCapacityScheduler()
+	RefreshAILogCleanupScheduler()
+	return adminSnapshot(result)
+}
+
+func (change SettingsChange) apply(current model.Settings) (model.Settings, error) {
+	saved := normalizeSettings(current)
+	settings := saved
+	if change.Public != nil {
+		version, err := settingsVersion(saved.Public)
+		if err != nil {
+			return model.Settings{}, err
+		}
+		if change.PublicVersion != version {
+			return model.Settings{}, safeMessageError{"公开配置已更新，请刷新后重新编辑"}
+		}
+		settings.Public = *change.Public
+	}
+	if change.Private != nil || change.Channels != nil {
+		version, err := settingsVersion(saved.Private)
+		if err != nil {
+			return model.Settings{}, err
+		}
+		if change.PrivateVersion != version {
+			return model.Settings{}, safeMessageError{"私有配置已更新，请刷新后重新编辑"}
+		}
+		if change.Channels != nil {
+			settings.Private.Channels = change.Channels
+		} else {
+			settings.Private = *change.Private
+		}
+		settings.Private = normalizePrivateSetting(settings.Private)
+		keepPrivateAPIKeys(&settings, saved)
+		keepPrivateAuthSecrets(&settings, saved)
+		keepPrivateStorageSecrets(&settings, saved)
 	}
 	settings = normalizeSettings(settings)
-	keepPrivateAPIKeys(&settings, normalizeSettings(saved))
-	keepPrivateAuthSecrets(&settings, normalizeSettings(saved))
-	keepPrivateStorageSecrets(&settings, normalizeSettings(saved))
 	for _, channel := range settings.Private.Channels {
 		if _, err := ParameterTranslationModels(channel.ParameterTranslation); err != nil {
 			return model.Settings{}, fmt.Errorf("渠道 %s：%w", channel.Name, err)
@@ -64,14 +142,7 @@ func SaveSettings(settings model.Settings) (model.Settings, error) {
 	if err := validateEnabledStorageProviderTypes(settings.Private.Storage.Providers); err != nil {
 		return model.Settings{}, err
 	}
-	result, err := repository.SaveSettings(settings, now())
-	if err == nil {
-		RefreshPromptSyncScheduler()
-		RefreshModelPriceSyncScheduler()
-		RefreshStorageCapacityScheduler()
-		RefreshAILogCleanupScheduler()
-	}
-	return hidePrivateAPIKeys(result), err
+	return settings, nil
 }
 
 type ModelCapabilityChange struct {

@@ -10,6 +10,29 @@ import (
 	"github.com/tigerowo/infinite-canvas/model"
 )
 
+func TestSettingsChangeChecksOnlyEditedSection(t *testing.T) {
+	initial := normalizeSettings(model.Settings{})
+	page, err := adminSnapshot(initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := initial.Public
+	edit.ModelChannel.PromptThinkingEnabled = true
+	change := SettingsChange{Public: &edit, PublicVersion: page.PublicVersion}
+	current, err := change.apply(initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := change.apply(current); err == nil {
+		t.Fatal("stale public edit accepted")
+	}
+	channels := SettingsChange{Channels: []model.ModelChannel{}, PrivateVersion: page.PrivateVersion}
+	updated, err := channels.apply(current)
+	if err != nil || !updated.Public.ModelChannel.PromptThinkingEnabled {
+		t.Fatal("channel save lost the public edit", err)
+	}
+}
+
 func TestApplyModelCapabilities(t *testing.T) {
 	channel := model.ModelChannel{Models: []string{"one", "two"}}
 	changes := map[string]ModelCapabilityChange{"one": {Before: "auto", After: "video"}}

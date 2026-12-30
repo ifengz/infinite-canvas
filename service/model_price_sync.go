@@ -222,16 +222,20 @@ func syncModelPricesFromUpstream() error {
 	if len(fetched) == 0 {
 		return fmt.Errorf("所有上游均拉取失败，保留原价格")
 	}
-	// 拉上游可能耗时几十秒，读完设置再拉会拿几十秒前的旧快照整份写回，
-	// 覆盖期间管理员保存的渠道等配置；改成拉完再读，覆盖窗口只剩毫秒级。
-	settings, err := repository.GetSettings()
-	if err != nil {
-		return err
-	}
+	current := now()
+	_, err := repository.UpdateSettings(current, func(settings model.Settings) (model.Settings, error) {
+		settings.Public.ModelChannel.ModelPrices = mergeFetchedPrices(settings.Public.ModelChannel.ModelPrices, fetched, succeeded, current)
+		settings.Private.ModelPriceSync.LastSyncAt = current
+		settings.Private.ModelPriceSync.LastSyncNote = strings.Join(notes, "；")
+		return settings, nil
+	})
+	return err
+}
 
+func mergeFetchedPrices(prices, fetched []model.ModelPrice, succeeded map[string]bool, current string) []model.ModelPrice {
 	manual := make([]model.ModelPrice, 0)
 	manualKeys := map[string]bool{}
-	for _, item := range settings.Public.ModelChannel.ModelPrices {
+	for _, item := range prices {
 		if item.Source == model.ModelPriceSourceAuto {
 			continue
 		}
@@ -239,7 +243,7 @@ func syncModelPricesFromUpstream() error {
 		manualKeys[modelPriceKey(item)] = true
 	}
 	// 某个上游拉取失败时，保留它原来的自动价格，不要把整个供应商清空。
-	for _, item := range settings.Public.ModelChannel.ModelPrices {
+	for _, item := range prices {
 		if item.Source != model.ModelPriceSourceAuto || succeeded[item.Provider] {
 			continue
 		}
@@ -250,7 +254,6 @@ func syncModelPricesFromUpstream() error {
 		manualKeys[modelPriceKey(item)] = true
 	}
 
-	current := now()
 	for _, item := range fetched {
 		item.UpdatedAt = current
 		if manualKeys[modelPriceKey(item)] {
@@ -259,9 +262,5 @@ func syncModelPricesFromUpstream() error {
 		manual = append(manual, item)
 	}
 
-	settings.Public.ModelChannel.ModelPrices = normalizeModelPrices(manual)
-	settings.Private.ModelPriceSync.LastSyncAt = current
-	settings.Private.ModelPriceSync.LastSyncNote = strings.Join(notes, "；")
-	_, err = repository.SaveSettings(settings, current)
-	return err
+	return normalizeModelPrices(manual)
 }
