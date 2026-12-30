@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 
 	"github.com/tigerowo/infinite-canvas/config"
 	"github.com/tigerowo/infinite-canvas/handler"
@@ -32,5 +33,7 @@ func main() {
 			log.Printf("准备视频分析 FFmpeg 失败: %v", err)
 		}
 	}()
-	log.Fatal(router.New().Run(":" + config.Cfg.Port))
+	// 默认只监听本机回环地址：本地 go run 不会触发 Windows 防火墙弹窗，也不把开发服务暴露到局域网。
+	// 需要局域网访问时设置 HOST=0.0.0.0。
+	log.Fatal(router.New().Run(net.JoinHostPort(config.Cfg.Host, config.Cfg.Port)))
 }

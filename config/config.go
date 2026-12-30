@@ -12,6 +12,7 @@ import (
 )
 
 type Config struct {
+	Host                string `env:"HOST" envDefault:"127.0.0.1"`
 	Port                string `env:"PORT" envDefault:"8080"`
 	AdminUsername       string `env:"ADMIN_USERNAME" envDefault:"admin"`
 	AdminPassword       string `env:"ADMIN_PASSWORD" envDefault:"infinite-canvas"`
