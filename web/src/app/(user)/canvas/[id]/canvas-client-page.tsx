@@ -67,6 +67,10 @@ import { CanvasDirectorNodePanel } from "../components/canvas-director-node-pane
 import { CanvasAssistantPanel } from "../components/canvas-assistant-panel";
 import { clampOverlayStart, useOverlaySize } from "../utils/canvas-overlay";
 import { CanvasNodeContextMenu, type CanvasMenuAction, type ImageMenuAction } from "../components/canvas-context-menu";
+import CanvasVideoSequenceDialog, { type CanvasVideoSequenceItem } from "../components/canvas-video-sequence-dialog";
+import CanvasVideoBatchDialog, { type VideoBatchSource } from "../components/canvas-video-batch-dialog";
+import CanvasVideoTrimDialog from "../components/canvas-video-trim-dialog";
+import { trimVideoToMp4 } from "../utils/canvas-video-export";
 import type { CanvasImageAngleParams, ProductShot } from "../components/canvas-node-angle-dialog";
 import { CanvasNodeCropDialog, type CanvasImageCropRect } from "../components/canvas-node-crop-dialog";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "../components/canvas-node-mask-edit-dialog";
@@ -541,6 +545,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
     const [compareImages, setCompareImages] = useState<[CompareImage, CompareImage] | null>(null);
+    const [videoSequence, setVideoSequence] = useState<CanvasVideoSequenceItem[] | null>(null);
+    const [videoBatch, setVideoBatch] = useState<{ mode: "image" | "video"; items: VideoBatchSource[] } | null>(null);
+    const [trimVideoNodeId, setTrimVideoNodeId] = useState<string | null>(null);
     const videoFrameRequestsRef = useRef(new Map<string, symbol>());
     useEffect(() => {
         return () => { videoFrameRequestsRef.current.clear(); };
@@ -6633,6 +6640,50 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 {isMiniMapOpen ? <Minimap nodes={nodes} viewportSize={size} /> : null}
                 {compareImages ? <CanvasImageCompareDialog images={compareImages} onClose={() => setCompareImages(null)} /> : null}
+                {videoSequence ? <CanvasVideoSequenceDialog videos={videoSequence} onClose={() => setVideoSequence(null)} /> : null}
+                {videoBatch ? <CanvasVideoBatchDialog mode={videoBatch.mode} items={videoBatch.items} onClose={() => setVideoBatch(null)} onSubmit={async (prompts) => {
+                    const sources = videoBatch.items;
+                    const mode = videoBatch.mode;
+                    let succeeded = 0;
+                    const failed: string[] = [];
+                    for (const item of sources) {
+                        const prompt = prompts[item.id]?.trim() || "";
+                        try {
+                            if (mode === "image") {
+                                const result = await executeAgentAction({ id: nanoid(), name: "generate_video", arguments: { prompt, title: item.title, sourceNodeIds: [item.id] } }, [item.id], new AbortController().signal);
+                                if (!result.ok) { failed.push(item.title || item.id); continue; }
+                                if (result.submitted === false && typeof result.nodeId === "string") {
+                                    const manual = await handleGenerateNode(result.nodeId, "video", prompt);
+                                    if ((manual && typeof manual === "object" && manual.ok === false) || nodesRef.current.find((node) => node.id === result.nodeId)?.metadata?.status === "idle") {
+                                        failed.push(item.title || item.id);
+                                        continue;
+                                    }
+                                }
+                                succeeded++;
+                            } else {
+                                const result = await handleGenerateNode(item.id, "video", prompt);
+                                if (result && typeof result === "object" && result.ok === false) failed.push(item.title || item.id);
+                                else succeeded++;
+                            }
+                        } catch { failed.push(item.title || item.id); }
+                    }
+                    if (failed.length) message.warning(`已提交 ${succeeded}/${sources.length} 个视频任务，失败：${failed.slice(0, 3).join("、")}`);
+                    else message.success(`已提交 ${succeeded} 个视频任务`);
+                }} /> : null}
+                {trimVideoNodeId && nodeById.get(trimVideoNodeId)?.metadata?.content ? (() => {
+                    const node = nodeById.get(trimVideoNodeId)!;
+                    return <CanvasVideoTrimDialog title={node.title} src={node.metadata!.content!} onClose={() => setTrimVideoNodeId(null)} onConfirm={async (start, end) => {
+                        const mediaUrl = await resolveMediaUrl(node.metadata?.storageKey, node.metadata!.content);
+                        const blob = await trimVideoToMp4(await downloadRemoteMedia(mediaUrl), start, end);
+                        const file = new File([blob], `${node.title || "视频"}-裁剪.mp4`, { type: "video/mp4" });
+                        const newId = await createVideoFileNode(file, { x: node.position.x + node.width + 96, y: node.position.y + node.height / 2 });
+                        if (newId) {
+                            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: newId }]);
+                            setDialogNodeId(null);
+                            message.success("已裁剪并生成新视频节点");
+                        }
+                    }} />;
+                })() : null}
 
                 <CanvasZoomControls onScaleChange={setZoomScale} onReset={resetViewport} isMiniMapOpen={isMiniMapOpen} onToggleMiniMap={() => setIsMiniMapOpen((value) => !value)} />
 
@@ -6649,6 +6700,35 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         onCollage={menuSelection.length > 1 && menuSelection.length <= maxCollageImages && menuSelection.every(isReviewImage) ? () => {
                             setContextMenu(null);
                             void layoutImageNode(menuSelection);
+                        } : undefined}
+                        onBatchImageVideo={menuSelection.length > 1 && menuSelection.every((node) => node.type === CanvasNodeType.Image && Boolean(node.metadata?.content)) ? () => {
+                            setContextMenu(null);
+                            setVideoBatch({
+                                mode: "image",
+                                items: menuSelection.map((node) => ({ id: node.id, title: node.title, prompt: node.metadata?.prompt || node.title, preview: node.metadata!.content! })),
+                            });
+                        } : undefined}
+                        onBatchVideoRetry={menuSelection.length > 1 && menuSelection.every((node) => node.type === CanvasNodeType.Video && Boolean(node.metadata?.content)) ? () => {
+                            setContextMenu(null);
+                            setVideoBatch({
+                                mode: "video",
+                                items: menuSelection.map((node) => ({ id: node.id, title: node.title, prompt: node.metadata?.prompt || "", preview: node.metadata!.content! })),
+                            });
+                        } : undefined}
+                        onTrimVideo={contextMenuNode?.type === CanvasNodeType.Video && Boolean(contextMenuNode.metadata?.content) ? () => {
+                            setTrimVideoNodeId(contextMenuNode.id);
+                            setContextMenu(null);
+                        } : undefined}
+                        onVideoSequence={menuSelection.length > 1 && menuSelection.every((node) => node.type === CanvasNodeType.Video && Boolean(node.metadata?.content)) ? () => {
+                            setContextMenu(null);
+                            setVideoSequence(menuSelection.map((node) => ({
+                                id: node.id,
+                                title: node.title,
+                                prompt: node.metadata?.prompt || "",
+                                src: node.metadata!.content!,
+                                seconds: node.metadata?.seconds,
+                                position: node.position,
+                            })));
                         } : undefined}
                         onCompare={selectedNodeIds.size === 2 && menuSelection.length === 2 && menuSelection.every(isReviewImage) ? async () => {
                             setContextMenu(null);

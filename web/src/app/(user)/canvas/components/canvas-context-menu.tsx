@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, type CSSProperties, type ReactNode } from "react";
-import { BetweenHorizontalStart, GalleryHorizontal, GalleryHorizontalEnd, ClipboardCopy, ClipboardPaste, Copy, Download, FolderPlus, Grid2X2, Images, Layers, Maximize, MessageSquare, Plus, RotateCcw, Scan, Settings2, Sparkles, Trash2, Upload } from "lucide-react";
+import { BetweenHorizontalStart, Clapperboard, GalleryHorizontal, GalleryHorizontalEnd, ClipboardCopy, ClipboardPaste, Copy, Download, FolderPlus, Grid2X2, Images, Layers, Maximize, MessageSquare, Plus, RotateCcw, Scan, Scissors, Settings2, Sparkles, Trash2, Upload, Video } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -14,13 +14,17 @@ export type ImageMenuAction = CanvasExportFormat | "copy" | "save" | "asset" | "
 
 export type CanvasMenuAction = "create" | "upload" | "library" | "paste" | "pasteNodes" | "selectAll" | "fit" | "reset";
 
-export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onCaptureVideoFrame, onContinueVideo, onCompare, onDuplicate, onCopyGenerationConfig, onReviewSkill, onDelete, onImageAction, layerCount, onCanvasAction, hasCopiedNodes, onArrange, onCollage }: {
+export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onCaptureVideoFrame, onContinueVideo, onCompare, onVideoSequence, onBatchImageVideo, onBatchVideoRetry, onTrimVideo, onDuplicate, onCopyGenerationConfig, onReviewSkill, onDelete, onImageAction, layerCount, onCanvasAction, hasCopiedNodes, onArrange, onCollage }: {
     menu: ContextMenuState;
     onCanvasAction: (action: CanvasMenuAction) => void;
     hasCopiedNodes: boolean;
     onArrange?: (mode: "row" | "grid") => void;
     onCollage?: () => void;
     onCompare?: () => void;
+    onVideoSequence?: () => void;
+    onBatchImageVideo?: () => void;
+    onBatchVideoRetry?: () => void;
+    onTrimVideo?: () => void;
     onContinueVideo: (position: "current" | "last") => void;
     canCaptureVideoFrame: boolean;
     onClose: () => void;
@@ -78,6 +82,9 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onC
                 <MenuButton icon={<Grid2X2 />} label="网格排列" onClick={() => onArrange("grid")} />
                 {onCollage && <MenuButton icon={<Images />} label="多图拼接" hint="2000 × 2000" onClick={onCollage} />}
                 {onCompare && <MenuButton icon={<Images />} label="图片对比" onClick={onCompare} />}
+                {onBatchImageVideo && <MenuButton icon={<Video />} label="批量图生视频" onClick={onBatchImageVideo} />}
+                {onBatchVideoRetry && <MenuButton icon={<Video />} label="批量重拍镜头" onClick={onBatchVideoRetry} />}
+                {onVideoSequence && <MenuButton icon={<Clapperboard />} label="视频分镜" hint="连续播放" onClick={onVideoSequence} />}
                 {divider}
                 <MenuButton icon={<Trash2 />} label="删除所选节点" onClick={onDelete} danger />
             </> : <>
@@ -98,6 +105,7 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onC
             </>}
             {canCaptureVideoFrame ? (
                 <>
+                    {onTrimVideo && <MenuButton icon={<Scissors />} label="裁剪片段" onClick={onTrimVideo} />}
                     <MenuButton icon={<BetweenHorizontalStart className="size-4" />} label="截取首帧" onClick={() => onCaptureVideoFrame("first")} />
                     <MenuButton icon={<GalleryHorizontalEnd className="size-4" />} label="截取尾帧" onClick={() => onCaptureVideoFrame("last")} />
                     <MenuButton icon={<GalleryHorizontal className="size-4" />} label="截取当前帧" onClick={() => onCaptureVideoFrame("current")} />

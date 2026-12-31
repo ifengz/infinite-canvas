@@ -42,6 +42,8 @@ const skillPresets = new Map<string, { title: string; description: string; icon:
     ["H3 音乐视频字幕生成器", { title: "音乐视频字幕设计", description: "为歌词或文案编排字幕时间轴和画面提示词", icon: Captions, video: true }],
     ["H3 剪纸定格动画", { title: "剪纸定格动画设计", description: "编写纸片动作脚本，生成定格动画首帧图", icon: Scissors, video: true }],
     ["H3 极简产品广告生成器", { title: "极简产品广告策划", description: "从产品图提炼卖点，编写英文广告运镜提示词", icon: Video, video: true }],
+    ["Amazon 主图视频", { title: "Amazon 主图视频", description: "先定产品首帧，再拆卖点镜头批量出片", icon: ShoppingBag, video: true }],
+    ["独立站产品短片", { title: "独立站产品短片", description: "前 3 秒钩子、卖点特写与多画幅图生视频", icon: Video, video: true }],
     ["H3 官方默认 Skill", { title: "H3 模式提示词", description: "按文生视频、图生视频等模式编写结构化提示词", icon: Wrench, video: true }],
 ]);
 
