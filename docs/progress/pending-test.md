@@ -2191,3 +2191,11 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - 修复面板收起 500ms 动画窗口内重开卡死：
   - `CanvasAssistantPanel` 新增 `open` prop（父组件传 `agentPanel.open`），内部用 `closeTimerRef` 持有收起定时器；`open` 重新为 `true` 时取消旧定时器并复位 `closing=false`（覆盖顶栏按钮、hash 跳转、右键交给AI设计师等所有重开入口），组件卸载时清理定时器。正常收起 500ms 卸载与 `agentPanel.open=false` 持久化逻辑不变。
 - 需实测（本地改完未跑构建）：用 API 建一块 `agentConfig` 仅含 `{"autoGenerateMedia":true}` 的测试画布（如复用 `ProdE2EWKUI01` 外的临时画布）打开画布点顶栏「Agent」展开面板，确认正常显示、画质与视频清晰度显示默认值而非空；在同一完整画布上点收起后立刻（<500ms 内）点 `Agent` 重开（以及收起后立即从其他入口触发打开），确认面板恢复展开不消失，等待 1 秒后面板仍在；随后正常点「收起对话」确认 500ms 后正常收起、`Agent` 入口按钮出现。
+
+## v1.1.24 发版与生产部署记录
+
+- 发布前独立代码评审基线 `fa7cd3a`（origin/main），覆盖未推送提交与评审中途新增的 `158dfe9`；2 个 Important（桌面图层 base64 写入项目 JSON、助手候选截断 80 条导致当前聚焦图丢参考）与 3 个 Minor（TS 类型、历史会话确认卡缩略图裂图、批量重拍受全局覆盖设置影响）已修复并经原评审员复核通过。Minor 遗留：服务端 `data/gemini/inputs` 原图文件暂不随任务隐藏删除（避免破坏跨设备恢复/重试），后续按保留期清理孤儿文件。
+- 版本：`VERSION=1.1.24`，`CHANGELOG.md` 整理 `v1.1.24 - 2027-01-01` 并保留空 `Unreleased`。发版提交 `fc492ce`，tag `v1.1.24` 推送至 `origin`（仅 push tag 触发一次 `docker-image.yml`，未手动 dispatch）。GitHub Actions `CI`（`main`）与 `Docker image`（`v1.1.24`）均 success，镜像 `ghcr.io/ifengz/infinite-canvas:v1.1.24` 已发布。
+- 生产部署：`192.168.1.4` 宝塔容器编排 `infinite-canvas-cloud`（`/opt/infinite-canvas-cloud`）原 `IMAGE_TAG=v1.1.22`；已备份 `.env` 为 `.env.bak-before-v1.1.24`，改为 `v1.1.24`，`docker compose pull app && docker compose up -d --no-deps app` 退出码 0。容器运行镜像 `ghcr.io/ifengz/infinite-canvas:v1.1.24`、容器内 `/app/VERSION=1.1.24`，容器内回环 `/api/health` 与外部 `http://192.168.1.4:2325/api/health` 200、首页 200。
+- 生产页面冒烟：固定 `admin` 账号既有会话 `/api/auth/me` 200，直链打开原项目 `http://192.168.1.4:2325/canvas/ProdE2EUIHMGNP2` 作品标题与原对话保留、无 `__next_error__`，前端 chunk 已包含 v1.1.24 新功能代码。
+- **用户体验验收结论：未全部通过（部分项待生产实测）**。已完成部署健康与原画布保留冒烟；尚未在生产执行真实付费出图回归（提示词确认、参考图压缩 413 复测与 100% 细节目检、批量视频/导出）。Gemini Desktop 远端桥接在生产默认关闭（`desktopEnabled=false`，服务器 `data/gemini` 证书目录尚未配置），Linux 容器到 Windows 桥接 `192.168.1.2:19447` 的跨机 mTLS、登录自启与真实拆层链路未在生产验证；本机 Windows 桥接 PS1 已同步至 `v1.1.24`（含休息提醒处理）。脱敏截图：`.ego-tmp/deploy-v1124-pull.png`、`deploy-v1124-post.png`、`prod-v1124-canvas-check.png`。
