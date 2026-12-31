@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { batchTaskIds, historyGroupId, matchesCategory, retryCount, reuseCount } = await import(new URL("./image-history.ts", import.meta.url).href);
+const { batchTaskIds, findReviewLogImage, historyGroupId, matchesCategory, retryCount, reuseCount } = await import(new URL("./image-history.ts", import.meta.url).href);
 
 test("each batch survives serialization and retries a single task", () => {
     for (let count = 1; count <= 10; count++) {
@@ -36,4 +36,24 @@ test("only uncategorized items match the category root", () => {
     assert.equal(matchesCategory(["A", "B"], "B"), true);
     assert.equal(matchesCategory(["A"], null), false);
     assert.equal(matchesCategory([], null), true);
+});
+
+test("review image matches exact prompt and refs in order and picks latest success", () => {
+    const refs = [{ storageKey: "s1" }, { storageKey: "s2" }];
+    const base = { status: "成功", prompt: "画一只猫  蓝色", references: refs };
+    const older = { ...base, id: "old", createdAt: 10, images: [{ dataUrl: "old", storageKey: "img-old" }] };
+    const newer = { ...base, id: "new", createdAt: 20, images: [{ dataUrl: "new", storageKey: "img-new" }] };
+    const failedNewer = { ...base, status: "失败", createdAt: 30, images: [{ dataUrl: "f", storageKey: "img-f" }] };
+    assert.equal(findReviewLogImage([older, newer, failedNewer], " 画一只猫\n蓝色 ", refs)?.id, "new");
+    assert.equal(findReviewLogImage([newer], "画一只猫", refs), null);
+    assert.equal(findReviewLogImage([newer], "画一只猫 蓝色", [{ storageKey: "s2" }, { storageKey: "s1" }]), null);
+    assert.equal(findReviewLogImage([newer], "画一只猫 蓝色", []), null);
+});
+
+test("review image falls back to dataUrl only when storageKey missing", () => {
+    const refs = [{ dataUrl: "data:image/png;base64,AAA" }];
+    const log = { status: "成功", createdAt: 5, prompt: "p", references: refs, images: [{ dataUrl: "out" }] };
+    assert.equal(findReviewLogImage([log], "p", refs) !== null, true);
+    assert.equal(findReviewLogImage([log], "p", [{ dataUrl: "other" }]), null);
+    assert.equal(findReviewLogImage([log], "p", [{ storageKey: "server-only" }]), null);
 });

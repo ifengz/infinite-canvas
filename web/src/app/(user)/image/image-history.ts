@@ -34,3 +34,19 @@ export function retryCount(item: { id: string; config: { count?: string } }) {
 export function matchesCategory(ids: string[], categoryId: string | null) {
     return categoryId ? ids.includes(categoryId) : ids.length === 0;
 }
+
+export function findReviewLogImage<TImage extends { dataUrl: string; storageKey?: string }, TLog extends { status: string; createdAt: number; prompt: string; references: Array<{ storageKey?: string; dataUrl?: string }>; images: TImage[] }>(
+    logs: TLog[],
+    prompt: string,
+    refs: Array<{ storageKey?: string; dataUrl?: string }>,
+): TLog | null {
+    if (!refs.length) return null;
+    const norm = (value: string) => value.trim().replace(/\s+/g, " ");
+    const target = norm(prompt);
+    const sameRefs = (items: Array<{ storageKey?: string; dataUrl?: string }>) => items.length === refs.length && items.every((item, index) => {
+        const current = refs[index];
+        if (item.storageKey || current.storageKey) return Boolean(item.storageKey && item.storageKey === current.storageKey);
+        return Boolean(item.dataUrl && item.dataUrl === current.dataUrl);
+    });
+    return logs.filter(log => log.status === "成功" && log.images.length > 0 && norm(log.prompt) === target && sameRefs(log.references)).sort((a, b) => b.createdAt - a.createdAt)[0] || null;
+}

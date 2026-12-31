@@ -3,6 +3,7 @@ import { executeParameterTranslation, findParameterTranslation, normalizeTransla
 
 import { isMiniMaxChannel, miniMaxModels } from "@/lib/minimax-video";
 import { dataUrlToFile, detectedImageMime, imageMime, readImageMeta } from "@/lib/image-utils";
+import { compressOversizedImageFormData } from "@/lib/image-upload-compress";
 import { hasTransparentPixels } from "@/app/(user)/canvas/utils/canvas-pixel-geometry";
 import { IMAGE_MASK_EDIT_PROMPT_PREFIX, IMAGE_NATIVE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
 import { objectId, repairedImageURLs, taskImageURLs } from "@/app/(user)/canvas/utils/canvas-archive-repair";
@@ -1490,7 +1491,7 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
             if (bytes >= 96 * 1024 * 1024) throw new ImageRequestError("生图请求超过 96 MiB，请压缩或减少参考图");
             formData.append("image", file);
         });
-        return { method: "POST", headers: tokenHeaders, body: formData };
+        return { method: "POST", headers: tokenHeaders, body: await compressOversizedImageFormData(formData) };
     }
     if (isAgnesImageModel(config.model)) {
         const body: Record<string, unknown> = {

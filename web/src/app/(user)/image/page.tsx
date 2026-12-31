@@ -75,7 +75,7 @@ import { deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ens
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { ReferenceImage } from "@/types/image";
-import { batchTaskIds, historyGroupId, matchesCategory, retryCount, reuseCount } from "./image-history";
+import { batchTaskIds, findReviewLogImage, historyGroupId, matchesCategory, retryCount, reuseCount } from "./image-history";
 import { type AssistantFocusSnapshot } from "./assistant-context";
 import { useImageAssistant } from "./use-image-assistant";
 import { ImageAssistantPanel, type MentionCandidate } from "./components/image-assistant-panel";
@@ -212,7 +212,7 @@ export default function ImagePage() {
     const mentionImages = useMemo(() => promptReferences(references), [references]);
     const [picker, setPicker] = useState<WorkbenchPicker>(null);
     const [maskEditTarget, setMaskEditTarget] = useState<{ image: { dataUrl: string }; initialPrompt?: string; model: string; channelId: string; quality: string; size: string; open: boolean } | null>(null);
-    const [promptConfirm, setPromptConfirm] = useState<{ prompt: string; snapshot: RequestSnapshot } | null>(null);
+    const [promptConfirm, setPromptConfirm] = useState<{ prompt: string; snapshot: RequestSnapshot; reviewImage?: { previewUrl: string; node: CanvasNodeData } | null } | null>(null);
     const [workflowDrawerOpen, setWorkflowDrawerOpen] = useState(false);
     const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
     const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
@@ -456,7 +456,13 @@ export default function ImagePage() {
         if (!snapshot) return;
         if (!snapshot.workflowRef && prompt.trim()) {
             setExpanded(false);
-            setPromptConfirm({ prompt: prompt.trim(), snapshot });
+            const lastLog = findReviewLogImage(logs, prompt, snapshot.references);
+            const lastImage = lastLog?.images[0];
+            const reviewImage = lastLog && lastImage ? {
+                previewUrl: lastLog.thumbnails[0] || lastImage.dataUrl,
+                node: { id: "workbench-review-last", type: CanvasNodeType.Image, title: "上一张结果", position: { x: 0, y: 0 }, width: 0, height: 0, metadata: { content: lastImage.dataUrl, storageKey: lastImage.storageKey } } as CanvasNodeData,
+            } : null;
+            setPromptConfirm({ prompt: prompt.trim(), snapshot, reviewImage });
             return;
         }
         setPrompt("");
@@ -1468,6 +1474,7 @@ export default function ImagePage() {
                         references={promptConfirm.snapshot.references.map((_, index) => imageReferenceLabel(index))}
                         credits={0}
                         image={confirmImage}
+                        reviewImage={promptConfirm.reviewImage}
                         forceMaskEdit={false}
                         onCancel={() => setPromptConfirm(null)}
                         onConfirm={(text) => {
