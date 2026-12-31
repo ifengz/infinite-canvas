@@ -4,39 +4,48 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
+	"io"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
 	"github.com/tigerowo/infinite-canvas/repository"
 )
 
-const DesktopLayers = "gemini-desktop-layers"
+const DesktopLayers = model.DesktopLayers
 
-//go:embed gemini_desktop.ps1
-var desktopScript []byte
+// The canvas server owns the FIFO. An interrupted request is never submitted again.
+var desktopQueue struct {
+	sync.Mutex
+	ids    []string
+	active string
+}
 
-var desktopSlot = make(chan struct{}, 1)
-var desktopCapacity = make(chan struct{}, 4)
+func desktopInput(id string) string {
+	return filepath.Join("data", "gemini", "inputs", fmt.Sprintf("%x", sha256.Sum256([]byte(id))))
+}
 
 func CreateDesktopLayers(user model.AuthUser, projectID, nodeID, clientID string, data []byte) (model.CanvasImageTask, error) {
+	return enqueueDesktop(user, projectID, nodeID, clientID, data, nil)
+}
+
+func enqueueDesktop(user model.AuthUser, projectID, nodeID, clientID string, data []byte, retry *model.CanvasImageTask) (model.CanvasImageTask, error) {
 	var empty model.CanvasImageTask
-	settings, err := PublicSettings()
-	if err != nil || settings.ModelChannel.DefaultLayerModel != DesktopLayers || !UserCanUseRemoteModelChannel(user) {
+	settings, err := repository.GetSettings()
+	if err != nil || !settings.Public.ModelChannel.DesktopEnabled || !UserCanUseRemoteModelChannel(user) {
 		return empty, errors.New("管理员尚未启用 Gemini Desktop 或当前账号无权限")
-	}
-	if runtime.GOOS != "windows" {
-		return empty, errors.New("Gemini Desktop 需要 Windows 交互桌面")
 	}
 	if _, found, err := repository.GetUserCanvasProject(user.ID, projectID); err != nil || !found || nodeID == "" || !strings.HasPrefix(clientID, "client_image_task_") || len(clientID) > 128 {
 		return empty, errors.New("请先保存画布，再提交拆层")
@@ -45,127 +54,212 @@ func CreateDesktopLayers(user model.AuthUser, projectID, nodeID, clientID string
 	if err != nil || (format != "jpeg" && format != "png" && format != "webp") || int64(size.Width)*int64(size.Height) > 40000000 {
 		return empty, errors.New("请选择不超过 4000 万像素的 PNG、JPEG 或 WebP 图片")
 	}
-	select {
-	case desktopCapacity <- struct{}{}:
-	default:
-		return empty, errors.New("Gemini 桌面队列已满，请稍后重试")
-	}
-	task, created, err := CreateCanvasImageTask(CanvasImageTaskCreateInput{
-		UserID: user.ID, UserDisplayName: user.DisplayName, Source: "canvas", SourceID: projectID, NodeID: nodeID, ClientTaskID: clientID,
-		Model: DesktopLayers, ChannelID: DesktopLayers, ChannelName: "Gemini Desktop", GenerationType: "edit", Feature: "拆图层", Prompt: "按原图位置拆分为背景、中景和主体三个图层", RequestBody: fmt.Sprintf("sha256:%x", sha256.Sum256(data)),
-	})
-	if err != nil || !created {
-		<-desktopCapacity
-		return task, err
-	}
-	go func(task model.CanvasImageTask) {
-		defer func() { <-desktopCapacity }()
-		ctx, cleanup, err := CanvasTaskContext("image", user.ID, task.ID)
-		if err == nil {
-			defer cleanup()
-			err = runDesktopLayers(ctx, &task, data, format, size)
-		}
-		if err != nil && !errors.Is(err, context.Canceled) {
-			task.Status, task.CompletedAt, task.ProgressNote = "failed", now(), ""
-			task.ImageURL, task.ImageURLs = "", nil
-			task.Error = "Gemini 拆层失败：" + err.Error()
-			if _, saveErr := SaveCanvasImageTask(task); saveErr != nil {
-				log.Printf("desktop task %s: %v", task.ID, saveErr)
+	desktopQueue.Lock()
+	defer desktopQueue.Unlock()
+	if len(desktopQueue.ids) >= 4 || slices.Contains(desktopQueue.ids, clientID) {
+		if retry == nil {
+			if prior, found, err := repository.GetUserCanvasImageTask(user.ID, clientID); err == nil && found && prior.Model == DesktopLayers && prior.SourceID == projectID && prior.NodeID == nodeID && prior.RequestBody == fmt.Sprintf("sha256:%x", sha256.Sum256(data)) {
+				return prior, nil
 			}
 		}
-	}(task)
+		return empty, errors.New("Gemini 队列已满或任务已提交")
+	}
+	var task model.CanvasImageTask
+	if retry != nil {
+		task = *retry
+		task.Status, task.Error, task.ProgressNote, task.Progress = "queued", "", "", 0
+		task.StartedAt, task.CompletedAt = "", ""
+		task.CreatedAt = now()
+		task.UpdatedAt = task.CreatedAt
+		task.ResponseBody += task.CreatedAt + " 手动重试\n"
+		if err := repository.RetryDesktopTask(task); err != nil {
+			return empty, err
+		}
+	} else {
+		var created bool
+		task, created, err = CreateCanvasImageTask(CanvasImageTaskCreateInput{
+			UserID: user.ID, UserDisplayName: firstVideoTaskValue(user.DisplayName, user.Username), Source: "canvas", SourceID: projectID, NodeID: nodeID, ClientTaskID: clientID,
+			Model: DesktopLayers, ChannelID: DesktopLayers, ChannelName: "Gemini Desktop", GenerationType: "edit", Feature: "拆图层", Prompt: "按原图位置拆分为背景、中景和主体三个图层", RequestBody: fmt.Sprintf("sha256:%x", sha256.Sum256(data)),
+		})
+		if err != nil || !created {
+			return task, err
+		}
+		path := desktopInput(task.ID)
+		if os.MkdirAll(filepath.Dir(path), 0700) != nil || os.WriteFile(path, data, 0600) != nil {
+			task.Status, task.CompletedAt, task.Error = "failed", now(), "服务器保存拆层原图失败"
+			return SaveCanvasImageTask(task)
+		}
+	}
+	desktopQueue.ids = append(desktopQueue.ids, task.ID)
+	go runDesktopLayers(task, format, size)
 	return task, nil
 }
 
-func runDesktopLayers(parent context.Context, task *model.CanvasImageTask, data []byte, format string, size image.Config) error {
-	task.Status = "processing"
-	task.StartedAt = now()
-	report := func(progress int, note string) error {
-		task.Progress, task.ProgressNote = progress, note
-		_, err := SaveCanvasImageTask(*task)
-		return err
+func desktopPosition(id string) int {
+	desktopQueue.Lock()
+	defer desktopQueue.Unlock()
+	position := slices.Index(desktopQueue.ids, id) + 1
+	if desktopQueue.active != "" && position > 0 {
+		position--
 	}
-	if err := report(1, "Gemini Desktop 排队中，最长等待 3 分钟"); err != nil {
-		return err
+	return position
+}
+
+func runDesktopLayers(task model.CanvasImageTask, format string, size image.Config) {
+	defer func() {
+		desktopQueue.Lock()
+		defer desktopQueue.Unlock()
+		desktopQueue.ids = slices.DeleteFunc(desktopQueue.ids, func(id string) bool { return id == task.ID })
+		if desktopQueue.active == task.ID {
+			desktopQueue.active = ""
+		}
+	}()
+	ctx, cleanup, err := CanvasTaskContext("image", task.UserID, task.ID)
+	if err == nil {
+		defer cleanup()
+		err = dispatchDesktop(ctx, &task, format, size)
 	}
-	select {
-	case desktopSlot <- struct{}{}:
-		defer func() { <-desktopSlot }()
-	case <-parent.Done():
-		return parent.Err()
-	case <-time.After(3 * time.Minute):
-		return errors.New("桌面繁忙，排队超时，请稍后重试")
+	if err != nil && !errors.Is(err, context.Canceled) {
+		task.Status, task.CompletedAt, task.ProgressNote = "failed", now(), ""
+		task.ImageURL, task.ImageURLs = "", nil
+		task.Error = "Gemini 拆层失败：" + err.Error()
+		task.ResponseBody += task.CompletedAt + " " + task.Error + "\n"
+		if _, saveErr := SaveCanvasImageTask(task); saveErr != nil {
+			log.Printf("desktop task %s: %v", task.ID, saveErr)
+		}
 	}
-	dir, err := os.MkdirTemp("", "canvas-layers-")
-	if err != nil {
-		return errors.New("无法创建拆层工作目录")
+}
+
+func desktopStage(task *model.CanvasImageTask, progress int, note string) error {
+	if task.ProgressNote == note && task.Progress == progress {
+		return nil
 	}
-	defer os.RemoveAll(dir)
-	// Windows PowerShell 5.1 uses the system code page for files without a BOM.
-	script := append([]byte{0xef, 0xbb, 0xbf}, desktopScript...)
-	if os.WriteFile(filepath.Join(dir, "bridge.ps1"), script, 0600) != nil || os.WriteFile(filepath.Join(dir, "input."+format), data, 0600) != nil {
-		return errors.New("无法准备原图")
-	}
-	ctx, cancel := context.WithTimeout(parent, 16*time.Minute)
-	defer cancel()
-	shell, err := exec.LookPath("pwsh.exe")
-	if err != nil {
-		shell = filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	}
-	cmd := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-File", filepath.Join(dir, "bridge.ps1"), format)
-	cmd.Dir = dir
-	if err := cmd.Start(); err != nil {
-		return errors.New("无法启动桥接，请检查 Windows PowerShell")
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	ticker := time.NewTicker(time.Second)
+	task.Progress, task.ProgressNote = progress, note
+	task.ResponseBody += now() + " " + note + "\n"
+	_, err := SaveCanvasImageTask(*task)
+	return err
+}
+
+func dispatchDesktop(parent context.Context, task *model.CanvasImageTask, format string, size image.Config) error {
+	queueDeadline := time.Now().Add(70 * time.Minute)
+	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
-	last := time.Now()
 	for {
-		select {
-		case err := <-done:
-			if parent.Err() != nil {
-				return parent.Err()
+		if parent.Err() != nil {
+			return parent.Err()
+		}
+		if time.Now().After(queueDeadline) {
+			return errors.New("排队超时，请手动重试")
+		}
+		desktopQueue.Lock()
+		first := len(desktopQueue.ids) > 0 && desktopQueue.ids[0] == task.ID
+		desktopQueue.Unlock()
+		note := fmt.Sprintf("Gemini 排队第 %d 位", desktopPosition(task.ID))
+		if first {
+			settings, err := repository.GetSettings()
+			if err != nil || !settings.Public.ModelChannel.DesktopEnabled {
+				return errors.New("管理员已关闭桥接")
 			}
-			if ctx.Err() != nil {
-				return errors.New("任务超过 16 分钟，已停止等待")
-			}
+			address := settings.Private.DesktopAddress
+			client, err := desktopClient(address)
 			if err != nil {
-				reason, _ := os.ReadFile(filepath.Join(dir, "failure"))
-				if len(reason) > 0 {
-					return errors.New(string(reason))
-				}
-				return errors.New("桥接已中断，请检查桌面和下载窗口后重试")
-			}
-			if err := report(95, "正在校验透明度和画幅"); err != nil {
 				return err
 			}
-			return finishDesktopLayers(ctx, task, dir, size)
+			data, err := readDesktopInput(*task)
+			if err != nil {
+				return err
+			}
+			busy, err := streamDesktop(parent, client, address, task, format, size, data)
+			if !busy {
+				return err
+			}
+			note = "Gemini 排队第 1 位，桌面或评审占用中"
+		}
+		if err := desktopStage(task, 1, note); err != nil {
+			return err
+		}
+		select {
+		case <-parent.Done():
+			return parent.Err()
 		case <-ticker.C:
-			status := filepath.Join(dir, "status")
-			if info, err := os.Stat(status); err == nil && info.ModTime().After(last) {
-				var progress int
-				body, err := os.ReadFile(status)
-				parts := strings.SplitN(string(body), "|", 2)
-				if err == nil && len(parts) == 2 {
-					if _, err := fmt.Sscan(parts[0], &progress); err == nil && progress > 0 && progress < 95 && parts[1] != "" {
-						last = info.ModTime()
-						if parts[1] != task.ProgressNote {
-							if err := report(progress, parts[1]); err != nil {
-								cancel()
-								<-done
-								return err
-							}
-						}
-					}
-				}
+		}
+	}
+}
+
+func readDesktopInput(task model.CanvasImageTask) ([]byte, error) {
+	data, err := os.ReadFile(desktopInput(task.ID))
+	if err != nil || fmt.Sprintf("sha256:%x", sha256.Sum256(data)) != task.RequestBody {
+		return nil, errors.New("拆层原图缺失或校验失败")
+	}
+	return data, nil
+}
+
+func streamDesktop(parent context.Context, client *http.Client, address string, task *model.CanvasImageTask, format string, size image.Config, data []byte) (bool, error) {
+	ctx, cancel := context.WithTimeout(parent, 17*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", address+"/layers?id="+url.QueryEscape(task.ID)+"&format="+format, bytes.NewReader(data))
+	if err != nil {
+		return false, err
+	}
+	// 等 Windows 取得桌面独占权再传原图，评审占用时只交换请求头。
+	req.Header.Set("Expect", "100-continue")
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, errors.New("Windows 桥接离线或证书验证失败，请检查连接")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 409 {
+		return true, nil
+	}
+	if resp.StatusCode != 200 {
+		return false, fmt.Errorf("Windows 拒绝任务 (%d)", resp.StatusCode)
+	}
+	desktopQueue.Lock()
+	desktopQueue.active = task.ID
+	desktopQueue.Unlock()
+	task.Status, task.StartedAt = "processing", now()
+	dir, err := os.MkdirTemp("", "canvas-layers-")
+	if err != nil {
+		return false, errors.New("无法创建图层目录")
+	}
+	defer os.RemoveAll(dir)
+	dec := json.NewDecoder(io.LimitReader(resp.Body, 132<<20))
+	watchdog := time.AfterFunc(40*time.Second, cancel)
+	defer watchdog.Stop()
+	next := 1
+	for {
+		var event struct {
+			ID, Note, Error string
+			Progress, Layer int
+			Data            []byte
+			Complete        bool
+		}
+		if err := dec.Decode(&event); err != nil || event.ID != task.ID || ctx.Err() != nil {
+			return false, errors.New("桥接响应中断、超时或任务不匹配")
+		}
+		watchdog.Reset(40 * time.Second)
+		switch {
+		case event.Error != "":
+			return false, errors.New(event.Error)
+		case event.Complete:
+			if next != 4 {
+				return false, errors.New("未收到三个图层")
 			}
-			if time.Since(last) > 35*time.Second {
-				cancel()
-				<-done
-				return errors.New("桌面连续 35 秒无响应，请检查 Gemini 窗口后重试")
+			if err := desktopStage(task, 95, "正在校验透明度和画幅"); err != nil {
+				return false, err
 			}
+			return false, finishDesktopLayers(ctx, task, dir, size)
+		case event.Layer == next && next <= 3 && len(event.Data) > 0 && len(event.Data) <= 32<<20:
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("layer-%d.bin", next-1)), event.Data, 0600); err != nil {
+				return false, errors.New("保存图层失败")
+			}
+			next++
+		case event.Progress > 0 && event.Progress < 95 && event.Note != "" && event.Layer == 0 && next == 1:
+			if err := desktopStage(task, event.Progress, event.Note); err != nil {
+				return false, err
+			}
+		default:
+			return false, errors.New("无效的桥接响应")
 		}
 	}
 }
@@ -222,5 +316,6 @@ func finishDesktopLayers(ctx context.Context, task *model.CanvasImageTask, dir s
 	}
 	task.ImageURL = task.ImageURLs[0]
 	task.Status, task.Progress, task.ProgressNote, task.CompletedAt = "completed", 100, "", now()
+	task.ResponseBody += task.CompletedAt + " 三层校验通过，已保存结果\n"
 	return CompleteCanvasImageTask(ctx, *task)
 }

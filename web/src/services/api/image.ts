@@ -1133,6 +1133,7 @@ async function archivedImageStorage(url: string, fallback?: { bytes?: number; mi
 }
 
 async function syncCanvasImageTask(task: CanvasImageTask, resultId = task.started_at): Promise<CanvasImageTask> {
+    if (task.model === DESKTOP_LAYERS) return task;
     if (!["completed", "complete", "done", "succeeded", "success"].includes((task.status || "").toLowerCase())) return task;
     const { urls } = taskImageURLs(task);
     const imageStorage = await Promise.all(urls.map(async (url, index) => (await archivedImageStorage(url, index === 0 ? { bytes: task.bytes, mimeType: task.mimeType } : undefined)) ?? autoSyncImage(url, `${task.id}:${resultId}:${index}`, index === 0 ? task.storageKey : undefined, index === 0 ? task.mimeType : undefined)));
@@ -1364,6 +1365,18 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
     if (payload.code !== 0 || !payload.data) throw new ImageRequestError(payload.msg || "图片任务创建失败", payload);
     refreshRemoteUser(config);
     return syncCanvasImageTask(payload.data);
+}
+
+export async function desktopOriginal(taskId: string, project: string, node: string): Promise<string> {
+    const token = useUserStore.getState().token;
+    if (!token) throw new Error("请登录后读取原图");
+    const response = await fetch(`/api/v1/canvas/image-tasks/${encodeURIComponent(taskId)}?desktopInput=1`, {
+        headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) throw new Error("无法读取拆层原图");
+    const { code, data, msg } = await response.json();
+    if (code !== 0 || data?.project !== project || data?.node !== node || !data.original?.startsWith("data:image/")) throw new Error(msg || "拆层原图不匹配");
+    return data.original;
 }
 
 export async function pollCanvasImageTaskStatus(taskId: string, signal?: AbortSignal): Promise<CanvasImageTask> {

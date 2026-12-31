@@ -58,6 +58,32 @@ func StopCanvasTask(w http.ResponseWriter, r *http.Request) {
 
 const imageTaskFormLimit = 96 << 20
 
+func AdminDesktop(w http.ResponseWriter, r *http.Request) {
+	var result any
+	var err error
+	if r.Method == http.MethodPost {
+		var input struct {
+			Action, Address, ID string
+			Enabled             bool
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
+			Fail(w, "参数错误")
+			return
+		}
+		result, err = service.DesktopAction(r.Context(), input.Action, input.Address, input.ID, input.Enabled)
+	} else if id := r.URL.Query().Get("id"); id != "" {
+		result, err = service.DesktopDetail(id)
+	} else {
+		result, err = service.DesktopDashboard(r.Context(), parseQuery(r))
+	}
+	if err != nil {
+		Fail(w, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	OK(w, result)
+}
+
 func CreateDesktopLayers(w http.ResponseWriter, r *http.Request) {
 	user, ok := service.UserFromContext(r.Context())
 	if !ok {
@@ -207,6 +233,16 @@ func GetCanvasImageTask(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	if !found {
 		Fail(w, "图片任务不存在")
+		return
+	}
+	if r.URL.Query().Get("desktopInput") == "1" {
+		w.Header().Set("Cache-Control", "no-store")
+		original, err := service.DesktopOriginal(task)
+		if err != nil {
+			Fail(w, err.Error())
+			return
+		}
+		OK(w, map[string]string{"original": original, "project": task.SourceID, "node": task.NodeID})
 		return
 	}
 	OK(w, service.CanvasImageTaskResponse(task))
@@ -1572,6 +1608,10 @@ func AdminCanvasImageMedia(w http.ResponseWriter, r *http.Request, id string) {
 func writeAdminImage(w http.ResponseWriter, contentType string, data []byte, err error) {
 	if err != nil {
 		w.Header().Set("Cache-Control", "no-store")
+		if errors.Is(err, service.ErrPrivateDesktopImage) {
+			FailWithStatus(w, http.StatusForbidden, err.Error())
+			return
+		}
 		FailWithStatus(w, http.StatusBadGateway, "生成图暂不可用")
 		return
 	}

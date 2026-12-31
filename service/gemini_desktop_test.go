@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +36,57 @@ func writeTestLayer(t *testing.T, dir string, index, w, h int, transparent bool)
 	}
 	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("layer-%d.bin", index)), buf.Bytes(), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDesktopRejectsInvalidBridge(t *testing.T) {
+	for _, address := range []string{"https://example.org:19447", "http://192.168.1.2:19447", "https://127.0.0.1:19447", "https://192.168.1.2:19447/other", "https://192.168.1.2:443"} {
+		if _, err := desktopClient(address); err == nil || !strings.Contains(err.Error(), "内网") {
+			t.Fatalf("invalid bridge address accepted: %s, %v", address, err)
+		}
+	}
+}
+
+func TestDesktopStreamRejectsInvalidResults(t *testing.T) {
+	for _, test := range []struct{ body, want string }{
+		{`{"id":"other","complete":true}`, "不匹配"},
+		{`{"id":"current","complete":true}`, "三个图层"},
+		{`{"id":"current","layer":2,"data":"AQ=="}`, "无效"},
+		{`{"id":"current","layer":1,"data":"AQ=="}{"id":"current","layer":1,"data":"AQ=="}`, "无效"},
+		{`{"id":"current","error":"Windows 已锁屏"}`, "锁屏"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, test.body) }))
+		task := model.CanvasImageTask{ID: "current"}
+		busy, err := streamDesktop(t.Context(), srv.Client(), srv.URL, &task, "png", image.Config{}, nil)
+		srv.Close()
+		desktopQueue.active = ""
+		if busy || err == nil || !strings.Contains(err.Error(), test.want) || task.Status == "completed" {
+			t.Fatalf("unexpected response: %v, %v", busy, err)
+		}
+	}
+}
+
+func TestDesktopBusyDoesNotSendImage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Expect") != "100-continue" {
+			t.Error("image sent before desktop reservation")
+		}
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer srv.Close()
+	task := model.CanvasImageTask{ID: "queued", Status: "queued"}
+	busy, err := streamDesktop(t.Context(), srv.Client(), srv.URL, &task, "png", image.Config{}, []byte("input"))
+	if err != nil || !busy || task.Status != "queued" || task.StartedAt != "" {
+		t.Fatalf("unexpected dispatch: busy=%t, status=%s, err=%v", busy, task.Status, err)
+	}
+}
+
+func TestDesktopCancelledBeforeLateResult(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	task := model.CanvasImageTask{Status: "cancelled"}
+	if err := finishDesktopLayers(ctx, &task, t.TempDir(), image.Config{}); err != context.Canceled || task.Status != "cancelled" || len(task.ImageURLs) != 0 {
+		t.Fatalf("cancelled task accepted results: %s, %v", task.Status, err)
 	}
 }
 

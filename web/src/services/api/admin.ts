@@ -19,6 +19,35 @@ export type AdminPromptCategory = {
     updatedAt?: string;
 };
 
+export type DesktopDashboard = {
+    address: string;
+    enabled: boolean;
+    state: string;
+    heartbeat: string;
+    active: string;
+    positions: Record<string, number>;
+    success: number;
+    failed: number;
+    average: number;
+    tasks: { items: AdminImageTask[]; total: number };
+};
+
+export type DesktopDetail = { task: AdminImageTask; project?: string; original?: string; inputError?: string; saved?: boolean };
+
+const desktopPath = "/api/admin/gemini-desktop";
+
+export function desktopDashboard(token: string, query: { keyword: string; type: string; date: string; page: number }, signal: AbortSignal) {
+    return apiGet<DesktopDashboard>(desktopPath, { ...query, pageSize: 12 }, token, signal);
+}
+
+export function desktopDetail(token: string, id: string, signal: AbortSignal) {
+    return apiGet<DesktopDetail>(desktopPath, { id }, token, signal);
+}
+
+export function desktopAction(token: string, action: "probe" | "save" | "retry" | "cancel", input: { address?: string; enabled?: boolean; id?: string }) {
+    return apiPost<string>(desktopPath, { ...input, action }, token);
+}
+
 export type AdminUser = {
     id: string;
     username: string;
@@ -240,6 +269,7 @@ export type AdminPublicModelChannelSettings = {
     defaultVideoModel: string;
     defaultTextModel: string;
     defaultLayerModel: string;
+    desktopEnabled?: boolean;
     defaultAgentModel: string;
     defaultAgentFallbackModel: string;
     defaultAgentImageModel: string;
@@ -440,6 +470,7 @@ async function* exportTaskPages<Task extends { id: string }>(path: string, token
 }
 
 export type AdminImageTask = {
+    progressNote?: string;
     archives?: { position: number; status: "pending" | "ready" | "failed"; attempts: number; error?: string }[];
     id: string;
     userId: string;

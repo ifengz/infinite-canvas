@@ -1,0 +1,64 @@
+package repository
+
+import (
+	"errors"
+	"time"
+
+	"github.com/tigerowo/infinite-canvas/model"
+	"gorm.io/gorm"
+)
+
+func IsDesktopTask(id string) (bool, error) {
+	db, err := DB()
+	if err != nil {
+		return false, err
+	}
+	var count int64
+	err = db.Model(&model.CanvasImageTask{}).Where("id = ? AND model = ?", id, model.DesktopLayers).Count(&count).Error
+	return count > 0, err
+}
+
+func DesktopTasks(q model.Query) (model.CanvasImageTaskList, []model.CanvasImageTask, error) {
+	var list model.CanvasImageTaskList
+	var today []model.CanvasImageTask
+	db, err := DB()
+	if err != nil {
+		return list, nil, err
+	}
+	tasks := db.Model(&model.CanvasImageTask{}).Where("model = ?", model.DesktopLayers).Where(visibleImageTask)
+	if err = tasks.Session(&gorm.Session{}).Select("status,started_at,completed_at").Where("completed_at >= ?", time.Now().Format("2006-01-02")).Find(&today).Error; err != nil {
+		return list, nil, err
+	}
+	if q.Keyword != "" {
+		tasks = tasks.Where("user_display_name LIKE ? OR id = ? OR user_id = ? OR user_id IN (SELECT id FROM users WHERE username LIKE ?)", "%"+q.Keyword+"%", q.Keyword, q.Keyword, "%"+q.Keyword+"%")
+	}
+	if q.Type != "" {
+		tasks = tasks.Where("status = ?", q.Type)
+	}
+	if q.Date != "" {
+		tasks = tasks.Where("created_at LIKE ?", q.Date+"%")
+	}
+	var total int64
+	if err = tasks.Count(&total).Error; err != nil {
+		return list, nil, err
+	}
+	list.Total = int(total)
+	q.Normalize()
+	err = tasks.Select(adminImageTaskListSelect).Order("CASE WHEN status = 'processing' THEN 0 WHEN status = 'queued' THEN 1 ELSE 2 END, CASE WHEN status = 'queued' THEN created_at END, created_at DESC, id").Limit(q.PageSize).Offset(q.Offset()).Find(&list.Items).Error
+	return list, today, err
+}
+
+func RetryDesktopTask(task model.CanvasImageTask) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	result := db.Model(&model.CanvasImageTask{}).Where("id = ? AND user_id = ? AND model = ? AND status = ?", task.ID, task.UserID, model.DesktopLayers, "failed").Select("Status", "Error", "Progress", "ProgressNote", "StartedAt", "CreatedAt", "UpdatedAt", "CompletedAt", "ResponseBody").Updates(&task)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("任务已变化，请刷新")
+	}
+	return nil
+}

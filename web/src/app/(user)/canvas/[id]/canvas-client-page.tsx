@@ -9,7 +9,7 @@ import { ChevronLeft, ChevronRight, Download, Globe2, History, Home, ImageIcon, 
 import { saveAs } from "file-saver";
 
 import { stopCanvasTask } from "@/services/api/canvas-tasks";
-import { batchCanvasImageTaskStatus, buildLayerDecompositionPrompt, createCanvasImageTask, pollCanvasImageTaskStatus, requestImageQuestion, type CanvasImageTask } from "@/services/api/image";
+import { batchCanvasImageTaskStatus, buildLayerDecompositionPrompt, createCanvasImageTask, desktopOriginal, pollCanvasImageTaskStatus, requestImageQuestion, type CanvasImageTask } from "@/services/api/image";
 import { createCanvasAudioTask, pollCanvasAudioTaskStatus, type CanvasAudioTask } from "@/services/api/audio";
 import { createVideoGenerationTask, pollVideoGenerationTaskStatus, VIDEO_POLL_INTERVAL_MS, type VideoResponse } from "@/services/api/video";
 import { isUCloudAudioConfig } from "@/services/api/ucloud";
@@ -643,6 +643,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const pollingVideoNodeIdsRef = useRef(new Map<string, AbortController>());
     const pollingImageNodeIdsRef = useRef(new Map<string, AbortController>());
     const desktopPollFailures = useRef(new Map<string, number>());
+    const desktopRetryChecks = useRef(new Map<string, number>());
     const archiveRepairAtRef = useRef(new Map<string, number>());
     const pollingAudioNodeIdsRef = useRef(new Map<string, AbortController>());
 
@@ -830,7 +831,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             void deleteUnusedImagePreviews(`canvas-node:${projectId}:`, previewKeys);
             // base64 图转存本地要逐张写库：放到首屏之后再做，结果不回写页面状态，也不进撤销历史。
             const deferredStores: Array<() => Promise<void>> = [];
-            const restoredNodes = await hydrateCanvasImages(resetNodes, (nodeId, content, _hydrated, start) => {
+            const restoredNodes = await hydrateCanvasImages(resetNodes, projectId, (nodeId, content, _hydrated, start) => {
                 deferredStores.push(() =>
                     start().then((image) => {
                         storedNodeImagesRef.current.set(nodeId, { content, metadata: imageMetadata(image) });
@@ -884,7 +885,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const applyRestoredProject = useCallback(
         async (project: CanvasProject) => {
             useCanvasStore.getState().acceptRestore(project);
-            const restoredNodes = await hydrateCanvasImages(resetInterruptedGeneration(project.nodes || []));
+            const restoredNodes = await hydrateCanvasImages(resetInterruptedGeneration(project.nodes || []), project.id);
             const restoredConnections = project.connections || [];
             const restoredSessions = syncAssistantReferences(project.chatSessions || [], restoredNodes, true);
             const nextBackgroundMode = project.backgroundMode || DEFAULT_CANVAS_BACKGROUND;
@@ -1039,7 +1040,18 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     });
             });
             // 拆层的子节点带着原图进入加载状态，也要轮询，否则刷新后会一直转圈。
-            const imageTargets = nodesRef.current.filter((node) => isCanvasImageNodeType(node.type) && node.metadata?.status === NODE_STATUS_LOADING && (!node.metadata.content || node.metadata.layerDecomposition) && node.metadata.imageTaskId);
+            const imageTargets = nodesRef.current.filter((node) => {
+                const meta = node.metadata;
+                if (!isCanvasImageNodeType(node.type) || !meta?.imageTaskId) return false;
+                if (meta.model === DESKTOP_LAYERS && meta.status === NODE_STATUS_ERROR) {
+                    // 管理员可在后台重试同一任务，失败节点只低频检查是否已重新开始。
+                    const last = desktopRetryChecks.current.get(meta.imageTaskId) || 0;
+                    if (Date.now() - last < 30000) return false;
+                    desktopRetryChecks.current.set(meta.imageTaskId, Date.now());
+                    return true;
+                }
+                return meta.status === NODE_STATUS_LOADING && (!meta.content || meta.layerDecomposition);
+            });
             imageTargets.forEach((node) => {
                 if (pollingImageNodeIdsRef.current.has(node.id) || !node.metadata?.imageTaskId) return;
                 const workflowToken = node.metadata.workflowRef ? useUserStore.getState().token : "";
@@ -1055,7 +1067,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         if (controller.signal.aborted) return;
                         if (desktop) {
                             if (result.id !== taskId || result.node_id !== node.id || result.source_id !== projectId || result.model !== DESKTOP_LAYERS || !result.status) throw new Error("拆层任务不匹配");
-                            if (["processing", "queued"].includes(result.status) && Date.now() - (node.metadata?.startedAt || Date.now()) > 20 * 60000) throw new Error("拆层已超时");
+                            if (node.metadata?.status === NODE_STATUS_ERROR && result.status === "failed") return;
+                            const limit = result.status === "queued" ? 72 : 20;
+                            const start = parseCanvasTaskTime(result.started_at || result.created_at) || node.metadata?.startedAt || Date.now();
+                            if (["processing", "queued"].includes(result.status) && Date.now() - start > limit * 60000) throw new Error("拆层已超时");
                             desktopPollFailures.current.delete(taskId);
                         }
                         const task = rememberNodeTask(node.metadata?.clientTaskId ? node.id : node.metadata?.primaryImageId || node.id, node.metadata?.clientTaskId || node.metadata?.imageTaskId, result);
@@ -1068,7 +1083,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         if (error instanceof Error && error.message === "拆层已超时") {
                             desktopPollFailures.current.delete(taskId);
                             setPolledNodes(items => items.map(item => item.id === node.id && item.metadata?.imageTaskId === taskId && item.metadata.status === NODE_STATUS_LOADING
-                                ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: "拆层超过 20 分钟未完成，请检查后重试" } }
+                                ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: "拆层已超时，请检查后重试" } }
                                 : item));
                             return;
                         }
@@ -3784,6 +3799,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
     const setLayerVisibility = useCallback((nodeId: string, layerId: string, visible: boolean) => updateNodeLayers(nodeId, (layers) => toggleCanvasNodeLayer(layers, layerId, visible)), [updateNodeLayers]);
     const moveLayer = useCallback((nodeId: string, layerId: string, direction: -1 | 1) => updateNodeLayers(nodeId, (layers) => moveCanvasNodeLayer(layers, layerId, direction)), [updateNodeLayers]);
+    const offsetLayer = useCallback((nodeId: string, layerId: string, offsetX: number, offsetY: number) => {
+        updateNodeLayers(nodeId, layers => layers.map(layer => layer.id === layerId ? { ...layer, offsetX, offsetY } : layer));
+    }, [updateNodeLayers]);
     const extractLayer = useCallback(
         (nodeId: string, layerId: string) => {
             const node = nodeById.get(nodeId);
@@ -3857,7 +3875,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 return;
             }
             try {
-                await downloadGeneratedImage(await composeDataUrls(visibleLayers.map((layer) => ({ dataUrl: layer.content, storageKey: layer.storageKey }))), `canvas-layers-${node.id}`, "image/png");
+                await downloadGeneratedImage(await composeDataUrls(visibleLayers.map(layer => ({ ...layer, dataUrl: layer.content }))), `canvas-layers-${node.id}`, "image/png");
             } catch (error) {
                 message.error(error instanceof Error ? error.message : "图层合成失败");
             }
@@ -6285,6 +6303,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             ) : (
                 <CanvasLayerPanel
                     node={panelNode}
+                    onOffset={offsetLayer}
                     onVisibilityChange={setLayerVisibility}
                     onMoveLayer={moveLayer}
                     onExtractLayer={extractLayer}
@@ -7634,12 +7653,46 @@ async function resolveMetadataReferences(metadata: CanvasNodeMetadata) {
     return references.every(Boolean) ? (references as ReferenceImage[]) : null;
 }
 
-async function hydrateCanvasImages(nodes: CanvasNodeData[], onStoredContent?: (nodeId: string, content: string, hydrated: CanvasNodeMetadata | undefined, start: () => Promise<UploadedImage>) => void) {
+async function hydrateCanvasImages(nodes: CanvasNodeData[], projectId: string, onStoredContent?: (nodeId: string, content: string, hydrated: CanvasNodeMetadata | undefined, start: () => Promise<UploadedImage>) => void) {
+    // 原图和图层组引用同一个本地图片键。新设备没有这份 IndexedDB 时，从所属画布的任务取一次原图。
+    const originals = new Map<string, Promise<string>>();
+    for (const node of nodes) {
+        const meta = node.metadata;
+        const key = meta?.storageKey;
+        if (meta?.model !== DESKTOP_LAYERS || !meta.imageTaskResultId || !key?.startsWith("image:") || originals.has(key)) continue;
+        const taskId = meta.imageTaskResultId;
+        originals.set(key, resolveImageUrl(key).then(url => url || desktopOriginal(taskId, projectId, node.id)));
+    }
     return Promise.all(
         nodes.map(async (node) => {
+            const original = originals.get(node.metadata?.storageKey || "");
+            if (original) {
+                try {
+                    node = { ...node, metadata: { ...node.metadata, content: await original } };
+                } catch (error) {
+                    node = { ...node, metadata: { ...node.metadata, errorDetails: error instanceof Error ? error.message : "读取原图失败" } };
+                }
+            }
             const content = node.metadata?.content;
             if ((node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) && node.metadata?.storageKey) return { ...node, metadata: { ...node.metadata, content: await resolveMediaUrl(node.metadata.storageKey, content) } };
             if (!isCanvasImageNodeType(node.type)) return node;
+            // 桌面拆层由画布服务器保存。旧画布中的 blob 地址只在原浏览器有效，按层 ID 恢复以保留排序和偏移。
+            const meta = node.metadata;
+            if (meta?.model === DESKTOP_LAYERS && meta.imageTaskResultId && meta.layers?.length) {
+                if (meta.layers.every(layer => layer.content.startsWith("data:image/"))) return node;
+                try {
+                    const task = await pollCanvasImageTaskStatus(meta.imageTaskResultId, AbortSignal.timeout(20000));
+                    const urls = canvasImageTaskURLs(task);
+                    if (task.id !== meta.imageTaskResultId || task.node_id !== node.id || task.source_id !== projectId || task.model !== DESKTOP_LAYERS || task.status !== "completed" || urls.length !== 3) throw new Error("拆层任务不匹配");
+                    const layers = meta.layers.map(layer => {
+                        const index = ["layer-0", "layer-1", "layer-2"].indexOf(layer.id);
+                        return index < 0 ? layer : { ...layer, content: urls[index], storageKey: undefined };
+                    });
+                    return { ...node, metadata: { ...meta, layers } };
+                } catch (error) {
+                    return { ...node, metadata: { ...meta, status: NODE_STATUS_ERROR, errorDetails: error instanceof Error ? error.message : "读取图层失败" } };
+                }
+            }
             // 图层组的每一层和主图一样处理：按 storageKey 换成可用地址，base64 转存到本地，避免项目 JSON 越来越大
             const layers =
                 node.metadata?.layers &&
@@ -7847,7 +7900,7 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
         const taskStartedAt = parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || startedAt;
         const metadata: CanvasNodeMetadata = {
             ...node.metadata,
-            status: failed ? NODE_STATUS_ERROR : completed ? NODE_STATUS_SUCCESS : NODE_STATUS_LOADING,
+            status: task.model === DESKTOP_LAYERS && task.status === "cancelled" ? "stopped" : failed ? NODE_STATUS_ERROR : completed ? NODE_STATUS_SUCCESS : NODE_STATUS_LOADING,
             channelId: task.userChannelId || task.channelId || node.metadata?.channelId,
             errorDetails: failed ? task.error?.message || "图片生成失败" : undefined,
             startedAt: taskStartedAt,
@@ -7903,6 +7956,7 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
                                   const stored = task.imageStorage?.find((image) => image?.url === url);
                                   return { content: url, storageKey: stored?.storageKey, width: stored?.width, height: stored?.height };
                               }),
+                              task.model === DESKTOP_LAYERS ? ["背景", "中景", "主体"] : undefined,
                           ),
                       },
                   },

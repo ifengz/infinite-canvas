@@ -88,7 +88,16 @@ func AdminCanvasImageFile(id string, position int) ([]byte, string, error) {
 	return file.data, file.mime, nil
 }
 
+var ErrPrivateDesktopImage = errors.New("请从登录后的拆层任务查看图片")
+
 func readAdminImage(id string, position int) ([]byte, string, error) {
+	private, err := repository.IsDesktopTask(id)
+	if err != nil {
+		return nil, "", err
+	}
+	if private {
+		return nil, "", ErrPrivateDesktopImage
+	}
 	jobs, err := repository.ImageArchives([]string{id})
 	if err != nil {
 		return nil, "", err

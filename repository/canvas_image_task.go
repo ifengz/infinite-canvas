@@ -41,7 +41,8 @@ func UpdateCanvasImageTask(task model.CanvasImageTask) (model.CanvasImageTask, e
 }
 
 func enqueueImageArchives(tx *gorm.DB, task model.CanvasImageTask) error {
-	if task.Status != "completed" {
+	// Gemini 的内嵌图只经鉴权任务接口读取，不发布到公共文件路径。
+	if task.Status != "completed" || task.Model == model.DesktopLayers {
 		return nil
 	}
 	jobs := make([]model.ImageArchive, max(1, len(task.ImageURLs)))

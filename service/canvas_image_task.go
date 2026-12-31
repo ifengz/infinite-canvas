@@ -530,6 +530,9 @@ func CanvasImageTaskResponse(task model.CanvasImageTask) map[string]any {
 		"createdAt":      task.CreatedAt,
 		"updatedAt":      task.UpdatedAt,
 	}
+	if task.Model == DesktopLayers && task.Status == "queued" {
+		result["queuePosition"] = desktopPosition(task.ID)
+	}
 	if task.ImageURL != "" {
 		url, urls, sourceURLs, storageKey := archivedImageResult(task)
 		result["url"] = url

@@ -1,5 +1,7 @@
 package model
 
+const DesktopLayers = "gemini-desktop-layers"
+
 type CanvasImageTask struct {
 	Archives        []ImageArchive `json:"archives,omitempty" gorm:"-"`
 	ID              string   `json:"id" gorm:"primaryKey"`

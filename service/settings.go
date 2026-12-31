@@ -115,6 +115,7 @@ func (change SettingsChange) apply(current model.Settings) (model.Settings, erro
 		}
 		settings.Public = *change.Public
 	}
+	settings.Public.ModelChannel.DesktopEnabled = saved.Public.ModelChannel.DesktopEnabled
 	if change.Private != nil || change.Channels != nil {
 		version, err := settingsVersion(saved.Private)
 		if err != nil {
@@ -129,6 +130,7 @@ func (change SettingsChange) apply(current model.Settings) (model.Settings, erro
 			settings.Private = *change.Private
 		}
 		settings.Private = normalizePrivateSetting(settings.Private)
+		settings.Private.DesktopAddress = saved.Private.DesktopAddress
 		keepPrivateAPIKeys(&settings, saved)
 		keepPrivateAuthSecrets(&settings, saved)
 		keepPrivateStorageSecrets(&settings, saved)

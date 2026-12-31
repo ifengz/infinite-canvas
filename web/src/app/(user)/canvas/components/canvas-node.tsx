@@ -694,6 +694,7 @@ function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" |
     const percent = typeof progress === "number" && progress >= 1 && progress < 100 ? Math.floor(progress) : null;
     let label = percent === null ? "生成中" : `生成中 ${percent}%`;
     if (waiting) label = queuePosition && queuePosition > 0 ? `排队中 · 第 ${queuePosition} 位` : "排队中";
+    if (waiting && progressNote?.startsWith("Gemini 排队")) label = progressNote;
     if (stopping) label = errorDetails ? "停止失败，请重试停止" : "正在停止";
 
     return (

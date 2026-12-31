@@ -2,11 +2,38 @@ package repository_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/tigerowo/infinite-canvas/config"
 	"github.com/tigerowo/infinite-canvas/model"
 	"github.com/tigerowo/infinite-canvas/repository"
 )
+
+func TestDesktopOwnerAndLateResult(t *testing.T) {
+	config.Cfg = config.Config{StorageDriver: "sqlite", DatabaseDSN: ":memory:"}
+	task := model.CanvasImageTask{ID: "desktop-cancel", UserID: "canvas-owner", Source: "canvas", Model: model.DesktopLayers, Status: "processing"}
+	if _, err := repository.SaveCanvasImageTask(task); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := repository.GetUserCanvasImageTask("other", task.ID); err != nil || found {
+		t.Fatalf("other user: found=%t err=%v", found, err)
+	}
+	for _, user := range []string{"other", task.UserID} {
+		stopped, _, err := repository.StopCanvasTask(user, task.ID, task.Source, &model.CanvasImageTask{}, time.Now())
+		if err != nil || stopped != (user == task.UserID) {
+			t.Fatalf("cancel by %s: stopped=%t err=%v", user, stopped, err)
+		}
+	}
+	task.Status = "completed"
+	task.ImageURLs = []string{"late-background", "late-middle", "late-subject"}
+	if _, err := repository.UpdateCanvasImageTask(task); err != nil {
+		t.Fatal(err)
+	}
+	saved, found, err := repository.GetUserCanvasImageTask(task.UserID, task.ID)
+	if err != nil || !found || saved.Status != "cancelled" || len(saved.ImageURLs) != 0 {
+		t.Fatalf("late result: found=%t status=%s layers=%d err=%v", found, saved.Status, len(saved.ImageURLs), err)
+	}
+}
 
 func TestFailInterruptedCanvasTasks(t *testing.T) {
 	config.Cfg = config.Config{StorageDriver: "sqlite", DatabaseDSN: ":memory:"}

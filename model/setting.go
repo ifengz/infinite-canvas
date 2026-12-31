@@ -170,6 +170,7 @@ type PublicModelChannelSetting struct {
 	DefaultVideoModel         string                   `json:"defaultVideoModel"`
 	DefaultTextModel          string                   `json:"defaultTextModel"`
 	DefaultLayerModel         string                   `json:"defaultLayerModel"`
+	DesktopEnabled            bool                     `json:"desktopEnabled"`
 	DefaultAgentModel         string                   `json:"defaultAgentModel"`
 	DefaultAgentFallbackModel string                   `json:"defaultAgentFallbackModel"`
 	DefaultAgentImageModel    string                   `json:"defaultAgentImageModel"`
@@ -237,6 +238,7 @@ type PublicLinuxDoAuthSetting struct {
 
 // PrivateSetting 私有配置。
 type PrivateSetting struct {
+	DesktopAddress string                `json:"desktopAddress,omitempty"`
 	Channels       []ModelChannel        `json:"channels"`
 	ComfyUI        ComfyUISetting        `json:"comfyui"`
 	PromptSync     PromptSyncSetting     `json:"promptSync"`

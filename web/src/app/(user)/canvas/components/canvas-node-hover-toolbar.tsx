@@ -109,7 +109,7 @@ export function CanvasNodeHoverToolbar({
     const { toolbar: toolbarTheme } = canvasThemes[useThemeStore((state) => state.theme)];
     const comfyChannel = useConfigStore((state) => state.publicSettings?.modelChannel.channels.find((channel) => channel.protocol === "comfyui"));
     const localWorkflowToken = useUserStore((state) => Boolean(state.token));
-    const desktopEnabled = useConfigStore((state) => state.publicSettings?.modelChannel.defaultLayerModel === DESKTOP_LAYERS);
+    const desktopEnabled = useConfigStore((state) => state.publicSettings?.modelChannel.desktopEnabled === true);
     const allowRemote = useConfigStore((state) => state.publicSettings?.modelChannel.allowUserRemoteChannel);
     const canUseDesktop = useUserStore((state) => desktopEnabled && (state.user?.role === "admin" || allowRemote));
     const localWorkflows = useMemo(() => (comfyChannel?.workflows || [])

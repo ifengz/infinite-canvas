@@ -1,0 +1,216 @@
+package service
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/tigerowo/infinite-canvas/model"
+	"github.com/tigerowo/infinite-canvas/repository"
+)
+
+func desktopClient(address string) (*http.Client, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "19447" || !net.ParseIP(u.Hostname()).IsPrivate() || address != "https://"+u.Host {
+		return nil, errors.New("请填写内网 HTTPS 地址，端口为 19447")
+	}
+	cert, err := tls.LoadX509KeyPair("data/gemini/client.crt", "data/gemini/client.key")
+	if err != nil {
+		return nil, errors.New("画布未安装桥接客户端证书")
+	}
+	pem, err := os.ReadFile("data/gemini/server.crt")
+	pool := x509.NewCertPool()
+	if err != nil || !pool.AppendCertsFromPEM(pem) {
+		return nil, errors.New("画布缺少有效的桥接服务证书")
+	}
+	transport := &http.Transport{
+		DisableKeepAlives:     true,
+		DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ExpectContinueTimeout: 5 * time.Second,
+		ResponseHeaderTimeout: 12 * time.Second,
+		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool, Certificates: []tls.Certificate{cert}},
+	}
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+}
+
+func desktopProbe(ctx context.Context, address string) (string, error) {
+	client, err := desktopClient(address)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", address+"/status", nil)
+	if err != nil {
+		return "", err
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return "", errors.New("Windows 桥接离线或证书验证失败")
+	}
+	defer response.Body.Close()
+	var status struct{ State string }
+	if response.StatusCode != 200 || json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&status) != nil || status.State == "" {
+		return "", errors.New("桥接状态响应异常")
+	}
+	return status.State, nil
+}
+
+func DesktopDashboard(ctx context.Context, q model.Query) (map[string]any, error) {
+	settings, err := repository.GetSettings()
+	if err != nil {
+		return nil, err
+	}
+	address := settings.Private.DesktopAddress
+	state, heartbeat := "未启用", ""
+	if settings.Public.ModelChannel.DesktopEnabled {
+		state, err = desktopProbe(ctx, address)
+		if err != nil {
+			state = err.Error()
+		} else {
+			heartbeat = now()
+		}
+	}
+	list, today, err := repository.DesktopTasks(q)
+	if err != nil {
+		return nil, err
+	}
+	success, failed, samples, seconds := 0, 0, 0, 0
+	for _, task := range today {
+		if task.Status == "failed" {
+			failed++
+		}
+		if task.Status != "completed" {
+			continue
+		}
+		success++
+		start, e1 := time.Parse(time.RFC3339, task.StartedAt)
+		end, e2 := time.Parse(time.RFC3339, task.CompletedAt)
+		if e1 == nil && e2 == nil && !end.Before(start) {
+			seconds += int(end.Sub(start).Seconds())
+			samples++
+		}
+	}
+	desktopQueue.Lock()
+	defer desktopQueue.Unlock()
+	positions := map[string]int{}
+	for _, id := range desktopQueue.ids {
+		if id != desktopQueue.active {
+			positions[id] = len(positions) + 1
+		}
+	}
+	return map[string]any{"address": address, "enabled": settings.Public.ModelChannel.DesktopEnabled, "state": state, "heartbeat": heartbeat, "active": desktopQueue.active, "positions": positions, "success": success, "failed": failed, "average": seconds / max(1, samples), "tasks": list}, nil
+}
+
+func DesktopOriginal(task model.CanvasImageTask) (string, error) {
+	if task.Model != DesktopLayers {
+		return "", errors.New("拆层任务不存在")
+	}
+	data, err := readDesktopInput(task)
+	if err != nil {
+		return "", err
+	}
+	return "data:" + http.DetectContentType(data) + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+func DesktopDetail(id string) (map[string]any, error) {
+	task, found, err := repository.GetAdminCanvasImageTask(id)
+	if err != nil || !found || task.Model != DesktopLayers {
+		return nil, errors.New("拆层任务不存在")
+	}
+	result := map[string]any{"task": task}
+	if original, err := DesktopOriginal(task); err == nil {
+		result["original"] = original
+	} else {
+		result["inputError"] = err.Error()
+	}
+	project, exists, err := repository.GetUserCanvasProject(task.UserID, task.SourceID)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		var saved struct {
+			Name  string
+			Nodes []struct {
+				ID       string
+				Metadata struct {
+					ImageTaskResultID string
+					Layers            []json.RawMessage
+				}
+			}
+		}
+		if json.Unmarshal([]byte(project.ProjectData), &saved) == nil {
+			result["project"] = saved.Name
+			for _, node := range saved.Nodes {
+				if node.ID == task.NodeID && node.Metadata.ImageTaskResultID == id && len(node.Metadata.Layers) == 3 {
+					result["saved"] = true
+				}
+			}
+		}
+	}
+	return result, nil
+}
+
+func DesktopAction(ctx context.Context, action, address, id string, enabled bool) (string, error) {
+	address = strings.TrimRight(strings.TrimSpace(address), "/")
+	switch action {
+	case "probe":
+		return desktopProbe(ctx, address)
+	case "save":
+		if enabled {
+			if _, err := desktopClient(address); err != nil {
+				return "", err
+			}
+		}
+		_, err := repository.UpdateSettings(now(), func(settings model.Settings) (model.Settings, error) {
+			settings.Public.ModelChannel.DesktopEnabled = enabled
+			settings.Private.DesktopAddress = address
+			if settings.Public.ModelChannel.DefaultLayerModel == DesktopLayers {
+				settings.Public.ModelChannel.DefaultLayerModel = ""
+			}
+			return settings, nil
+		})
+		return "配置已保存", err
+	case "cancel", "retry":
+		task, found, err := repository.GetAdminCanvasImageTask(id)
+		if err != nil || !found || task.Model != DesktopLayers {
+			return "", errors.New("拆层任务不存在")
+		}
+		if action == "cancel" {
+			stopped, err := StopCanvasTask(task.UserID, "image", id, false, "canvas")
+			if err != nil {
+				return "", err
+			}
+			if !stopped {
+				return "", errors.New("任务已结束")
+			}
+			return "任务已取消", nil
+		}
+		if task.Status != "failed" {
+			return "", errors.New("只能重试失败的任务")
+		}
+		user, found, err := repository.GetUserByID(task.UserID)
+		if err != nil || !found || user.Status != model.UserStatusActive {
+			return "", errors.New("账号不可用")
+		}
+		data, err := readDesktopInput(task)
+		if err != nil {
+			return "", err
+		}
+		_, err = enqueueDesktop(model.PublicUser(user), task.SourceID, task.NodeID, id, data, &task)
+		return "已重新排队", err
+	default:
+		return "", errors.New("不支持的操作")
+	}
+}

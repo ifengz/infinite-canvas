@@ -18,6 +18,7 @@ const adminMenus = [
     { key: "/admin/usage", icon: <BarChartOutlined />, label: "使用统计" },
     { key: "/admin/credit-logs", icon: <TransactionOutlined />, label: "算力点日志" },
     { key: "/admin/image-tasks", icon: <PictureOutlined />, label: "图片记录" },
+    { key: "/admin/gemini-desktop", icon: <ToolOutlined />, label: "Gemini 拆层" },
     { key: "/admin/video-tasks", icon: <VideoCameraOutlined />, label: "视频记录" },
     { key: "/admin/model-prices", icon: <DollarOutlined />, label: "模型成本价" },
     { key: "/admin/prompts", icon: <FileTextOutlined />, label: "提示词管理" },

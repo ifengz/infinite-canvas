@@ -35,6 +35,8 @@ export type CameraControlOptions = {
 // 拆层得到的一层。图层组节点仍是图片节点：content 保留原图供缩略图、下载和助手上下文使用，layers 自下而上叠放显示
 export type CanvasNodeLayer = {
     id: string;
+    offsetX?: number;
+    offsetY?: number;
     title: string;
     content: string;
     storageKey?: string;

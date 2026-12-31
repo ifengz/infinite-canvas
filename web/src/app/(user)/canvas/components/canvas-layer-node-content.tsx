@@ -46,5 +46,6 @@ export function LayerStackContent({ node }: { node: CanvasNodeData }) {
 
 const StackLayer = memo(function StackLayer({ projectId, nodeId, layer, useOriginal, objectClass }: { projectId: string; nodeId: string; layer: CanvasNodeLayer; useOriginal: boolean; objectClass: string }) {
     const previewUrl = useImagePreview(canvasLayerPreviewKey(projectId, nodeId, layer.id), layer.storageKey || layer.content);
-    return <img src={useOriginal || !previewUrl ? layer.content : previewUrl} alt={layer.title} draggable={false} onDragStart={(event) => event.preventDefault()} className={`pointer-events-none absolute inset-0 block h-full w-full select-none ${objectClass}`} />;
+    const style = layer.offsetX || layer.offsetY ? { left: (layer.offsetX || 0) + "%", top: (layer.offsetY || 0) + "%" } : undefined;
+    return <img src={useOriginal || !previewUrl ? layer.content : previewUrl} alt={layer.title} style={style} draggable={false} onDragStart={(event) => event.preventDefault()} className={`pointer-events-none absolute inset-0 block h-full w-full select-none ${objectClass}`} />;
 });
