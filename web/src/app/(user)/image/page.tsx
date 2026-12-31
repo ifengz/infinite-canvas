@@ -34,6 +34,7 @@ import {
     X,
     ZoomIn,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { App, Button, Checkbox, Drawer, Dropdown, Image, Input, Modal, Popover, Segmented, Tag, Typography } from "antd";
 import localforage from "localforage";
@@ -41,6 +42,8 @@ import { saveAs } from "file-saver";
 
 import { ImageSettingsPanel, imageQualityLabel, imageSizeLabel } from "@/components/image-settings-panel";
 import { CanvasPromptChipInput } from "@/app/(user)/canvas/components/canvas-prompt-chip-input";
+import { CanvasNodeType, type CanvasNodeData } from "@/app/(user)/canvas/types";
+import { canvasPromptModelConfig } from "@/app/(user)/canvas/utils/canvas-model-selection";
 import { CanvasControlPanel } from "@/app/(user)/canvas/components/canvas-image-settings-popover";
 import { CanvasNodeCropDialog } from "@/app/(user)/canvas/components/canvas-node-crop-dialog";
 import { CanvasNodeUpscaleDialog } from "@/app/(user)/canvas/components/canvas-node-upscale-dialog";
@@ -158,6 +161,7 @@ const HISTORY_COLLAPSED_KEY = "infinite-canvas:image-history-collapsed";
 const RESULT_VIEW_MODE_KEY = "infinite-canvas:image-result-view-mode";
 const IMAGE_TASK_POLL_INTERVAL_MS = 10000;
 const HOME_IMAGE_HANDOFF_KEY = "infinite-canvas:home-image-handoff";
+const CanvasPromptConfirm = dynamic(() => import("@/app/(user)/canvas/components/canvas-prompt-confirm"), { ssr: false, loading: () => null });
 const logStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_logs" });
 const categoryStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_categories" });
 
@@ -205,6 +209,7 @@ export default function ImagePage() {
     const mentionImages = useMemo(() => promptReferences(references), [references]);
     const [picker, setPicker] = useState<WorkbenchPicker>(null);
     const [maskEditTarget, setMaskEditTarget] = useState<{ image: { dataUrl: string }; initialPrompt?: string; model: string; channelId: string; quality: string; size: string; open: boolean } | null>(null);
+    const [promptConfirm, setPromptConfirm] = useState<{ prompt: string; snapshot: RequestSnapshot } | null>(null);
     const [workflowDrawerOpen, setWorkflowDrawerOpen] = useState(false);
     const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
     const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
@@ -432,9 +437,14 @@ export default function ImagePage() {
     };
 
     const generate = async () => {
-        if (!canGenerate) return;
+        if (!canGenerate || promptConfirm) return;
         const snapshot = buildRequestSnapshot();
         if (!snapshot) return;
+        if (!snapshot.workflowRef && prompt.trim()) {
+            setExpanded(false);
+            setPromptConfirm({ prompt: prompt.trim(), snapshot });
+            return;
+        }
         setPrompt("");
         await submitGenerationBatch(snapshot);
     };
@@ -1233,6 +1243,16 @@ export default function ImagePage() {
     };
 
     const side = wide && workbenchLayout === "side";
+    const optimizePrompt = Boolean(prompt.trim()) && !config.imageWorkflowRef;
+    const promptConfig = useMemo(() => canvasPromptModelConfig(effectiveConfig), [effectiveConfig]);
+    const confirmImage = useMemo(() => {
+        if (!promptConfirm) return undefined;
+        const inputs: CanvasNodeData[] = promptConfirm.snapshot.references.map((item) => ({
+            id: item.id, type: CanvasNodeType.Image, title: item.name, position: { x: 0, y: 0 }, width: 0, height: 0,
+            metadata: { content: item.dataUrl, storageKey: item.storageKey },
+        }));
+        return { current: { id: "image-workbench-current", type: CanvasNodeType.Image, title: "", position: { x: 0, y: 0 }, width: 0, height: 0 }, inputs, attachCurrentImage: true };
+    }, [promptConfirm]);
     const layoutTitle = side ? "切换到底部工作台" : "切换到侧边工作台";
     const settingsSummary = [effectiveConfig.size === "auto" ? "自动尺寸" : imageSizeLabel(effectiveConfig.size || "auto"), imageQualityLabel(effectiveConfig.quality || "auto"), `${generationCount} 张`].join(" · ");
     const shortcuts = (
@@ -1329,6 +1349,23 @@ export default function ImagePage() {
                     <Modal open={expanded} title="编辑提示词" centered width={760} onCancel={() => setExpanded(false)} footer={<Button type="primary" onClick={() => setExpanded(false)}>完成</Button>} destroyOnHidden>
                         {expanded && editor}
                     </Modal>
+                    {promptConfirm && <CanvasPromptConfirm
+                        open
+                        original={promptConfirm.prompt}
+                        mode="image"
+                        config={promptConfig}
+                        references={promptConfirm.snapshot.references.map((_, index) => imageReferenceLabel(index))}
+                        credits={0}
+                        image={confirmImage}
+                        forceMaskEdit={false}
+                        onCancel={() => setPromptConfirm(null)}
+                        onConfirm={(text) => {
+                            const snapshot = promptConfirm.snapshot;
+                            setPromptConfirm(null);
+                            setPrompt("");
+                            void submitGenerationBatch({ ...snapshot, text });
+                        }}
+                    />}
                     <div className={side ? "contents" : "flex shrink-0 flex-wrap items-center gap-2 border-t border-border pt-2"}>
                         <div className={side ? "order-first shrink-0" : "min-w-0 flex-1 @min-[640px]/main:max-w-56"}>
                             <ModelPicker config={effectiveConfig} value={model} capability="image" channelId={effectiveConfig.imageChannelId} workflowRef={effectiveConfig.imageWorkflowRef} onWorkflowChange={(value) => updateConfig("imageWorkflowRef", value)} onChange={(value, channelId) => { updateConfig("imageModel", value); if (channelId) updateConfig("imageChannelId", channelId); }} fullWidth onMissingConfig={() => openConfigDialog(false)} />
@@ -1348,7 +1385,7 @@ export default function ImagePage() {
                                 const snapshot = buildRequestSnapshot({ promptText: prompts[0], taskCount: 1 });
                                 if (snapshot) void submitGenerationBatch(snapshot, prompts);
                             }} />}
-                            <Button type="primary" block icon={<Sparkles size={16} />} disabled={!canGenerate} onClick={() => void generate()}>生成</Button>
+                            <Button type="primary" block icon={<Sparkles size={16} />} disabled={!canGenerate} onClick={() => void generate()}>{optimizePrompt ? "优化提示词" : "生成"}</Button>
                         </div>
                     </div>
                 </section>
