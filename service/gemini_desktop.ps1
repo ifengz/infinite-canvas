@@ -24,7 +24,22 @@ try {
     function elements($base=$root){
         # 全树扫描很慢，复用当前阶段文案刷新心跳，避免下载核对菜单时被误判 35 秒无响应。
         if($Format -ne 'probe' -and ((Get-Date)-$script:lastBeat).TotalSeconds -ge 5){Write-Stage $script:percent $script:note}
-        $base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+        $items=$base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+        # 长会话提醒会暂时替换整个聊天区。仅在任务持锁时确认这一条提醒。
+        if($base -eq $root -and ($items | Where-Object {$_.Current.Name -ceq 'Time for a break?'})){
+            if($Format -eq 'probe'){throw 'Break reminder'}
+            $buttons=@($items | Where-Object {$_.Current.Name -ceq 'Got it' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button'})
+            if($buttons.Count -ne 1){throw 'Break reminder'}
+            Write-Stage $script:percent '正在关闭 Gemini 休息提醒'
+            Invoke-Control $buttons[0]
+            for($read=0;$read -lt 20;$read++){
+                Start-Sleep -Milliseconds 500
+                $items=$base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+                if($items | Where-Object {$_.Current.Name -eq 'Enter a prompt for Gemini'}){return $items}
+            }
+            throw 'Break reminder'
+        }
+        $items
     }
     $ErrorActionPreference='Stop'
     if($win.Path -notlike "$env:LOCALAPPDATA\Google\Gemini\*\Gemini.exe"){throw 'Wrong app'}
@@ -236,6 +251,7 @@ try {
     $line=$_.InvocationInfo.ScriptLineNumber
     $reason=switch -Wildcard ($_.Exception.Message){
         'Locked' {'Windows 已锁屏，请解锁后重试'}
+        'Break reminder' {'Gemini 正在显示休息提醒，请检查桌面窗口'}
         'Gemini document unavailable' {'Gemini 对话暂时不可读，请关闭未完成的对话框后重试'}
         'Missing save dialog' {'未找到本次 Gemini 下载的保存窗口'}
         'Download failed' {"$script:note 失败，Gemini 下载操作未完成"}
