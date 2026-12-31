@@ -79,6 +79,7 @@ export function KlingV26WorkbenchPanel({
     config,
     model,
     canGenerate,
+    optimizePrompt = false,
     running,
     pendingCount,
     taskCount,
@@ -115,6 +116,7 @@ export function KlingV26WorkbenchPanel({
     config: AiConfig;
     model: string;
     canGenerate: boolean;
+    optimizePrompt?: boolean;
     running: boolean;
     pendingCount: number;
     taskCount: number;
@@ -362,7 +364,7 @@ export function KlingV26WorkbenchPanel({
             </div>
             <div className="shrink-0 border-t border-stone-200 p-4 dark:border-stone-800">
                 <Button type="primary" size="large" block icon={<Sparkles className="size-4" />} loading={running} disabled={!canGenerate} onClick={onGenerate}>
-                    {pendingCount ? TEXT.runningPrefix + pendingCount + TEXT.runningSuffix : TEXT.start}
+                    {optimizePrompt ? "优化提示词" : pendingCount ? TEXT.runningPrefix + pendingCount + TEXT.runningSuffix : TEXT.start}
                 </Button>
             </div>
         </div>

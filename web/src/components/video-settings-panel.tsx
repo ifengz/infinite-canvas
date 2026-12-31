@@ -45,6 +45,7 @@ type VideoSettingsPanelProps = {
     hideNegativePrompt?: boolean;
     visualOnly?: boolean;
     showAmazonPresets?: boolean;
+    compact?: boolean;
     klingVariant?: "v26" | "v3";
 };
 
@@ -85,13 +86,13 @@ function AmazonVideoPresets({ size, theme, allow1080 = true, allow4K = true, onS
     );
 }
 
-export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5", hideNegativePrompt = false, visualOnly = false, showAmazonPresets, klingVariant }: VideoSettingsPanelProps) {
+export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5", hideNegativePrompt = false, visualOnly = false, showAmazonPresets, compact = false, klingVariant }: VideoSettingsPanelProps) {
     const model = modelName || config.model || config.videoModel;
     const autodl = isAutoDLConfig(config, model);
     const { data: workflow } = useAutoDLWorkflow(config, model);
     const isV3 = klingVariant ? klingVariant === "v3" : isAPIMartKlingV3Config(config, model) || isKIEKlingV3Config(config, model);
     if (isV3 || klingVariant === "v26" || isAPIMartKlingV26Config(config, model)) {
-        return <KlingV26VideoSettingsPanel config={config} isV3={isV3} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} hideNegativePrompt={hideNegativePrompt} visualOnly={visualOnly} showAmazonPresets={showAmazonPresets} />;
+        return <KlingV26VideoSettingsPanel compact={compact} config={config} isV3={isV3} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} hideNegativePrompt={hideNegativePrompt} visualOnly={visualOnly} showAmazonPresets={showAmazonPresets} />;
     }
     const generationMode = (
         <SettingGroup title="生成模式" color={theme.node.muted}>
@@ -106,7 +107,7 @@ export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, s
         </SettingGroup>
     );
     if (!autodl && isSeedanceVideoModel(model)) {
-        return <SeedanceVideoSettingsPanel generationMode={generationMode} config={config} modelName={modelName} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} visualOnly={visualOnly} showAmazonPresets={showAmazonPresets} />;
+        return <SeedanceVideoSettingsPanel compact={compact} generationMode={generationMode} config={config} modelName={modelName} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} visualOnly={visualOnly} showAmazonPresets={showAmazonPresets} />;
     }
 
     const grokMode = config.videoMode === "fun" || config.videoMode === "spicy" ? config.videoMode : "normal";
@@ -129,6 +130,10 @@ export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, s
     const zoeDraft = zoe && config.videoMode === "draft";
     const dimensions = readSizeDimensions(size);
     const resolution = zoeDraft ? "480" : normalizeVideoResolutionValue(config.vquality);
+    const compactResolutionOptions = videoResolutionOptions.slice(0, 3);
+    if (compact && !compactResolutionOptions.some((item) => item.value === resolution)) {
+        compactResolutionOptions.push(videoResolutionOptions.find((item) => item.value === resolution) || { value: resolution, label: `${resolution}p` });
+    }
     const audioGenerationEnabled = supportsVideoAudioGeneration(model);
     const generateAudio = boolConfig(config.videoGenerateAudio, false);
     const updateResolution = (value: string) => {
@@ -170,31 +175,33 @@ export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, s
                     </SettingGroup>
                 ) : null}
                 <SettingGroup title="清晰度" color={theme.node.muted}>
-                    <div className="grid grid-cols-3 gap-2.5">
-                        {(zoeDraft ? videoResolutionOptions.slice(0, 3) : resolutionButtonOptions).map((item) => (
+                    <div className={`grid ${compact && compactResolutionOptions.length > 3 ? "grid-cols-4" : "grid-cols-3"} ${compact ? "gap-2" : "gap-2.5"}`}>
+                        {(compact ? compactResolutionOptions : zoeDraft ? videoResolutionOptions.slice(0, 3) : resolutionButtonOptions).map((item) => (
                             <OptionPill key={item.value} selected={resolution === item.value} disabled={zoeDraft && item.value !== "480"} theme={theme} onClick={() => updateResolution(item.value)}>
                                 {item.label}
                             </OptionPill>
                         ))}
-                        {!zoeDraft && <ResolutionInput value={resolution} theme={theme} onChange={updateResolution} />}
+                        {!zoeDraft && !compact && <ResolutionInput value={resolution} theme={theme} onChange={updateResolution} />}
                     </div>
                 </SettingGroup>
-                <SettingGroup title="尺寸" color={theme.node.muted}>
-                    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5">
-                        <DimensionInput prefix="W" value={dimensions.width} disabled={size === "auto"} theme={theme} onChange={(value) => updateDimension("width", value)} />
-                        <span className="text-lg opacity-45">↔</span>
-                        <DimensionInput prefix="H" value={dimensions.height} disabled={size === "auto"} theme={theme} onChange={(value) => updateDimension("height", value)} />
-                    </div>
-                    {showAmazonPresets && !zoeDraft && <AmazonVideoPresets size={size} theme={theme} onSelect={(quality, ratio) => {
+                <SettingGroup title={compact ? "画面比例" : "尺寸"} color={theme.node.muted}>
+                    {!compact && (
+                        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5">
+                            <DimensionInput prefix="W" value={dimensions.width} disabled={size === "auto"} theme={theme} onChange={(value) => updateDimension("width", value)} />
+                            <span className="text-lg opacity-45">↔</span>
+                            <DimensionInput prefix="H" value={dimensions.height} disabled={size === "auto"} theme={theme} onChange={(value) => updateDimension("height", value)} />
+                        </div>
+                    )}
+                    {showAmazonPresets && !zoeDraft && !compact && <AmazonVideoPresets size={size} theme={theme} onSelect={(quality, ratio) => {
                         onConfigChange("vquality", quality);
                         onConfigChange("size", seedancePixelLabel(quality, ratio));
                     }} />}
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className={`grid ${compact ? "grid-cols-4 gap-2" : "grid-cols-3 gap-2.5"}`}>
                         {seedanceRatioOptions.map((item) => (
                             <button
                                 key={item.value}
                                 type="button"
-                                className="flex h-[68px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border bg-transparent px-1 text-sm transition hover:opacity-80"
+                                className={`flex ${compact ? "h-14 gap-0.5 rounded-lg px-1 text-[11px]" : "h-[68px] gap-1 rounded-xl px-1 text-sm"} cursor-pointer flex-col items-center justify-center border bg-transparent transition hover:opacity-80`}
                                 style={{
                                     borderColor: normalizeSeedanceRatio(config.size) === item.value
                                         ? theme.node.text
@@ -217,11 +224,11 @@ export function VideoSettingsPanel({ config, modelName, onConfigChange, theme, s
                                     color={theme.node.text}
                                 />
                                 <span>{item.label}</span>
-                                <span className="text-[10px] leading-none opacity-55">
+                                {!compact && <span className="text-[10px] leading-none opacity-55">
                                     {item.value === "adaptive"
                                         ? "adaptive"
                                         : seedancePixelLabel(resolution, item.value)}
-                                </span>
+                                </span>}
                             </button>
                         ))}
                     </div>
@@ -248,7 +255,7 @@ export function KlingAmazonPresets({ mode, ratio, isV3, theme, onConfigChange }:
     }} />;
 }
 
-function KlingV26VideoSettingsPanel({ config, isV3, onConfigChange, theme, showTitle, className, hideNegativePrompt, visualOnly, showAmazonPresets }: VideoSettingsPanelProps & { isV3: boolean }) {
+function KlingV26VideoSettingsPanel({ compact = false, config, isV3, onConfigChange, theme, showTitle, className, hideNegativePrompt, visualOnly, showAmazonPresets }: VideoSettingsPanelProps & { isV3: boolean }) {
     const mode = isV3 && config.videoMode === "4k" ? "4k" : config.videoMode === "pro" ? "pro" : "std";
     const ratio = normalizeKlingV26Ratio(config.size);
     const resolution = mode === "4k" ? "4k" : mode === "pro" ? "1080" : "720";
@@ -290,19 +297,19 @@ function KlingV26VideoSettingsPanel({ config, isV3, onConfigChange, theme, showT
                 </SettingGroup>
                 <SettingGroup title="比例" color={theme.node.muted}>
                     {showAmazonPresets && <KlingAmazonPresets mode={mode} ratio={ratio} isV3={isV3} theme={theme} onConfigChange={onConfigChange} />}
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className={`grid ${compact ? "grid-cols-4 gap-2" : "grid-cols-3 gap-2.5"}`}>
                         {klingV26RatioOptions.map((item) => (
                             <button
                                 key={item.value}
                                 type="button"
-                                className="flex h-[68px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border bg-transparent px-1 text-sm transition hover:opacity-80"
+                                className={`flex ${compact ? "h-14 gap-0.5 rounded-lg px-1 text-[11px]" : "h-[68px] gap-1 rounded-xl px-1 text-sm"} cursor-pointer flex-col items-center justify-center border bg-transparent transition hover:opacity-80`}
                                 style={{ borderColor: ratio === item.value ? theme.node.text : theme.node.stroke, color: theme.node.text }}
                                 onMouseDown={(event) => event.stopPropagation()}
                                 onClick={() => onConfigChange("size", item.value)}
                             >
                                 <SizePreview width={ratioPreview(item.value).width} height={ratioPreview(item.value).height} color={theme.node.text} />
                                 <span>{item.label}</span>
-                                <span className="text-[10px] leading-none opacity-55">{showAmazonPresets ? seedancePixelLabel(resolution, item.value) : klingV26RatioLabels[item.value]}</span>
+                                {!compact && <span className="text-[10px] leading-none opacity-55">{showAmazonPresets ? seedancePixelLabel(resolution, item.value) : klingV26RatioLabels[item.value]}</span>}
                             </button>
                         ))}
                     </div>
@@ -320,7 +327,7 @@ function KlingV26VideoSettingsPanel({ config, isV3, onConfigChange, theme, showT
     );
 }
 
-function SeedanceVideoSettingsPanel({ config, modelName, onConfigChange, theme, showTitle, className, visualOnly, generationMode, showAmazonPresets }: VideoSettingsPanelProps & { generationMode: ReactNode }) {
+function SeedanceVideoSettingsPanel({ compact = false, config, modelName, onConfigChange, theme, showTitle, className, visualOnly, generationMode, showAmazonPresets }: VideoSettingsPanelProps & { generationMode: ReactNode }) {
     const model = modelName || config.model || config.videoModel;
     const modelId = modelKey(model);
     const seedance25 = modelId.includes("seedance-2-5") || modelId.includes("seedance2-5") || modelId.includes("sd2-5");
@@ -341,7 +348,7 @@ function SeedanceVideoSettingsPanel({ config, modelName, onConfigChange, theme, 
                 {showTitle ? <div className="text-lg font-semibold">视频设置</div> : null}
                 {supportsDraft ? generationMode : null}
                 <SettingGroup title="分辨率" color={theme.node.muted}>
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className={`grid grid-cols-3 ${compact ? "gap-2" : "gap-2.5"}`}>
                         {(editableResolution ? resolutionButtonOptions : seedanceResolutionOptions).map((item) => {
                             const disabled = (draft && item.value !== "480p") || (item.value === "1080p" && isSeedanceFastOrMiniModel(model));
                             return (
@@ -350,7 +357,7 @@ function SeedanceVideoSettingsPanel({ config, modelName, onConfigChange, theme, 
                                 </OptionPill>
                             );
                         })}
-                        {editableResolution ? <ResolutionInput value={resolution} theme={theme} onChange={(value) => onConfigChange("vquality", value)} /> : null}
+                        {editableResolution && !compact ? <ResolutionInput value={resolution} theme={theme} onChange={(value) => onConfigChange("vquality", value)} /> : null}
                     </div>
                     {isSeedanceFastOrMiniModel(model) ? <div className="text-[11px] leading-4 opacity-55">fast / mini 模型不支持 1080p，会自动使用 720p。</div> : null}
                 </SettingGroup>
@@ -359,19 +366,19 @@ function SeedanceVideoSettingsPanel({ config, modelName, onConfigChange, theme, 
                         onConfigChange("vquality", editableResolution ? quality : `${quality}p`);
                         onConfigChange("size", presetRatio);
                     }} />}
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className={`grid ${compact ? "grid-cols-4 gap-2" : "grid-cols-3 gap-2.5"}`}>
                         {seedanceRatioOptions.map((item) => (
                             <button
                                 key={item.value}
                                 type="button"
-                                className="flex h-[68px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border bg-transparent px-1 text-sm transition hover:opacity-80"
+                                className={`flex ${compact ? "h-14 gap-0.5 rounded-lg px-1 text-[11px]" : "h-[68px] gap-1 rounded-xl px-1 text-sm"} cursor-pointer flex-col items-center justify-center border bg-transparent transition hover:opacity-80`}
                                 style={{ borderColor: ratio === item.value ? theme.node.text : theme.node.stroke, color: theme.node.text }}
                                 onMouseDown={(event) => event.stopPropagation()}
                                 onClick={() => onConfigChange("size", item.value)}
                             >
                                 <SizePreview width={ratioPreview(item.value).width} height={ratioPreview(item.value).height} color={theme.node.text} />
                                 <span>{item.label}</span>
-                                <span className="text-[10px] leading-none opacity-55">{item.value === "adaptive" ? "adaptive" : seedancePixelLabel(resolution, item.value)}</span>
+                                {!compact && <span className="text-[10px] leading-none opacity-55">{item.value === "adaptive" ? "adaptive" : seedancePixelLabel(resolution, item.value)}</span>}
                             </button>
                         ))}
                     </div>

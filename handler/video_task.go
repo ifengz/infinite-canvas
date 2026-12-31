@@ -543,6 +543,9 @@ func normalizeVideoPayloadMap(value any) map[string]any {
 	case map[string]any:
 		if data, ok := typed["data"].(map[string]any); ok {
 			for key, item := range typed {
+				if key == "data" {
+					continue
+				}
 				if _, exists := data[key]; !exists {
 					data[key] = item
 				}
@@ -552,6 +555,9 @@ func normalizeVideoPayloadMap(value any) map[string]any {
 		if data, ok := typed["data"].([]any); ok && len(data) > 0 {
 			if item, ok := data[0].(map[string]any); ok {
 				for key, value := range typed {
+					if key == "data" {
+						continue
+					}
 					if _, exists := item[key]; !exists {
 						item[key] = value
 					}

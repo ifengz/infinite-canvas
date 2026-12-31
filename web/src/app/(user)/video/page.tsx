@@ -2,6 +2,7 @@
 import axios from "axios";
 
 import { AlertCircle, ArrowLeft, ArrowRight, BookOpen, CheckSquare, ChevronDown, ChevronUp, ClipboardPaste, CloudUpload, Copy, Download, Film, FolderPlus, LoaderCircle, Maximize2, Music2, PanelBottom, PanelLeft, Plus, RotateCcw, SlidersHorizontal, Sparkles, Square, Trash2, Upload, VideoIcon, X } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { App, Button, Checkbox, Dropdown, Image, Modal, Popover, Tag, Typography } from "antd";
 import localforage from "localforage";
@@ -10,6 +11,7 @@ import { saveAs } from "file-saver";
 
 import { AssetPickerModal, type InsertAssetPayload } from "@/app/(user)/canvas/components/asset-picker-modal";
 import { CanvasPromptChipInput } from "@/app/(user)/canvas/components/canvas-prompt-chip-input";
+import { canvasPromptModelConfig } from "@/app/(user)/canvas/utils/canvas-model-selection";
 import { remapPromptReferences, type CanvasResourceReference } from "@/app/(user)/canvas/utils/canvas-resource-references";
 import { UserPageTools } from "@/components/layout/user-page-header";
 import { WorkbenchFrame, type WorkbenchPicker } from "@/components/layout/workbench-frame";
@@ -105,6 +107,20 @@ type GenerationLogConfig = Pick<AiConfig, "channelMode" | "activeChannelId" | "v
 type UpdateAiConfig = <K extends keyof AiConfig>(key: K, value: AiConfig[K]) => void;
 type WorkbenchLayout = "side" | "bottom";
 type ReferenceKind = "image" | "video" | "audio";
+type VideoRequestSnapshot = {
+    text: string;
+    model: string;
+    config: AiConfig;
+    references: ReferenceImage[];
+    firstFrame?: ReferenceImage | null;
+    lastFrame?: ReferenceImage | null;
+    videoReferences: ReferenceVideo[];
+    audioReferences: ReferenceAudio[];
+    taskCount: number;
+    workflowRef?: WorkflowRef | null;
+};
+type PendingPromptConfirm = { prompt: string; snapshot: VideoRequestSnapshot; promptConfig: ReturnType<typeof canvasPromptModelConfig> };
+const CanvasPromptConfirm = dynamic(() => import("@/app/(user)/canvas/components/canvas-prompt-confirm"), { ssr: false, loading: () => null });
 
 function promptReferences(kind: ReferenceKind, items: (ReferenceImage | ReferenceVideo | ReferenceAudio)[]): CanvasResourceReference[] {
     return items.map((item, index) => ({
@@ -163,6 +179,7 @@ export default function VideoPage() {
     const [previewLog, setPreviewLog] = useState<GenerationLog | null>(null);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
     const [taskCount, setTaskCount] = useState(1);
+    const [promptConfirm, setPromptConfirm] = useState<PendingPromptConfirm | null>(null);
     const [syncingVideoIds, setSyncingVideoIds] = useState<string[]>([]);
     const pollingLogIdsRef = useRef(new Set<string>());
     const videoTaskRunsRef = useRef(new Map<string, VideoTaskRun>());
@@ -181,6 +198,7 @@ export default function VideoPage() {
     const { data: autodlWorkflow, error: autodlError } = useAutoDLWorkflow(videoConfig, model);
     const autodlCapabilities = getAutoDLCapabilities(autodlWorkflow);
     const canGenerate = Boolean(prompt.trim() || videoConfig.videoWorkflowRef) || (autodl && autodlCapabilities?.promptRequired === false);
+    const optimizePrompt = Boolean(prompt.trim()) && !videoConfig.videoWorkflowRef;
     const pendingCount = results.filter((item) => item.status === "pending").length;
     const klingWorkbench = videoConfig.videoWorkflowRef ? null : resolveKlingWorkbenchConfig(videoConfig, model);
     const klingWorkbenchVariant = klingWorkbench?.variant || "";
@@ -611,8 +629,13 @@ export default function VideoPage() {
     };
 
     const generate = async () => {
+        if (promptConfirm) return;
         const snapshot = buildRequestSnapshot();
         if (!snapshot) return;
+        if (!snapshot.workflowRef && prompt.trim()) {
+            setPromptConfirm({ prompt: prompt.trim(), snapshot, promptConfig: canvasPromptModelConfig(effectiveConfig) });
+            return;
+        }
         setPrompt("");
         await submitGenerationSnapshot(snapshot);
     };
@@ -688,7 +711,7 @@ export default function VideoPage() {
         return { text, model: modelValue, config: normalizedConfig, references: imageReferences, firstFrame: frameReferencesEnabled ? firstFrameItem : null, lastFrame: frameReferencesEnabled ? lastFrameItem : null, videoReferences: acceptsVideoReferences ? [...videoReferenceItems].slice(0, 1) : kling ? [] : [...videoReferenceItems], audioReferences: kling ? [] : [...audioReferenceItems], taskCount: normalizeVideoCount(taskCountValue) };
     };
 
-    const submitGenerationSnapshot = async (snapshot: { text: string; model: string; config: AiConfig; references: ReferenceImage[]; firstFrame?: ReferenceImage | null; lastFrame?: ReferenceImage | null; videoReferences: ReferenceVideo[]; audioReferences: ReferenceAudio[]; taskCount: number; workflowRef?: WorkflowRef | null }, sourceDraftTaskId?: string) => {
+    const submitGenerationSnapshot = async (snapshot: VideoRequestSnapshot, sourceDraftTaskId?: string) => {
         if (Date.now() - lastSubmitAtRef.current < 500) return;
         lastSubmitAtRef.current = Date.now();
         const workflowToken = snapshot.workflowRef ? useUserStore.getState().token : "";
@@ -1296,6 +1319,7 @@ export default function VideoPage() {
                                 config={videoConfig}
                                 model={model}
                                 canGenerate={canGenerate}
+                                optimizePrompt={optimizePrompt}
                                 running={running}
                                 pendingCount={pendingCount}
                                 taskCount={taskCount}
@@ -1332,6 +1356,7 @@ export default function VideoPage() {
                             config={videoConfig}
                             model={model}
                             canGenerate={canGenerate}
+                            optimizePrompt={optimizePrompt}
                             pendingCount={pendingCount}
                             taskCount={taskCount}
                             onTaskCountChange={setTaskCount}
@@ -1434,6 +1459,28 @@ export default function VideoPage() {
                 }}
             />
             <AssetPickerModal open={assetPickerTarget !== null} defaultTab="my-assets" onInsert={(payload) => { if (assetPickerTarget) void insertPickedAsset(payload, assetPickerTarget); }} onClose={() => setAssetPickerTarget(null)} />
+            {promptConfirm && <CanvasPromptConfirm
+                open
+                original={promptConfirm.prompt}
+                mode="video"
+                config={promptConfirm.promptConfig}
+                references={[
+                    ...promptConfirm.snapshot.references.map((_, index) => seedanceReferenceLabel("image", index)),
+                    ...(promptConfirm.snapshot.firstFrame ? ["首帧"] : []),
+                    ...(promptConfirm.snapshot.lastFrame ? ["尾帧"] : []),
+                    ...promptConfirm.snapshot.videoReferences.map((_, index) => seedanceReferenceLabel("video", index)),
+                    ...promptConfirm.snapshot.audioReferences.map((_, index) => seedanceReferenceLabel("audio", index)),
+                ]}
+                credits={0}
+                forceMaskEdit={false}
+                onCancel={() => setPromptConfirm(null)}
+                onConfirm={(text) => {
+                    const snapshot = promptConfirm.snapshot;
+                    setPromptConfirm(null);
+                    setPrompt("");
+                    void submitGenerationSnapshot({ ...snapshot, text });
+                }}
+            />}
             <Modal title="删除生成记录" open={deleteConfirmOpen} onCancel={() => setDeleteConfirmOpen(false)} onOk={deleteSelectedLogs} okText="删除" okButtonProps={{ danger: true }} cancelText="取消">
                 确定删除选中的 {selectedLogIds.length} 条生成记录吗？
             </Modal>
@@ -1452,6 +1499,7 @@ function WorkbenchPanel({
     config,
     model,
     canGenerate,
+    optimizePrompt,
     pendingCount,
     taskCount,
     onTaskCountChange,
@@ -1490,6 +1538,7 @@ function WorkbenchPanel({
     config: AiConfig;
     model: string;
     canGenerate: boolean;
+    optimizePrompt: boolean;
     pendingCount: number;
     taskCount: number;
     onTaskCountChange: (value: number) => void;
@@ -1519,6 +1568,7 @@ function WorkbenchPanel({
     onGenerate: () => void;
 }) {
     const [editingPrompt, setEditingPrompt] = useState(false);
+    const [referenceTab, setReferenceTab] = useState<"frames" | ReferenceKind>("frames");
     const mentions = useMemo(() => [
         ...promptReferences("image", references),
         ...promptReferences("video", videoReferences),
@@ -1533,7 +1583,7 @@ function WorkbenchPanel({
             onSubmit={layout === "bottom" && !expanded && canGenerate ? onGenerate : undefined}
             quickInsert
             placeholder="描述镜头运动、主体动作和画面风格，输入 @ 引用素材…"
-            className={`thin-scrollbar px-3 py-2 text-sm leading-6 ${expanded ? "h-[45dvh]" : layout === "side" ? "h-36 rounded-lg border border-border" : "min-h-16 max-h-[22dvh]"}`}
+            className={`thin-scrollbar px-3 py-2 text-sm leading-6 ${expanded ? "h-[45dvh]" : layout === "side" ? "h-24 rounded-xl border border-border bg-background" : "min-h-16 max-h-[22dvh]"}`}
         />
     );
     const theme = useCreationTheme();
@@ -1607,7 +1657,7 @@ function WorkbenchPanel({
                             <span className="hidden text-sm tabular-nums sm:inline">{resolution} · {videoSizeLabel(config.size)} · {videoSecondsLabel(config.videoSeconds)}{taskCount > 1 && ` ×${taskCount}`}</span><ChevronDown size={13} />
                         </Button>
                     </Popover>
-                    <div className="ml-auto"><Button type="primary" icon={<Sparkles className="size-4" />} disabled={!canGenerate} onClick={onGenerate}>生成</Button></div>
+                    <div className="ml-auto"><Button type="primary" icon={<Sparkles className="size-4" />} disabled={!canGenerate} onClick={onGenerate}>{optimizePrompt ? "优化提示词" : "生成"}</Button></div>
                 </div>
                 <Modal title="视频提示词" width={760} open={editingPrompt} footer={null} onCancel={() => setEditingPrompt(false)} destroyOnHidden>
                     {editor(true)}
@@ -1617,77 +1667,106 @@ function WorkbenchPanel({
         );
     }
 
+    const sideResolution = klingBottomConfig ? (klingBottomVariant === "v3" && config.videoMode === "4k" ? "4K" : config.videoMode === "pro" ? "1080p" : "720p") : videoResolutionLabel(config.vquality);
+    const sideSummary = `${sideResolution} · ${videoSizeLabel(config.size)} · ${videoSecondsLabel(config.videoSeconds)} · ${taskCount} 条`;
+    const activeReferenceTab = frameReferencesEnabled ? referenceTab : referenceTab === "frames" ? "image" : referenceTab;
+    const referenceTabs: { key: "frames" | ReferenceKind; label: string; count: number }[] = [
+        ...(frameReferencesEnabled ? [{ key: "frames" as const, label: "首尾帧", count: [firstFrame, lastFrame].filter(Boolean).length }] : []),
+        { key: "image" as const, label: "图片", count: references.length },
+        { key: "video" as const, label: "视频", count: videoReferences.length },
+        { key: "audio" as const, label: "音频", count: audioReferences.length },
+    ];
     return (
-        <div className="flex flex-col overflow-hidden rounded-2xl border border-border bg-background">
-            <div className="px-4 py-3 font-medium">创作设置</div>
-            <div className="thin-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-3">
-                <WorkbenchSection title="提示词">
-                    <div className="space-y-2">
-                        <div className="flex flex-wrap gap-1">
-                            <Button type="text" size="small" icon={<BookOpen className="size-3.5" />} onClick={onOpenPromptLibrary}>提示词库</Button>
-                            <Button type="text" size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => onOpenAssetPicker()}>我的素材</Button>
-                            <Button type="text" title="读取剪贴板" aria-label="读取剪贴板" size="small" icon={<ClipboardPaste className="size-3.5" />} onClick={onPastePrompt} />
-                            <Button type="text" title="清空提示词" aria-label="清空提示词" disabled={!prompt} size="small" icon={<Trash2 className="size-3.5" />} onClick={onClearPrompt} />
-                        </div>
-                        {editor()}
-                    </div>
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-background">
+            <div className="flex shrink-0 items-center justify-between px-4 pb-1 pt-3">
+                <span className="text-sm font-semibold">创作设置</span>
+                <span className="text-[11px] text-muted-foreground">视频工作台</span>
+            </div>
+            <div className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4 pt-2">
+                <WorkbenchSection title="模型">
+                    <ModelPicker config={config} value={model} channelId={config.videoChannelId} workflowRef={config.videoWorkflowRef} onWorkflowChange={(value) => updateConfig("videoWorkflowRef", value)} onChange={(value, channelId) => { updateConfig("videoModel", value); if (channelId) updateConfig("videoChannelId", channelId); }} capability="video" className="canvas-compact-control" onMissingConfig={() => openConfigDialog(false)} fullWidth />
                 </WorkbenchSection>
-                {frameReferencesEnabled ? (
-                    <WorkbenchSection title="首尾帧" count={[firstFrame, lastFrame].filter(Boolean).length}>
-                        <FrameReferenceStrip firstFrame={firstFrame} lastFrame={lastFrame} onPasteFrame={onPasteFrame} onUploadFrame={onUploadFrame} onOpenAssetPicker={onOpenAssetPicker} onRemoveFrame={onRemoveFrame} />
-                    </WorkbenchSection>
-                ) : null}
-                <WorkbenchSection title="参考图" count={references.length}>
-                    <div className="space-y-2">
-                        <div className="flex flex-wrap gap-1">
-                            <Button size="small" icon={<ClipboardPaste className="size-3.5" />} onClick={onPasteReferences}>剪切板</Button>
-                            <Button size="small" icon={<Upload className="size-3.5" />} onClick={onUploadReferences}>上传</Button>
-                            <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => onOpenAssetPicker("image")}>从素材库选择</Button>
-                        </div>
-                        <ReferenceImageStrip references={references} maxCount={referenceLimits.images} onRemoveReference={onRemoveReference} onMoveReference={onMoveReference} />
-                    </div>
-                </WorkbenchSection>
-                <WorkbenchSection title="参考视频" count={videoReferences.length}>
-                    <div className="space-y-2">
-                        <div className="flex flex-wrap gap-1">
-                            <Button size="small" icon={<ClipboardPaste className="size-3.5" />} onClick={onPasteVideoReferences}>剪贴板</Button>
-                            <Button size="small" icon={<Upload className="size-3.5" />} onClick={onUploadReferences}>上传</Button>
-                            <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => onOpenAssetPicker("video")}>从素材库选择</Button>
-                        </div>
-                        <ReferenceVideoStrip references={videoReferences} maxCount={referenceLimits.videos} onRemoveReference={onRemoveVideoReference} onMoveReference={onMoveVideoReference} />
-                    </div>
-                </WorkbenchSection>
-                <WorkbenchSection title="参考音频" count={audioReferences.length}>
-                    <div className="space-y-2">
-                        <div className="flex flex-wrap gap-1">
-                            <Button size="small" icon={<ClipboardPaste className="size-3.5" />} onClick={onPasteAudioReferences}>剪贴板</Button>
-                            <Button size="small" icon={<Upload className="size-3.5" />} onClick={onUploadReferences}>上传</Button>
-                            <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => onOpenAssetPicker("audio")}>从素材库选择</Button>
-                        </div>
-                        <ReferenceAudioStrip references={audioReferences} maxCount={referenceLimits.audios} onRemoveReference={onRemoveAudioReference} onMoveReference={onMoveAudioReference} />
-                    </div>
+                <WorkbenchSection title="画面规格" action={<TaskCountControl value={taskCount} onChange={onTaskCountChange} compact />}>
+                    <GenerationSettings compact config={config} model={model} updateConfig={updateConfig} openConfigDialog={openConfigDialog} />
                 </WorkbenchSection>
                 {motionControl ? <CharacterOrientationSetting value={config.videoCharacterOrientation} onChange={(value) => updateConfig("videoCharacterOrientation", value)} /> : null}
-                <GenerationSettings config={config} model={model} updateConfig={updateConfig} openConfigDialog={openConfigDialog} />
-                <WorkbenchSection title="任务数量">
-                    <TaskCountControl value={taskCount} onChange={onTaskCountChange} />
+                <WorkbenchSection title="参考素材" count={referenceTabs.reduce((total, tab) => total + tab.count, 0)}>
+                    <div className="space-y-2.5">
+                        <div className="flex gap-1 rounded-xl border border-border bg-muted/40 p-1">
+                            {referenceTabs.map((tab) => {
+                                const active = activeReferenceTab === tab.key;
+                                return (
+                                    <button key={tab.key} type="button" onClick={() => setReferenceTab(tab.key)}
+                                        className={`flex h-7 flex-1 items-center justify-center gap-1 rounded-lg text-xs transition ${active ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+                                        {tab.label}
+                                        {tab.count > 0 ? <span className={`rounded-full px-1 text-[10px] tabular-nums ${active ? "bg-foreground/10" : "bg-background/70"}`}>{tab.count}</span> : null}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {activeReferenceTab === "frames" ? (
+                            <div className="grid grid-cols-2 gap-2">
+                                <SidebarFrameSlot label="首帧" slot="first" reference={firstFrame} onPasteFrame={onPasteFrame} onUploadFrame={onUploadFrame} onOpenAssetPicker={onOpenAssetPicker} onRemoveFrame={onRemoveFrame} />
+                                <SidebarFrameSlot label="尾帧" slot="last" reference={lastFrame} onPasteFrame={onPasteFrame} onUploadFrame={onUploadFrame} onOpenAssetPicker={onOpenAssetPicker} onRemoveFrame={onRemoveFrame} />
+                            </div>
+                        ) : activeReferenceTab === "image" ? (
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <SidebarAddButton label="添加图片" onUpload={onUploadReferences} onPaste={onPasteReferences} onOpenAsset={() => onOpenAssetPicker("image")} />
+                                    <span className="text-[11px] tabular-nums text-muted-foreground">{references.length}/{referenceLimits.images}</span>
+                                </div>
+                                {references.length ? <ReferenceImageStrip references={references} compact maxCount={referenceLimits.images} onRemoveReference={onRemoveReference} onMoveReference={onMoveReference} /> : <SidebarEmptyHint text="暂无参考图，点击添加图片" />}
+                            </div>
+                        ) : activeReferenceTab === "video" ? (
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <SidebarAddButton label="添加视频" onUpload={onUploadReferences} onPaste={onPasteVideoReferences} onOpenAsset={() => onOpenAssetPicker("video")} />
+                                    <span className="text-[11px] tabular-nums text-muted-foreground">{videoReferences.length}/{referenceLimits.videos}</span>
+                                </div>
+                                {videoReferences.length ? <ReferenceVideoStrip references={videoReferences} compact maxCount={referenceLimits.videos} onRemoveReference={onRemoveVideoReference} onMoveReference={onMoveVideoReference} /> : <SidebarEmptyHint text="暂无参考视频，点击添加视频" />}
+                            </div>
+                        ) : (
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <SidebarAddButton label="添加音频" onUpload={onUploadReferences} onPaste={onPasteAudioReferences} onOpenAsset={() => onOpenAssetPicker("audio")} />
+                                    <span className="text-[11px] tabular-nums text-muted-foreground">{audioReferences.length}/{referenceLimits.audios}</span>
+                                </div>
+                                {audioReferences.length ? <ReferenceAudioStrip references={audioReferences} compact maxCount={referenceLimits.audios} onRemoveReference={onRemoveAudioReference} onMoveReference={onMoveAudioReference} /> : <SidebarEmptyHint text="暂无参考音频，支持 mp3 / wav" />}
+                            </div>
+                        )}
+                    </div>
                 </WorkbenchSection>
             </div>
-            <div className="shrink-0 border-t border-border p-4">
+            <div className="shrink-0 space-y-2 border-t border-border bg-background p-3">
+                <div className="flex items-center gap-1">
+                    <span className="mr-auto text-xs font-medium text-muted-foreground">提示词</span>
+                    <Button type="text" size="small" className="!h-7 !w-7 !px-0" title="提示词库" aria-label="提示词库" icon={<BookOpen className="size-4" />} onClick={onOpenPromptLibrary} />
+                    <Button type="text" size="small" className="!h-7 !w-7 !px-0" title="我的素材" aria-label="我的素材" icon={<FolderPlus className="size-4" />} onClick={() => onOpenAssetPicker()} />
+                    <Button type="text" size="small" className="!h-7 !w-7 !px-0" title="读取剪贴板提示词" aria-label="读取剪贴板提示词" icon={<ClipboardPaste className="size-4" />} onClick={onPastePrompt} />
+                    <Button type="text" size="small" className="!h-7 !w-7 !px-0" title="清空提示词" aria-label="清空提示词" disabled={!prompt} icon={<Trash2 className="size-4" />} onClick={onClearPrompt} />
+                    <Button type="text" size="small" className="!h-7 !w-7 !px-0" title="放大编辑" aria-label="放大编辑" icon={<Maximize2 className="size-4" />} onClick={() => setEditingPrompt(true)} />
+                </div>
+                {editor()}
+                <div className="truncate text-[11px] tabular-nums text-muted-foreground">{sideSummary}</div>
                 <Button type="primary" size="large" block icon={<Sparkles className="size-4" />} disabled={!canGenerate} onClick={onGenerate}>
-                    {pendingCount ? `生成中（${pendingCount}）` : "开始生成"}
+                    {optimizePrompt ? "优化提示词" : pendingCount ? `生成中（${pendingCount}）` : "开始生成"}
                 </Button>
             </div>
+            <Modal title="视频提示词" width={760} open={editingPrompt} footer={null} onCancel={() => setEditingPrompt(false)} destroyOnHidden>
+                {editor(true)}
+                <div className="mt-3 flex justify-end"><Button type="primary" onClick={() => setEditingPrompt(false)}>完成</Button></div>
+            </Modal>
         </div>
     );
 }
 
-function WorkbenchSection({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+function WorkbenchSection({ title, count, action, children }: { title: string; count?: number; action?: ReactNode; children: ReactNode }) {
     return (
         <section className="space-y-2">
-            <div className="flex items-center gap-2">
+            <div className="flex min-h-7 items-center gap-2">
                 <span className="text-sm font-medium">{title}</span>
-                {typeof count === "number" ? <Tag className="m-0 text-xs">{count}</Tag> : null}
+                {typeof count === "number" ? <span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums text-muted-foreground">{count}</span> : null}
+                {action ? <div className="ml-auto">{action}</div> : null}
             </div>
             {children}
         </section>
@@ -1727,9 +1806,42 @@ function FrameReferenceRow({ label, slot, reference, onPasteFrame, onUploadFrame
     );
 }
 
+function SidebarFrameSlot({ label, slot, reference, onPasteFrame, onUploadFrame, onOpenAssetPicker, onRemoveFrame }: { label: string; slot: "first" | "last"; reference: ReferenceImage | null; onPasteFrame: (slot: "first" | "last") => void; onUploadFrame: (slot: "first" | "last") => void; onOpenAssetPicker: (target?: AssetPickerTarget) => void; onRemoveFrame: (slot: "first" | "last") => void }) {
+    if (reference) {
+        return <FrameReferenceSlot label={label} reference={reference} compact onUpload={() => onUploadFrame(slot)} onRemove={() => onRemoveFrame(slot)} />;
+    }
+    return (
+        <Dropdown trigger={["click"]} menu={{ items: [
+            { key: "upload", label: "上传", icon: <Upload className="size-3.5" />, onClick: () => onUploadFrame(slot) },
+            { key: "paste", label: "读取剪贴板", icon: <ClipboardPaste className="size-3.5" />, onClick: () => onPasteFrame(slot) },
+            { key: "asset", label: "从素材库选择", icon: <FolderPlus className="size-3.5" />, onClick: () => onOpenAssetPicker(slot === "first" ? "firstFrame" : "lastFrame") },
+        ] }}>
+            <button type="button" className="flex h-12 min-w-0 items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-muted/30 text-xs text-muted-foreground transition hover:border-foreground/40 hover:text-foreground">
+                <Plus className="size-3.5" />添加{label}
+            </button>
+        </Dropdown>
+    );
+}
+
+function SidebarAddButton({ label, onUpload, onPaste, onOpenAsset }: { label: string; onUpload: () => void; onPaste: () => void; onOpenAsset: () => void }) {
+    return (
+        <Dropdown trigger={["click"]} menu={{ items: [
+            { key: "upload", label: "上传", icon: <Upload className="size-3.5" />, onClick: onUpload },
+            { key: "paste", label: "读取剪贴板", icon: <ClipboardPaste className="size-3.5" />, onClick: onPaste },
+            { key: "asset", label: "从素材库选择", icon: <FolderPlus className="size-3.5" />, onClick: onOpenAsset },
+        ] }}>
+            <Button type="text" size="small" className="!h-7 !px-2 text-xs" icon={<Plus className="size-3.5" />}>{label}</Button>
+        </Dropdown>
+    );
+}
+
+function SidebarEmptyHint({ text }: { text: string }) {
+    return <div className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">{text}</div>;
+}
+
 function FrameReferenceSlot({ label, reference, compact, onUpload, onRemove }: { label: string; reference: ReferenceImage | null; compact: boolean; onUpload: () => void; onRemove: () => void }) {
     return (
-        <div className={`group relative flex min-w-0 items-center justify-center overflow-hidden rounded-md border border-stone-200 bg-stone-50 text-xs text-stone-500 dark:border-stone-800 dark:bg-stone-900 ${compact ? "h-12" : "h-20"}`}>
+        <div className={`group relative flex min-w-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/40 text-xs text-muted-foreground ${compact ? "h-12" : "h-20"}`}>
             {reference ? (
                 <>
                     <img src={reference.dataUrl} alt={reference.name} className="size-full object-cover" />
@@ -1824,11 +1936,19 @@ function ReferenceAudioStrip({ references, compact = false, maxCount = SEEDANCE_
     );
 }
 
-function TaskCountControl({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+function TaskCountControl({ value, onChange, compact = false }: { value: number; onChange: (value: number) => void; compact?: boolean }) {
+    if (compact) {
+        return (
+            <label className="flex h-7 items-center gap-1 rounded-lg border border-border bg-background px-2 text-[11px] text-muted-foreground">
+                <span className="shrink-0">数量</span>
+                <input className="h-5 w-7 border-0 bg-transparent p-0 text-center text-xs tabular-nums text-foreground outline-none" type="number" min={1} max={6} value={value} onChange={(event) => onChange(normalizeVideoCount(event.target.value))} />
+            </label>
+        );
+    }
     return (
-        <label className="flex h-11 items-center gap-2 rounded-xl border border-stone-200 bg-background px-3 text-xs text-stone-500 dark:border-stone-800 dark:text-stone-400">
+        <label className="flex h-11 items-center gap-2 rounded-xl border border-border bg-background px-3 text-xs text-muted-foreground">
             <span className="shrink-0">任务</span>
-            <input className="h-7 w-16 rounded-lg border border-stone-200 bg-background px-2 text-sm text-stone-900 outline-none dark:border-stone-800 dark:text-stone-100" type="number" min={1} max={6} value={value} onChange={(event) => onChange(normalizeVideoCount(event.target.value))} />
+            <input className="h-7 w-16 rounded-lg border border-border bg-background px-2 text-sm text-foreground outline-none" type="number" min={1} max={6} value={value} onChange={(event) => onChange(normalizeVideoCount(event.target.value))} />
         </label>
     );
 }
@@ -1855,9 +1975,12 @@ function optionPillClass(active: boolean) {
     ].join(" ");
 }
 
-function GenerationSettings({ config, model, updateConfig, openConfigDialog }: { config: AiConfig; model: string; updateConfig: UpdateAiConfig; openConfigDialog: (shouldPromptContinue?: boolean) => void }) {
+function GenerationSettings({ config, model, updateConfig, openConfigDialog, compact = false }: { config: AiConfig; model: string; updateConfig: UpdateAiConfig; openConfigDialog: (shouldPromptContinue?: boolean) => void; compact?: boolean }) {
     const theme = useCreationTheme();
 
+    if (compact) {
+        return <VideoSettingsPanel compact showAmazonPresets={false} config={config} modelName={model} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="space-y-3" />;
+    }
     return (
         <div className="space-y-3">
             <WorkbenchSection title="模型">
