@@ -1,6 +1,7 @@
 import { App } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
+import localforage from "localforage";
 
 import { CANVAS_AGENT_JSON_FALLBACK_SIGNAL, requestCanvasAgentTurn } from "@/services/api/canvas-agent";
 import { nextCanvasAgentToolFallbackMode, type CanvasAgentProtocolMessage, type CanvasAgentSkillSelection, type CanvasAgentToolMode } from "@/app/(user)/canvas/types";
@@ -9,8 +10,9 @@ import { fetchSystemAgentSkillFile, fetchUserAgentSkillFile } from "@/services/a
 import type { AiConfig } from "@/stores/use-config-store";
 import { useAgentSkillStore } from "@/stores/use-agent-skill-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { imageToDataUrl } from "@/services/image-storage";
 import type { ReferenceImage } from "@/types/image";
-import { buildAssistantContext, parseWorkbenchReply, type AssistantFocusSnapshot } from "./assistant-context";
+import { buildAssistantContext, parseWorkbenchReply, readAssistantSettings, type AssistantFocusSnapshot } from "./assistant-context";
 
 export type AssistantChoiceQuestion = { question: string; hint?: string; options: string[] };
 
@@ -35,6 +37,34 @@ export type AssistantSendInput = {
     attachCurrent: boolean;
     mentionedLabels: string[];
 };
+
+type PersistedSession = {
+    id: string;
+    title: string;
+    createdAt: number;
+    updatedAt: number;
+    messages: AssistantMessage[];
+    protocol: CanvasAgentProtocolMessage[];
+    lastTurn: Omit<AssistantSendInput, "text">;
+};
+
+const sessionStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_assistant_sessions" });
+
+const stripRefData = (r: ReferenceImage) => ({ ...r, dataUrl: r.storageKey && r.dataUrl && r.dataUrl.length > 3000 ? "" : r.dataUrl });
+
+function stripForStorage(messages: AssistantMessage[]): AssistantMessage[] {
+    return messages
+        .filter((msg) => msg.role === "user" || msg.text.trim() || msg.cards.length)
+        .map((msg) => ({
+            ...msg,
+            streaming: false,
+            cards: msg.cards.map((card) => card.kind === "confirm" ? { ...card, references: card.references.map(stripRefData) } : card),
+        }));
+}
+
+async function resolveRefData(refs: ReferenceImage[]): Promise<ReferenceImage[]> {
+    return Promise.all(refs.map(async (r) => r.dataUrl ? r : { ...r, dataUrl: await imageToDataUrl({ dataUrl: r.dataUrl, storageKey: r.storageKey }).catch(() => "") }));
+}
 
 const ASPECT_SIZES = ["auto", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"];
 
@@ -160,6 +190,11 @@ export function useImageAssistant(options: {
     const { message } = App.useApp();
     const [messages, setMessages] = useState<AssistantMessage[]>([]);
     const [running, setRunning] = useState(false);
+    const [sessions, setSessions] = useState<PersistedSession[]>([]);
+    const activeSessionIdRef = useRef(nanoid());
+    const [activeSessionId, setActiveSessionId] = useState(activeSessionIdRef.current);
+    const sessionsRef = useRef<PersistedSession[]>([]);
+    const hydratedRef = useRef(false);
     const latestRef = useRef(options);
     latestRef.current = options;
     const protocolRef = useRef<CanvasAgentProtocolMessage[]>([]);
@@ -170,7 +205,63 @@ export function useImageAssistant(options: {
     const lastTurnRef = useRef<Omit<AssistantSendInput, "text">>({ references: [], skills: [], attachCurrent: true, mentionedLabels: [] });
     const activeSkillSourcesRef = useRef(new Map<string, "system" | "user">());
 
-    useEffect(() => () => abortRef.current?.abort(), []);
+    const lastMessagesRef = useRef(messages);
+    lastMessagesRef.current = messages;
+
+    const persistNow = useCallback(() => {
+        if (!hydratedRef.current) return;
+        const msgs = lastMessagesRef.current;
+        const id = activeSessionIdRef.current;
+        const existing = sessionsRef.current.find((s) => s.id === id);
+        const rest = sessionsRef.current.filter((s) => s.id !== id);
+        const next = !msgs.length && !existing ? rest : [{
+            id,
+            title: (msgs.find((m) => m.role === "user")?.text || existing?.title || "新对话").slice(0, 40),
+            createdAt: existing?.createdAt || Date.now(),
+            updatedAt: Date.now(),
+            messages: stripForStorage(msgs),
+            protocol: protocolRef.current.slice(-20),
+            lastTurn: { ...lastTurnRef.current, references: lastTurnRef.current.references.slice(0, 4).map(stripRefData) },
+        }, ...rest].slice(0, 30);
+        sessionsRef.current = next;
+        setSessions(next);
+        void sessionStore.setItem("list", next).catch(() => {});
+    }, []);
+
+    useEffect(() => {
+        let canceled = false;
+        void sessionStore.getItem<PersistedSession[]>("list").then((list) => {
+            if (canceled) return;
+            const saved = Array.isArray(list) ? list : [];
+            sessionsRef.current = saved;
+            setSessions(saved);
+            hydratedRef.current = true;
+            if (saved[0] && !lastMessagesRef.current.length) {
+                activeSessionIdRef.current = saved[0].id;
+                setActiveSessionId(saved[0].id);
+                protocolRef.current = saved[0].protocol || [];
+                if (saved[0].lastTurn) lastTurnRef.current = saved[0].lastTurn;
+                lastMessagesRef.current = saved[0].messages.map((m) => ({ ...m, streaming: false }));
+                setMessages(lastMessagesRef.current);
+            }
+        }).catch(() => { hydratedRef.current = true; });
+        return () => { canceled = true; };
+    }, []);
+
+    useEffect(() => {
+        if (!hydratedRef.current) return;
+        const timer = window.setTimeout(persistNow, 400);
+        return () => window.clearTimeout(timer);
+    }, [messages, running, persistNow]);
+
+    useEffect(() => {
+        const onLeave = () => persistNow();
+        window.addEventListener("beforeunload", onLeave);
+        return () => {
+            window.removeEventListener("beforeunload", onLeave);
+            abortRef.current?.abort();
+        };
+    }, [persistNow]);
 
     const patchMessage = useCallback((id: string, updater: (item: AssistantMessage) => AssistantMessage) => {
         setMessages((current) => current.map((item) => (item.id === id ? updater(item) : item)));
@@ -216,7 +307,7 @@ export function useImageAssistant(options: {
                 return item;
             });
             const turn = await requestCanvasAgentTurn({
-                config: latestRef.current.config,
+                config: { ...latestRef.current.config, apiMode: readAssistantSettings().textApiMode },
                 systemPrompt: buildSystemPrompt(),
                 messages: outgoing,
                 tools: TOOLS,
@@ -242,7 +333,7 @@ export function useImageAssistant(options: {
             if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
 
             let prefix = "";
-            let turn = await requestOnce(!isFollowUp).catch(async (error) => {
+            let turn = await requestOnce(Boolean(input.references.length)).catch(async (error) => {
                 if ((error as { code?: string })?.code === "image_rejected") return requestOnce(false);
                 throw error;
             });
@@ -361,8 +452,11 @@ export function useImageAssistant(options: {
                 patchMessage(assistantId, (item) => ({ ...item, streaming: false, error: errorText(error) }));
             }
         } finally {
-            abortRef.current = null;
-            setRunning(false);
+            // 只允许清理自己的句柄，避免已中止旧会话的 finally 清掉新会话正在进行的请求
+            if (abortRef.current === controller) {
+                abortRef.current = null;
+                setRunning(false);
+            }
         }
     }, [patchMessage]);
 
@@ -379,16 +473,26 @@ export function useImageAssistant(options: {
         const card = lastMessagesRef.current.find((entry) => entry.id === messageId)?.cards.find((entry) => entry.id === cardId);
         if (!card || card.kind !== "confirm" || card.state !== "pending") return;
         confirmedCardsRef.current.add(cardId);
-        const ok = latestRef.current.onGenerate({ prompt: card.prompt, count: card.count, size: card.size, references: card.references });
-        if (ok) updateCard(messageId, cardId, (entry) => (entry.kind === "confirm" ? { ...entry, state: "submitted" } : entry));
-        else {
-            confirmedCardsRef.current.delete(cardId);
-            message.info("本次提交未受理（未重复创建任务），可稍后重新确认");
-        }
+        const submitCard = (refs: ReferenceImage[]) => {
+            const ok = latestRef.current.onGenerate({ prompt: card.prompt, count: card.count, size: card.size, references: refs });
+            if (ok) updateCard(messageId, cardId, (entry) => (entry.kind === "confirm" ? { ...entry, state: "submitted" } : entry));
+            else {
+                confirmedCardsRef.current.delete(cardId);
+                message.info("本次提交未受理（未重复创建任务），可稍后重新确认");
+            }
+        };
+        void resolveRefData(card.references)
+            .then((refs) => {
+                const valid = refs.filter((r) => Boolean(r.dataUrl));
+                if (card.references.length && !valid.length) {
+                    confirmedCardsRef.current.delete(cardId);
+                    message.warning("原参考图已读取不到，请换一张图重新生成");
+                    return;
+                }
+                submitCard(valid);
+            })
+            .catch(() => confirmedCardsRef.current.delete(cardId));
     }, [message, updateCard]);
-
-    const lastMessagesRef = useRef(messages);
-    lastMessagesRef.current = messages;
 
     const cancelCard = useCallback((messageId: string, cardId: string) => {
         updateCard(messageId, cardId, (card) => (card.kind === "confirm" ? { ...card, state: "cancelled" } : card));
@@ -398,18 +502,59 @@ export function useImageAssistant(options: {
         if (submittedChoiceRef.current.has(cardId)) return;
         const card = lastMessagesRef.current.find((entry) => entry.id === messageId)?.cards.find((entry) => entry.id === cardId);
         if (!card || card.kind !== "choice" || card.answers) return;
+        const turnContext = lastTurnRef.current;
         submittedChoiceRef.current.add(cardId);
         updateCard(messageId, cardId, (entry) => (entry.kind === "choice" ? { ...entry, answers } : entry));
-        void send({ text: answers.join("\n"), ...lastTurnRef.current }, true);
+        void resolveRefData(turnContext.references).then((refs) => {
+            const valid = refs.filter((r) => Boolean(r.dataUrl));
+            if (turnContext.references.length && !valid.length) message.warning("原参考图已无法恢复，本次按文字继续，生成前请检查确认卡");
+            return send({ text: answers.join("\n"), ...turnContext, references: valid }, true);
+        });
     }, [send, updateCard]);
 
-    const clear = useCallback(() => {
+    const resetEmptySession = () => {
         abortRef.current?.abort();
+        abortRef.current = null;
+        setRunning(false);
         protocolRef.current = [];
         confirmedCardsRef.current.clear();
         submittedChoiceRef.current.clear();
+        lastMessagesRef.current = [];
         setMessages([]);
+    };
+
+    const newSession = useCallback(() => {
+        persistNow();
+        resetEmptySession();
+        activeSessionIdRef.current = nanoid();
+        setActiveSessionId(activeSessionIdRef.current);
+    }, [persistNow]);
+
+    const openSession = useCallback((id: string) => {
+        if (id === activeSessionIdRef.current) return;
+        persistNow();
+        const target = sessionsRef.current.find((s) => s.id === id);
+        if (!target) return;
+        resetEmptySession();
+        activeSessionIdRef.current = target.id;
+        setActiveSessionId(target.id);
+        protocolRef.current = target.protocol || [];
+        lastTurnRef.current = target.lastTurn || lastTurnRef.current;
+        lastMessagesRef.current = target.messages.map((m) => ({ ...m, streaming: false }));
+        setMessages(lastMessagesRef.current);
+    }, [persistNow]);
+
+    const deleteSession = useCallback((id: string) => {
+        const next = sessionsRef.current.filter((s) => s.id !== id);
+        sessionsRef.current = next;
+        setSessions(next);
+        void sessionStore.setItem("list", next).catch(() => {});
+        if (id === activeSessionIdRef.current) {
+            resetEmptySession();
+            activeSessionIdRef.current = nanoid();
+            setActiveSessionId(activeSessionIdRef.current);
+        }
     }, []);
 
-    return { messages, running, send, stop, confirmGenerate, cancelCard, submitChoice, clear };
+    return { messages, running, sessions, activeSessionId, send, stop, confirmGenerate, cancelCard, submitChoice, newSession, openSession, deleteSession };
 }

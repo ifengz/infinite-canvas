@@ -1,7 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { parseWorkbenchReply, pickAssistantReferenceIds } = await import(new URL("./assistant-context.ts", import.meta.url).href);
+const { parseWorkbenchReply, pickAssistantReferenceIds, readAssistantSettings, writeAssistantSettings } = await import(new URL("./assistant-context.ts", import.meta.url).href);
+
+test("assistant settings fall back to defaults when localStorage is unavailable", () => {
+    assert.deepEqual(readAssistantSettings(), { textApiMode: "chat", attachCurrent: true });
+    assert.deepEqual(writeAssistantSettings({ textApiMode: "responses" }), { textApiMode: "responses", attachCurrent: true });
+});
+
+test("assistant settings roundtrip in localStorage and survive corrupted JSON", () => {
+    const data = new Map<string, string>();
+    globalThis.localStorage = {
+        getItem: (k: string) => data.get(k) ?? null,
+        setItem: (k: string, v: string) => { data.set(k, v); },
+    } as Storage;
+    try {
+        writeAssistantSettings({ textApiMode: "responses", attachCurrent: false });
+        assert.deepEqual(readAssistantSettings(), { textApiMode: "responses", attachCurrent: false });
+        writeAssistantSettings({ textApiMode: "chat" });
+        assert.deepEqual(readAssistantSettings(), { textApiMode: "chat", attachCurrent: false });
+        globalThis.localStorage.setItem("infinite-canvas:image-assistant-settings-v1", "{bad json");
+        assert.deepEqual(readAssistantSettings(), { textApiMode: "chat", attachCurrent: true });
+    } finally {
+        delete (globalThis as { localStorage?: Storage }).localStorage;
+    }
+});
 
 test("reference priority: @ mentions beat current image, current requires switch", () => {
     assert.deepEqual(pickAssistantReferenceIds(["a", "b"], true, "focus"), { ids: ["a", "b"], usedCurrent: false });

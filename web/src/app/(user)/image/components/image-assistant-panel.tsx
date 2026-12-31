@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { App, Button, Tooltip, Typography } from "antd";
-import { ArrowUp, Bot, ChevronRight, Copy, ImageIcon, LoaderCircle, PanelRightClose, Plus, Square } from "lucide-react";
+import { App, Button, Modal, Popconfirm, Segmented, Switch, Tooltip, Typography } from "antd";
+import { ArrowUp, Bot, ChevronRight, CirclePlay, Copy, History, ImageIcon, LoaderCircle, PanelLeftClose, Plus, Settings2, Square, Trash2, Zap } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { CanvasImageSettingsPopover } from "@/app/(user)/canvas/components/canvas-image-settings-popover";
@@ -18,7 +18,7 @@ import type { ReferenceImage } from "@/types/image";
 import type { CanvasResourceReference } from "@/app/(user)/canvas/utils/canvas-resource-references";
 
 import type { AssistantCard, AssistantChoiceQuestion, AssistantMessage, AssistantSendInput } from "../use-image-assistant";
-import { pickAssistantReferenceIds, type AssistantFocusSnapshot } from "../assistant-context";
+import { pickAssistantReferenceIds, readAssistantSettings, writeAssistantSettings, type AssistantFocusSnapshot } from "../assistant-context";
 
 export type MentionCandidate = { id: string; title: string; dataUrl?: string; storageKey?: string; previewUrl?: string; prompt?: string };
 
@@ -28,6 +28,9 @@ const workbenchSkillFilter = (skill: AgentSkill) =>
 
 type Props = {
     focus: AssistantFocusSnapshot | null;
+    prompt: string;
+    onPromptChange: (text: string) => void;
+    onDirectGenerate: (refs?: ReferenceImage[]) => void;
     mentionCandidates: MentionCandidate[];
     modelLabel: string;
     messages: AssistantMessage[];
@@ -40,11 +43,19 @@ type Props = {
     onSubmitChoice: (messageId: string, cardId: string, answers: string[]) => void;
     onFillPrompt: (text: string) => void;
     onNewChat: () => void;
+    sessions: Array<{ id: string; title: string; updatedAt: number }>;
+    activeSessionId: string;
+    onOpenSession: (id: string) => void;
+    onDeleteSession: (id: string) => void;
+    onOpenConfig: () => void;
     onClose: () => void;
 };
 
 export function ImageAssistantPanel({
     focus,
+    prompt,
+    onPromptChange,
+    onDirectGenerate,
     mentionCandidates,
     modelLabel,
     messages,
@@ -57,6 +68,11 @@ export function ImageAssistantPanel({
     onSubmitChoice,
     onFillPrompt,
     onNewChat,
+    sessions,
+    activeSessionId,
+    onOpenSession,
+    onDeleteSession,
+    onOpenConfig,
     onClose,
 }: Props) {
     const theme = useCreationTheme();
@@ -65,11 +81,18 @@ export function ImageAssistantPanel({
     const effectiveConfig = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const copyText = useCopyText();
-    const [input, setInput] = useState("");
     const [preparing, setPreparing] = useState(false);
     const [referenceIds, setReferenceIds] = useState<string[]>([]);
     const [selectedSkills, setSelectedSkills] = useState<CanvasAgentSkillSelection[]>([]);
-    const [attachCurrent, setAttachCurrent] = useState(true);
+    const [attachCurrent, setAttachCurrent] = useState(() => readAssistantSettings().attachCurrent);
+    const [view, setView] = useState<"chat" | "history">("chat");
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [guideOpen, setGuideOpen] = useState(false);
+    const [textApiMode, setTextApiMode] = useState<"chat" | "responses">(() => readAssistantSettings().textApiMode);
+    const toggleAttachCurrent = (next: boolean) => {
+        setAttachCurrent(next);
+        writeAssistantSettings({ attachCurrent: next });
+    };
     const [uploaded, setUploaded] = useState<MentionCandidate[]>([]);
 
     const labelsRef = useRef(new Map<string, string>());
@@ -121,18 +144,23 @@ export function ImageAssistantPanel({
     };
 
     const preparingRef = useRef(false);
-    const submit = async (text: string, ids: string[]) => {
-        if (!text.trim() || running || preparingRef.current) return;
+    const resolveRefs = async (ids: string[]) => {
         const picked = pickAssistantReferenceIds(ids, attachCurrent, focus?.imageId);
         const candidates = picked.ids.map((id) => refsByIdRef.current.get(id)).filter((item): item is ReferenceImage => Boolean(item));
+        const resolved = (await Promise.all(candidates.map(async (item) => {
+            if (item.dataUrl?.startsWith("data:")) return item;
+            const dataUrl = await imageToDataUrl({ dataUrl: item.dataUrl, storageKey: item.storageKey }).catch(() => "");
+            return dataUrl ? { ...item, dataUrl } : null;
+        }))).filter((item): item is ReferenceImage => Boolean(item));
+        return { picked, candidates, resolved };
+    };
+
+    const submit = async (text: string, ids: string[]) => {
+        if (!text.trim() || running || preparingRef.current) return;
         preparingRef.current = true;
         setPreparing(true);
         try {
-            const resolved = (await Promise.all(candidates.map(async (item) => {
-                if (item.dataUrl?.startsWith("data:")) return item;
-                const dataUrl = await imageToDataUrl({ dataUrl: item.dataUrl, storageKey: item.storageKey }).catch(() => "");
-                return dataUrl ? { ...item, dataUrl } : null;
-            }))).filter((item): item is ReferenceImage => Boolean(item));
+            const { picked, candidates, resolved } = await resolveRefs(ids);
             if (candidates.length && !resolved.length) {
                 message.warning("所选参考图读取失败，本次未发送，请换一张图重试");
                 return;
@@ -144,13 +172,32 @@ export function ImageAssistantPanel({
                 attachCurrent: picked.usedCurrent && resolved.length > 0,
                 mentionedLabels: ids.map((id) => labelsByIdRef.current.get(id) || "").filter(Boolean),
             });
-            setInput("");
+            onPromptChange("");
             setReferenceIds([]);
         } finally {
             preparingRef.current = false;
             setPreparing(false);
         }
     };
+
+    const directGenerate = async () => {
+        if (!prompt.trim() || running || preparingRef.current) return;
+        preparingRef.current = true;
+        setPreparing(true);
+        try {
+            const { candidates, resolved } = await resolveRefs(referenceIds);
+            if (candidates.length && !resolved.length) {
+                message.warning("所选参考图读取失败，未提交生成");
+                return;
+            }
+            // 未 @ 图时传 undefined 沿用左栏参考图列表；芯片开着时传解析出的参考图（或直接传 undefined 走左栏）
+            onDirectGenerate(referenceIds.length ? resolved : undefined);
+        } finally {
+            preparingRef.current = false;
+            setPreparing(false);
+        }
+    };
+
 
     const skillSelect = useCallback((skill: CanvasAgentSkillSelection) => {
         setSelectedSkills((prev) => prev.length < MAX_CANVAS_AGENT_SKILLS && !prev.some((item) => item.id === skill.id && item.source === skill.source) ? [...prev, skill] : prev);
@@ -163,20 +210,45 @@ export function ImageAssistantPanel({
         <div className="flex h-full min-h-0 flex-col" style={{ color: theme.node.text }}>
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2" style={{ borderColor: theme.node.stroke }}>
                 <div className="flex items-center gap-2 text-sm font-medium">
-                    <Bot className="size-4" />
-                    创作助手
+                    {view === "history" ? <History className="size-4" /> : <Bot className="size-4" />}
+                    {view === "history" ? "历史记录" : "创作助手"}
                 </div>
                 <div className="flex items-center gap-1">
-                    <Tooltip title="新对话">
-                        <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<Plus className="size-4" />} disabled={!messages.length || running} aria-label="新对话" onClick={() => { onNewChat(); setInput(""); setReferenceIds([]); setSelectedSkills([]); }} />
+                    <Tooltip title={view === "history" ? "返回对话" : "历史会话"}>
+                        <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={{ ...iconButtonStyle, background: view === "history" ? theme.toolbar.activeBg : undefined }} icon={<History className="size-4" />} aria-label={view === "history" ? "返回对话" : "历史会话"} onClick={() => setView(view === "history" ? "chat" : "history")} />
                     </Tooltip>
-                    <Tooltip title="收起助手">
-                        <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<PanelRightClose className="size-4" />} aria-label="收起助手" onClick={onClose} />
+                    <Tooltip title="新对话">
+                        <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<Plus className="size-4" />} disabled={running} aria-label="新对话" onClick={() => { onNewChat(); onPromptChange(""); setReferenceIds([]); setSelectedSkills([]); setView("chat"); }} />
+                    </Tooltip>
+                    <Tooltip title="助手设置">
+                        <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<Settings2 className="size-4" />} aria-label="助手设置" onClick={() => setSettingsOpen(true)} />
+                    </Tooltip>
+                    <Tooltip title="功能演示">
+                        <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<CirclePlay className="size-4" />} aria-label="功能演示" onClick={() => setGuideOpen(true)} />
+                    </Tooltip>
+                    <Tooltip title="翻回参数表单">
+                        <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={iconButtonStyle} icon={<PanelLeftClose className="size-4" />} aria-label="翻回参数表单" onClick={onClose} />
                     </Tooltip>
                 </div>
             </div>
 
             <div className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-sm [overflow-wrap:anywhere] sm:p-4">
+                {view === "history" ? (
+                    <div className="flex flex-col gap-1.5">
+                        {!sessions.length && <p className="text-xs opacity-60">暂无历史会话，聊过几轮后会自动保存在这里（最多保留 30 个）。</p>}
+                        {sessions.map((session) => (
+                            <div key={session.id} className="flex items-center gap-1 rounded-xl px-2 py-1.5 hover:bg-muted" style={session.id === activeSessionId ? { background: theme.toolbar.activeBg } : undefined}>
+                                <button type="button" className="min-w-0 flex-1 cursor-pointer bg-transparent py-0.5 text-left" onClick={() => { onOpenSession(session.id); setView("chat"); }}>
+                                    <div className="truncate text-sm font-medium" style={{ color: theme.node.text }}>{session.title}</div>
+                                    <div className="text-xs opacity-55">{new Date(session.updatedAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</div>
+                                </button>
+                                <Popconfirm title="删除这条对话记录？" okText="删除" cancelText="取消" onConfirm={() => onDeleteSession(session.id)}>
+                                    <Button type="text" shape="circle" size="small" aria-label="删除会话" icon={<Trash2 className="size-3.5" />} />
+                                </Popconfirm>
+                            </div>
+                        ))}
+                    </div>
+                ) : <>
                 {!messages.length && (
                     <div className="flex flex-col items-start gap-2 text-sm leading-6">
                         <p className="m-0 text-sm opacity-75">输入 @ 选择参考图、/ 选技能或直接描述需求；也可直接粘贴图片。出图前先给你确认。</p>
@@ -226,18 +298,19 @@ export function ImageAssistantPanel({
                         </div>
                     );
                 })}
+                </>}
             </div>
 
             <div className="shrink-0 px-2 pb-2">
                 <div className="rounded-2xl border px-3 pb-3 pt-3" style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
                     <CanvasPromptChipInput
                         quickInsert
-                        value={input}
+                        value={prompt}
                         references={chipReferences}
                         skills={selectedSkills}
-                        onChange={setInput}
+                        onChange={onPromptChange}
                         onReferenceIdsChange={setReferenceIds}
-                        onSubmit={(value, ids) => { void submit(value ?? input, ids ?? referenceIds); }}
+                        onSubmit={(value, ids) => { void submit(value ?? prompt, ids ?? referenceIds); }}
                         onPasteImage={handlePasteImage}
                         onSkillSelect={skillSelect}
                         onSkillRemove={skillRemove}
@@ -251,39 +324,93 @@ export function ImageAssistantPanel({
                             <CanvasImageSettingsPopover
                                 config={effectiveConfig}
                                 placement="topLeft"
-                                showCount={false}
+                                showCount
                                 buttonIcon={<ImageIcon className="size-3.5" />}
                                 buttonClassName="!h-8 !min-w-0 !max-w-[132px] !justify-start !rounded-full !px-2.5"
                                 onConfigChange={(key, value) => {
-                                    if (key === "size") updateConfig("size", value);
-                                    else if (key === "quality") updateConfig("quality", value);
+                                    if (key === "size" || key === "quality" || key === "count") updateConfig(key, value);
                                 }}
                             />
-                            {hasFocusImage && (
-                                <Button
-                                    type={attachCurrent ? "text" : "default"}
-                                    size="small"
-                                    title="@ 了其他图时只使用 @ 的图；未 @ 时按此开关决定是否附带当前图"
-                                    className="!h-8 !max-w-[140px] !rounded-full !px-2.5"
-                                    style={{ color: theme.node.text, background: attachCurrent ? theme.toolbar.itemHover : undefined }}
-                                    onClick={() => setAttachCurrent(!attachCurrent)}
-                                >
-                                    <span className="truncate text-xs">{attachCurrent ? "带当前图" : "不带当前图"}</span>
-                                </Button>
-                            )}
+                            <Button
+                                type={attachCurrent ? "text" : "default"}
+                                size="small"
+                                title="@ 了其他图时只使用 @ 的图；未 @ 时按此开关决定是否附带当前图（看图区无图时自动忽略）"
+                                className="!h-8 !max-w-[140px] !rounded-full !px-2.5"
+                                style={{ color: theme.node.text, background: attachCurrent ? theme.toolbar.itemHover : undefined }}
+                                onClick={() => toggleAttachCurrent(!attachCurrent)}
+                            >
+                                <span className="truncate text-xs">{attachCurrent ? "带当前图" : "不带当前图"}</span>
+                            </Button>
                         </div>
-                        <Button
-                            type="primary"
-                            shape="circle"
-                            className="!size-10 !min-w-10 shrink-0"
-                            disabled={!running && (!input.trim() || preparing)}
-                            onClick={() => (running ? onStop() : void submit(input, referenceIds))}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                            <Tooltip title="直接生成（不经过 AI 对话，走提示词优化确认）">
+                                <Button type="text" className="!h-8 !w-8 !min-w-8 !rounded-full" style={iconButtonStyle} disabled={!prompt.trim() || running || preparing} aria-label="直接生成" icon={<Zap className="size-4" />} onClick={() => void directGenerate()} />
+                            </Tooltip>
+                            <Button
+                                type="primary"
+                                shape="circle"
+                                className="!size-10 !min-w-10 shrink-0"
+                                disabled={!running && (!prompt.trim() || preparing)}
+                                onClick={() => (running ? onStop() : void submit(prompt, referenceIds))}
                             aria-label={running ? "停止" : "发送"}
-                            icon={running ? <Square className="size-4 fill-current" /> : <ArrowUp className="size-4" />}
-                        />
+                                    icon={running ? <Square className="size-4 fill-current" /> : <ArrowUp className="size-4" />}
+                            />
+                        </div>
                     </div>
                 </div>
             </div>
+
+            <Modal title="创作助手设置" open={settingsOpen} centered width={480} onCancel={() => setSettingsOpen(false)} footer={<Button type="primary" onClick={() => setSettingsOpen(false)}>完成</Button>}>
+                <div className="space-y-3 py-1 text-sm">
+                    <div className="flex items-center justify-between gap-4 py-1">
+                        <div>
+                            <div className="font-medium">文本模型</div>
+                            <div className="mt-1 text-xs text-muted-foreground">当前：{effectiveConfig.textModel || effectiveConfig.model || "未设置"}，用于理解需求与工具调用</div>
+                        </div>
+                        <Button size="small" type="link" onClick={() => { setSettingsOpen(false); onOpenConfig(); }}>去配置</Button>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-1">
+                        <div>
+                            <div className="font-medium">文本接口</div>
+                            <div className="mt-1 text-xs text-muted-foreground">中转渠道多用 Chat；官方接口可用 Responses</div>
+                        </div>
+                        <Segmented value={textApiMode} options={[{ label: "Chat", value: "chat" }, { label: "Responses", value: "responses" }]} onChange={(value) => { const v = value as "chat" | "responses"; setTextApiMode(v); writeAssistantSettings({ textApiMode: v }); }} />
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-1">
+                        <div>
+                            <div className="font-medium">思考推理</div>
+                            <div className="mt-1 text-xs text-muted-foreground">开启后在请求里带上推理参数（需模型与渠道支持）</div>
+                        </div>
+                        <Switch checked={effectiveConfig.textReasoningEnabled === true} onChange={(checked) => updateConfig("textReasoningEnabled", checked)} />
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-1">
+                        <div>
+                            <div className="font-medium">默认附带当前看图区的图</div>
+                            <div className="mt-1 text-xs text-muted-foreground">未 @ 其他图片时，发送消息自动参考当前图（与底部开关同步）</div>
+                        </div>
+                        <Switch checked={attachCurrent} onChange={toggleAttachCurrent} />
+                    </div>
+                </div>
+            </Modal>
+
+            <Modal title="创作助手 · 使用演示" open={guideOpen} centered width={620} onCancel={() => setGuideOpen(false)} footer={<Button type="primary" onClick={() => { setView("chat"); setGuideOpen(false); onPromptChange("我想给当前产品图换个营销海报风格，先用选项卡给我 3 个不同方向让我挑一挑，先不要生成图片"); }}>填入示例到输入框</Button>}>
+                <div className="space-y-3 py-1 text-sm">
+                    {[
+                        { n: "1", title: "先给它看图（@ 或粘贴）", desc: "输入 @ 搜索历史图、我的素材或当前图，也可以直接 Ctrl+V 粘贴图片进输入框。未 @ 其他图时默认参考当前看图区的图（可开关）。" },
+                        { n: "2", title: "给它方法（/ 选技能）", desc: "输入 / 选择图片技能，AI 会按该技能里的提示词与流程规范来组织和交付提示词。" },
+                        { n: "3", title: "用对话和选项卡定方向", desc: "描述想法或直接提问；方向多的时候让它出选项卡，点选后它会接着往下走。想要提示词文案可以让它出建议卡填入输入框。" },
+                        { n: "4", title: "确认后才扣费出图", desc: "生成前会给出确认卡：参考图缩略图、张数、尺寸、模型渠道和预估价格都列清楚，点「确认生成」才出图。熟手写提示词也可点输入框旁的闪电按钮直接走原提示词优化流程。" },
+                    ].map((step) => (
+                        <div key={step.n} className="flex gap-3 rounded-xl border border-border p-3">
+                            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium">{step.n}</span>
+                            <div>
+                                <div className="font-medium">{step.title}</div>
+                                <div className="mt-1 text-xs leading-5 text-muted-foreground">{step.desc}</div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </Modal>
         </div>
     );
 }
@@ -313,7 +440,7 @@ function CardView({
             <div className="w-full rounded-xl border border-border p-2.5 text-xs">
                 <div className="font-medium">提示词建议</div>
                 <p className="my-1.5 whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground">{card.prompt}</p>
-                <Button size="small" type="primary" onClick={() => onFillPrompt(card.prompt)}>填入左栏</Button>
+                <Button size="small" type="primary" onClick={() => onFillPrompt(card.prompt)}>填入输入框</Button>
             </div>
         );
     }

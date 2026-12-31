@@ -11,6 +11,24 @@ export type AssistantFocusSnapshot = {
     hasImage: boolean;
 };
 
+const SETTINGS_KEY = "infinite-canvas:image-assistant-settings-v1";
+export type AssistantSettings = { textApiMode: "chat" | "responses"; attachCurrent: boolean };
+
+export function readAssistantSettings(): AssistantSettings {
+    try {
+        const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+        return { textApiMode: raw.textApiMode === "responses" ? "responses" : "chat", attachCurrent: raw.attachCurrent !== false };
+    } catch {
+        return { textApiMode: "chat", attachCurrent: true };
+    }
+}
+
+export function writeAssistantSettings(patch: Partial<AssistantSettings>) {
+    const next = { ...readAssistantSettings(), ...patch };
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* 隐私模式下忽略持久化失败 */ }
+    return next;
+}
+
 const ASSISTANT_TOOL_NAMES = new Set(["present_choices", "suggest_prompt", "generate_image", "read_skill_file"]);
 
 export function parseWorkbenchReply(content: string): { reply: string; calls: Array<{ id: string; name: string; arguments: Record<string, unknown> }> } {

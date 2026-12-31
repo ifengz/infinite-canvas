@@ -450,9 +450,9 @@ export default function ImagePage() {
         }
     };
 
-    const generate = async () => {
+    const generate = async (overrideRefs?: ReferenceImage[]) => {
         if (!canGenerate || promptConfirm) return;
-        const snapshot = buildRequestSnapshot();
+        const snapshot = buildRequestSnapshot(overrideRefs ? { referenceItems: overrideRefs } : {});
         if (!snapshot) return;
         if (!snapshot.workflowRef && prompt.trim()) {
             setExpanded(false);
@@ -1402,11 +1402,12 @@ export default function ImagePage() {
                     onRetry={retryResult}
                     layoutAction={<Button type="text" size="small" className="!hidden @min-[900px]/main:!inline-flex" title={layoutTitle} aria-label={layoutTitle} icon={side ? <PanelBottom size={16} /> : <PanelLeft size={16} />} onClick={() => setWorkbenchLayout(side ? "bottom" : "side")} />}
                     tools={<Button type="text" size="small" title="创作工作流" icon={<WandSparkles size={15} />} onClick={() => setWorkflowDrawerOpen(true)}>工作流</Button>}
-                    assistantEnd={!assistantOpen ? <>
+                    assistantEnd={<>
                         <span className="mx-1 h-6 w-px" style={{ background: theme.toolbar.border }} />
                         <Button
                             type="text"
                             aria-label="Agent"
+                            aria-pressed={assistantOpen}
                             className="canvas-agent-entry !h-10 !rounded-xl !px-3 !font-medium @max-[500px]/main:!size-8 @max-[500px]/main:!p-0 @max-[500px]/main:!gap-0"
                             style={{ background: theme.toolbar.panel, color: theme.node.text }}
                             icon={
@@ -1420,33 +1421,18 @@ export default function ImagePage() {
                                     </g>
                                 </svg>
                             }
-                            onClick={() => setAssistantOpen(true)}
+                            onClick={() => setAssistantOpen(!assistantOpen)}
                         >
                             <span className="hidden @[500px]/main:inline">Agent</span>
                         </Button>
-                    </> : null}
-                    assistantOpen={assistantOpen}
+                    </>}
                     onAssistantOpenChange={setAssistantOpen}
                     onAssistantFocusChange={handleAssistantFocusChange}
-                    assistantPanel={<ImageAssistantPanel
-                        focus={assistantFocus}
-                        mentionCandidates={mentionCandidates}
-                        modelLabel={modelLabel}
-                        messages={assistant.messages}
-                        running={assistant.running}
-                        estimateCost={estimateAssistantCost}
-                        onSend={assistant.send}
-                        onStop={assistant.stop}
-                        onConfirm={assistant.confirmGenerate}
-                        onCancel={assistant.cancelCard}
-                        onSubmitChoice={assistant.submitChoice}
-                        onFillPrompt={(text) => { setPrompt(text); message.success("已填入左栏提示词"); }}
-                        onNewChat={assistant.clear}
-                        onClose={() => setAssistantOpen(false)}
-                    />}
                     onBrowsePrompts={() => setPicker("prompts")}
                 />
-                <section aria-label="图片创作" className={`thin-scrollbar mx-auto flex shrink-0 flex-col gap-2 overflow-y-auto rounded-2xl border border-border bg-background p-3 shadow-sm focus-within:border-foreground/30 ${side ? "mt-3 w-[360px]" : "max-h-[55dvh] w-full max-w-4xl"}`}>
+                <div className={`shrink-0 ${side ? "mt-3 w-[360px]" : "h-[60dvh] w-full max-w-4xl"}`} style={{ perspective: 1200 }}>
+                <div data-flip-card className="relative h-full w-full transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none [transform-style:preserve-3d]" style={{ transform: assistantOpen ? "rotateY(180deg)" : "rotateY(0deg)" }}>
+                <section aria-label="图片创作" inert={assistantOpen} style={{ transform: "translateZ(1px)" }} className={`thin-scrollbar absolute inset-0 flex flex-col gap-2 overflow-y-auto rounded-2xl border border-border bg-background p-3 shadow-sm focus-within:border-foreground/30 [backface-visibility:hidden] ${assistantOpen ? "pointer-events-none" : ""}`}>
                     <div className={`flex shrink-0 flex-wrap items-center gap-1 ${side ? "border-t border-border pt-2" : ""}`}>
                         <Button type="text" title="上传参考图" aria-label="上传参考图" icon={<ImagePlus size={17} />} onClick={() => fileInputRef.current?.click()}>参考图</Button>
                         {shortcuts}
@@ -1466,24 +1452,6 @@ export default function ImagePage() {
                     <Modal open={expanded} title="编辑提示词" centered width={760} onCancel={() => setExpanded(false)} footer={<Button type="primary" onClick={() => setExpanded(false)}>完成</Button>} destroyOnHidden>
                         {expanded && editor}
                     </Modal>
-                    {promptConfirm && <CanvasPromptConfirm
-                        open
-                        original={promptConfirm.prompt}
-                        mode="image"
-                        config={promptConfig}
-                        references={promptConfirm.snapshot.references.map((_, index) => imageReferenceLabel(index))}
-                        credits={0}
-                        image={confirmImage}
-                        reviewImage={promptConfirm.reviewImage}
-                        forceMaskEdit={false}
-                        onCancel={() => setPromptConfirm(null)}
-                        onConfirm={(text) => {
-                            const snapshot = promptConfirm.snapshot;
-                            setPromptConfirm(null);
-                            setPrompt("");
-                            void submitGenerationBatch({ ...snapshot, text });
-                        }}
-                    />}
                     <div className={side ? "contents" : "flex shrink-0 flex-wrap items-center gap-2 border-t border-border pt-2"}>
                         <div className={side ? "order-first shrink-0" : "min-w-0 flex-1 @min-[640px]/main:max-w-56"}>
                             <ModelPicker config={effectiveConfig} value={model} capability="image" channelId={effectiveConfig.imageChannelId} workflowRef={effectiveConfig.imageWorkflowRef} onWorkflowChange={(value) => updateConfig("imageWorkflowRef", value)} onChange={(value, channelId) => { updateConfig("imageModel", value); if (channelId) updateConfig("imageChannelId", channelId); }} fullWidth onMissingConfig={() => openConfigDialog(false)} />
@@ -1507,7 +1475,53 @@ export default function ImagePage() {
                         </div>
                     </div>
                 </section>
+                <aside aria-label="创作助手" inert={!assistantOpen} className={`absolute inset-0 flex flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-sm [backface-visibility:hidden] ${!assistantOpen ? "pointer-events-none" : ""}`} style={{ transform: "rotateY(180deg) translateZ(1px)" }}>
+                    <ImageAssistantPanel
+                        focus={assistantFocus}
+                        prompt={prompt}
+                        onPromptChange={setPrompt}
+                        onDirectGenerate={(refs) => void generate(refs)}
+                        mentionCandidates={mentionCandidates}
+                        modelLabel={modelLabel}
+                        messages={assistant.messages}
+                        running={assistant.running}
+                        estimateCost={estimateAssistantCost}
+                        onSend={assistant.send}
+                        onStop={assistant.stop}
+                        onConfirm={assistant.confirmGenerate}
+                        onCancel={assistant.cancelCard}
+                        onSubmitChoice={assistant.submitChoice}
+                        onFillPrompt={(text) => { setPrompt(text); message.success("已填入输入框"); }}
+                        onNewChat={assistant.newSession}
+                        sessions={assistant.sessions}
+                        activeSessionId={assistant.activeSessionId}
+                        onOpenSession={assistant.openSession}
+                        onDeleteSession={assistant.deleteSession}
+                        onOpenConfig={() => openConfigDialog(false)}
+                        onClose={() => setAssistantOpen(false)}
+                    />
+                </aside>
+                </div>
+                </div>
             </main>
+            {promptConfirm && <CanvasPromptConfirm
+                open
+                original={promptConfirm.prompt}
+                mode="image"
+                config={promptConfig}
+                references={promptConfirm.snapshot.references.map((_, index) => imageReferenceLabel(index))}
+                credits={0}
+                image={confirmImage}
+                reviewImage={promptConfirm.reviewImage}
+                forceMaskEdit={false}
+                onCancel={() => setPromptConfirm(null)}
+                onConfirm={(text) => {
+                    const snapshot = promptConfirm.snapshot;
+                    setPromptConfirm(null);
+                    setPrompt("");
+                    void submitGenerationBatch({ ...snapshot, text });
+                }}
+            />}
             <Drawer title="创作工作流" placement="right" size="min(1120px, 92vw)" open={workflowDrawerOpen} onClose={() => setWorkflowDrawerOpen(false)} styles={{ body: { padding: 0 } }} destroyOnHidden={false}>
                 <CreativeWorkflowWorkspace
                     embedded
@@ -1623,9 +1637,7 @@ function ResultsPanel({
     tools,
     layoutAction,
     onBrowsePrompts,
-    assistantOpen,
     assistantEnd,
-    assistantPanel,
     onAssistantOpenChange,
     onAssistantFocusChange,
     results,
@@ -1663,9 +1675,7 @@ function ResultsPanel({
     tools: ReactNode;
     layoutAction: ReactNode;
     onBrowsePrompts: () => void;
-    assistantOpen: boolean;
     assistantEnd?: ReactNode;
-    assistantPanel: ReactNode;
     onAssistantOpenChange: (open: boolean) => void;
     onAssistantFocusChange: (focus: AssistantFocusSnapshot | null) => void;
     results: GenerationResult[];
@@ -1829,18 +1839,11 @@ function ResultsPanel({
                     <Button
                         type="text"
                         size="small"
-                        title={!assistantOpen && !collapsed ? "收起历史" : "展开历史"}
-                        aria-label={!assistantOpen && !collapsed ? "收起历史" : "展开历史"}
-                        className={!assistantOpen && !collapsed ? "!bg-muted" : ""}
+                        title={!collapsed ? "收起历史" : "展开历史"}
+                        aria-label={!collapsed ? "收起历史" : "展开历史"}
+                        className={!collapsed ? "!bg-muted" : ""}
                         icon={<History size={15} />}
-                        onClick={() => {
-                            if (assistantOpen || collapsed) {
-                                onAssistantOpenChange(false);
-                                if (collapsed) toggleHistory();
-                            } else {
-                                toggleHistory();
-                            }
-                        }}
+                        onClick={toggleHistory}
                     />
                 </div>
             </UserPageTools>
@@ -1894,10 +1897,8 @@ function ResultsPanel({
                     </div>
                 </>}
             </div>
-            {!assistantOpen && <Button type="text" className="!absolute right-0 top-2 @min-[900px]/main:!hidden" icon={<History size={16} />} onClick={() => setManaging(true)}>历史</Button>}
-            {assistantOpen ? <aside aria-label="创作助手" className="-mb-2 -mt-1.5 flex w-72 shrink-0 flex-col overflow-hidden border-l border-border bg-background @min-[900px]/main:w-[350px]">
-                {assistantPanel}
-            </aside> : !collapsed ? <aside aria-label="生成历史" className="hidden w-26 shrink-0 flex-col @min-[900px]/main:flex">
+            <Button type="text" className="!absolute right-0 top-2 @min-[900px]/main:!hidden" icon={<History size={16} />} onClick={() => setManaging(true)}>历史</Button>
+            {!collapsed ? <aside aria-label="生成历史" className="hidden w-26 shrink-0 flex-col @min-[900px]/main:flex">
                 <div className="flex items-center justify-between px-0.5 pb-1">
                         <Button type="text" size="small" className="!px-1" title="管理历史" icon={<Expand size={14} />} onClick={() => setManaging(true)}>历史</Button>
                         <Button type="text" size="small" title="收起历史" icon={<PanelRightClose size={15} />} onClick={toggleHistory} />
