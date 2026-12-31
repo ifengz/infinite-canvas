@@ -46,6 +46,7 @@ export type AiConfig = {
     agentImageModel: string;
     promptModel: string;
     promptThinkingEnabled?: boolean;
+    textReasoningEnabled?: boolean;
     visionModels?: string[];
     imageWorkflowRef?: WorkflowRef;
     videoWorkflowRef?: WorkflowRef;

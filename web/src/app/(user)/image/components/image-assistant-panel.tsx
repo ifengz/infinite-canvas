@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { App, Button, Modal, Popconfirm, Segmented, Switch, Tooltip, Typography } from "antd";
 import { ArrowUp, Bot, ChevronRight, CirclePlay, Copy, History, ImageIcon, LoaderCircle, PanelLeftClose, Plus, Settings2, Sparkles, Square, Trash2, Zap } from "lucide-react";
 import { nanoid } from "nanoid";
@@ -457,6 +457,19 @@ export function ImageAssistantPanel({
     );
 }
 
+function RefThumb({ item }: { item: ReferenceImage }) {
+    const [src, setSrc] = useState(item.dataUrl || "");
+    useEffect(() => {
+        let active = true;
+        setSrc(item.dataUrl || "");
+        if (!item.dataUrl && item.storageKey) {
+            void imageToDataUrl({ storageKey: item.storageKey }).then((url) => { if (active) setSrc(url); }).catch(() => {});
+        }
+        return () => { active = false; };
+    }, [item.dataUrl, item.storageKey]);
+    return src ? <img src={src} alt={item.name} title={item.name} className="size-11 rounded-md border border-border object-cover" /> : null;
+}
+
 function CardView({
     card,
     modelLabel,
@@ -494,7 +507,7 @@ function CardView({
             <div className="mt-0.5 text-muted-foreground">模型：{modelLabel}</div>
             {card.references.length > 0 && (
                 <div className="mt-1.5 flex gap-1.5">
-                    {card.references.slice(0, 4).map((ref) => <img key={ref.id} src={ref.dataUrl} alt={ref.name} title={ref.name} className="size-11 rounded-md border border-border object-cover" />)}
+                    {card.references.slice(0, 4).map((ref) => <RefThumb key={ref.id} item={ref} />)}
                 </div>
             )}
             <p className="my-1.5 line-clamp-3 break-words text-xs leading-5 text-muted-foreground" title={card.prompt}>{card.prompt}</p>

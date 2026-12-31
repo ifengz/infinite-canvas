@@ -11,7 +11,7 @@ import { DESKTOP_LAYERS, isKIESeedreamLayerDecompositionModel } from "@/lib/kie-
 import { isMimoChannel, mimoModels } from "@/lib/mimo-tts";
 import { isMiniMaxOfficialBaseUrl, miniMaxImageModels, modelChannelAttributionHeaders, modelChannelDefaultBaseUrls } from "@/lib/model-channel";
 import { dataUrlToGeminiInlineData, geminiActionUrl, geminiDirectHeaders, geminiErrorMessage, isGeminiConfig, normalizeGeminiBaseUrl } from "@/lib/gemini";
-import { autoSyncImage, imageToDataUrl, resolveImageUrl, type UploadedImage } from "@/services/image-storage";
+import { autoSyncImage, imageToDataUrl, resolveImageUrl, uploadImage, type UploadedImage } from "@/services/image-storage";
 import { buildApiUrl, channelIdForActiveModel, channelProtocolForConfig, directAIProviderForConfig, localChannelForActiveModel, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { fetchAutoDLWorkflows } from "./autodl";
@@ -1132,8 +1132,30 @@ async function archivedImageStorage(url: string, fallback?: { bytes?: number; mi
     return { url, storageKey: `server:${stored}`, width: meta.width, height: meta.height, bytes: info?.data?.bytes || fallback?.bytes || 0, mimeType: info?.data?.mimeType || fallback?.mimeType || "" };
 }
 
+const desktopLayerLocalSync = new Map<string, Promise<CanvasImageTask>>();
+
 async function syncCanvasImageTask(task: CanvasImageTask, resultId = task.started_at): Promise<CanvasImageTask> {
-    if (task.model === DESKTOP_LAYERS) return task;
+    if (task.model === DESKTOP_LAYERS) {
+        // 桌面图层不上传云端归档：只在本机 IndexedDB 转存一次并带 storageKey，避免项目 JSON 内嵌整段 base64。
+        if (!["completed", "complete", "done", "succeeded", "success"].includes((task.status || "").toLowerCase()) || !task.image_urls?.length) return task;
+        const key = `${task.id}:${task.completed_at || task.started_at || ""}`;
+        const cached = desktopLayerLocalSync.get(key);
+        if (cached) return cached;
+        if (desktopLayerLocalSync.size > 64) desktopLayerLocalSync.clear();
+        const pending = (async () => {
+            const { urls } = taskImageURLs(task);
+            const stored = await Promise.all(urls.map((url) => uploadImage(url, { localOnly: true }).catch(() => null)));
+            if (stored.some((item) => !item)) {
+                desktopLayerLocalSync.delete(key);
+                return task;
+            }
+            const images = stored as UploadedImage[];
+            const syncedUrls = images.map((item) => item.url);
+            return { ...task, url: syncedUrls[0], image_url: syncedUrls[0], image_urls: syncedUrls, imageStorage: images, storageKey: images[0].storageKey, mimeType: images[0].mimeType || task.mimeType };
+        })();
+        desktopLayerLocalSync.set(key, pending);
+        return pending;
+    }
     if (!["completed", "complete", "done", "succeeded", "success"].includes((task.status || "").toLowerCase())) return task;
     const { urls } = taskImageURLs(task);
     const imageStorage = await Promise.all(urls.map(async (url, index) => (await archivedImageStorage(url, index === 0 ? { bytes: task.bytes, mimeType: task.mimeType } : undefined)) ?? autoSyncImage(url, `${task.id}:${resultId}:${index}`, index === 0 ? task.storageKey : undefined, index === 0 ? task.mimeType : undefined)));

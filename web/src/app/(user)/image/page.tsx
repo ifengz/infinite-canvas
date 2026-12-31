@@ -1172,7 +1172,7 @@ export default function ImagePage() {
             if (asset.kind !== "image") continue;
             push({ id: asset.id, title: asset.title, dataUrl: asset.data.dataUrl, storageKey: asset.data.storageKey, previewUrl: previewUrlFor(`asset:${asset.id}`, asset.data.storageKey || asset.data.dataUrl) || asset.data.dataUrl, prompt: asset.tags.join(" ") });
         }
-        return list.slice(0, 80);
+        return list;
     }, [results, logs, assetItems]);
     const runAssistantGenerate = ({ prompt: text, count, size, references: refs }: { prompt: string; count: number; size?: string; references: ReferenceImage[] }) => {
         const snapshot = buildRequestSnapshot({

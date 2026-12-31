@@ -372,7 +372,7 @@ export function useImageAssistant(options: {
                     }
                     if (call.name === "present_choices") {
                         const questions = (Array.isArray(args.questions) ? args.questions : [])
-                            .filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.question === "string" && item.question.trim() && Array.isArray(item.options))
+                            .filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.question === "string" && Boolean(item.question.trim()) && Array.isArray(item.options))
                             .slice(0, 4)
                             .map((item) => ({
                                 question: String(item.question).trim(),

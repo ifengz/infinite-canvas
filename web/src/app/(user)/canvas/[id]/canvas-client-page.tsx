@@ -4274,7 +4274,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     };
 
     const handleGenerateNode = useCallback(
-        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false, workflowOverride?: WorkflowRef, workflowInputs?: { signal?: AbortSignal; mask?: string; size?: string; fieldValues?: Record<string, unknown>; confirmPartialEdit?: boolean }) => {
+        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, draftTaskId?: string, retry = false, workflowOverride?: WorkflowRef, workflowInputs?: { signal?: AbortSignal; mask?: string; size?: string; fieldValues?: Record<string, unknown>; confirmPartialEdit?: boolean }, options?: { forceNewNode?: boolean }) => {
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
             if (workflowInputs?.size) generationConfig.size = workflowInputs.size;
@@ -4342,7 +4342,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 return { ok: false, code: "model_config_not_ready", message: "当前模型尚未配置可用接口或密钥，请先完成模型设置", nodeId } as const;
             }
 
-            const overwriteExisting = (retry || effectiveConfig.nodeRegenerateBehavior === "overwrite") && sourceNode?.type === mode && !sourceNode.metadata?.isBatchRoot
+            const overwriteExisting = !options?.forceNewNode && (retry || effectiveConfig.nodeRegenerateBehavior === "overwrite") && sourceNode?.type === mode && !sourceNode.metadata?.isBatchRoot
                 && Boolean(sourceNode.metadata?.content || sourceNode.metadata?.clientTaskId)
                 && (mode !== "image" || workflowRef || !isKIESeedreamLayerDecompositionModel(generationConfig.model));
             const runningRequest = Symbol();
@@ -6680,7 +6680,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                 }
                                 succeeded++;
                             } else {
-                                const result = await handleGenerateNode(item.id, "video", prompt);
+                                const result = await handleGenerateNode(item.id, "video", prompt, undefined, false, undefined, undefined, { forceNewNode: true });
                                 if (result && typeof result === "object" && result.ok === false) failed.push(item.title || item.id);
                                 else succeeded++;
                             }
@@ -7679,14 +7679,20 @@ async function hydrateCanvasImages(nodes: CanvasNodeData[], projectId: string, o
             // 桌面拆层由画布服务器保存。旧画布中的 blob 地址只在原浏览器有效，按层 ID 恢复以保留排序和偏移。
             const meta = node.metadata;
             if (meta?.model === DESKTOP_LAYERS && meta.imageTaskResultId && meta.layers?.length) {
-                if (meta.layers.every(layer => layer.content.startsWith("data:image/"))) return node;
+                // 图层已在本机 IndexedDB 时直接按 storageKey 恢复；本地缺失（如跨设备）再从任务转存到本地。
+                const localLayers = await Promise.all(meta.layers.map(async (layer) => {
+                    const url = layer.storageKey ? await resolveImageUrl(layer.storageKey, "") : "";
+                    return url ? { ...layer, content: url } : null;
+                }));
+                const resolvedLayers = localLayers.filter((layer): layer is NonNullable<typeof layer> => Boolean(layer));
+                if (resolvedLayers.length === meta.layers.length) return { ...node, metadata: { ...meta, layers: resolvedLayers } };
                 try {
-                    const task = await pollCanvasImageTaskStatus(meta.imageTaskResultId, AbortSignal.timeout(20000));
+                    const task = await pollCanvasImageTaskStatus(meta.imageTaskResultId, AbortSignal.timeout(60000));
                     const urls = canvasImageTaskURLs(task);
-                    if (task.id !== meta.imageTaskResultId || task.node_id !== node.id || task.source_id !== projectId || task.model !== DESKTOP_LAYERS || task.status !== "completed" || urls.length !== 3) throw new Error("拆层任务不匹配");
+                    if (task.id !== meta.imageTaskResultId || task.node_id !== node.id || task.source_id !== projectId || task.model !== DESKTOP_LAYERS || task.status !== "completed" || urls.length !== 3 || !task.imageStorage?.every(Boolean)) throw new Error("拆层任务不匹配");
                     const layers = meta.layers.map(layer => {
                         const index = ["layer-0", "layer-1", "layer-2"].indexOf(layer.id);
-                        return index < 0 ? layer : { ...layer, content: urls[index], storageKey: undefined };
+                        return index < 0 ? layer : { ...layer, content: urls[index], storageKey: task.imageStorage?.find(item => item?.url === urls[index])?.storageKey };
                     });
                     return { ...node, metadata: { ...meta, layers } };
                 } catch (error) {
