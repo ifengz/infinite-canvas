@@ -7,6 +7,7 @@ import { Image } from "antd";
 import { FileText, Image as ImageIcon, Music2, Video, Wrench } from "lucide-react";
 import type { canvasThemes } from "@/lib/canvas-theme";
 import { fetchPrompts, type Prompt } from "@/services/api/prompts";
+import type { AgentSkill } from "@/services/api/agent-skills";
 import { useAgentSkillStore, visualSkills } from "@/stores/use-agent-skill-store";
 import { useCreationTheme } from "@/stores/use-theme-store";
 import { MAX_CANVAS_AGENT_SKILLS, type CanvasAgentSkillSelection } from "../types";
@@ -25,6 +26,7 @@ type CanvasPromptChipInputProps = {
     skills?: CanvasAgentSkillSelection[];
     quickInsert?: boolean | "text";
     onSkillSelect?: (skill: CanvasAgentSkillSelection) => void;
+    skillFilter?: (skill: AgentSkill) => boolean;
     onSkillRemove?: (id: string, source: CanvasAgentSkillSelection["source"]) => void;
     readOnly?: boolean;
     className?: string;
@@ -46,7 +48,7 @@ type PromptToken =
     | { type: "text"; value: string }
     | { type: "reference"; label: string };
 
-export function CanvasPromptChipInput({ value, references, canvasPicker, onChange, onReferenceIdsChange, onSubmit, submitShortcut = "enter", onPasteImage, pendingReferences, skills, quickInsert, onSkillSelect, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
+export function CanvasPromptChipInput({ value, references, canvasPicker, onChange, onReferenceIdsChange, onSubmit, submitShortcut = "enter", onPasteImage, pendingReferences, skills, quickInsert, onSkillSelect, skillFilter, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
     const theme = useCreationTheme();
     const editorRef = useRef<HTMLDivElement>(null);
     const caretRangeRef = useRef<Range | null>(null);
@@ -72,6 +74,7 @@ export function CanvasPromptChipInput({ value, references, canvasPicker, onChang
         setShortcuts({ keyword, items: [], error: "", pending: includeSkills ? 2 : 1 });
         if (includeSkills) {
             const match = (skill: typeof visualSkills[number]) => skill.enabled
+                && (!skillFilter || skillFilter(skill))
                 && !skills?.some((item) => item.id === skill.id && item.source === skill.source)
                 && `${skill.name} ${skill.description}`.toLowerCase().includes(keyword.toLowerCase());
             if (quickInsert === "text") finish(visualSkills.filter(match));
@@ -87,7 +90,7 @@ export function CanvasPromptChipInput({ value, references, canvasPicker, onChang
             cancelled = true;
             window.clearTimeout(timer);
         };
-    }, [keyword, includeSkills, quickInsert, skills]);
+    }, [keyword, includeSkills, quickInsert, skills, skillFilter]);
     const [activeIndex, setActiveIndex] = useState(0);
     const [imagePreview, setImagePreview] = useState<string | null>(null);
     const [pastedIds, setPastedIds] = useState<string[]>([]);

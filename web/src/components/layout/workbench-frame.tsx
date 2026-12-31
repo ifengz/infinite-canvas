@@ -7,7 +7,7 @@ import { CanvasAssetsTab, CanvasPromptsTab, CreationSidePanel } from "@/app/(use
 import { PromptSelectDialog } from "@/components/prompts/prompt-select-dialog";
 import { useCreationTheme } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { UserPageHeader, UserPageToolsContext } from "./user-page-header";
+import { UserPageHeader, UserPageToolsContext, UserPageToolsEndContext } from "./user-page-header";
 
 export type WorkbenchPicker = "assets" | "prompts" | "works" | null;
 
@@ -25,6 +25,7 @@ export function WorkbenchFrame({ picker, onPickerChange, onInsertAsset, onSelect
     const theme = useCreationTheme();
     const userId = useUserStore((state) => state.user?.id);
     const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
+    const [toolsEndHost, setToolsEndHost] = useState<HTMLDivElement | null>(null);
     const [desktop, setDesktop] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches);
     const [pinned, setPinned] = useState(false);
     const [width, setWidth] = useState(280);
@@ -67,8 +68,10 @@ export function WorkbenchFrame({ picker, onPickerChange, onInsertAsset, onSelect
                 <PromptSelectDialog open={picker === "prompts"} onOpenChange={(open) => onPickerChange(open ? "prompts" : null)} onSelect={onSelectPrompt} />
             </>}
             <div className="@container/main flex min-w-0 flex-1 flex-col">
-                <UserPageHeader pathname={pathname} toolsRef={setToolsHost} />
-                <UserPageToolsContext.Provider value={toolsHost}>{children}</UserPageToolsContext.Provider>
+                <UserPageHeader pathname={pathname} toolsRef={setToolsHost} toolsEndRef={setToolsEndHost} />
+                <UserPageToolsContext.Provider value={toolsHost}>
+                    <UserPageToolsEndContext.Provider value={toolsEndHost}>{children}</UserPageToolsEndContext.Provider>
+                </UserPageToolsContext.Provider>
             </div>
         </div>
     );

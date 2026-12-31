@@ -76,6 +76,9 @@ import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { ReferenceImage } from "@/types/image";
 import { batchTaskIds, historyGroupId, matchesCategory, retryCount, reuseCount } from "./image-history";
+import { type AssistantFocusSnapshot } from "./assistant-context";
+import { useImageAssistant } from "./use-image-assistant";
+import { ImageAssistantPanel, type MentionCandidate } from "./components/image-assistant-panel";
 
 type GeneratedImage = {
     id: string;
@@ -213,6 +216,17 @@ export default function ImagePage() {
     const [workflowDrawerOpen, setWorkflowDrawerOpen] = useState(false);
     const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
     const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+    const [assistantOpen, setAssistantOpen] = useState(false);
+    const [assistantFocus, setAssistantFocus] = useState<AssistantFocusSnapshot | null>(null);
+    const handleAssistantFocusChange = useCallback((next: AssistantFocusSnapshot | null) => {
+        setAssistantFocus((prev) => {
+            if (!prev || !next) return prev === next ? prev : next;
+            return prev.groupId === next.groupId && prev.prompt === next.prompt && prev.model === next.model
+                && prev.size === next.size && prev.quality === next.quality && prev.status === next.status
+                && prev.imageIndex === next.imageIndex && prev.imageCount === next.imageCount
+                && prev.imageId === next.imageId && prev.hasImage === next.hasImage ? prev : next;
+        });
+    }, []);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
     const [now, setNow] = useState(Date.now());
     const accountHistorySyncEnabledRef = useRef(false);
@@ -576,9 +590,13 @@ export default function ImagePage() {
     };
     // 半秒内的重复触发（双击“生成”“重试”）直接忽略，避免同一批任务提交两次。
     const lastSubmitAtRef = useRef(0);
-    const submitGenerationBatch = async (snapshot: RequestSnapshot, prompts?: string[]) => {
-        if (Date.now() - lastSubmitAtRef.current < 500) return;
+    const submitGenerationBatch = async (snapshot: RequestSnapshot, prompts?: string[], onAccepted?: (accepted: boolean) => void) => {
+        if (Date.now() - lastSubmitAtRef.current < 500) {
+            onAccepted?.(false);
+            return;
+        }
         lastSubmitAtRef.current = Date.now();
+        onAccepted?.(true);
         if (snapshot.workflowRef || usesBackendImageTasks(snapshot.requestConfig)) {
             await submitPersistentGenerationBatch(snapshot, prompts);
             return;
@@ -1125,6 +1143,57 @@ export default function ImagePage() {
         };
     };
 
+    const assetItems = useAssetStore((state) => state.assets);
+    const modelLabel = [model, effectiveConfig.publicChannels?.find((item) => item.id === (effectiveConfig.imageChannelId || effectiveConfig.activeChannelId))?.name].filter(Boolean).join(" · ");
+    const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+        const seen = new Set<string>();
+        const list: MentionCandidate[] = [];
+        const push = (item: MentionCandidate) => {
+            if (!item.id || (!item.dataUrl && !item.previewUrl) || seen.has(item.id)) return;
+            seen.add(item.id);
+            list.push(item);
+        };
+        const batchImages = [
+            ...results.map((item) => ({ createdAt: item.createdAt, prompt: item.prompt, images: item.image ? [item.image] : [] })),
+            ...logs.map((log) => ({ createdAt: log.createdAt, prompt: log.prompt, images: log.images })),
+        ].sort((a, b) => b.createdAt - a.createdAt);
+        for (const entry of batchImages) {
+            for (const image of entry.images) {
+                push({ id: image.id, title: (entry.prompt || "历史图片").slice(0, 24), dataUrl: image.dataUrl, storageKey: image.storageKey, previewUrl: previewUrlFor(`image-result:${image.id}`, image.storageKey || image.dataUrl) || image.dataUrl || "", prompt: entry.prompt });
+            }
+        }
+        for (const asset of assetItems) {
+            if (asset.kind !== "image") continue;
+            push({ id: asset.id, title: asset.title, dataUrl: asset.data.dataUrl, storageKey: asset.data.storageKey, previewUrl: previewUrlFor(`asset:${asset.id}`, asset.data.storageKey || asset.data.dataUrl) || asset.data.dataUrl, prompt: asset.tags.join(" ") });
+        }
+        return list.slice(0, 80);
+    }, [results, logs, assetItems]);
+    const runAssistantGenerate = ({ prompt: text, count, size, references: refs }: { prompt: string; count: number; size?: string; references: ReferenceImage[] }) => {
+        const snapshot = buildRequestSnapshot({
+            promptText: text,
+            referenceItems: refs,
+            taskCount: count,
+            configOverride: size ? { size } : undefined,
+            workflowRef: null,
+        });
+        if (!snapshot) return false;
+        let accepted = false;
+        void submitGenerationBatch(snapshot, undefined, (value) => { accepted = value; });
+        return accepted;
+    };
+    const estimateAssistantCost = (count: number) => formatImageCost(resolveImageCost(model, effectiveConfig.size || "", effectiveConfig.quality || "", count, "", effectiveConfig.imageChannelId || effectiveConfig.activeChannelId || ""));
+    const assistant = useImageAssistant({
+        config: effectiveConfig,
+        model,
+        modelLabel,
+        size: effectiveConfig.size || "auto",
+        quality: effectiveConfig.quality || "auto",
+        count: generationCount,
+        focus: assistantFocus,
+        composerPrompt: prompt,
+        onGenerate: runAssistantGenerate,
+    });
+
     const runGenerationTask = async (resultId: string, snapshot: RequestSnapshot) => {
         const itemStartedAt = performance.now();
         try {
@@ -1327,6 +1396,48 @@ export default function ImagePage() {
                     onRetry={retryResult}
                     layoutAction={<Button type="text" size="small" className="!hidden @min-[900px]/main:!inline-flex" title={layoutTitle} aria-label={layoutTitle} icon={side ? <PanelBottom size={16} /> : <PanelLeft size={16} />} onClick={() => setWorkbenchLayout(side ? "bottom" : "side")} />}
                     tools={<Button type="text" size="small" title="创作工作流" icon={<WandSparkles size={15} />} onClick={() => setWorkflowDrawerOpen(true)}>工作流</Button>}
+                    assistantEnd={!assistantOpen ? <>
+                        <span className="mx-1 h-6 w-px" style={{ background: theme.toolbar.border }} />
+                        <Button
+                            type="text"
+                            aria-label="Agent"
+                            className="canvas-agent-entry !h-10 !rounded-xl !px-3 !font-medium @max-[500px]/main:!size-8 @max-[500px]/main:!p-0 @max-[500px]/main:!gap-0"
+                            style={{ background: theme.toolbar.panel, color: theme.node.text }}
+                            icon={
+                                <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M12 4v4M2 13v3m20-3v3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                                    <circle cx="12" cy="3.5" r="2" fill="#439aff" />
+                                    <rect x="3.5" y="7" width="17" height="14" rx="5" />
+                                    <g className="canvas-agent-eyes" fill={theme.toolbar.panel}>
+                                        <rect x="7.5" y="11" width="3" height="6" rx="1.5" />
+                                        <rect x="13.5" y="11" width="3" height="6" rx="1.5" />
+                                    </g>
+                                </svg>
+                            }
+                            onClick={() => setAssistantOpen(true)}
+                        >
+                            <span className="hidden @[500px]/main:inline">Agent</span>
+                        </Button>
+                    </> : null}
+                    assistantOpen={assistantOpen}
+                    onAssistantOpenChange={setAssistantOpen}
+                    onAssistantFocusChange={handleAssistantFocusChange}
+                    assistantPanel={<ImageAssistantPanel
+                        focus={assistantFocus}
+                        mentionCandidates={mentionCandidates}
+                        modelLabel={modelLabel}
+                        messages={assistant.messages}
+                        running={assistant.running}
+                        estimateCost={estimateAssistantCost}
+                        onSend={assistant.send}
+                        onStop={assistant.stop}
+                        onConfirm={assistant.confirmGenerate}
+                        onCancel={assistant.cancelCard}
+                        onSubmitChoice={assistant.submitChoice}
+                        onFillPrompt={(text) => { setPrompt(text); message.success("已填入左栏提示词"); }}
+                        onNewChat={assistant.clear}
+                        onClose={() => setAssistantOpen(false)}
+                    />}
                     onBrowsePrompts={() => setPicker("prompts")}
                 />
                 <section aria-label="图片创作" className={`thin-scrollbar mx-auto flex shrink-0 flex-col gap-2 overflow-y-auto rounded-2xl border border-border bg-background p-3 shadow-sm focus-within:border-foreground/30 ${side ? "mt-3 w-[360px]" : "max-h-[55dvh] w-full max-w-4xl"}`}>
@@ -1505,6 +1616,11 @@ function ResultsPanel({
     tools,
     layoutAction,
     onBrowsePrompts,
+    assistantOpen,
+    assistantEnd,
+    assistantPanel,
+    onAssistantOpenChange,
+    onAssistantFocusChange,
     results,
     logs,
     categories,
@@ -1540,6 +1656,11 @@ function ResultsPanel({
     tools: ReactNode;
     layoutAction: ReactNode;
     onBrowsePrompts: () => void;
+    assistantOpen: boolean;
+    assistantEnd?: ReactNode;
+    assistantPanel: ReactNode;
+    onAssistantOpenChange: (open: boolean) => void;
+    onAssistantFocusChange: (focus: AssistantFocusSnapshot | null) => void;
     results: GenerationResult[];
     logs: GenerationLog[];
     categories: GenerationCategory[];
@@ -1619,6 +1740,31 @@ function ResultsPanel({
         onActiveGroupChange(id);
         setFocus(key ? { group: id, key } : null);
     };
+    const focusItemId = frame?.item.id;
+    const focusImageId = frame?.image?.id;
+    const focusGroupId = current?.id || "";
+    const focusFrameCount = frames.length;
+    useEffect(() => {
+        if (!frame || !focusGroupId) {
+            onAssistantFocusChange(null);
+            return;
+        }
+        const item = frame.item;
+        onAssistantFocusChange({
+            groupId: focusGroupId,
+            prompt: item.prompt || "",
+            model: item.model || "",
+            size: "size" in item ? item.size : item.config.size,
+            quality: item.config.quality,
+            status: String(item.status),
+            imageIndex: index,
+            imageCount: focusFrameCount,
+            imageId: frame.image?.id,
+            hasImage: Boolean(frame.image),
+        });
+        // 依赖只取基础字段，避免批次对象刷新时重复同步焦点
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [focusGroupId, focusItemId, focusImageId, index, focusFrameCount, frame?.item.prompt, frame?.item.status, onAssistantFocusChange]);
     const query = search.trim().toLowerCase();
     const { visibleLogs, visibleResults, categoryGroups } = useMemo(() => {
         const byCategory = new Map<string, GenerationLog[]>();
@@ -1669,8 +1815,28 @@ function ResultsPanel({
     }, [logs, results]);
 
     return (
-        <div role="region" aria-label="图片选片区" className="relative flex min-h-0 min-w-0 flex-1 gap-3 pt-3">
-            <UserPageTools layoutAction={layoutAction} summary={pendingCount > 0 ? `${pendingCount} 个生成中` : null}>{tools}</UserPageTools>
+        <div role="region" aria-label="图片选片区" className="relative flex min-h-0 min-w-0 flex-1 gap-3 pt-1.5">
+            <UserPageTools layoutAction={layoutAction} summary={pendingCount > 0 ? `${pendingCount} 个生成中` : null} end={assistantEnd}>
+                <div className="flex items-center gap-1">
+                    {tools}
+                    <Button
+                        type="text"
+                        size="small"
+                        title={!assistantOpen && !collapsed ? "收起历史" : "展开历史"}
+                        aria-label={!assistantOpen && !collapsed ? "收起历史" : "展开历史"}
+                        className={!assistantOpen && !collapsed ? "!bg-muted" : ""}
+                        icon={<History size={15} />}
+                        onClick={() => {
+                            if (assistantOpen || collapsed) {
+                                onAssistantOpenChange(false);
+                                if (collapsed) toggleHistory();
+                            } else {
+                                toggleHistory();
+                            }
+                        }}
+                    />
+                </div>
+            </UserPageTools>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
                 {!current ? (
                     <button type="button" className="m-auto flex flex-col items-center gap-2 rounded-lg p-4 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" onClick={onBrowsePrompts}>
@@ -1717,14 +1883,16 @@ function ResultsPanel({
                             <Button type="text" title="重新生成" icon={<RotateCcw size={16} />} onClick={() => "images" in frame.item ? onRetryLog(frame.item) : onRetry(frame.item)} />
                         </>}
                         <Button type="text" icon={<SlidersHorizontal size={15} />} onClick={() => onReuse(frame.item, current.count)}>复用参数</Button>
+                        <Button type="text" icon={<Sparkles size={15} />} onClick={() => onAssistantOpenChange(true)}>让 AI 继续优化</Button>
                     </div>
                 </>}
             </div>
-            <Button type="text" className="!absolute right-0 top-2 @min-[900px]/main:!hidden" icon={<History size={16} />} onClick={() => setManaging(true)}>历史</Button>
-            <aside aria-label="生成历史" className={`hidden shrink-0 flex-col @min-[900px]/main:flex ${collapsed ? "w-8" : "w-26"}`}>
-                {collapsed ? <Button type="text" title="展开历史" icon={<History size={17} />} onClick={toggleHistory} /> : <>
-                    <div className="flex items-center justify-between pb-2">
-                        <Button type="text" size="small" title="管理历史" icon={<Expand size={14} />} onClick={() => setManaging(true)}>历史</Button>
+            {!assistantOpen && <Button type="text" className="!absolute right-0 top-2 @min-[900px]/main:!hidden" icon={<History size={16} />} onClick={() => setManaging(true)}>历史</Button>}
+            {assistantOpen ? <aside aria-label="创作助手" className="-mb-2 -mt-1.5 flex w-72 shrink-0 flex-col overflow-hidden border-l border-border bg-background @min-[900px]/main:w-[350px]">
+                {assistantPanel}
+            </aside> : !collapsed ? <aside aria-label="生成历史" className="hidden w-26 shrink-0 flex-col @min-[900px]/main:flex">
+                <div className="flex items-center justify-between px-0.5 pb-1">
+                        <Button type="text" size="small" className="!px-1" title="管理历史" icon={<Expand size={14} />} onClick={() => setManaging(true)}>历史</Button>
                         <Button type="text" size="small" title="收起历史" icon={<PanelRightClose size={15} />} onClick={toggleHistory} />
                     </div>
                     <div className="thin-scrollbar min-h-0 overflow-y-auto px-1">
@@ -1741,8 +1909,7 @@ function ResultsPanel({
                             </div>;
                         })}
                     </div>
-                </>}
-            </aside>
+            </aside> : null}
             <Drawer title="生成历史" size="min(1120px, 100vw)" open={managing} onClose={closeHistory} destroyOnHidden>
                 <div className="mb-4 flex flex-wrap items-center gap-2">
                 <Input allowClear className="!w-52" placeholder="搜索提示词" value={search} onChange={(event) => { setSearch(event.target.value); onSelectedLogIdsChange([]); }} />

@@ -17,9 +17,11 @@ const pageTitles: Record<string, string> = {
 };
 
 export const UserPageToolsContext = createContext<HTMLDivElement | null>(null);
+export const UserPageToolsEndContext = createContext<HTMLDivElement | null>(null);
 
-export function UserPageTools({ summary, layoutAction, children }: { summary: ReactNode; layoutAction?: ReactNode; children: ReactNode }) {
+export function UserPageTools({ summary, layoutAction, children, end }: { summary: ReactNode; layoutAction?: ReactNode; children: ReactNode; end?: ReactNode }) {
     const host = useContext(UserPageToolsContext);
+    const endHost = useContext(UserPageToolsEndContext);
     const [wide, setWide] = useState(false);
     const [open, setOpen] = useState(false);
     useEffect(() => {
@@ -49,10 +51,10 @@ export function UserPageTools({ summary, layoutAction, children }: { summary: Re
             </button>
         </Popover>
     );
-    return createPortal(<>{layoutAction}{tools}</>, host);
+    return <>{createPortal(<>{layoutAction}{tools}</>, host)}{end && endHost ? createPortal(end, endHost) : null}</>;
 }
 
-export const UserPageHeader = memo(function UserPageHeader({ pathname, toolsRef }: { pathname: string; toolsRef?: Ref<HTMLDivElement> }) {
+export const UserPageHeader = memo(function UserPageHeader({ pathname, toolsRef, toolsEndRef }: { pathname: string; toolsRef?: Ref<HTMLDivElement>; toolsEndRef?: Ref<HTMLDivElement> }) {
     const router = useRouter();
     const [pending, startTransition] = useTransition();
     const current = navigationTools.find(({ slug }) => navigationHref(slug) === pathname);
@@ -94,6 +96,7 @@ export const UserPageHeader = memo(function UserPageHeader({ pathname, toolsRef 
             {title && <>
                 <div ref={toolsRef} className="flex min-w-0 flex-1 items-center gap-1 not-empty:mr-1 not-empty:border-r not-empty:border-border not-empty:pr-1 sm:not-empty:mr-2 sm:not-empty:pr-3" />
                 <UserStatusActions variant={toolsRef ? "canvas" : "default"} showVersionAndGitHub={false} />
+                {toolsEndRef && <div ref={toolsEndRef} className="flex shrink-0 items-center" />}
             </>}
         </header>
     );
