@@ -1,6 +1,12 @@
 param([string]$Format)
 $ErrorActionPreference='Stop'
 $script:lastBeat=[datetime]::MinValue
+function Test-EmptyEditor($value,$className){
+    if($null -eq $value -or $value -isnot [string] -or $null -eq $className -or $className -isnot [string]){return $false}
+    if($className -cnotmatch '(^|\s)ql-blank(\s|$)'){return $false}
+    $text=([string]$value).Trim()
+    return $text -ceq '' -or $text -ceq 'Ask Gemini' -or $text -ceq 'Try @ for more'
+}
 function Write-Stage($progress,$label){
     $script:percent=$progress
     $script:note=$label
@@ -28,7 +34,11 @@ try {
     }
     function Invoke-Control($control){$control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
     function Get-Field($control){$control.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)}
-    function Get-Editor {Get-Field (Find-Control 'Enter a prompt for Gemini')}
+    function Get-Editor {
+        $control=Find-Control 'Enter a prompt for Gemini'
+        $field=Get-Field $control
+        [pscustomobject]@{Field=$field;Empty=(Test-EmptyEditor $field.Current.Value $control.Current.ClassName)}
+    }
     function Get-Topic {
         $urls=@(elements | Where-Object {$_.Current.ControlType.ProgrammaticName -eq 'ControlType.Document'} | ForEach-Object {(Get-Field $_).Current.Value} | Where-Object {$_ -match '^https://gemini.google.com/app(/[a-zA-Z0-9_-]+)?$'})
         if($urls.Count -ne 1){throw 'Gemini document unavailable'}
@@ -49,7 +59,7 @@ try {
         if((Get-Topic) -ne 'https://gemini.google.com/app'){throw 'Not new chat'}
         $null=Find-Control 'Remove attachment'
     }
-    if((Get-Editor).Current.Value.Trim() -notin '','Ask Gemini' -or (elements | Where-Object {$_.Current.Name -match '^(Stop response|Remove attachment|Send message)'})){throw 'Busy'}
+    if(-not (Get-Editor).Empty -or (elements | Where-Object {$_.Current.Name -match '^(Stop response|Remove attachment|Send message)'})){throw 'Busy'}
     Write-Stage 10 '正在打开对话并上传原图'
     if((Get-Topic) -ne 'https://gemini.google.com/app'){Invoke-Control (Find-Control 'New chat')}
     Start-Sleep -Milliseconds 1200
@@ -72,11 +82,11 @@ try {
     Start-Sleep -Seconds 5
     Assert-Chat
     $editor=Get-Editor
-    if($editor.Current.Value.Trim() -notin '','Ask Gemini'){throw 'Draft'}
-    $editor.SetValue($prompt)
+    if(-not $editor.Empty){throw 'Draft'}
+    $editor.Field.SetValue($prompt)
     Start-Sleep -Milliseconds 700
     Assert-Chat
-    if((Get-Editor).Current.Value.Trim() -cne $prompt){throw 'Prompt mismatch'}
+    if((Get-Editor).Field.Current.Value.Trim() -cne $prompt){throw 'Prompt mismatch'}
     Invoke-Control (Find-Control 'Send message')
     Write-Stage 25 '已发送，正在确认 Gemini 会话'
     Wait-Control $prompt
@@ -105,7 +115,7 @@ try {
         # The desktop client sometimes leaves Stop response visible after the server has finished.
         if((Get-Date) -ge $nextCheck -and $topic -ne 'https://gemini.google.com/app'){
             $nextCheck=(Get-Date).AddSeconds(90)
-            if(@(Find-TopicLink).Count -eq 1 -and (Get-Editor).Current.Value.Trim() -in '','Ask Gemini'){
+            if(@(Find-TopicLink).Count -eq 1 -and (Get-Editor).Empty){
                 Write-Stage 35 '正在重新打开原对话核对结果'
                 if((Get-Topic) -ne $topic){throw 'Topic changed'}
                 Invoke-Control (Find-Control 'New chat')

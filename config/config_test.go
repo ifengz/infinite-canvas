@@ -4,7 +4,36 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/caarlos0/env/v11"
 )
+
+func TestHostDefaultsToLoopbackAndAllowsOverride(t *testing.T) {
+	previous, had := os.LookupEnv("HOST")
+	t.Cleanup(func() {
+		if had {
+			_ = os.Setenv("HOST", previous)
+		} else {
+			_ = os.Unsetenv("HOST")
+		}
+	})
+	_ = os.Unsetenv("HOST")
+	var cfg Config
+	if err := env.Parse(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Host != "127.0.0.1" {
+		t.Fatalf("default Host = %q, want 127.0.0.1", cfg.Host)
+	}
+	t.Setenv("HOST", "0.0.0.0")
+	cfg = Config{}
+	if err := env.Parse(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Host != "0.0.0.0" {
+		t.Fatalf("override Host = %q, want 0.0.0.0", cfg.Host)
+	}
+}
 
 func TestNormalizeDockerSQLiteDSNUsesMountedDataDir(t *testing.T) {
 	previous := Cfg
