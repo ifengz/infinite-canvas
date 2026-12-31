@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { App, Button, Modal, Popconfirm, Segmented, Switch, Tooltip, Typography } from "antd";
-import { ArrowUp, Bot, ChevronRight, CirclePlay, Copy, History, ImageIcon, LoaderCircle, PanelLeftClose, Plus, Settings2, Square, Trash2, Zap } from "lucide-react";
+import { ArrowUp, Bot, ChevronRight, CirclePlay, Copy, History, ImageIcon, LoaderCircle, PanelLeftClose, Plus, Settings2, Sparkles, Square, Trash2, Zap } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { CanvasImageSettingsPopover } from "@/app/(user)/canvas/components/canvas-image-settings-popover";
@@ -25,6 +25,21 @@ export type MentionCandidate = { id: string; title: string; dataUrl?: string; st
 // shortcut: 按名称排除画布专属技能，若命名不含关键词仍会进列表，后续有分类字段再按字段过滤
 const workbenchSkillFilter = (skill: AgentSkill) =>
     skill.source === "user" || !/(画布|节点|连线|分镜|storyboard|脚本|导演|视频|运镜|workflow)/i.test(`${skill.name} ${skill.id}`);
+
+const CARD_CHOICE = { label: "选方向", text: "我想做一张海报但方向还没定，先用选项卡给我 3 个风格方向让我挑，先不要生成图片" };
+const CARD_PROMPT = { label: "写提示词", text: "帮我写一条白底电商主图的生图提示词，主体是陶瓷马克杯，用建议卡给我" };
+const QUICK_CARDS_CURRENT = [
+    { label: "换底色", text: "把当前图的背景换成干净的浅米色，保持主体和构图不变，只给确认卡" },
+    { label: "同风格扩图", text: "按当前图的风格再出 2 张构图略有变化的图，只给确认卡" },
+    CARD_CHOICE,
+    CARD_PROMPT,
+];
+const QUICK_CARDS_PLAIN = [
+    { label: "画一张", text: "帮我生成一只放在窗边的极简白瓷杯，柔和晨光，1:1 白底摄影感，只给确认卡" },
+    CARD_PROMPT,
+    CARD_CHOICE,
+    { label: "主图提示", text: "帮我写一条雨后街角咖啡馆的生图提示词，电影感光影，用建议卡给我" },
+];
 
 type Props = {
     focus: AssistantFocusSnapshot | null;
@@ -129,6 +144,7 @@ export function ImageAssistantPanel({
     labelsByIdRef.current = labelById;
 
     const hasFocusImage = Boolean(focus?.imageId);
+    const showCurrentCards = hasFocusImage && attachCurrent;
     const iconButtonStyle = { color: theme.node.text };
 
     const handlePasteImage = async (file: File) => {
@@ -250,11 +266,37 @@ export function ImageAssistantPanel({
                     </div>
                 ) : <>
                 {!messages.length && (
-                    <div className="flex flex-col items-start gap-2 text-sm leading-6">
-                        <p className="m-0 text-sm opacity-75">输入 @ 选择参考图、/ 选技能或直接描述需求；也可直接粘贴图片。出图前先给你确认。</p>
-                        <div className="mt-1 flex flex-wrap gap-1.5">
-                            {hasFocusImage && <Button size="small" className="!rounded-full" onClick={() => void submit("把当前图的背景换成干净的纯色，保持主体不变", [])}>换个纯色背景</Button>}
-                            <Button size="small" className="!rounded-full" onClick={() => void submit("帮我优化左栏的提示词，让它画面感更强", [])}>优化左栏提示词</Button>
+                    <div className="flex min-h-full flex-col items-center justify-center px-4 text-center">
+                        <div className="grid size-12 place-items-center rounded-2xl" style={{ background: theme.node.fill }}>
+                            <Sparkles className="size-5" />
+                        </div>
+                        <div className="mt-4 text-base font-medium">{showCurrentCards ? "想怎么改当前这张图？" : "从一个想法开始"}</div>
+                        <div className="mt-2 flex flex-col items-center text-[13px] leading-6" style={{ color: theme.node.muted }}>
+                            <div>{showCurrentCards ? "当前看图区的图我能看到，也可以 @ 其他图" : hasFocusImage ? "当前图未附带（可点底部开关开启），或 @ 选图" : "想画什么图、写什么提示词，直接告诉我就行"}</div>
+                            <div>输入 @ 引用图片，输入 / 调用技能，可直接粘贴图片</div>
+                        </div>
+                        <Button type="link" size="small" className="mt-1" icon={<CirclePlay className="size-3.5" />} onClick={() => setGuideOpen(true)}>看功能演示</Button>
+                        <div className="mt-3 grid w-full grid-cols-2 gap-2">
+                            {(showCurrentCards ? QUICK_CARDS_CURRENT : QUICK_CARDS_PLAIN).map((item) => (
+                                <Button
+                                    key={item.label}
+                                    size="small"
+                                    shape="round"
+                                    className="!w-full !text-xs"
+                                    onClick={(event) => {
+                                        const root = event.currentTarget.closest("aside");
+                                        onPromptChange(item.text);
+                                        requestAnimationFrame(() => {
+                                            (root?.querySelector('div[contenteditable="true"]') as HTMLElement | null)?.focus();
+                                        });
+                                    }}
+                                >
+                                    {item.label}
+                                </Button>
+                            ))}
+                        </div>
+                        <div className="mt-4 w-full rounded-xl border border-dashed px-3 py-2 text-xs leading-5" style={{ borderColor: theme.node.stroke, background: theme.node.panel, color: theme.node.muted }}>
+                            出图前先给你确认卡；想跳过对话可点输入框右下的「直接生成」按钮
                         </div>
                     </div>
                 )}

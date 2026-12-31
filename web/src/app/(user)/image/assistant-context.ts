@@ -83,7 +83,7 @@ export function buildAssistantContext(input: {
               }
             : null,
         "本次用户@选择的图片标签": input.mentionedLabels,
-        左栏当前提示词_仅供参考: input.composerPrompt || undefined,
+        "输入框当前草稿_仅供参考": input.composerPrompt || undefined,
         默认生图参数: { 模型: input.modelLabel || input.model, 尺寸: input.size, 画质: input.quality, 张数: input.count },
     });
 }
