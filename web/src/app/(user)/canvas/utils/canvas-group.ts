@@ -58,7 +58,7 @@ export function getNodeBounds(nodes: CanvasNodeData[]) {
     );
 }
 
-export function arrangeCanvasNodes(nodes: CanvasNodeData[], selected: Set<string>, mode: "row" | "grid") {
+export function arrangeCanvasNodes(nodes: CanvasNodeData[], selected: Set<string>, mode: "row" | "column" | "grid") {
     // 组和批次按整体占位。组内的批次还要带上它的子图。
     const byId = new Map(nodes.map((node) => [node.id, node]));
     const owner = (node: CanvasNodeData) => {
@@ -76,7 +76,7 @@ export function arrangeCanvasNodes(nodes: CanvasNodeData[], selected: Set<string
     if (blocks.size < 2) return nodes;
     for (const node of nodes) blocks.get(owner(node))?.push(node);
     const items = Array.from(blocks, ([id, members]) => ({ id, ...getNodeBounds(members) }));
-    const columns = mode === "row" ? items.length : Math.ceil(Math.sqrt(items.length));
+    const columns = mode === "row" ? items.length : mode === "column" ? 1 : Math.ceil(Math.sqrt(items.length));
     const widths = Array<number>(columns).fill(0);
     let left = Infinity, top = Infinity;
     items.forEach((item, index) => {

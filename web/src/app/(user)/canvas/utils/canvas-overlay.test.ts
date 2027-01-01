@@ -19,6 +19,11 @@ test("arrangement respects mixed sizes, group offsets and unselected nodes", () 
     ]);
     assert.equal(grid[4], nodes[4]);
     assert.deepEqual(arrangeCanvasNodes(nodes, ids, "row")[3].position, { x: 586, y: -40 });
+    const column = arrangeCanvasNodes(nodes, ids, "column");
+    assert.deepEqual([column[0].position, column[1].position, column[3].position], [
+        { x: -10, y: -40 }, { x: -10, y: 208 }, { x: -10, y: 506 },
+    ]);
+    assert.equal(column[2].metadata?.groupId, "group");
     assert.deepEqual(nodes[3].position, { x: 0, y: -40 });
 });
 

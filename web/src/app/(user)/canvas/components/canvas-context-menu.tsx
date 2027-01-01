@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, type CSSProperties, type ReactNode } from "react";
-import { BetweenHorizontalStart, Clapperboard, GalleryHorizontal, GalleryHorizontalEnd, ClipboardCopy, ClipboardPaste, Copy, Download, FolderPlus, Grid2X2, Images, Layers, Maximize, MessageSquare, Plus, RotateCcw, Scan, Scissors, Settings2, Sparkles, Trash2, Upload, Video } from "lucide-react";
+import { BetweenHorizontalStart, Clapperboard, Focus, GalleryHorizontal, GalleryHorizontalEnd, GalleryVerticalEnd, ClipboardCopy, ClipboardPaste, Copy, Download, FolderPlus, Grid2X2, Images, Layers, Maximize, MessageSquare, Plus, RotateCcw, Scan, Scissors, Settings2, Sparkles, Trash2, Upload, Video } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -14,11 +14,13 @@ export type ImageMenuAction = CanvasExportFormat | "copy" | "save" | "asset" | "
 
 export type CanvasMenuAction = "create" | "upload" | "library" | "paste" | "pasteNodes" | "selectAll" | "fit" | "reset";
 
-export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onCaptureVideoFrame, onContinueVideo, onCompare, onVideoSequence, onBatchImageVideo, onBatchVideoRetry, onTrimVideo, onDuplicate, onCopyGenerationConfig, onReviewSkill, onDelete, onImageAction, layerCount, onCanvasAction, hasCopiedNodes, onArrange, onCollage }: {
+export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onCaptureVideoFrame, onContinueVideo, onCompare, onVideoSequence, onBatchImageVideo, onBatchVideoRetry, onTrimVideo, onDuplicate, onCopyGenerationConfig, onReviewSkill, onDelete, onImageAction, layerCount, onCanvasAction, hasCopiedNodes, onArrange, onCollage, onToggleSoloGroup, soloGroupActive }: {
     menu: ContextMenuState;
     onCanvasAction: (action: CanvasMenuAction) => void;
     hasCopiedNodes: boolean;
-    onArrange?: (mode: "row" | "grid") => void;
+    onArrange?: (mode: "row" | "column" | "grid") => void;
+    onToggleSoloGroup?: () => void;
+    soloGroupActive?: boolean;
     onCollage?: () => void;
     onCompare?: () => void;
     onVideoSequence?: () => void;
@@ -75,10 +77,11 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onC
                 <MenuButton icon={<ClipboardPaste />} label="粘贴" hint="Ctrl+V" onClick={() => onCanvasAction("paste")} />
                 <MenuButton icon={<Scan />} label="全选" hint="Ctrl+A" onClick={() => onCanvasAction("selectAll")} />
                 {divider}
-                <MenuButton icon={<Maximize />} label="查看全部节点" onClick={() => onCanvasAction("fit")} />
+                <MenuButton icon={<Maximize />} label="查看全部节点" hint="Shift+1" onClick={() => onCanvasAction("fit")} />
                 <MenuButton icon={<RotateCcw />} label="重置视图" hint="100%" onClick={() => onCanvasAction("reset")} />
             </> : onArrange ? <>
                 <MenuButton icon={<GalleryHorizontal />} label="排成一行" onClick={() => onArrange("row")} />
+                <MenuButton icon={<GalleryVerticalEnd />} label="排成一列" onClick={() => onArrange("column")} />
                 <MenuButton icon={<Grid2X2 />} label="网格排列" onClick={() => onArrange("grid")} />
                 {onCollage && <MenuButton icon={<Images />} label="多图拼接" hint="2000 × 2000" onClick={onCollage} />}
                 {onCompare && <MenuButton icon={<Images />} label="图片对比" onClick={onCompare} />}
@@ -117,6 +120,7 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, onClose, onC
             {onReviewSkill && <MenuButton icon={<Sparkles className="size-4" />} label="提炼为 Skill" onClick={onReviewSkill} />}
             {onImageAction && divider}
             {menu.type === "node" ? <MenuButton icon={<Copy />} label="创建副本" onClick={onDuplicate} /> : null}
+            {onToggleSoloGroup ? <MenuButton icon={<Focus />} label={soloGroupActive ? "退出单独查看" : "单独查看此组"} onClick={onToggleSoloGroup} /> : null}
             {onCopyGenerationConfig ? <MenuButton icon={<Settings2 />} label="复制生成配置" onClick={onCopyGenerationConfig} /> : null}
             <MenuButton icon={<Trash2 className="size-4" />} label="删除" onClick={onDelete} danger />
             </>}

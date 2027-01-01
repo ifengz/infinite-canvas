@@ -591,7 +591,7 @@ export function AppConfigModal() {
                                             <Radio.Group value={config.nodeRegenerateBehavior} onChange={(event) => updateConfig("nodeRegenerateBehavior", event.target.value)} style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", width: "100%", gap: 8 }}>
                                                 <Radio value="overwrite">
                                                     <span className="block text-sm font-medium">覆盖当前节点</span>
-                                                    <span className="mt-0.5 block text-xs opacity-60">直接替换该节点的内容和参数，想保留旧结果时，先复制或切换节点模式</span>
+                                                    <span className="mt-0.5 block text-xs opacity-60">新图成功后直接替换当前节点，生成中或失败时保留原图</span>
                                                 </Radio>
                                                 <Radio value="new-node">
                                                     <span className="block text-sm font-medium">新建衍生节点</span>

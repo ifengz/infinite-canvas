@@ -59,6 +59,7 @@ type Props = {
     onAssetDragEnd: () => void;
     onInsertAsset: (payload: InsertAssetPayload) => void;
     onOpenInspiration: () => void;
+    focusNodeSearchKey?: number;
 };
 
 const NODE_TYPE_ICON = {
@@ -110,7 +111,7 @@ const STATUS_COLOR: Record<string, string> = {
 };
 
 // 页面传入的回调都是稳定引用，面板只在节点、选中或自身状态变化时重渲染。
-export const CanvasSidePanel = memo(function CanvasSidePanel({ nodes, selectedNodeIds, open: pinned, onPin, width, onWidthChange, onFocusNode, onAssetDragStart, onAssetDragEnd, onInsertAsset, onOpenInspiration, onSave, onRetry, onStop, onApplyPrompt }: Props) {
+export const CanvasSidePanel = memo(function CanvasSidePanel({ nodes, selectedNodeIds, open: pinned, onPin, width, onWidthChange, onFocusNode, onAssetDragStart, onAssetDragEnd, onInsertAsset, onOpenInspiration, onSave, onRetry, onStop, onApplyPrompt, focusNodeSearchKey }: Props) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const [tab, setTab] = useState<PanelTab>("canvas");
     const [floating, setFloating] = useState(false);
@@ -122,6 +123,17 @@ export const CanvasSidePanel = memo(function CanvasSidePanel({ nodes, selectedNo
         setFloating(false);
         onPin(false);
     }, [onPin]);
+    useEffect(() => {
+        if (!focusNodeSearchKey) return;
+        setTab("canvas");
+        setVisited((current) => (current.canvas ? current : { ...current, canvas: true }));
+        const frame = requestAnimationFrame(() => requestAnimationFrame(() => {
+            const input = document.getElementById("canvas-node-search-input");
+            input?.focus();
+            if (input instanceof HTMLInputElement) input.select();
+        }));
+        return () => cancelAnimationFrame(frame);
+    }, [focusNodeSearchKey]);
     const focus = useCallback((id: string) => {
         onFocusNode(id);
         setFloating(false);
@@ -311,7 +323,7 @@ function CanvasNodesTab({ nodes, selectedNodeIds, onFocusNode, theme, visible }:
     return (
         <div className="flex h-full flex-col">
             <div className="flex items-center gap-1 px-3 pb-2.5">
-                <Input variant="filled" allowClear prefix={<Search size={14} />} placeholder="搜索节点" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+                <Input id="canvas-node-search-input" variant="filled" allowClear prefix={<Search size={14} />} placeholder="搜索节点" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
                 <Select aria-label="节点类型" size="small" variant="borderless" className="shrink-0" popupMatchSelectWidth={false} value={typeFilter} onChange={setTypeFilter} options={NODE_FILTER_OPTIONS} />
                 {!!groups.size && !searching && <button type="button" className={toolClass} title={collapsedGroups.size ? "展开全部" : "折叠全部"} onClick={() => setCollapsedGroups(collapsedGroups.size ? new Set() : groups)}>{collapsedGroups.size ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}</button>}
             </div>

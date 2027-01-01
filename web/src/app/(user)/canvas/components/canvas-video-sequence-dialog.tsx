@@ -154,6 +154,7 @@ export default function CanvasVideoSequenceDialog({ videos, onClose }: { videos:
                     <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${progress}%`, background: theme.node.activeStroke }} />
                 </div>
             </div>
+            {current.prompt?.trim() ? <div className="rounded-lg border px-3 py-2 text-xs leading-5" style={{ borderColor: theme.toolbar.border, background: theme.node.fill, color: theme.node.text }}>{current.prompt}</div> : null}
             <div className="thin-scrollbar flex gap-2 overflow-x-auto pb-1">
                 {ordered.map((item, itemIndex) => {
                     const active = itemIndex === index;

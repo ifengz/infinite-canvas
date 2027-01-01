@@ -668,6 +668,21 @@ function NodeContent(props: NodeContentRendererProps) {
     if (props.node.type === CanvasNodeType.Group) return null;
     if ((props.node.type === CanvasNodeType.Config || props.node.type === CanvasNodeType.Director) && props.nodeContent) return props.compact ? <CompactPanelContent node={props.node} theme={props.theme} /> : props.nodeContent;
     if (props.isBatchRoot) return props.node.type === CanvasNodeType.Panorama ? <PanoramaNodeContent {...props} /> : <ImageNodeContent {...props} />;
+    const imageStatus = props.node.metadata?.status;
+    if (isCanvasImageNodeType(props.node.type) && props.node.metadata?.content && (imageStatus === "loading" || imageStatus === "stopping" || imageStatus === "error" || imageStatus === "stopped")) {
+        const body = props.node.metadata?.layers?.length && !props.node.metadata?.pixelEditComposite
+            ? <LayerStackContent node={props.node} panelOpen={props.panelOpen} onTogglePanel={props.onToggleLayerPanel} />
+            : props.node.type === CanvasNodeType.Panorama ? <PanoramaNodeContent {...props} /> : <ImageNodeContent {...props} />;
+        return (
+            <div className="relative size-full">
+                {body}
+                <div className="absolute right-2 top-2 z-10 flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px]" style={{ background: props.theme.toolbar.panel, borderColor: props.theme.toolbar.border, color: props.theme.node.text }} onMouseDown={(event) => event.stopPropagation()}>
+                    <span>{imageStatus === "error" ? "重生成失败，保留原图" : imageStatus === "stopped" ? "已停止 · 保留原图" : imageStatus === "stopping" ? "正在停止" : "重新生成中"}</span>
+                    {(imageStatus === "error" || imageStatus === "stopped") && props.onRetry ? <button type="button" className="cursor-pointer underline" onClick={(event) => { event.stopPropagation(); props.onRetry?.(props.node); }}>重试</button> : null}
+                </div>
+            </div>
+        );
+    }
     if (props.node.metadata?.status === "stopped") return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: props.theme.node.muted, transform: contentScaleTransform(props.node) }}>
             <span className="text-sm">已停止</span>

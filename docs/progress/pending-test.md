@@ -2279,3 +2279,25 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
 - 生产部署：`192.168.1.4` 宝塔容器编排 `infinite-canvas-cloud`（`/opt/infinite-canvas-cloud`）原 `IMAGE_TAG=v1.1.22`；已备份 `.env` 为 `.env.bak-before-v1.1.24`，改为 `v1.1.24`，`docker compose pull app && docker compose up -d --no-deps app` 退出码 0。容器运行镜像 `ghcr.io/ifengz/infinite-canvas:v1.1.24`、容器内 `/app/VERSION=1.1.24`，容器内回环 `/api/health` 与外部 `http://192.168.1.4:2325/api/health` 200、首页 200。
 - 生产页面冒烟：固定 `admin` 账号既有会话 `/api/auth/me` 200，直链打开原项目 `http://192.168.1.4:2325/canvas/ProdE2EUIHMGNP2` 作品标题与原对话保留、无 `__next_error__`，前端 chunk 已包含 v1.1.24 新功能代码。
 - **用户体验验收结论：未全部通过（部分项待生产实测）**。已完成部署健康与原画布保留冒烟；尚未在生产执行真实付费出图回归（提示词确认、参考图压缩 413 复测与 100% 细节目检、批量视频/导出）。Gemini Desktop 远端桥接在生产默认关闭（`desktopEnabled=false`，服务器 `data/gemini` 证书目录尚未配置），Linux 容器到 Windows 桥接 `192.168.1.2:19447` 的跨机 mTLS、登录自启与真实拆层链路未在生产验证；本机 Windows 桥接 PS1 已同步至 `v1.1.24`（含休息提醒处理）。脱敏截图：`.ego-tmp/deploy-v1124-pull.png`、`deploy-v1124-post.png`、`prod-v1124-canvas-check.png`。
+
+## 画布使用体验三项优化（覆盖保留原图 / 排成一列 / 组单独查看与搜索快捷键）
+
+- 图片覆盖重生成与重试保留原图：开启「覆盖当前节点」后，图片/全景节点在生成中不再清空 `content`/`storageKey` 闪空框，仍显示原图并在右上角显示「重新生成中」角标；生成失败或手动停止时保留原图并显示「重生成失败，保留原图 / 已停止 · 保留原图」及「重试」按钮，成功后正常替换为新图。无旧图的新建失败仍走原大错误提示。
+- 多选排版新增「排成一列」：右键多选菜单在「排成一行」旁新增「排成一列」，左对齐纵向排列、节点间距 48px（组与批次仍按整体占位、未选中的组不剥离成员；排成一行逻辑不变）。整理 Skill 提示词微调：仅当用户明确要求对齐/横纵顺序排开/等距排开时，允许按真实节点 position 和宽高调用已有的 `update_node_layout` 精确移动，常规整理仍走原算法。
+- 组「单独查看」（Solo）：右键单个组节点新增「单独查看此组」（处于该组单独查看时显示「退出单独查看」），画布只显示该组及其成员（含组内批量子节点）、隐藏组外节点与跨组连线，并自动缩放到该组范围；顶栏下方左侧出现无边框扁平状态文字「单独查看：组名 退出」，点击退出或按 `Esc` 恢复原画布。单独查看下 `Ctrl+A` 全选与「查看全部节点」只作用于当前可见节点（`Ctrl+A` 同时不再把已折叠批量子节点选入删除集）。
+- 快捷键：画布非输入状态下按 `Ctrl+F` 自动打开左侧大纲面板并聚焦、全选现有「搜索节点」输入框内容；按 `Shift+1` 触发原「查看全部节点」（多选/空白右键菜单「查看全部节点」已加快捷键提示）。
+- 顺手项：多选视频右键「视频分镜」连续播放弹窗在进度条下方显示当前镜头已有的 `prompt` 文案（无文案不显示）。
+- 测试入口：共享开发 `http://127.0.0.1:2325`（Turbopack dev，验收时进程内存约 2.3GB，未关闭）；固定测试账号从 `/login` 正常登录（凭据只读 `.env`，未写入仓库/报告）；验收项目已保留（含验收对话与真实生成结果）：`http://127.0.0.1:2325/canvas/CanvasUXAcceptance01`。
+- 自动化验收脚本：`node web/tests/canvas-ux-acceptance.e2e.mjs`（新建）。固定复用项目 `CanvasUXAcceptance01`（幂等 upsert，冲突自动重试；保留 `chatSessions` 不删验收历史）；mock 阶段拦截图片任务接口验证失败/慢任务/停止/队列轮询（0 模型花费），真实阶段移除全部 mock 走持久配置真实渠道；结束后先关闭浏览器再通过新 token 恢复测试账号模型配置。报告 JSON 与截图在 `.ego-tmp/canvas-ux-acceptance/`（`report-run4.json`、`report-run5.json`，不含密钥/令牌）。
+- 验收实测结果（连续两轮完整幂等复跑）：
+  - `run4`：11/11 通过、0 失败、`pageErrors=0`、EXIT=0；`run5`：11/11 通过、0 失败、`pageErrors=0`、EXIT=0。`bun test src/app/(user)/canvas/utils/canvas-overlay.test.ts` 16/16 通过。
+  - 覆盖与幂等：慢任务生成中旧图 `<img>` 原 `src` 不变且 `naturalWidth>0`、同步双击「跳过优化直接生成」只发 1 个 POST 任务、生成中途刷新原图仍在；HTTP 502 失败保留原图并显示角标重试、同步双击「重试」只发 1 个任务、成功后替换并刷新持久；异步 `queued` 响应模式双击「停止」只调 1 次 `/canvas/tasks/stop` 并保留原图；覆盖成功后不新增额外节点。
+  - 排成一列：左对齐同 x、纵向间距递增、组成员同组位移且不脱离组、未选节点不动；一次 `Ctrl+Z` 完整还原原坐标；重复执行结果一致。
+  - 组单独查看：组外节点不挂载、跨组连线隐藏、组内保留；`Ctrl+A`+`Delete` 只删组内节点不误删组外隐藏节点，组删除后自动恢复画布；按钮退出与 `Esc` 退出连续两轮幂等恢复。
+  - 快捷键与视频分镜：面板收起时 `Ctrl+F` 自动展开侧栏并聚焦 `#canvas-node-search-input`；`Shift+1` 适应可见节点；「视频分镜」连播弹窗显示当前镜头 `prompt`。
+  - 真实渠道与持久化：`gpt-image-1.5`（渠道 `walker-100`）。run4 真实任务 `client_image_task_G7x70dcMVIvE1QdQFWCXg`、`client_image_task_wyxUZ-z5oorMvC5QrQdjU`，run5 真实任务 `client_image_task_dICH-q4GryIsvTR_b4n5g`、`client_image_task_0KN4uvDpC7PAHaY_DtOmE`，后端查询均 `completed`；两轮第二次真实覆盖生成中第一张真图 `<img>` 原 `src` 保持不变、完成后替换为第二张；退出登录后重新用固定账号登录、直链打开画布，作品（`status=success` 且 `storageKey` 存在、`<img>` `naturalWidth>0` 实图渲染）与对话记录均保留。
+- 本次 E2E 抓出并已修复的 3 个实现缺陷（修复前版本未通过验收，不能混用旧结果）：
+  1. `Ctrl+F` 快捷键 `useEffect` 依赖数组引用了后面才声明的 `pinSidePanel`，触发 TDZ `Cannot access 'pinSidePanel' before initialization` 导致画布白屏；已改为直接使用先声明的 `setSidePanel`。
+  2. 覆盖保留旧图后节点 `status=loading` 但 `content` 非空，而图片任务轮询过滤条件原为 `meta.status === loading && !meta.content`（原先依赖覆盖清空 `content`），导致后端 `queued` 异步任务完成后前端永远不轮询、节点一直卡在「重新生成中」；已改为对全部 `status === loading` 且有 `imageTaskId` 的图片节点轮询（新增 A4 用例专门回归）。
+  3. 「单独查看」状态条最初放在 `top-3 z-40` 被 64px 高、`z-50` 的画布顶栏遮挡无法点击退出；已移至 `top-[72px] z-[60]` 并改为无框无阴影扁平样式。
+- 注意与边界：共享开发环境存储模式为 `local_indexeddb`（服务端 `/files` 未启用），生成图在入库持久化后转为浏览器 IndexedDB `storageKey`（服务端项目 JSON 中 `content` 为空属正常设计，换全新浏览器 profile 无本机 IndexedDB 时不保证能读出纯本地旧图）。当前仍保留「已完成任务不落 variants 历史栈」的设计（刻意砍掉的过度工程）；覆盖重生成只保证本次运行中/失败不丢旧图，成功覆盖后想切回更早版本仍需先复制节点。

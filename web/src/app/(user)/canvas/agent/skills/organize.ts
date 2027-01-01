@@ -24,8 +24,8 @@ export const ORGANIZE_SKILL = String.raw`
 
 - create_group：把至少两个未被其他组占用的普通节点放入一个真实 group 节点，并可设置标题。
 - arrange_nodes：使用项目现有网格算法整理指定节点；不传 nodeIds 时整理当前顶层节点。
-- 当前工具不接受手写 x/y、宽高、颜色、嵌套组、任意 group 成员更新或把节点从旧组自动迁移到新组。
-- 不计算或虚构坐标，不发明 frameId、groupFrames 或画布侧车文件。
+- 常规整理只用 arrange_nodes 算法；仅当用户明确要求左/顶对齐、横/纵顺序排开或等距精确排布时，才按现有节点 position 和宽高计算后用 update_node_layout 调整位置。不支持颜色、嵌套组、任意 group 成员更新或把节点从旧组自动迁移到新组。
+- 常规整理不手算坐标；不虚构坐标，不发明 frameId、groupFrames 或画布侧车文件。
 - 一个节点只能属于一个组；不创建嵌套组，不把 group 节点作为 create_group 成员。
 - 需要删除旧组、迁移成员或重新分组时，先说明当前限制并只在用户明确要求下使用可用的删除/重建路径。
 
