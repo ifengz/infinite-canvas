@@ -103,6 +103,83 @@ test("direct opening recovers conflicts and expanding the library preserves newe
     }
 });
 
+test("expanding the library adopts a newer remote edit for a clean active project", async () => {
+    cache.clear();
+    const other = { ...original, id: "other" };
+    remote = [original, other];
+    globalThis.window = { location: { pathname: "/canvas/canvas" } };
+    try {
+        user.setState({ user: { id: "active" }, token: "session" });
+        await Promise.resolve();
+        await ensureCanvasLibrary(original.id);
+        expect(state().openProject(original.id).title).toBe("original");
+        expect(state().hydrated).toBe(false);
+        const newer = { ...original, title: "server newer", updatedAt: "2026-01-02T00:00:00.000Z" };
+        remote = [newer, other];
+        globalThis.window.location.pathname = "/canvas";
+        await ensureCanvasLibrary();
+        expect(state().hydrated).toBe(true);
+        expect(state().openProject(original.id).title).toBe("server newer");
+        expect(state().openProject(original.id).updatedAt).toBe(newer.updatedAt);
+        state().renameProject(original.id, "edited after");
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(writes.at(-1)).toEqual(["edited after", newer.updatedAt]);
+    } finally {
+        user.setState({ user: null, token: "" });
+        delete globalThis.window;
+        cache.clear();
+        writes.length = 0;
+    }
+});
+
+test("expanding the library keeps a mounted editor project so remote edits surface as save conflicts", async () => {
+    cache.clear();
+    const other = { ...original, id: "other" };
+    remote = [original, other];
+    globalThis.window = { location: { pathname: "/canvas/canvas" } };
+    try {
+        user.setState({ user: { id: "active" }, token: "session" });
+        await Promise.resolve();
+        await ensureCanvasLibrary(original.id);
+        const newer = { ...original, title: "server newer", updatedAt: "2026-01-02T00:00:00.000Z" };
+        remote = [newer, other];
+        await ensureCanvasLibrary();
+        expect(state().hydrated).toBe(true);
+        expect(state().openProject(original.id).title).toBe("original");
+        state().renameProject(original.id, "edited while remote changed");
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(state().errors[original.id]).toContain("画布已在其他页面更新或删除");
+    } finally {
+        user.setState({ user: null, token: "" });
+        delete globalThis.window;
+        cache.clear();
+        writes.length = 0;
+    }
+});
+
+test("expanding the library drops a clean active project deleted on the server", async () => {
+    cache.clear();
+    const other = { ...original, id: "other" };
+    remote = [original, other];
+    globalThis.window = { location: { pathname: "/canvas/canvas" } };
+    try {
+        user.setState({ user: { id: "active" }, token: "session" });
+        await Promise.resolve();
+        await ensureCanvasLibrary(original.id);
+        expect(state().openProject(original.id)).toBeTruthy();
+        remote = [other];
+        globalThis.window.location.pathname = "/canvas";
+        await ensureCanvasLibrary();
+        expect(state().hydrated).toBe(true);
+        expect(state().openProject(original.id)).toBeNull();
+        expect(state().projects.map((project) => project.id)).toEqual(["other"]);
+    } finally {
+        user.setState({ user: null, token: "" });
+        delete globalThis.window;
+        cache.clear();
+    }
+});
+
 test("an unreadable cache entry does not hide another unsent edit on direct open", async () => {
     cache.clear();
     remote = [original];

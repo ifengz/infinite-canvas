@@ -3,9 +3,11 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -197,11 +199,40 @@ Write-Output 'placeholder checks passed'
 	}
 }
 
-func TestDesktopOriginalFallsBackToLayerZero(t *testing.T) {
-	task := model.CanvasImageTask{ID: "missing-input-test-only", Model: DesktopLayers, Status: "completed", ImageURLs: []string{"data:image/png;base64,AAAA"}}
+func TestDesktopOriginalFallsBackToLayerComposite(t *testing.T) {
+	pngURL := func(fill color.RGBA, leftOnly bool) string {
+		img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+		draw.Draw(img, img.Bounds(), &image.Uniform{C: fill}, image.Point{}, draw.Src)
+		if leftOnly {
+			for y := 0; y < 8; y++ {
+				for x := 4; x < 8; x++ {
+					img.SetRGBA(x, y, color.RGBA{})
+				}
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+	}
+	task := model.CanvasImageTask{
+		ID: "missing-input-test-only", Model: DesktopLayers, Status: "completed",
+		ImageURLs: []string{pngURL(color.RGBA{0, 0, 255, 255}, false), pngURL(color.RGBA{255, 0, 0, 255}, true)},
+	}
 	got, err := DesktopOriginal(task)
-	if err != nil || got != task.ImageURLs[0] {
-		t.Fatalf("DesktopOriginal fallback = %q, %v", got, err)
+	if err != nil || !strings.HasPrefix(got, "data:image/jpeg;base64,") {
+		t.Fatalf("DesktopOriginal composite = %s, %v", got[:30], err)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(got, "data:image/jpeg;base64,"))
+	decoded, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rLeft, _, bLeft, _ := decoded.At(1, 1).RGBA()
+	rRight, _, bRight, _ := decoded.At(6, 6).RGBA()
+	if rLeft>>8 < 200 || bLeft>>8 > 60 || bRight>>8 < 200 || rRight>>8 > 60 {
+		t.Fatalf("unexpected composited pixels: left=(%d,%d) right=(%d,%d)", rLeft>>8, bLeft>>8, rRight>>8, bRight>>8)
 	}
 	task.Status = "failed"
 	if _, err := DesktopOriginal(task); err == nil {

@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const lock = JSON.parse(readFileSync(join(root, "vendor/poser3d.lock.json"), "utf8"));
+const lock = JSON.parse(readFileSync(join(root, "scripts/poser3d.lock.json"), "utf8"));
 const work = mkdtempSync(join(tmpdir(), "poser3d-sync-"));
 const publicDir = join(root, "web/public");
 const uiDir = join(publicDir, "poser3d_ui");

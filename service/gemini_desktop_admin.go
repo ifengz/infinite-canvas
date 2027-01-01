@@ -1,12 +1,17 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/draw"
+	"image/jpeg"
+	_ "image/png"
 	"io"
 	"net"
 	"net/http"
@@ -119,13 +124,46 @@ func DesktopOriginal(task model.CanvasImageTask) (string, error) {
 	}
 	data, err := readDesktopInput(task)
 	if err != nil {
-		// 临时原图文件已清理时，用已完成任务第 0 层（完整不透明底图）兜底恢复原图。
-		if task.Status == "completed" && len(task.ImageURLs) > 0 && strings.HasPrefix(task.ImageURLs[0], "data:image/") {
-			return task.ImageURLs[0], nil
+		// 临时原图文件已清理时，把各层按顺序叠合还原完整原图（第 0 层背景已抠掉主体，不能单独当原图）。
+		if task.Status == "completed" {
+			if composite, cErr := desktopLayersComposite(task.ImageURLs); cErr == nil {
+				return composite, nil
+			}
 		}
 		return "", err
 	}
 	return "data:" + http.DetectContentType(data) + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+func desktopLayersComposite(urls []string) (string, error) {
+	if len(urls) == 0 {
+		return "", errors.New("无可用拆层图层")
+	}
+	var canvas *image.RGBA
+	for _, u := range urls {
+		if i := strings.IndexByte(u, ','); i >= 0 {
+			u = u[i+1:]
+		}
+		raw, err := base64.StdEncoding.DecodeString(u)
+		if err != nil {
+			return "", err
+		}
+		img, _, err := image.Decode(bytes.NewReader(raw))
+		if err != nil {
+			return "", err
+		}
+		if canvas == nil {
+			canvas = image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
+			draw.Draw(canvas, canvas.Bounds(), img, img.Bounds().Min, draw.Src)
+		} else {
+			draw.Draw(canvas, canvas.Bounds(), img, img.Bounds().Min, draw.Over)
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, canvas, &jpeg.Options{Quality: 95}); err != nil {
+		return "", err
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }
 
 func DesktopDetail(id string) (map[string]any, error) {

@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
+
+const globals = ["window", "location", "localStorage", "HTMLAnchorElement", "document"] as const;
+const savedGlobals = Object.fromEntries(globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+after(() => {
+    for (const key of globals) {
+        const descriptor = savedGlobals[key];
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else delete (globalThis as Record<string, unknown>)[key];
+    }
+});
 
 const storage = new Map<string, string>();
 (globalThis as Record<string, unknown>).window = globalThis;

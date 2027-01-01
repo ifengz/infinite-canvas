@@ -7,11 +7,16 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 ## 画布「摆姿势」接入 3D Poser（云端参考图路线）
 
-- 画布底部工具栏新增「摆姿势」入口，弹窗内嵌 `theCosmicCrafter/ComfyUI-Poser3D` 上游静态前端（`web/public/poser3d_ui` + 6 个 CC0 人偶 `web/public/poser3d_assets/characters`，未带家具资源；由 `scripts/sync-poser3d.mjs` 按 `vendor/poser3d.lock.json` 固定 commit 同步）。
+- 画布底部工具栏新增「摆姿势」入口，弹窗内嵌 `theCosmicCrafter/ComfyUI-Poser3D` 上游静态前端（`web/public/poser3d_ui` + 6 个 CC0 人偶 `web/public/poser3d_assets/characters`，未带家具资源；由 `scripts/sync-poser3d.mjs` 按 `scripts/poser3d.lock.json` 固定 commit 同步）。
 - 弹窗仅在点击时加载、关闭即销毁；`web/public/poser3d_host_adapter.js` 拦截 `/Poser3D` 请求并跳过 8 张 1024×1024 控制图重渲染（只保留普通渲染图），隐藏 ComfyUI 专属按钮（Generate / Send / Save input / Pop out / Photo pose / Export Sequence / Add scene object / Turntable / Load 3D model / Auto-sync / Quick start）。
 - 底部输入人物、服装或场景描述后点「生成图片」或回车：复用现有云端参考图生图 `createCanvasImageTask`，在画布视口中心新建标题为「摆姿势」的图片节点并提交（不建连线）；参考图转存本地 IndexedDB（不写入项目 JSON），场景 JSON 按项目防抖 1 秒存 localforage，重开弹窗恢复上次姿势。
 - 自动化幂等 E2E：`node web/tests/pose-studio.e2e.mjs`（共享开发环境 2325，自建并清理测试画布，mock 生图任务不扣费）已通过：iframe 加载人偶无报错、适配层断言通过、快速双击只提交 1 个任务/新增 1 个节点、关闭后 iframe 销毁、重开恢复姿势、二次生成各加 1 个节点、项目元数据无 base64、清理后项目列表无残留。
 - 待验证：人工点开确认拖动/摆姿势手感、中文提示词模板实际出图姿势跟随效果。
+
+## 画布库补齐与多标签同步修复
+
+- 直链打开画布后再进入画布库/触发全量补齐时，内存中干净的旧项目不再覆盖远端新版本，远端已删除的项目不会复活；仍在编辑页打开的项目保留内存版本，后续保存走现有「画布已在其他页面更新或删除」冲突提示。
+- 回归测试 `web/src/app/(user)/canvas/stores/use-canvas-store.test.js` 新增三条（远端更新采纳、远端删除移除、编辑器挂载期间保留并报冲突），13/13 通过。
 
 ## 图层面板精简与展开位置调整
 
@@ -147,7 +152,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 - admin 在 x1kzSOsmVWqiTElkQ8ep2 从下排提交，重新登录后可见三层 2560×1600 图片。上排「拆图层」使用线上渠道，启用桌面时自动识别线上拆层模型。ve5fAam49ZcVdeK54o5t5 的上游分组拒绝 gemini-nano-banana-3，页面显示错误和重试按钮，线上出图待验证。
 - 固定账号 admin 的项目 jq02-XibgWoiej9THt8Dr 中，任务 client_image_task_OQs-Cjq2EazhofreVtCnb:r7 回填三张 2560×1600 图片。已核对两张透明 PNG、逐层显隐、重新登录及刷新。项目 cpbVG5uQRsKlezb0WB2LF 验证排队停止和停止请求断线重试。另测短时断线、持续断线、重新关联原任务、桌面忙及生成超时。
 - 暂停测试任务 client_image_task_2f9KP62q21ypH1ixWKAQU 的桥接子进程，35.8 秒后进程退出。数据库记录 failed，画布提示无响应并显示重试。待验证 Windows 锁屏、跨电脑加载和多账号并发。
-- 修复本机 IndexedDB 缺失且节点 `content` 为历史 `blob:` 时，点「Gemini 拆图层」秒报 `Failed to fetch`：持久化不再写入带 `storageKey` 节点的会话级 `blob:` 地址；`imageToDataUrl` 回退不再把 `blob:` 塞回候选地址；本地缓存缺失时给出中文提示且不发空请求；`desktopOriginal` 在原图临时文件清理后回退用已完成任务第 0 层底图；图层恢复成功清除残留 `errorDetails` 且不污染正常显示的原图节点。已在共享开发环境实测：全新空 IndexedDB 上下文打开原画布 `x1kzSOsmVWqiTElkQ8ep2` 恢复 3 层无报错；新建项目 `rMdlEHLLdOIN3r8wl8wLo` 真实桌面拆层完成落 3 层，云端 JSON 无 `blob:` 残留；固定 admin 重新登录打开两画布直链均正常。待验证：生产重建镜像后同场景复测。
+- 修复本机 IndexedDB 缺失且节点 `content` 为历史 `blob:` 时，点「Gemini 拆图层」秒报 `Failed to fetch`：持久化不再写入带 `storageKey` 节点的会话级 `blob:` 地址；`imageToDataUrl` 回退不再把 `blob:` 塞回候选地址；本地缓存缺失时给出中文提示且不发空请求；`desktopOriginal` 在原图临时文件清理后回退把已完成任务各层按顺序 alpha 叠合还原完整原图（第 0 层背景已抠主体，不能单独当原图）；图层恢复成功清除残留 `errorDetails` 且不污染正常显示的原图节点。已在共享开发环境实测：全新空 IndexedDB 上下文打开原画布 `x1kzSOsmVWqiTElkQ8ep2` 恢复 3 层无报错；直接点失败节点「重试」原地重提成功（不再报参考图丢失），上传字节与带城堡三层合成原图一致，真实出 3 层（任务 `client_image_task_5SeUwXUG3e6cSJ30Yo8lg`），云端项目 JSON 由 4.13 MB 降至 4.6 KB、无 base64/blob 或脏报错残留；固定 admin 全新重登打开直链正常。待验证：生产重建镜像后同场景复测。
 
 ## 发布前回归
 

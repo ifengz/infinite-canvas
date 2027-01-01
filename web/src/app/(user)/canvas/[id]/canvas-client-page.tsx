@@ -20,7 +20,7 @@ import { isWorkflowProtocol } from "@/lib/model-channel";
 import { readWorkflowChannel } from "@/services/workflow-channel-storage";
 import { channelProtocolForConfig, defaultConfig, type AiConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { canvasDesignerImageConfig, canvasModelConfig, toolbarModelTarget } from "../utils/canvas-model-selection";
-import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, getProxyUrl, preloadImagePreviews, preloadLocalImages, resolveImageUrl, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
+import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, getProxyUrl, preloadImagePreviews, preloadLocalImages, resolveImageUrl, setImageBlob, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
 import { uploadAnonymousTemporaryFile } from "@/services/anonymous-storage";
 import { storeCanvasInspiration } from "@/services/image-storage";
 import { downloadRemoteMedia, readVideoMeta, resolveMediaUrl, uploadMediaFile, uploadRemoteMediaToServer, type UploadedFile } from "@/services/file-storage";
@@ -5735,6 +5735,28 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             if (node.type === CanvasNodeType.Video && !node.metadata?.videoDraft && node.metadata?.videoDraftTaskId) return handleGenerateNode(node.id, "video", node.metadata.prompt || "", node.metadata.videoDraftTaskId, true);
             const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
             const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || batchRoot || node;
+            if (isCanvasImageNodeType(node.type) && node.metadata?.model === DESKTOP_LAYERS && node.metadata.layerDecomposition) {
+                // 桌面拆层不依赖本地 references 索引：直接用节点已恢复的原图或本地 storageKey 原地重提任务。
+                const content = node.metadata.content || sourceNode.metadata?.content || "";
+                const storageKey = node.metadata.storageKey || sourceNode.metadata?.storageKey;
+                const clientTaskId = `client_image_task_${nanoid()}`;
+                const startedAt = Date.now();
+                const prompt = "按原图位置拆分为背景、中景和主体三个图层";
+                const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), model: DESKTOP_LAYERS, activeChannelId: DESKTOP_LAYERS, imageChannelId: DESKTOP_LAYERS, count: "1", quality: "auto", size: "auto" };
+                const reference = { id: node.id, name: `image-${node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: content, storageKey };
+                setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined, startedAt, progress: 0, clientTaskId, imageTaskId: clientTaskId, content, storageKey } } : item));
+                try {
+                    const task = await submitNodeTask(node.id, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, [reference], { signal, onServerTask, nodeId: node.id, sourceId: projectId, clientTaskId, layerDecomposition: true, feature: "拆图层" }));
+                    if (!isNodeTaskActive(node.id, clientTaskId)) return;
+                    setNodes((prev) => applyCanvasImageTaskUpdate(prev, node.id, task, startedAt, { width: node.width, height: node.height }, clientTaskId));
+                } catch (error) {
+                    if (!isNodeTaskActive(node.id, clientTaskId)) return;
+                    const errorDetails = error instanceof Error ? error.message : "拆层失败";
+                    message.error(errorDetails);
+                    setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item));
+                }
+                return;
+            }
             const retryWorkflowRef = node.metadata?.workflowRef;
             const batchPrimaryId = retryWorkflowRef && isCanvasImageNodeType(node.type) && node.metadata?.isBatchRoot ? node.metadata.primaryImageId : undefined;
             const retryTargetId = batchPrimaryId && nodesRef.current.some((item) => item.id === batchPrimaryId) ? batchPrimaryId : node.id;
@@ -6658,7 +6680,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onInfo={(node) => setInfoNodeId(node.id)}
                     onDecreaseFont={(node) => handleFontSizeChange(node.id, Math.max(10, (node.metadata?.fontSize || 14) - 2))}
                     onIncreaseFont={(node) => handleFontSizeChange(node.id, Math.min(32, (node.metadata?.fontSize || 14) + 2))}
-                    onToggleDialog={(node) => node.metadata?.layers?.length && !node.metadata?.pixelEditComposite ? setLayerPanelOpen(node.id, dialogNodeId !== node.id) : setDialogNodeId((current) => (current === node.id ? null : node.id))}
+                    onToggleDialog={(node) => setDialogNodeId((current) => (current === node.id ? null : node.id))}
                     onGenerateImage={generateImageFromTextNode}
                     onUpload={(node) => handleUploadRequest(node.id)}
                     onPixelEdit={(node) => usePixelEditorStore.getState().openIfReady(toEditorImages([node.id]))}
@@ -7737,14 +7759,22 @@ async function hydrateCanvasImages(nodes: CanvasNodeData[], projectId: string, o
         const key = meta?.storageKey;
         if (meta?.model !== DESKTOP_LAYERS || !meta.imageTaskResultId || !key?.startsWith("image:") || originals.has(key)) continue;
         const taskId = meta.imageTaskResultId;
-        originals.set(key, resolveImageUrl(key).then(url => url || desktopOriginal(taskId, projectId, node.id)));
+        // 服务端恢复出的 data URL 转存原 storageKey 并改用本地 blob 地址，避免大段 base64 随 content 落进项目 JSON。
+        originals.set(key, resolveImageUrl(key)
+            .then((url) => url || desktopOriginal(taskId, projectId, node.id))
+            .then(async (url) => {
+                if (!url.startsWith("data:image/")) return url;
+                const blob = await (await fetch(url)).blob();
+                return setImageBlob(key, blob);
+            }));
     }
     return Promise.all(
         nodes.map(async (node) => {
             const original = originals.get(node.metadata?.storageKey || "");
             if (original) {
                 try {
-                    node = { ...node, metadata: { ...node.metadata, content: await original } };
+                    const url = await original;
+                    node = { ...node, metadata: { ...node.metadata, content: url, ...(node.metadata?.status === "success" ? { errorDetails: undefined } : {}) } };
                 } catch (error) {
                     // 不给本身正常显示的原图节点写拆层恢复错误，避免污染其状态与后续重试判断。
                     if (node.metadata?.status !== "success") node = { ...node, metadata: { ...node.metadata, errorDetails: error instanceof Error ? error.message : "读取原图失败" } };

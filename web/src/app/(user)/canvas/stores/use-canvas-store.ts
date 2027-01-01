@@ -265,10 +265,26 @@ function mergeProjects(owner: Session, local: Map<string, CachedProject>, remote
     } else {
         for (const [key, entry] of local) if (key === entry.project.id) projects.set(key, entry.project);
     }
-    // 补齐列表期间，当前编辑器可能已经保存了新版本。保留它的内存内容及原保存队列。
+    // 补齐列表期间，当前编辑器可能已经保存了新版本。只保留有未保存改动、比远端更新或仍在编辑页打开的内存版本；其余干净旧版本让位给远端（含远端已删除）。
+    const editorId = typeof window !== "undefined" ? window.location?.pathname.match(/^\/canvas\/([A-Za-z0-9_-]+)\/?$/)?.[1] : undefined;
     const active = useCanvasStore.getState().projects;
     const handled = new Set<string>();
     for (const project of active) {
+        const save = owner.saves.get(project.id);
+        const dirty = !save || Boolean(save.pending || save.sending || save.conflict || save.project.updatedAt !== save.baseUpdatedAt);
+        if (online && !dirty && project.id !== editorId) {
+            const remoteProject = projects.get(project.id);
+            const remoteWins = !remoteProject
+                || Date.parse(remoteProject.updatedAt) > Date.parse(project.updatedAt)
+                || (remoteProject.updatedAt === project.updatedAt && !sameVersion(remoteProject, project));
+            if (remoteWins) {
+                if (save) {
+                    clearTimeout(save.timer);
+                    owner.saves.delete(project.id);
+                }
+                continue;
+            }
+        }
         projects.set(project.id, project);
         handled.add(project.id);
         const key = owner.saves.get(project.id)?.draftKey;
