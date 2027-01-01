@@ -141,3 +141,21 @@ for (const refresh of [false, true]) {
         expect([...cache.keys()]).toEqual([original.id]);
     });
 }
+
+test("project save strips session blob urls for keyed nodes without touching runtime state", async () => {
+    cache.clear();
+    remote = [];
+    await reload();
+    const id = state().createProject("blobs");
+    const nodes = [{
+        id: "n1", type: "image", position: { x: 0, y: 0 }, width: 100, height: 100,
+        metadata: { content: "blob:http://localhost:2325/a", storageKey: "image:k1", layers: [{ id: "layer-0", content: "blob:http://localhost:2325/l0", storageKey: "image:l0" }] },
+    }];
+    state().updateProject(id, { nodes });
+    expect(state().openProject(id).nodes[0].metadata.content).toBe("blob:http://localhost:2325/a");
+    await Bun.sleep(500);
+    const saved = remote.find((item) => item.id === id);
+    expect(saved.nodes[0].metadata.content).toBe("");
+    expect(saved.nodes[0].metadata.storageKey).toBe("image:k1");
+    expect(saved.nodes[0].metadata.layers[0].content).toBe("");
+});

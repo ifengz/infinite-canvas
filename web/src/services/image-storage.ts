@@ -692,8 +692,10 @@ export async function imageToDataUrl(image: { url?: string; dataUrl?: string; st
     const localUrl = !useUserStore.getState().token && serverObjectId && image.storageKey && !hasPersistedUrl
         ? await resolveLocalImageUrl(image.storageKey).catch(() => "")
         : "";
+    // 本地 IndexedDB 缺失时不能把会话级 blob: 当回退地址，否则会把死句柄塞进 urls 触发 Failed to fetch。
+    const fallbackUrl = [image.url, image.dataUrl].find((url) => url && !url.startsWith("blob:")) || "";
     const resolvedUrl = image.storageKey
-        ? await resolveImageUrl(image.storageKey, image.url || image.dataUrl || "")
+        ? await resolveImageUrl(image.storageKey, fallbackUrl)
         : "";
     const urls = [
         image.dataUrl && !image.dataUrl.startsWith("blob:") ? image.dataUrl : "",

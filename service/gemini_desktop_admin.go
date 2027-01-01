@@ -119,6 +119,10 @@ func DesktopOriginal(task model.CanvasImageTask) (string, error) {
 	}
 	data, err := readDesktopInput(task)
 	if err != nil {
+		// 临时原图文件已清理时，用已完成任务第 0 层（完整不透明底图）兜底恢复原图。
+		if task.Status == "completed" && len(task.ImageURLs) > 0 && strings.HasPrefix(task.ImageURLs[0], "data:image/") {
+			return task.ImageURLs[0], nil
+		}
 		return "", err
 	}
 	return "data:" + http.DetectContentType(data) + ";base64," + base64.StdEncoding.EncodeToString(data), nil

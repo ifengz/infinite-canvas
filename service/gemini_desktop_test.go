@@ -196,3 +196,15 @@ Write-Output 'placeholder checks passed'
 		t.Fatalf("placeholder helper check produced unexpected output:\n%s", out)
 	}
 }
+
+func TestDesktopOriginalFallsBackToLayerZero(t *testing.T) {
+	task := model.CanvasImageTask{ID: "missing-input-test-only", Model: DesktopLayers, Status: "completed", ImageURLs: []string{"data:image/png;base64,AAAA"}}
+	got, err := DesktopOriginal(task)
+	if err != nil || got != task.ImageURLs[0] {
+		t.Fatalf("DesktopOriginal fallback = %q, %v", got, err)
+	}
+	task.Status = "failed"
+	if _, err := DesktopOriginal(task); err == nil {
+		t.Fatal("expected error when input missing and task not completed")
+	}
+}

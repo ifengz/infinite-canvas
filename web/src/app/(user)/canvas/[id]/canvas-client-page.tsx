@@ -7677,7 +7677,8 @@ async function hydrateCanvasImages(nodes: CanvasNodeData[], projectId: string, o
                 try {
                     node = { ...node, metadata: { ...node.metadata, content: await original } };
                 } catch (error) {
-                    node = { ...node, metadata: { ...node.metadata, errorDetails: error instanceof Error ? error.message : "读取原图失败" } };
+                    // 不给本身正常显示的原图节点写拆层恢复错误，避免污染其状态与后续重试判断。
+                    if (node.metadata?.status !== "success") node = { ...node, metadata: { ...node.metadata, errorDetails: error instanceof Error ? error.message : "读取原图失败" } };
                 }
             }
             const content = node.metadata?.content;
@@ -7692,7 +7693,7 @@ async function hydrateCanvasImages(nodes: CanvasNodeData[], projectId: string, o
                     return url ? { ...layer, content: url } : null;
                 }));
                 const resolvedLayers = localLayers.filter((layer): layer is NonNullable<typeof layer> => Boolean(layer));
-                if (resolvedLayers.length === meta.layers.length) return { ...node, metadata: { ...meta, layers: resolvedLayers } };
+                if (resolvedLayers.length === meta.layers.length) return { ...node, metadata: { ...meta, layers: resolvedLayers, errorDetails: undefined } };
                 try {
                     const task = await pollCanvasImageTaskStatus(meta.imageTaskResultId, AbortSignal.timeout(60000));
                     const urls = canvasImageTaskURLs(task);
@@ -7701,7 +7702,7 @@ async function hydrateCanvasImages(nodes: CanvasNodeData[], projectId: string, o
                         const index = ["layer-0", "layer-1", "layer-2"].indexOf(layer.id);
                         return index < 0 ? layer : { ...layer, content: urls[index], storageKey: task.imageStorage?.find(item => item?.url === urls[index])?.storageKey };
                     });
-                    return { ...node, metadata: { ...meta, layers } };
+                    return { ...node, metadata: { ...meta, layers, errorDetails: undefined } };
                 } catch (error) {
                     return { ...node, metadata: { ...meta, status: NODE_STATUS_ERROR, errorDetails: error instanceof Error ? error.message : "读取图层失败" } };
                 }

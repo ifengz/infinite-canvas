@@ -128,6 +128,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 - admin 在 x1kzSOsmVWqiTElkQ8ep2 从下排提交，重新登录后可见三层 2560×1600 图片。上排「拆图层」使用线上渠道，启用桌面时自动识别线上拆层模型。ve5fAam49ZcVdeK54o5t5 的上游分组拒绝 gemini-nano-banana-3，页面显示错误和重试按钮，线上出图待验证。
 - 固定账号 admin 的项目 jq02-XibgWoiej9THt8Dr 中，任务 client_image_task_OQs-Cjq2EazhofreVtCnb:r7 回填三张 2560×1600 图片。已核对两张透明 PNG、逐层显隐、重新登录及刷新。项目 cpbVG5uQRsKlezb0WB2LF 验证排队停止和停止请求断线重试。另测短时断线、持续断线、重新关联原任务、桌面忙及生成超时。
 - 暂停测试任务 client_image_task_2f9KP62q21ypH1ixWKAQU 的桥接子进程，35.8 秒后进程退出。数据库记录 failed，画布提示无响应并显示重试。待验证 Windows 锁屏、跨电脑加载和多账号并发。
+- 修复本机 IndexedDB 缺失且节点 `content` 为历史 `blob:` 时，点「Gemini 拆图层」秒报 `Failed to fetch`：持久化不再写入带 `storageKey` 节点的会话级 `blob:` 地址；`imageToDataUrl` 回退不再把 `blob:` 塞回候选地址；本地缓存缺失时给出中文提示且不发空请求；`desktopOriginal` 在原图临时文件清理后回退用已完成任务第 0 层底图；图层恢复成功清除残留 `errorDetails` 且不污染正常显示的原图节点。已在共享开发环境实测：全新空 IndexedDB 上下文打开原画布 `x1kzSOsmVWqiTElkQ8ep2` 恢复 3 层无报错；新建项目 `rMdlEHLLdOIN3r8wl8wLo` 真实桌面拆层完成落 3 层，云端 JSON 无 `blob:` 残留；固定 admin 重新登录打开两画布直链均正常。待验证：生产重建镜像后同场景复测。
 
 ## 发布前回归
 

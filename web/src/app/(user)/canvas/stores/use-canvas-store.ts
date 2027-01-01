@@ -128,9 +128,31 @@ async function flushProjectSave(owner: Session, save: Save) {
     }
 }
 
-function queueProjectSave(project: CanvasProject) {
+// 只落盘有 storageKey 兜底节点的空 content，运行时页面状态仍保留当前会话的 blob: 显示地址。
+function withoutSessionBlobs(project: CanvasProject): CanvasProject {
+    const deadOnReload = (content?: string, storageKey?: string) => Boolean(storageKey && content?.startsWith("blob:"));
+    if (!project.nodes.some((node) => deadOnReload(node.metadata?.content, node.metadata?.storageKey) || node.metadata?.layers?.some((layer) => deadOnReload(layer.content, layer.storageKey)))) return project;
+    return {
+        ...project,
+        nodes: project.nodes.map((node) => {
+            const meta = node.metadata;
+            if (!meta || (!deadOnReload(meta.content, meta.storageKey) && !meta.layers?.some((layer) => deadOnReload(layer.content, layer.storageKey)))) return node;
+            return {
+                ...node,
+                metadata: {
+                    ...meta,
+                    ...(deadOnReload(meta.content, meta.storageKey) ? { content: "" } : {}),
+                    ...(meta.layers ? { layers: meta.layers.map((layer) => deadOnReload(layer.content, layer.storageKey) ? { ...layer, content: "" } : layer) } : {}),
+                },
+            };
+        }),
+    };
+}
+
+function queueProjectSave(input: CanvasProject) {
     const owner = session;
     if (!owner) return;
+    const project = withoutSessionBlobs(input);
     const save: Save = owner.saves.get(project.id) || { project, baseUpdatedAt: "", failures: 0 };
     save.project = project;
     owner.saves.set(project.id, save);

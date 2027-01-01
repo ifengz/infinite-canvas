@@ -1300,6 +1300,7 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
             signal.addEventListener("abort", () => reject(new Error("读取图片超时或已停止")), { once: true });
         })]);
         signal.throwIfAborted();
+        if (!image) throw new Error("原图已不在本机缓存，请重新上传原图后再拆层");
         options.onServerTask?.();
         const response = await fetch(`/api/v1/canvas/desktop-layers?${query}`, {
             method: "POST", signal, headers: { Authorization: `Bearer ${token}` },
