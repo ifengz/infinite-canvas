@@ -205,6 +205,9 @@ func streamDesktop(parent context.Context, client *http.Client, address string, 
 	req.Header.Set("Expect", "100-continue")
 	resp, err := client.Do(req)
 	if err != nil {
+		if parent.Err() != nil {
+			return false, context.Canceled
+		}
 		return false, desktopConnError(err)
 	}
 	defer resp.Body.Close()
@@ -235,6 +238,9 @@ func streamDesktop(parent context.Context, client *http.Client, address string, 
 			Complete        bool
 		}
 		if err := dec.Decode(&event); err != nil || event.ID != task.ID || ctx.Err() != nil {
+			if parent.Err() != nil {
+				return false, context.Canceled
+			}
 			return false, errors.New("桥接响应中断、超时或任务不匹配")
 		}
 		watchdog.Reset(40 * time.Second)

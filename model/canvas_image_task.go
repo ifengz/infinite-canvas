@@ -10,7 +10,7 @@ type CanvasImageTask struct {
 	Source          string   `json:"source" gorm:"index:idx_canvas_image_tasks_user_source_node,priority:2;index:idx_canvas_image_tasks_user_source_status_created_at,priority:2"`
 	SourceID        string   `json:"sourceId" gorm:"index:idx_canvas_image_tasks_user_source_node,priority:3"`
 	NodeID          string   `json:"nodeId" gorm:"index:idx_canvas_image_tasks_user_source_node,priority:4"`
-	Model           string   `json:"model" gorm:"size:191"`
+	Model           string   `json:"model" gorm:"size:191;index:idx_canvas_image_tasks_model_list,priority:1"`
 	ChannelID       string   `json:"channelId" gorm:"size:191"`
 	UserChannelID   string   `json:"userChannelId" gorm:"size:191"`
 	ChannelName     string   `json:"channelName" gorm:"size:191"`
@@ -22,7 +22,7 @@ type CanvasImageTask struct {
 	CostSource      string   `json:"costSource,omitempty" gorm:"size:16"`
 	Status          string   `json:"status" gorm:"size:32;index:idx_canvas_image_tasks_status_completed_at,priority:1;index:idx_canvas_image_tasks_user_source_status_created_at,priority:3"`
 	Progress        int      `json:"progress"`
-	ProgressNote    string   `json:"progressNote,omitempty" gorm:"size:255"`
+	ProgressNote    string   `json:"progressNote,omitempty" gorm:"size:255;index:idx_canvas_image_tasks_model_list,priority:6"`
 	Prompt          string   `json:"prompt" gorm:"type:text"`
 	GenerationType  string   `json:"generationType" gorm:"size:32"`
 	Feature         string   `json:"feature" gorm:"size:32"`
@@ -40,10 +40,10 @@ type CanvasImageTask struct {
 	Height          int      `json:"height"`
 	MimeType        string   `json:"mimeType" gorm:"size:191"`
 	Bytes           int64    `json:"bytes"`
-	CreatedAt       string   `json:"createdAt" gorm:"size:64;index:idx_canvas_image_tasks_created_at;index:idx_canvas_image_tasks_user_source_status_created_at,priority:4"`
-	UpdatedAt       string   `json:"updatedAt" gorm:"size:64"`
-	StartedAt       string   `json:"startedAt" gorm:"size:64"`
-	CompletedAt     string   `json:"completedAt" gorm:"size:64;index:idx_canvas_image_tasks_status_completed_at,priority:2"`
+	CreatedAt       string   `json:"createdAt" gorm:"size:64;index:idx_canvas_image_tasks_created_at;index:idx_canvas_image_tasks_user_source_status_created_at,priority:4;index:idx_canvas_image_tasks_model_list,priority:2"`
+	UpdatedAt       string   `json:"updatedAt" gorm:"size:64;index:idx_canvas_image_tasks_model_list,priority:3"`
+	StartedAt       string   `json:"startedAt" gorm:"size:64;index:idx_canvas_image_tasks_model_list,priority:4"`
+	CompletedAt     string   `json:"completedAt" gorm:"size:64;index:idx_canvas_image_tasks_status_completed_at,priority:2;index:idx_canvas_image_tasks_model_list,priority:5"`
 }
 
 type ImageArchive struct {

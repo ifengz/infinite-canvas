@@ -309,6 +309,7 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 - `idx_canvas_image_tasks_user_source_status_created_at (user_id, source, status, created_at)`
 - `idx_canvas_image_tasks_status_completed_at (status, completed_at)`
 - `idx_canvas_image_tasks_created_at (created_at)`，用于后台图片记录按时间倒序分页与日期范围筛选
+- `idx_canvas_image_tasks_model_list (model, created_at, updated_at, started_at, completed_at, progress_note)`，拆层后台列表覆盖索引，避免读取排在 `image_urls` base64 大字段之后的轻字段时跨溢出页
 
 图片字段说明：`image_url` / `image_urls` 在上游只返回 base64 时会是整段 `data:image/...;base64,...`（单张可达数 MB），不是数据库列。后台列表接口不返回这两个大字段，只用 `has_image`（查询时按 `image_url <> '' OR storage_key <> ''` 计算，不落库）标记是否有图，缩略图与原图分别走 `GET /api/image-tasks/:id/thumb`、`GET /api/image-tasks/:id/image`。
 

@@ -115,12 +115,16 @@ func probeDesktopStatus(ctx context.Context, address string) (bool, string) {
 	return true, state
 }
 
-func setDesktopStatus(address string, online bool, state string) {
+func setDesktopStatus(address string, online bool, state string, started time.Time) {
 	desktopStatusCache.Lock()
+	defer desktopStatusCache.Unlock()
+	// 手动测试连接期间已有更新的探测结果落库时，不用旧结果覆盖，也不覆盖其检测时间。
+	if desktopStatusCache.value.checked.After(started) {
+		return
+	}
 	desktopStatusCache.generation++
 	desktopStatusCache.value = desktopStatus{Address: address, Online: online, State: state, CheckedAt: now(), checked: time.Now()}
 	desktopStatusCache.refreshing = ""
-	desktopStatusCache.Unlock()
 }
 
 func clearDesktopStatus() {
@@ -297,8 +301,9 @@ func DesktopAction(ctx context.Context, action, address, id string, enabled bool
 	address = strings.TrimRight(strings.TrimSpace(address), "/")
 	switch action {
 	case "probe":
+		started := time.Now()
 		online, state := probeDesktopStatus(ctx, address)
-		setDesktopStatus(address, online, state)
+		setDesktopStatus(address, online, state, started)
 		if !online {
 			return "", errors.New(state)
 		}

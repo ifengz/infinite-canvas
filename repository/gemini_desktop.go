@@ -44,7 +44,8 @@ func DesktopTasks(q model.Query) (model.CanvasImageTaskList, []model.CanvasImage
 	}
 	list.Total = int(total)
 	q.Normalize()
-	err = tasks.Select(adminImageTaskListSelect).Order("CASE WHEN status = 'processing' THEN 0 WHEN status = 'queued' THEN 1 ELSE 2 END, CASE WHEN status = 'queued' THEN created_at END, created_at DESC, id").Limit(q.PageSize).Offset(q.Offset()).Find(&list.Items).Error
+	// 只查列表用到的字段，配合 idx_canvas_image_tasks_model_list 覆盖索引，避免跨 image_urls 大字段溢出页读取时间列。
+	err = tasks.Select("id", "user_id", "user_display_name", "status", "progress", "progress_note", "error", "created_at", "updated_at", "started_at", "completed_at").Order("CASE WHEN status = 'processing' THEN 0 WHEN status = 'queued' THEN 1 ELSE 2 END, CASE WHEN status = 'queued' THEN created_at END, created_at DESC, id").Limit(q.PageSize).Offset(q.Offset()).Find(&list.Items).Error
 	return list, today, err
 }
 

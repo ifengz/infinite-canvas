@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
 )
@@ -68,6 +69,40 @@ func TestDesktopConnErrorClassifies(t *testing.T) {
 		if got == nil || !strings.Contains(got.Error(), test.want) {
 			t.Fatalf("%s: got %v, want %q", test.name, got, test.want)
 		}
+	}
+}
+
+func TestStreamDesktopReturnsCanceledOnParentCancel(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { <-started; cancel() }()
+	task := model.CanvasImageTask{ID: "cancel-me", Status: "queued"}
+	if busy, err := streamDesktop(ctx, srv.Client(), srv.URL, &task, "png", image.Config{}, []byte("input")); busy || !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on parent cancel, got busy=%v err=%v", busy, err)
+	}
+}
+
+func TestSetDesktopStatusKeepsNewerProbe(t *testing.T) {
+	clearDesktopStatus()
+	defer clearDesktopStatus()
+	started := time.Now().Add(-time.Second)
+	setDesktopStatus("https://192.168.1.2:19447", true, "空闲", time.Now())
+	setDesktopStatus("https://192.168.1.2:19447", false, "连接 Windows 桥接超时", started)
+	desktopStatusCache.Lock()
+	got := desktopStatusCache.value
+	desktopStatusCache.Unlock()
+	if !got.Online || got.State != "空闲" {
+		t.Fatalf("stale manual probe overwrote newer cached status: %+v", got)
 	}
 }
 

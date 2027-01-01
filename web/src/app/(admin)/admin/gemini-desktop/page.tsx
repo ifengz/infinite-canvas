@@ -23,6 +23,7 @@ export default function DesktopPage() {
     const { message } = App.useApp();
     const [data, setData] = useState<DesktopDashboard>();
     const [query, setQuery] = useState({ page: 1, keyword: "", date: "", type: "" });
+    const [keywordDraft, setKeywordDraft] = useState("");
     const [addressDraft, setAddressDraft] = useState<string | null>(null);
     const [selected, setSelected] = useState("");
     const [detail, setDetail] = useState<DesktopDetail>();
@@ -41,7 +42,7 @@ export default function DesktopPage() {
         let timer: ReturnType<typeof setTimeout>;
         let active = true;
         const refresh = async () => {
-            let delay = 5000;
+            let delay = 10000;
             const seq = syncSeq.current;
             try {
                 const result = await desktopDashboard(token, query, controller.signal);
@@ -49,7 +50,7 @@ export default function DesktopPage() {
                 if (seq === syncSeq.current) {
                     setData(result);
                     setError("");
-                    if (result.enabled && result.state === "检测中") delay = 1500;
+                    if (result.active || Object.keys(result.positions).length > 0 || (result.enabled && result.state === "检测中")) delay = 2000;
                 }
             } catch (e) {
                 if (!active || controller.signal.aborted) return;
@@ -239,7 +240,7 @@ export default function DesktopPage() {
                 </Flex>}
                 options={{ density: true, setting: true, reload: () => setRevision(n => n + 1) }}
                 toolBarRender={() => [
-                    <Input.Search key="keyword" allowClear placeholder="用户或任务编号" style={{ width: 240 }} onSearch={keyword => setQuery({ ...query, keyword, page: 1 })} />,
+                    <Input.Search key="keyword" allowClear placeholder="用户或任务编号" style={{ width: 240 }} value={keywordDraft} onChange={e => setKeywordDraft(e.target.value)} onSearch={keyword => { setKeywordDraft(keyword); setQuery({ ...query, keyword, page: 1 }); }} />,
                     <Select key="type" aria-label="任务状态" style={{ width: 130 }} value={query.type} options={[{ value: "", label: "全部状态" }, ...Object.entries(labels).map(([value, label]) => ({ value, label }))]} onChange={type => setQuery({ ...query, type, page: 1 })} />,
                     <DatePicker key="date" placeholder="提交日期" onChange={date => setQuery({ ...query, date: date?.format("YYYY-MM-DD") || "", page: 1 })} />,
                 ]}
