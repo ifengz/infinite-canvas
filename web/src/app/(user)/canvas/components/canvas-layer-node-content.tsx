@@ -14,7 +14,7 @@ import { CANVAS_LAYER_CHECKER, canvasLayerPreviewKey } from "../utils/canvas-lay
 import { useImagePreview } from "../utils/use-image-preview";
 
 /** 图层组内容：可见图层自下而上叠放，所有层共用同一个盒子以保证彼此对位。 */
-export function LayerStackContent({ node }: { node: CanvasNodeData }) {
+export function LayerStackContent({ node, panelOpen, onTogglePanel }: { node: CanvasNodeData; panelOpen?: boolean; onTogglePanel?: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const projectId = useParams<{ id: string }>().id;
     const layers = node.metadata?.layers || [];
@@ -36,10 +36,21 @@ export function LayerStackContent({ node }: { node: CanvasNodeData }) {
                     // object-contain 会因快照与节点盒子的比例微差留白、看起来像有背景块。
                     <StackLayer key={layer.id} projectId={projectId} nodeId={node.id} layer={layer} useOriginal={useOriginal} objectClass={node.metadata?.freeResize || node.metadata?.pixelEditComposite ? "object-fill" : "object-contain"} />
                 ))}
-            <span className="absolute left-2.5 top-2.5 z-30 flex h-7 items-center gap-1 rounded-full border px-2 text-xs font-medium backdrop-blur-md" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
+            <button
+                type="button"
+                title={panelOpen ? "收起图层" : "展开图层"}
+                aria-label={panelOpen ? "收起图层" : "展开图层"}
+                aria-expanded={panelOpen}
+                className="absolute bottom-2.5 left-2.5 z-30 flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-xs font-medium backdrop-blur-md transition hover:opacity-80"
+                style={{ background: panelOpen ? theme.toolbar.activeBg : theme.toolbar.panel, borderColor: theme.toolbar.border, color: panelOpen ? theme.toolbar.activeText : theme.node.text }}
+                onPointerDown={(event) => event.stopPropagation()}
+                onMouseDown={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                onClick={(event) => { event.stopPropagation(); onTogglePanel?.(); }}
+            >
                 <Layers className="size-3.5 opacity-70" />
                 {layers.length}
-            </span>
+            </button>
         </div>
     );
 }

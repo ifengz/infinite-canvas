@@ -65,6 +65,7 @@ type CanvasNodeProps = {
     onContentChange: (nodeId: string, content: string) => void;
     onTitleChange: (nodeId: string, title: string) => void;
     onToggleBatch?: (nodeId: string) => void;
+    onToggleLayerPanel?: (nodeId: string, open: boolean) => void;
     onSetBatchPrimary?: (node: CanvasNodeData) => void;
     onRetry?: (node: CanvasNodeData) => void;
     onConvertDraft?: (node: CanvasNodeData) => Promise<void>;
@@ -97,6 +98,8 @@ type NodeContentRendererProps = {
     isConvertingDraft?: boolean;
     onViewImage?: (node: CanvasNodeData) => void;
     onToggleBatch?: () => void;
+    onToggleLayerPanel?: () => void;
+    panelOpen?: boolean;
     onSetBatchPrimary?: () => void;
     onMoveStart?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 };
@@ -173,6 +176,7 @@ function InteractiveNode({
     onContentChange,
     onTitleChange,
     onToggleBatch,
+    onToggleLayerPanel,
     onSetBatchPrimary,
     onRetry,
     onConvertDraft,
@@ -592,6 +596,8 @@ function InteractiveNode({
                             isConvertingDraft={isConvertingDraft}
                             onViewImage={onViewImage}
                             onToggleBatch={() => onToggleBatch?.(data.id)}
+                            onToggleLayerPanel={() => onToggleLayerPanel?.(data.id, !showPanel)}
+                            panelOpen={showPanel}
                             onSetBatchPrimary={() => onSetBatchPrimary?.(data)}
                             onMoveStart={(event) => onMouseDown(event, data.id)}
                         />
@@ -650,7 +656,7 @@ function NodeContent(props: NodeContentRendererProps) {
 
     // 图层组用叠放渲染；但像素编辑保存的是成品合成图（已裁边、单图内容），
     // 直接显示合成图，避免把各带透明边的图层拼合又露出空白块。
-    if (props.node.metadata?.layers?.length && !props.node.metadata?.pixelEditComposite) return <LayerStackContent node={props.node} />;
+    if (props.node.metadata?.layers?.length && !props.node.metadata?.pixelEditComposite) return <LayerStackContent node={props.node} panelOpen={props.panelOpen} onTogglePanel={props.onToggleLayerPanel} />;
     const Renderer = nodeContentRenderers[props.node.type];
     return Renderer ? <Renderer {...props} /> : <UnknownNodeContent theme={props.theme} />;
 }

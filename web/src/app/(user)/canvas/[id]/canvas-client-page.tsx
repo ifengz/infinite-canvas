@@ -2916,6 +2916,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, title } : node)));
     }, []);
 
+    const setLayerPanelOpen = useCallback((nodeId: string, open: boolean) => {
+        setSelectedNodeIds(new Set([nodeId]));
+        setSelectedConnectionId(null);
+        setDialogNodeId(open ? nodeId : null);
+    }, []);
+
     const toggleBatchExpanded = useCallback((nodeId: string) => {
         const isExpanded = Boolean(nodesRef.current.find((node) => node.id === nodeId)?.metadata?.imageBatchExpanded);
         if (isExpanded) {
@@ -6412,6 +6418,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onContentChange={handleNodeContentChange}
                     onTitleChange={handleNodeTitleChange}
                     onToggleBatch={toggleBatchExpanded}
+                    onToggleLayerPanel={setLayerPanelOpen}
                     onSetBatchPrimary={setBatchPrimary}
                     onRetry={retryNode}
                     onConvertDraft={canConvertVideoDraft(node) ? convertVideoDraft : undefined}
