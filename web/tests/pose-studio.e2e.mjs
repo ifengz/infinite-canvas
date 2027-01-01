@@ -339,7 +339,6 @@ try {
     await page.click('button[aria-label="摆姿势"]');
     frame = await waitForPoseFrame();
     await frame.waitForSelector('#cs-pose-grid[data-ready="1"]', { timeout: 20000 });
-    await page.click('button:has-text("高级面板")').catch(() => undefined);
     await frame.click("#cs-pro-toggle");
     await frame.waitForSelector("#character-count", { state: "attached", timeout: 10000 });
     await frame.evaluate(() => {

@@ -4116,12 +4116,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 metadata: { prompt: finalPrompt, status: NODE_STATUS_LOADING, clientTaskId, imageTaskId: clientTaskId, startedAt, progress: 0, ...buildImageGenerationMetadata("edit", generationConfig, 1, [reference], "摆姿势") },
             };
             setNodes((prev) => [...prev, child]);
-            // Keep node placed relative to actual DOM world position once modal close settles.
-            setTimeout(() => {
-                if (!nodesRef.current.some((item) => item.id === childId)) return;
-                const nextPos = pickPoseSlot(poseBaseCenter());
-                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, position: nextPos } : item)));
-            }, 300);
             setSelectedNodeIds(new Set([child.id]));
             setDialogNodeId(null);
             void (async () => {
