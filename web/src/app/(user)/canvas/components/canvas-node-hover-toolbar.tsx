@@ -348,12 +348,12 @@ export function CanvasNodeHoverToolbar({
                     />
                 )}
             </ToolbarPosition>
-            {hasImage ? (
+            {hasImage && imageToolSettingsOpen ? (
                 <ImageToolSettingsModal
                     viewportWidth={viewportSize.width}
                     open={imageToolSettingsOpen}
                     tools={selectableImageToolbarTools}
-                    visibleTools={imageToolSettingsOpen ? layoutImageTools(tools, draftImageToolIds, draftShowImageToolLabels, viewportSize.width).toolbarTools : []}
+                    visibleTools={layoutImageTools(tools, draftImageToolIds, draftShowImageToolLabels, viewportSize.width).toolbarTools}
                     selectedIds={draftImageToolIds}
                     showLabels={draftShowImageToolLabels}
                     onToggle={setDraftImageToolVisible}

@@ -8,7 +8,17 @@ import (
 )
 
 func UserCanvasProjects(w http.ResponseWriter, r *http.Request) {
-	projects, err := service.CurrentUserCanvasProjects(r.Context())
+	query := r.URL.Query()
+	if query.Get("idsOnly") == "1" {
+		ids, err := service.CurrentUserCanvasProjectIDs(r.Context())
+		if err != nil {
+			FailError(w, err)
+			return
+		}
+		OK(w, ids)
+		return
+	}
+	projects, err := service.CurrentUserCanvasProjects(r.Context(), query.Get("id"))
 	if err != nil {
 		FailError(w, err)
 		return

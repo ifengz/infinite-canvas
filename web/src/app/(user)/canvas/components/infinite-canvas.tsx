@@ -369,7 +369,8 @@ function CanvasWorld({ children }: { children: React.ReactNode }) {
         // 平移不经过这一层（见 CanvasScroller），它只管缩放。缩放倍数的倒数也不放在这里：自定义属性会继承给全部节点，每缩放一格都要重算整棵子树的样式。
         // 手势期间也不用在这里切换节点的 pointer-events：那会让整棵子树重算样式（开销和节点数成正比），悬停由上面的透明遮罩挡住。
         <div data-canvas-world="" data-compact={compact} className="absolute origin-top-left will-change-transform" style={{ left: WORLD_ORIGIN, top: WORLD_ORIGIN, transform: `scale(${scale})` }}>
-            <style>{`[data-canvas-world] > [data-inline-text] {
+            <style>{`[data-canvas-world] { --canvas-image-border: ${node.faint}; }
+            [data-canvas-world] > [data-inline-text] {
                 background: ${node.fill};
                 border-color: ${node.stroke};
                 color: ${node.text};

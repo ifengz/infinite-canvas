@@ -58,12 +58,32 @@ func canvasProjectData(
 	return result
 }
 
+func CurrentUserCanvasProjectIDs(ctx context.Context) ([]string, error) {
+	user, ok := UserFromContext(ctx)
+	if !ok || user.ID == "" {
+		return nil, errors.New("请先登录")
+	}
+	return repository.ListUserCanvasProjectIDs(user.ID)
+}
+
 func CurrentUserCanvasProjects(
 	ctx context.Context,
+	projectID string,
 ) ([]json.RawMessage, error) {
 	user, ok := UserFromContext(ctx)
 	if !ok || user.ID == "" {
 		return nil, errors.New("请先登录")
+	}
+
+	if projectID != "" {
+		project, found, err := repository.GetUserCanvasProject(user.ID, projectID)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return []json.RawMessage{}, nil
+		}
+		return canvasProjectData([]model.CanvasProject{project}), nil
 	}
 
 	projects, err := repository.ListUserCanvasProjects(user.ID)

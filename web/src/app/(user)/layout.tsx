@@ -9,7 +9,7 @@ import { UserPageHeader } from "@/components/layout/user-page-header";
 import { fetchUserConfig } from "@/services/api/user-config";
 import { useConfigStore } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { useCanvasStore } from "./canvas/stores/use-canvas-store";
+import { ensureCanvasLibrary, useCanvasStore } from "./canvas/stores/use-canvas-store";
 
 const publicPaths = ["/", "/login", "/tokendance/callback"];
 const AppConfigModal = dynamic(() => import("@/components/layout/app-config-modal").then((module) => module.AppConfigModal), { ssr: false });
@@ -29,6 +29,10 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const isCanvasEditor = /^\/canvas\/[^/]+/.test(pathname);
     const isWorkbench = pathname === "/image" || pathname === "/video" || pathname === "/3d";
     const isProtectedPage = !publicPaths.includes(pathname);
+
+    useEffect(() => {
+        if (signedIn && !isCanvasEditor) void ensureCanvasLibrary();
+    }, [signedIn, isCanvasEditor]);
 
     useEffect(() => {
         if (configOpen) setConfigMounted(true);

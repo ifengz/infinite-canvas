@@ -23,6 +23,18 @@ func ListUserCanvasProjects(userID string) ([]model.CanvasProject, error) {
 	return projects, err
 }
 
+func ListUserCanvasProjectIDs(userID string) ([]string, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	err = db.Model(&model.CanvasProject{}).
+		Where("user_id = ? AND deleted_at = ''", strings.TrimSpace(userID)).
+		Pluck("id", &ids).Error
+	return ids, err
+}
+
 // GetUserCanvasProject 读取单个未删除的画布。
 func GetUserCanvasProject(userID string, id string) (model.CanvasProject, bool, error) {
 	db, err := DB()

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import localforage from "localforage";
 import { nanoid } from "nanoid";
 import { deleteImagePreviews } from "@/services/image-storage";
-import { listCanvasProjects, saveCanvasProject } from "@/services/api/canvas-tasks";
+import { listCanvasProjectIds, listCanvasProjects, saveCanvasProject } from "@/services/api/canvas-tasks";
 import { fetchUserConfig } from "@/services/api/user-config";
 import { useUserStore } from "@/stores/use-user-store";
 import { DEFAULT_CANVAS_BACKGROUND, type CanvasBackgroundMode } from "@/lib/canvas-theme";
@@ -54,7 +54,7 @@ type CanvasStore = {
 
 type CachedProject = { project: CanvasProject; baseUpdatedAt: string; pending?: CanvasProject };
 type Save = CachedProject & { timer?: ReturnType<typeof setTimeout>; draftKey?: string; sending?: boolean; conflict?: boolean; failures: number };
-type Session = { token: string; userId: string; cache: LocalForage; saves: Map<string, Save>; enabled: boolean };
+type Session = { token: string; userId: string; cache: LocalForage; saves: Map<string, Save>; enabled: boolean; loading?: Promise<void>; library?: Promise<void> };
 let session: Session | undefined;
 
 function reportError(id: string, error: string) {
@@ -164,24 +164,120 @@ function sameVersion(remote: CanvasProject | undefined, local: CanvasProject | u
     return remote && local && remote.updatedAt === local.updatedAt && JSON.stringify(remote) === JSON.stringify(local);
 }
 
-async function loadProjects(owner: Session) {
+// 直链新建时只需算出默认名称的序号，同时计入本地尚未同步的项目和冲突草稿。
+export async function canvasProjectCount() {
+    const owner = session;
+    await owner?.loading;
+    if (!owner || owner !== session) return;
+    if (useCanvasStore.getState().hydrated) return useCanvasStore.getState().projects.length;
+    let ids: Set<string>;
+    try {
+        ids = new Set(await listCanvasProjectIds(owner.token));
+    } catch (error) {
+        console.error("Canvas project ID lookup failed", error);
+        if (owner !== session) return;
+        // 沿用完整列表的离线恢复和错误提示，断网时仍能从本地画布新建。
+        await ensureCanvasLibrary();
+        if (owner === session) return useCanvasStore.getState().projects.length;
+        return;
+    }
+    if (owner !== session) return;
+    for (const project of useCanvasStore.getState().projects) ids.add(project.id);
+    return ids.size;
+}
+
+export async function ensureCanvasLibrary(projectId?: string) {
+    const owner = session;
+    if (!owner) return;
+    await owner.loading;
+    const state = useCanvasStore.getState();
+    if (session !== owner || state.hydrated || (projectId && state.openProject(projectId))) return;
+    owner.library ??= loadProjects(owner);
+    await owner.library;
+}
+
+async function loadProjects(owner: Session, editorId?: string) {
     const local = new Map<string, CachedProject>();
-    const readCache = owner.cache.iterate<CachedProject, void>((entry, key) => {
+    // 补读期间保存可能完成或换键，只排除本页已接管的草稿，保留其他标签页的新草稿。
+    const startingIds = new Set(owner.saves.keys());
+    const knownDrafts = new Set(Array.from(owner.saves.values(), (save) => save.draftKey));
+    const remember = (entry: CachedProject | null, key: string) => {
+        if (knownDrafts.has(key)) return;
         if (entry?.project?.id && Array.isArray(entry.project.nodes)) local.set(key, entry);
-    });
-    const [cached, config, remote] = await Promise.allSettled([readCache, fetchUserConfig(owner.token, "startup"), listCanvasProjects(owner.token)]);
+    };
+    // 直链只读当前画布和待同步的草稿，其他画布在进入项目列表时再读取。
+    const readCache = async () => {
+        if (!editorId) return owner.cache.iterate<CachedProject, void>(remember);
+        const keys = (await owner.cache.keys()).filter((key) => key === editorId || key.startsWith("draft:"));
+        const entries = await Promise.allSettled(keys.map((key) => owner.cache.getItem<CachedProject>(key)));
+        entries.forEach((entry, index) => {
+            if (entry.status === "fulfilled") remember(entry.value, keys[index]);
+        });
+        const failure = entries.find((entry) => entry.status === "rejected");
+        if (failure) throw failure.reason;
+    };
+    const [cached, config, remote] = await Promise.allSettled([readCache(), fetchUserConfig(owner.token, "startup"), listCanvasProjects(owner.token, editorId)]);
     if (session !== owner) return;
-    owner.enabled = config.status === "fulfilled" && config.value.syncCapabilities?.userData === true;
-    const online = remote.status === "fulfilled" && Array.isArray(remote.value);
+    if (config.status === "fulfilled") owner.enabled = config.value.syncCapabilities?.userData === true;
+    const deleted = (id: string) => startingIds.has(id) && !owner.saves.has(id);
+    const data = remote.status === "fulfilled" && Array.isArray(remote.value) ? remote.value.filter((item) => !deleted(item.id)) : undefined;
+    for (const [key, entry] of local) if (deleted(entry.project.id)) local.delete(key);
+    const errors: Record<string, string> = { ...useCanvasStore.getState().errors };
+    delete errors.load;
+    delete errors.cache;
+    if (!data || config.status === "rejected") errors.load = "画布同步连接失败，请检查网络后刷新";
+    if (cached.status === "rejected") {
+        console.error("Canvas cache read failed", cached.reason);
+        errors.cache = "画布缓存读取失败";
+    }
+    const pending = new Map<string, Map<string, CachedProject>>();
+    if (editorId) {
+        for (const [key, entry] of local) {
+            const id = entry.project.id;
+            if (id === editorId || data?.some((item) => item.id === id)) continue;
+            const drafts = pending.get(id) ?? new Map<string, CachedProject>();
+            drafts.set(key, entry);
+            pending.set(id, drafts);
+            local.delete(key);
+        }
+    }
+    mergeProjects(owner, local, data, !editorId, errors);
+    // 其他项目的草稿也要恢复和重试，但不让它们的网络请求阻塞当前画布。
+    for (const [id, drafts] of pending) {
+        if (session !== owner) return;
+        try {
+            const projects = await listCanvasProjects(owner.token, id);
+            if (!Array.isArray(projects)) throw new Error("画布草稿版本响应无效");
+            if (session === owner) mergeProjects(owner, drafts, projects, false, useCanvasStore.getState().errors);
+        } catch (error) {
+            console.error("Canvas draft lookup failed", error);
+            if (session === owner) return loadProjects(owner);
+            return;
+        }
+    }
+}
+
+function mergeProjects(owner: Session, local: Map<string, CachedProject>, remote: CanvasProject[] | undefined, hydrated: boolean, errors: Record<string, string>) {
+    const online = remote !== undefined;
     const projects = new Map<string, CanvasProject>();
     if (online) {
-        for (const project of remote.value) projects.set(project.id, project);
+        for (const project of remote) projects.set(project.id, project);
     } else {
         for (const [key, entry] of local) if (key === entry.project.id) projects.set(key, entry.project);
+    }
+    // 补齐列表期间，当前编辑器可能已经保存了新版本。保留它的内存内容及原保存队列。
+    const active = useCanvasStore.getState().projects;
+    const handled = new Set<string>();
+    for (const project of active) {
+        projects.set(project.id, project);
+        handled.add(project.id);
+        const key = owner.saves.get(project.id)?.draftKey;
+        if (key) handled.add(key);
     }
     for (const [key, entry] of local) {
         const { project, baseUpdatedAt } = entry;
         if (project.updatedAt === baseUpdatedAt) continue;
+        if (handled.has(key)) continue;
         const current = projects.get(project.id);
         const base = current?.updatedAt ?? "";
         if (online && sameVersion(current, project)) {
@@ -206,13 +302,7 @@ async function loadProjects(owner: Session) {
         const cachedProject = local.get(project.id);
         if (!cachedProject || (cachedProject.baseUpdatedAt === cachedProject.project.updatedAt && cachedProject.baseUpdatedAt !== project.updatedAt)) cacheProject(owner, save);
     }
-    const errors: Record<string, string> = {};
-    if (!online || config.status === "rejected") errors.load = "画布同步连接失败，请检查网络后刷新";
-    if (cached.status === "rejected") {
-        console.error("Canvas cache read failed", cached.reason);
-        errors.cache = "画布缓存读取失败";
-    }
-    useCanvasStore.setState({ hydrated: true, projects: [...projects.values()].sort((first, second) => Date.parse(second.updatedAt) - Date.parse(first.updatedAt)), errors });
+    useCanvasStore.setState({ hydrated, projects: [...projects.values()].sort((first, second) => Date.parse(second.updatedAt) - Date.parse(first.updatedAt)), errors });
 }
 
 export const useCanvasStore = create<CanvasStore>((set, get) => {
@@ -315,7 +405,8 @@ function switchAccount() {
     if (!user || !token || isLoading) return;
     const cache = localforage.createInstance({ name: `infinite-canvas:projects:${user.id}`, storeName: "projects" });
     session = { token, userId: user.id, cache, saves: new Map(), enabled: false };
-    void loadProjects(session);
+    const editorId = typeof window !== "undefined" && window.location?.pathname.match(/^\/canvas\/([A-Za-z0-9_-]+)\/?$/)?.[1];
+    session.loading = loadProjects(session, editorId || undefined);
 }
 
 if (typeof window !== "undefined") {

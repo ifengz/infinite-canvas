@@ -10,7 +10,7 @@ let remote = [];
 let loseResponse = false;
 
 mock.module("@/stores/use-user-store", () => ({ useUserStore: user }));
-mock.module("@/lib/localforage-storage", () => ({ localForageStorage: { getItem: async () => null } }));
+mock.module("@/lib/localforage-storage", () => ({ localForageStorage: { getItem: async () => null, setItem: async () => {} } }));
 mock.module("@/stores/use-agent-skill-store", () => ({ loadLocalAgentSkills: async () => [], useAgentSkillStore: createStore(() => ({ loadSkills: async () => {}, userSkills: [], systemSkills: [] })) }));
 mock.module("./use-canvas-ui-store", () => ({ useCanvasUiStore: createStore(() => ({})) }));
 // 保留 user-config 的真实导出，避免同进程内的模型选择测试读到残缺模块。
@@ -25,13 +25,18 @@ mock.module("localforage", () => ({ default: { createInstance: ({ storeName }) =
     if (storeName !== "projects") files.set(storeName, entries);
     return {
         keys: async () => [...entries.keys()],
+        getItem: async (key) => {
+            if (key === "draft:unreadable") throw new Error("cache read failed");
+            return structuredClone(entries.get(key) ?? null);
+        },
         iterate: async (visit) => entries.forEach((entry, key) => visit(structuredClone(entry), key)),
         setItem: async (key, entry) => entries.set(key, structuredClone(entry)),
         removeItem: async (key) => entries.delete(key),
     };
 } } }));
 mock.module("@/services/api/canvas-tasks", () => ({
-    listCanvasProjects: async () => structuredClone(remote),
+    listCanvasProjectIds: async () => remote.map((item) => item.id),
+    listCanvasProjects: async (_token, id) => structuredClone(id ? remote.filter((item) => item.id === id) : remote),
     saveCanvasProject: async (_token, project, base) => {
         writes.push([project.title, base]);
         const current = remote.find((item) => item.id === project.id);
@@ -48,7 +53,7 @@ mock.module("@/services/api/canvas-tasks", () => ({
 const { localFileKey } = await import("@/services/image-storage");
 const { useAssetStore } = await import("@/stores/use-asset-store");
 globalThis.window = {};
-const { useCanvasStore } = await import("./use-canvas-store");
+const { useCanvasStore, ensureCanvasLibrary, canvasProjectCount } = await import("./use-canvas-store");
 delete globalThis.window;
 afterAll(() => {
     axios.defaults.adapter = adapter;
@@ -69,6 +74,98 @@ async function reload() {
         });
     });
 }
+
+test("direct opening recovers conflicts and expanding the library preserves newer edits", async () => {
+    const other = { ...original, id: "other" };
+    remote = [original, other];
+    cache.set("draft:copy", { project: { ...original, title: "unsent" }, baseUpdatedAt: "older" });
+    globalThis.window = { location: { pathname: "/canvas/canvas" } };
+    try {
+        user.setState({ user: { id: "active" }, token: "session" });
+        await Promise.resolve();
+        await ensureCanvasLibrary(original.id);
+        expect(await canvasProjectCount()).toBe(3);
+        expect(state().hydrated).toBe(false);
+        expect(state().openProject(other.id)).toBeNull();
+        expect(state().openProject("copy").title).toBe("unsent（冲突草稿）");
+        state().renameProject(original.id, "live");
+        cache.set("draft:tab", { project: { ...original, title: "other tab" }, baseUpdatedAt: "older" });
+        await Promise.all([ensureCanvasLibrary(), ensureCanvasLibrary()]);
+        expect(state().hydrated).toBe(true);
+        expect(state().openProject(original.id).title).toBe("live");
+        expect(state().openProject(other.id)).toEqual(other);
+        expect(state().openProject("tab").title).toBe("other tab（冲突草稿）");
+        expect(state().projects).toHaveLength(4);
+    } finally {
+        user.setState({ user: null, token: "" });
+        delete globalThis.window;
+        cache.clear();
+    }
+});
+
+test("an unreadable cache entry does not hide another unsent edit on direct open", async () => {
+    cache.clear();
+    remote = [original];
+    cache.set("draft:unreadable", {});
+    cache.set("draft:valid", { project: { ...original, title: "local edit", updatedAt: "2026-01-03T00:00:00.000Z" }, baseUpdatedAt: original.updatedAt });
+    globalThis.window = { location: { pathname: "/canvas/canvas" } };
+    try {
+        user.setState({ user: { id: "active" }, token: "session" });
+        await Promise.resolve();
+        await ensureCanvasLibrary(original.id);
+        expect(state().errors.cache).toBeTruthy();
+        expect(state().openProject(original.id).title).toBe("local edit");
+    } finally {
+        user.setState({ user: null, token: "" });
+        delete globalThis.window;
+        cache.clear();
+    }
+});
+
+test("asset removal keeps the file when draft references could not be read", async () => {
+    remote = [original];
+    await reload();
+    const key = localFileKey("image", "active");
+    const images = files.get("image_files");
+    images.set(key, true);
+    const callbacks = [];
+    globalThis.window = { setTimeout: (run) => callbacks.push(run) };
+    try {
+        useCanvasStore.setState({ errors: { cache: "cache read failed" } });
+        useAssetStore.setState({ assets: [{ id: "asset", kind: "image", data: { storageKey: key } }] });
+        useAssetStore.getState().removeAsset("asset");
+        await callbacks[0]();
+        expect(useAssetStore.getState().assets).toHaveLength(0);
+        expect(images.has(key)).toBe(true);
+    } finally {
+        images.delete(key);
+        delete globalThis.window;
+    }
+});
+
+test("removing a cloud asset issues one delete per file", async () => {
+    await reload();
+    const callbacks = [];
+    const requests = [];
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+        requests.push([options.method, url]);
+        return Response.json({ code: 0 });
+    };
+    globalThis.window = { setTimeout: (run) => callbacks.push(run) };
+    try {
+        for (const kind of ["image", "video"]) {
+            useAssetStore.setState({ assets: [{ id: kind, kind, data: { storageKey: "server:" + kind } }] });
+            useAssetStore.getState().removeAsset(kind);
+            await callbacks[0]();
+            callbacks.length = 0;
+        }
+        expect(requests).toEqual([["DELETE", "/api/v1/files/image"], ["DELETE", "/api/v1/files/video"]]);
+    } finally {
+        globalThis.fetch = fetch;
+        delete globalThis.window;
+    }
+});
 
 test("a remote edit keeps the unsent draft as a separate project across reloads", async () => {
     remote = [original];

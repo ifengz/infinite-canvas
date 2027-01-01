@@ -49,4 +49,12 @@ func TestCanvasProjectVersion(t *testing.T) {
 	save("", repository.ErrCanvasConflict)
 	project.UserID = "other"
 	save("", nil)
+	ids, err := repository.ListUserCanvasProjectIDs("owner")
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("deleted or foreign canvas listed: %v, %v", ids, err)
+	}
+	ids, err = repository.ListUserCanvasProjectIDs("other")
+	if err != nil || len(ids) != 1 || ids[0] != project.ID {
+		t.Fatalf("missing own canvas: %v, %v", ids, err)
+	}
 }

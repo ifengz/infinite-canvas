@@ -2,8 +2,14 @@ import type { CanvasProject } from "@/app/(user)/canvas/stores/use-canvas-store"
 import { apiGet, apiPost } from "@/services/api/request";
 import { useUserStore } from "@/stores/use-user-store";
 
-export async function listCanvasProjects(token: string) {
-    return apiGet<CanvasProject[]>("/api/v1/canvas/projects", undefined, token);
+export async function listCanvasProjects(token: string, id?: string) {
+    return apiGet<CanvasProject[]>("/api/v1/canvas/projects", id ? { id } : undefined, token);
+}
+
+export async function listCanvasProjectIds(token: string) {
+    const ids = await apiGet<string[]>("/api/v1/canvas/projects", { idsOnly: 1 }, token);
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string" && id)) throw new Error("画布项目编号响应无效");
+    return ids;
 }
 
 export async function saveCanvasProject(

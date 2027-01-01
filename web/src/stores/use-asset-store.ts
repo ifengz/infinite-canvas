@@ -49,6 +49,15 @@ let syncTimer: number | null = null;
 
 type AssetSnapshot = { assets: Asset[] };
 
+// 直链可能只加载了当前项目。画布或本地草稿引用缺失时保留文件。
+async function canvasProjectsForCleanup(ownerToken?: string) {
+    if (!ownerToken || ownerToken !== useUserStore.getState().token) return;
+    const { useCanvasStore, ensureCanvasLibrary } = await import("@/app/(user)/canvas/stores/use-canvas-store");
+    await ensureCanvasLibrary();
+    const { hydrated, errors, projects } = useCanvasStore.getState();
+    if (ownerToken === useUserStore.getState().token && hydrated && !errors.load && !errors.cache) return projects;
+}
+
 async function resolveStoredAsset(asset: Asset): Promise<Asset> {
     if (asset.kind === "video" && asset.data.storageKey) return { ...asset, data: { ...asset.data, url: await resolveMediaUrl(asset.data.storageKey, asset.data.url) } };
     if (asset.kind === "audio" && asset.data.storageKey) return { ...asset, data: { ...asset.data, url: await resolveMediaUrl(asset.data.storageKey, asset.data.url) } };
@@ -105,17 +114,9 @@ export const useAssetStore = create<AssetStore>()(
 
                     if (deletedAsset && deletedAsset.kind !== "text" && deletedAsset.data.storageKey) {
                         const key = deletedAsset.data.storageKey;
+                        const ownerToken = useUserStore.getState().token;
                         window.setTimeout(async () => {
-                            const { useCanvasStore } = await import("@/app/(user)/canvas/stores/use-canvas-store");
                             const usedKeys = new Set<string>();
-                            // 收集其余资产的 storageKey
-                            assets.forEach((a) => {
-                                if (a.kind !== "text" && a.data.storageKey) usedKeys.add(a.data.storageKey);
-                            });
-                            // 收集画布中引用的 storageKey
-                            const projects = useCanvasStore.getState().projects;
-                            collectImageStorageKeys(projects, usedKeys);
-                            collectMediaStorageKeys(projects, usedKeys);
 
                             // 收集本地/云端生图历史与视频历史中的 storageKey，避免生成结果卡片失效
                             try {
@@ -137,6 +138,7 @@ export const useAssetStore = create<AssetStore>()(
                                 });
                             } catch (e) {
                                 console.error("Error iterating image_generation_logs", e);
+                                return;
                             }
 
                             try {
@@ -151,18 +153,22 @@ export const useAssetStore = create<AssetStore>()(
                                 });
                             } catch (e) {
                                 console.error("Error iterating video_generation_logs", e);
+                                return;
                             }
 
-                            // 若全站没有其他地方再引用此 storageKey，则执行真正的物理删除
-                            if (!usedKeys.has(key)) {
-                                if (key.startsWith("image:") || key.startsWith("server:")) {
-                                    const { deleteStoredImages } = await import("@/services/image-storage");
-                                    await deleteStoredImages([key]);
-                                }
-                                if (key.startsWith("file:") || key.startsWith("video:") || key.startsWith("server:")) {
-                                    const { deleteStoredMedia } = await import("@/services/file-storage");
-                                    await deleteStoredMedia([key]);
-                                }
+                            if (usedKeys.has(key)) return;
+                            const projects = await canvasProjectsForCleanup(ownerToken);
+                            if (!projects || get().assets.some((a) => a.kind !== "text" && a.data.storageKey === key)) return;
+                            collectImageStorageKeys(projects, usedKeys);
+                            collectMediaStorageKeys(projects, usedKeys);
+                            if (usedKeys.has(key)) return;
+                            const serverFile = key.startsWith("server:");
+                            if (key.startsWith("image:") || (serverFile && deletedAsset.kind === "image")) {
+                                const { deleteStoredImages } = await import("@/services/image-storage");
+                                await deleteStoredImages([key], ownerToken);
+                            } else if (key.startsWith("file:") || key.startsWith("video:") || serverFile) {
+                                const { deleteStoredMedia } = await import("@/services/file-storage");
+                                if (ownerToken === useUserStore.getState().token) await deleteStoredMedia([key]);
                             }
                         }, 0);
                     }
@@ -206,8 +212,7 @@ export const useAssetStore = create<AssetStore>()(
             cleanupImages: (extra, storageKeys, ownerToken = useUserStore.getState().token) => {
                 if (!storageKeys?.size) return;
                 window.setTimeout(async () => {
-                    const { useCanvasStore } = await import("@/app/(user)/canvas/stores/use-canvas-store");
-                    if (!ownerToken || ownerToken !== useUserStore.getState().token || !useCanvasStore.getState().hydrated) return;
+                    if (!ownerToken || ownerToken !== useUserStore.getState().token) return;
                     const { loadLocalAgentSkills, useAgentSkillStore } = await import("@/stores/use-agent-skill-store");
                     const logKeys: string[] = [];
                     try {
@@ -242,7 +247,9 @@ export const useAssetStore = create<AssetStore>()(
                         await useAgentSkillStore.getState().loadSkills();
                         const skillStore = useAgentSkillStore.getState();
                         const localSkills = useUserStore.getState().token ? await loadLocalAgentSkills() : [];
-                        await cleanupUnusedImages({ assets: get().assets, projects: useCanvasStore.getState().projects, skills: [...skillStore.systemSkills, ...skillStore.userSkills, ...localSkills], extra, logKeys }, storageKeys, ownerToken);
+                        const projects = await canvasProjectsForCleanup(ownerToken);
+                        if (!projects) return;
+                        await cleanupUnusedImages({ assets: get().assets, projects, skills: [...skillStore.systemSkills, ...skillStore.userSkills, ...localSkills], extra, logKeys }, storageKeys, ownerToken);
                     } catch (error) {
                         console.error("Error gathering Skill keys in cleanupImages", error);
                     }

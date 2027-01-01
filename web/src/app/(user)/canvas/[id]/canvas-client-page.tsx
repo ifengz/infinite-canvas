@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
@@ -96,7 +96,7 @@ import { CanvasHistoryModal } from "../components/canvas-history-modal";
 import { CanvasDeleteProjectsDialog } from "../components/canvas-delete-projects-dialog";
 import { CANVAS_ASSET_DRAG_TYPE, CanvasSidePanel } from "../components/canvas-side-panel";
 import { currentRetry } from "../utils/canvas-works";
-import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, useCanvasStore, type CanvasProject } from "../stores/use-canvas-store";
+import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, canvasProjectCount, ensureCanvasLibrary, useCanvasStore, type CanvasProject } from "../stores/use-canvas-store";
 import { useCanvasStageStore } from "../stores/use-canvas-stage-store";
 import { usePixelEditorStore, type PixelEditorImage } from "../stores/use-pixel-editor-store";
 import { useCanvasChatStore } from "../stores/use-canvas-chat-store";
@@ -485,10 +485,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         dropCache?: { source: CanvasNodeData[]; candidates: CanvasNodeData[]; movedIds: Set<string> };
         initialSelectedNodes: { id: string; x: number; y: number }[];
         clickedGroupId: string | null;
+        toolbarNodeId: string | null;
     }>({
         isDraggingNode: false,
         hasMoved: false,
         clickedGroupId: null,
+        toolbarNodeId: null,
         startX: 0,
         startY: 0,
         initialSelectedNodes: [],
@@ -507,7 +509,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const addAsset = useAssetStore((state) => state.addAsset);
     const cleanupAssetImages = useAssetStore((state) => state.cleanupImages);
-    const hydrated = useCanvasStore((state) => state.hydrated);
+    const hydrated = useCanvasStore((state) => state.hydrated || state.projects.some((item) => item.id === projectId));
+    useEffect(() => {
+        if (!hydrated) void ensureCanvasLibrary(projectId);
+    }, [projectId, hydrated]);
     const createProject = useCanvasStore((state) => state.createProject);
     const openProject = useCanvasStore((state) => state.openProject);
     const updateProject = useCanvasStore((state) => state.updateProject);
@@ -2140,10 +2145,22 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         applyHistory(next);
     }, [applyHistory, commitHistory]);
 
-    const createAndOpenProject = useCallback(() => {
-        const id = createProject(`无限画布 ${useCanvasStore.getState().projects.length + 1}`);
-        router.push(`/canvas/${id}`);
-    }, [createProject, router]);
+    const creatingProject = useRef(false);
+    useEffect(() => () => { creatingProject.current = false; }, []);
+    const createAndOpenProject = useCallback(async () => {
+        if (creatingProject.current) return;
+        creatingProject.current = true;
+        try {
+            const count = await canvasProjectCount();
+            if (count === undefined || !creatingProject.current || !openProject(projectId)) return;
+            const id = createProject(`无限画布 ${count + 1}`);
+            router.push(`/canvas/${id}`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "新建画布失败");
+        } finally {
+            creatingProject.current = false;
+        }
+    }, [createProject, message, openProject, projectId, router]);
 
     const deleteCurrentProject = useCallback(() => {
         useCanvasUiStore.getState().setDeleteProjectIds([projectId]);
@@ -2196,12 +2213,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const handleNodeMouseDown = useCallback((event: ReactMouseEvent, nodeId: string) => {
         if (event.button !== 0) return;
         event.stopPropagation();
-        setAgentReferenceNodeClick((current) => ({ nodeId, version: current.version + 1 }));
         setContextMenu(null);
         useCanvasStageStore.getState().setHoveredNodeId(null);
-        setToolbarNodeId(null);
         setSelectedConnectionId(null);
-        if (nodesRef.current.find((node) => node.id === nodeId)?.type === CanvasNodeType.Group) setDialogNodeId(null);
+        const clickedGroup = nodesRef.current.find((node) => node.id === nodeId)?.type === CanvasNodeType.Group;
+        if (clickedGroup) setDialogNodeId(null);
 
         const currentSelected = selectedNodeIdsRef.current;
         const currentNodes = nodesRef.current;
@@ -2219,7 +2235,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         }
 
         if (event.shiftKey || event.metaKey || event.ctrlKey || !currentSelected.has(nodeId)) setSelectedNodeIds(nextSelected);
-        setToolbarNodeId(nextSelected.size === 1 && nextSelected.has(nodeId) ? nodeId : null);
+        setAgentReferenceNodeClick((current) => ({ nodeId, version: current.version + 1 }));
         const dragIds = new Set(nextSelected);
         currentNodes.forEach((node) => {
             if (!nextSelected.has(node.id)) return;
@@ -2233,14 +2249,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         dragRef.current = {
             isDraggingNode: true,
             hasMoved: false,
-            clickedGroupId: currentNodes.find((node) => node.id === nodeId)?.type === CanvasNodeType.Group ? nodeId : null,
+            clickedGroupId: clickedGroup ? nodeId : null,
+            toolbarNodeId: nextSelected.size === 1 && nextSelected.has(nodeId) ? nodeId : null,
             startX: event.clientX,
             startY: event.clientY,
             initialSelectedNodes: currentNodes.filter((node) => dragIds.has(node.id)).map((node) => ({ id: node.id, x: node.position.x, y: node.position.y })),
         };
-        historyPausedRef.current = true;
-        nodeDraggingRef.current = true;
-        useCanvasStageStore.setState({ draggingNode: true });
     }, []);
 
     const finishNodeDrag = useCallback((clientX?: number, clientY?: number, altKey = false) => {
@@ -2253,8 +2267,23 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             return;
         }
 
-        const wasClick = !dragRef.current.hasMoved && dragRef.current.initialSelectedNodes.length === 1;
-        const clickedNodeId = dragRef.current.clickedGroupId || dragRef.current.initialSelectedNodes[0]?.id;
+        // 先显示选中状态，松手后再一起挂载工具栏和面板，避免分两次测量布局。
+        const toolbarId = dragRef.current.toolbarNodeId;
+        startTransition(() => setToolbarNodeId(toolbarId));
+        if (!dragRef.current.hasMoved) {
+            const drag = dragRef.current;
+            drag.isDraggingNode = false;
+            const clickedId = drag.clickedGroupId ?? drag.initialSelectedNodes[0]?.id;
+            const clicked = drag.initialSelectedNodes.length === 1 ? nodesRef.current.find((node) => node.id === clickedId) : undefined;
+            drag.initialSelectedNodes = [];
+            if (clicked?.type === CanvasNodeType.Group) setDialogNodeId(null);
+            else if (clicked?.type === CanvasNodeType.Text) setDialogNodeId((current) => current === clicked.id ? current : null);
+            else if (clicked) {
+                const collapsed = clicked.metadata?.layers?.length && !clicked.metadata.pixelEditComposite && clicked.metadata.layerPanelCollapsed;
+                startTransition(() => setDialogNodeId(collapsed ? null : clicked.id));
+            }
+            return;
+        }
         const currentViewport = useCanvasStageStore.getState().viewport;
         const rawOffset = {
             x: clientX == null ? 0 : (clientX - dragRef.current.startX) / currentViewport.k,
@@ -2275,7 +2304,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         useCanvasStageStore.setState({ draggingNode: false });
         // 提交位置和清空拖拽位置放进同一次同步渲染，节点不会先跳回原位再落到终点。
         flushSync(() => {
-            if (dragRef.current.hasMoved && !interrupted) {
+            if (!interrupted) {
                 const initialById = new Map(initialPositions.map((item) => [item.id, item]));
                 const movedIds = new Set(initialById.keys());
                 setNodes((prev) => {
@@ -2292,7 +2321,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         return node.metadata?.groupId === groupId ? node : { ...node, metadata: { ...node.metadata, groupId } };
                     });
                 });
-            } else if (dragRef.current.hasMoved) {
+            } else {
                 // 失焦等中断时没有终点坐标，停在最后一次拖到的位置。
                 setNodes((prev) => prev.map((node) => (dragPositions[node.id] ? { ...node, position: dragPositions[node.id] } : node)));
             }
@@ -2301,22 +2330,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
         dragRef.current.isDraggingNode = false;
         dragRef.current.hasMoved = false;
-        dragRef.current.clickedGroupId = null;
         dragRef.current.initialSelectedNodes = [];
         dragRef.current.dropCache = undefined;
         dragRef.current.lastPreview = undefined;
         alignmentContextRef.current = null;
         setDropTargetGroupId(null);
-        if (wasClick && clickedNodeId) {
-            const clickedNode = nodesRef.current.find((node) => node.id === clickedNodeId);
-            if (clickedNode?.type === CanvasNodeType.Group) {
-                setDialogNodeId(null);
-            } else if (clickedNode?.type === CanvasNodeType.Text) {
-                setDialogNodeId((current) => (current === clickedNodeId ? current : null));
-            } else {
-                setDialogNodeId(clickedNode.metadata?.layers?.length && !clickedNode.metadata?.pixelEditComposite && clickedNode.metadata.layerPanelCollapsed ? null : clickedNodeId);
-            }
-        }
     }, []);
 
     const updateConnectionTarget = useCallback(() => {
@@ -2339,6 +2357,9 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 if (!dragRef.current.hasMoved) {
                     if (Math.abs(event.clientX - dragRef.current.startX) <= 3 && Math.abs(event.clientY - dragRef.current.startY) <= 3) return;
                     dragRef.current.hasMoved = true;
+                    historyPausedRef.current = true;
+                    nodeDraggingRef.current = true;
+                    useCanvasStageStore.setState({ draggingNode: true });
                     alignmentContextRef.current = getAlignmentContext(new Set(dragRef.current.initialSelectedNodes.map(node => node.id)));
                 }
                 if (rafRef.current) return;
@@ -2442,8 +2463,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 cancelAnimationFrame(selectionFrameRef.current);
                 updateSelectionBox();
             }
-            selectionBoxRef.current = null;
-            setSelectionBox(null);
+            if (selectionBoxRef.current) setSelectionBox(null);
 
             if (pendingConnectionCreateRef.current) return;
 
@@ -6340,6 +6360,36 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             </CanvasConfigComposer>
         ) : panelNode.type === CanvasNodeType.Director ? null : renderPromptPanel(panelNode);
 
+    const selectedNode = activeNodeId ? nodeById.get(activeNodeId) : undefined;
+    const topBar = useMemo(() => (
+        <CanvasTopBar
+            selectedNode={selectedNode}
+            onConfigChange={handleConfigNodeChange}
+            title={projectTitle || "未命名画布"}
+            titleDraft={titleDraft}
+            isTitleEditing={titleEditing}
+            onTitleDraftChange={setTitleDraft}
+            onStartTitleEditing={startTitleEditing}
+            onFinishTitleEditing={finishTitleEditing}
+            onCancelTitleEditing={() => setTitleEditing(false)}
+            canUndo={historyState.canUndo}
+            canRedo={historyState.canRedo}
+            onHome={() => router.push("/")}
+            onProjects={() => router.push("/canvas")}
+            onCreateProject={createAndOpenProject}
+            onDeleteProject={deleteCurrentProject}
+            onImportImage={uploadFromAssistant}
+            onOpenHistory={() => setHistoryOpen(true)}
+            onUndo={undoCanvas}
+            onRedo={redoCanvas}
+            assistantCollapsed={!agentPanel.open}
+            onExpandAssistant={() => {
+                setAssistantMounted(true);
+                setAgentPanel((current) => ({ ...current, open: true }));
+            }}
+        />
+    ), [selectedNode, handleConfigNodeChange, projectTitle, titleDraft, titleEditing, startTitleEditing, finishTitleEditing, historyState, router, createAndOpenProject, deleteCurrentProject, uploadFromAssistant, undoCanvas, redoCanvas, agentPanel.open]);
+
     if (!projectLoaded) return <CanvasRefreshShell />;
     const renderStageContent = (ids: string[]) => {
         const visibleNodes = ids.map((id) => nodeById.get(id)).filter((node): node is CanvasNodeData => Boolean(node));
@@ -6464,32 +6514,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 onOpenInspiration={openInspiration}
             />
             <section className="relative min-w-0 flex-1 overflow-hidden">
-                <CanvasTopBar
-                    selectedNode={activeNodeId ? nodeById.get(activeNodeId) : undefined}
-                    onConfigChange={handleConfigNodeChange}
-                    title={projectTitle || "未命名画布"}
-                    titleDraft={titleDraft}
-                    isTitleEditing={titleEditing}
-                    onTitleDraftChange={setTitleDraft}
-                    onStartTitleEditing={startTitleEditing}
-                    onFinishTitleEditing={finishTitleEditing}
-                    onCancelTitleEditing={() => setTitleEditing(false)}
-                    canUndo={historyState.canUndo}
-                    canRedo={historyState.canRedo}
-                    onHome={() => router.push("/")}
-                    onProjects={() => router.push("/canvas")}
-                    onCreateProject={createAndOpenProject}
-                    onDeleteProject={deleteCurrentProject}
-                    onImportImage={() => handleUploadRequest()}
-                    onOpenHistory={() => setHistoryOpen(true)}
-                    onUndo={undoCanvas}
-                    onRedo={redoCanvas}
-                    assistantCollapsed={!agentPanel.open}
-                    onExpandAssistant={() => {
-                        setAssistantMounted(true);
-                        setAgentPanel((current) => ({ ...current, open: true }));
-                    }}
-                />
+                {topBar}
 
                 <InfiniteCanvas
                     containerRef={containerRef}

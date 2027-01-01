@@ -110,16 +110,39 @@ function canInlineText(data: CanvasNodeData) {
     if (data.type !== CanvasNodeType.Text || data.metadata?.status || data.metadata?.layers?.length) return false;
     const label = data.metadata?.content || "双击编辑文字";
     const fontSize = data.metadata?.fontSize || 14;
-    return label.length * fontSize + 40 <= data.width && 2 * fontSize + 40 <= data.height && !/[\r\n\t]/.test(label);
+    // 等宽字体的 ASCII 字符按 0.8em 留量，其余文字按全角宽度估计。
+    const width = label.length * fontSize * (/^[ -~]+$/.test(label) ? 0.8 : 1);
+    return width + 40 <= data.width && 2 * fontSize + 40 <= data.height && !/[\r\n\t]/.test(label);
 }
 
-// 空闲短文本在各档缩放下共用同一个元素，交互时才挂载编辑控件和舞台订阅。
+// 独立的短文本和普通图片在交互时才挂载编辑控件和舞台订阅。
 export const CanvasNode = React.memo(function CanvasNode(props: CanvasNodeProps) {
     const { data } = props;
     const [interactive, setInteractive] = useState(false);
-    if (!canInlineText(data) || interactive || props.isSelected || props.isFocusRelated || props.isConnecting ||
-        props.referenceSelectionState || props.showPanel || props.relatedIdsByNodeId.has(data.id) || data.metadata?.groupId) {
+    const meta = data.metadata;
+    // 外链保留同一个 ImageContent，避免悬停反复触发原图、代理重试。
+    const simpleImage = data.type === CanvasNodeType.Image && meta?.content && /^(?:blob:|data:image\/|\/(?!\/))/.test(meta.content) &&
+        (!meta.status || meta.status === "success") &&
+        !meta.isBatchRoot && !meta.batchRootId && !meta.layers?.length && !props.showImageInfo;
+    if ((!simpleImage && !canInlineText(data)) || interactive || props.isSelected || props.isFocusRelated || props.isConnecting ||
+        props.referenceSelectionState || props.showPanel || props.relatedIdsByNodeId.has(data.id) || meta?.groupId) {
         return <InteractiveNode {...props} setInteractive={setInteractive} />;
+    }
+    if (simpleImage) {
+        return (
+            <div
+                data-node-id={data.id}
+                data-idle-title={data.title || "未命名节点"}
+                className="node-element absolute z-10 select-none rounded-3xl border"
+                style={{ left: data.position.x, top: data.position.y, width: data.width, height: data.height, borderColor: "var(--canvas-image-border)" }}
+                onMouseEnter={() => { setInteractive(true); props.onHoverStart(data.id); }}
+                onMouseDown={(event) => props.onMouseDown(event, data.id)}
+                onDoubleClick={(event) => { event.stopPropagation(); props.onViewImage?.(data); }}
+                onContextMenu={(event) => props.onContextMenu(event, data.id)}
+            >
+                <ImageContent node={data} isBatchRoot={false} batchCount={0} batchExpanded={false} batchOpening={false} batchRecovering={false} onResize={props.onResize} />
+            </div>
+        );
     }
     const fontSize = data.metadata?.fontSize || 14;
     return (
@@ -622,8 +645,8 @@ function InteractiveNode({
 
             {!compact && !referenceSelectionState && !isGroup ? (
                 <>
-                    <ConnectionHandleDot side="left" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "target")} />
-                    <ConnectionHandleDot side="right" visible={data.type !== CanvasNodeType.Config && (hovered || isSelected || isConnecting)} onMouseDown={(event) => onConnectStart(event, data.id, "source")} />
+                    <ConnectionHandleDot side="left" nodeWidth={nodeWidth} visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "target")} />
+                    <ConnectionHandleDot side="right" nodeWidth={nodeWidth} visible={data.type !== CanvasNodeType.Config && (hovered || isSelected || isConnecting)} onMouseDown={(event) => onConnectStart(event, data.id, "source")} />
                     {isFocusRelated && data.type === CanvasNodeType.Image && !isConnecting && !compactViewport && <LinkHint right={position.x + nodeWidth} width={viewportSize.width} />}
                 </>
             ) : null}
@@ -1173,24 +1196,26 @@ function LinkHint({ right, width }: { right: number; width: number }) {
     );
 }
 
-function ConnectionHandleDot({ side, visible, onMouseDown }: { side: "left" | "right"; visible: boolean; onMouseDown: (event: React.MouseEvent) => void }) {
+function ConnectionHandleDot({ side, nodeWidth, visible, onMouseDown }: { side: "left" | "right"; nodeWidth: number; visible: boolean; onMouseDown: (event: React.MouseEvent) => void }) {
     return (
         <div
             className={`absolute top-1/2 z-30 -translate-x-1/2 -translate-y-1/2 ${side === "left" ? "left-0" : "left-full"} ${visible ? "pointer-events-auto" : "pointer-events-none"}`}
             onMouseDown={onMouseDown}
         >
-            {visible ? <ConnectionHandleDotContent /> : null}
+            {visible ? <ConnectionHandleDotContent nodeWidth={nodeWidth} /> : null}
         </div>
     );
 }
 
 // 圆点和热区按视口缩放反向放大，画布缩小时仍保持屏幕尺寸可见、可拖。
-function ConnectionHandleDotContent() {
+function ConnectionHandleDotContent({ nodeWidth }: { nodeWidth: number }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const scale = useCanvasStageStore((state) => state.viewport.k);
     const inverse = Math.min(6, 1 / Math.max(0.15, scale));
+    // 两端热区各向内最多占节点宽度的四分之一，给中心单击、拖动留出空间。
+    const width = Math.min(48, nodeWidth / (2 * inverse));
     return (
-        <div className="flex size-12 cursor-crosshair items-center justify-center" style={{ transform: `scale(${inverse})` }}>
+        <div className="flex h-12 cursor-crosshair items-center justify-center" style={{ width, transform: `scale(${inverse})` }}>
             <div className="size-3 rounded-full border-2 transition-all hover:scale-125" style={{ background: theme.node.panel, borderColor: theme.node.muted }} />
         </div>
     );
