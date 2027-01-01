@@ -5,6 +5,13 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 生图设置新增 Amazon / A+ / 高级 A+ 尺寸预设
+
+- 共用 `ImageSettingsPanel`（画布顶栏「生图设置」弹层、生图工作台侧边栏、工作流编辑弹窗）在「画面比例」下新增「Amazon 尺寸」区块，右上角可切换「主图副图 / A+ / 高级 A+」三个分组。
+- 点击预设直接写入精确 `宽x高`（如 `1464x600`、`970x600`），不受「16 倍数对齐」开关影响；选中按钮按当前主题高亮，当前尺寸已属于某分组时打开面板默认停在对应 Tab。
+- 尺寸已对照 Amazon 官方 SP-API 文档核对：普通 A+ 与侧边栏小图 300×175 取自 `a-plus-content-examples`（updatedAt 2026-09-09），高级 A+ 7 项取自 `a-plus-premium-modules`（updatedAt 2026-09-30）；Brand Story 品牌故事背景图属于独立 contentType，不混入高级 A+ 组。主图副图为常用方图/3:4/4:3 预设（官方不限固定宽高比）。
+- 需人工确认：三处入口显示与选中回显正常，顶栏摘要显示所选像素尺寸；实际出图像素依赖模型/渠道能力（部分 `gpt-image` 模型只接受固定档位尺寸；Gemini 系模型只取最近宽高比档位，如 `1464x600`/`970x300` 会归到最接近的 `21:9`）。
+
 ## Agent 面板输入框顶边拖拽调高
 
 - 画布 Agent 面板（`CanvasAssistantComposer`，不含首页 `homeMode` 创作框）和生图工作台 Agent 面板（`image-assistant-panel.tsx`）底部输入卡片顶边新增拖拽热区（悬停显示 `ns-resize` 光标和短横条）。

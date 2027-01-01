@@ -38,6 +38,47 @@ export const imageSizeOptions = aspectOptions.map((item) => ({
     label: item.label,
 }));
 
+const amazonSizeGroups = [
+    {
+        key: "listing",
+        label: "主图副图",
+        items: [
+            { label: "主图标准", size: "2000x2000" },
+            { label: "主图方图", size: "1000x1000" },
+            { label: "竖版主图", size: "1500x2000" },
+            { label: "横版主图", size: "2000x1500" },
+        ],
+    },
+    {
+        key: "aplus",
+        label: "A+",
+        items: [
+            { label: "头部横幅", size: "970x600" },
+            { label: "图文叠加", size: "970x300" },
+            { label: "品牌Logo", size: "600x180" },
+            { label: "侧边主图", size: "300x400" },
+            { label: "边栏小图", size: "300x175" },
+            { label: "三图模块", size: "300x300" },
+            { label: "四图模块", size: "220x200" },
+            { label: "四宫格", size: "135x135" },
+            { label: "对比表", size: "150x300" },
+        ],
+    },
+    {
+        key: "premium",
+        label: "高级 A+",
+        items: [
+            { label: "全宽桌面", size: "1464x600" },
+            { label: "全宽手机", size: "600x450" },
+            { label: "单图文", size: "800x600" },
+            { label: "双图文", size: "650x350" },
+            { label: "四栏图", size: "300x225" },
+            { label: "对比轮播", size: "488x700" },
+            { label: "对比滚动", size: "200x225" },
+        ],
+    },
+];
+
 type ImageSettingsPanelProps = {
     config: AiConfig;
     onConfigChange: (key: "quality" | "size" | "count", value: string) => void;
@@ -54,6 +95,7 @@ type ImageSettingsPanelProps = {
 
 export function ImageSettingsPanel({ config, onConfigChange, onOutputFormatChange, theme, compact = false, showTitle = true, showSize = true, showCount = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5", maxCount = 15, quickCount = 10 }: ImageSettingsPanelProps) {
     const [snapDimensionToStep, setSnapDimensionToStep] = useState(true);
+    const [amazonTab, setAmazonTab] = useState(() => amazonSizeGroups.find((group) => group.items.some((item) => item.size === config.size))?.key || "aplus");
     const quality = config.quality || "auto";
     const outputFormat = useConfigStore((state) => (onOutputFormatChange ? config : state.config).imageOutputFormat || "");
     const count = Math.max(1, Math.min(maxCount, Math.floor(Math.abs(Number(config.count)) || 1)));
@@ -134,6 +176,46 @@ export function ImageSettingsPanel({ config, onConfigChange, onOutputFormatChang
                                         <AspectIcon compact={compact} type={item.icon} width={item.width} height={item.height} />
                                         <span>{compact ? item.value === "auto" ? "自动" : item.value.replace("-", " ").toUpperCase() : item.label}</span>
                                     </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                        <div className={row}>
+                            <div className="flex items-center justify-between gap-3">
+                                <SettingTitle color={theme.node.muted}>Amazon 尺寸</SettingTitle>
+                                <div className="flex items-center gap-1">
+                                    {amazonSizeGroups.map((group) => (
+                                        <button
+                                            key={group.key}
+                                            type="button"
+                                            aria-pressed={amazonTab === group.key}
+                                            className="h-6 cursor-pointer rounded-md px-2 text-xs transition-colors hover:bg-current/10"
+                                            style={amazonTab === group.key ? theme.selectedOption : { color: theme.node.muted }}
+                                            onMouseDown={(event) => event.stopPropagation()}
+                                            onClick={() => setAmazonTab(group.key)}
+                                        >
+                                            {group.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div className={compact ? "grid grid-cols-4 gap-1" : "grid grid-cols-4 gap-2.5"}>
+                                {(amazonSizeGroups.find((group) => group.key === amazonTab) || amazonSizeGroups[0]).items.map((item) => {
+                                    const active = activeSize === item.size;
+                                    return (
+                                        <button
+                                            key={item.size}
+                                            type="button"
+                                            aria-pressed={active}
+                                            title={`${item.label} · ${item.size.replace("x", " × ")}（直接写入精确宽高，不做 16 倍数对齐）`}
+                                            className={compact ? "flex h-12 cursor-pointer flex-col items-center justify-center gap-1 rounded-md bg-current/5 transition-colors hover:bg-current/10" : "flex h-16 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border bg-transparent transition hover:opacity-80"}
+                                            style={compact ? active ? theme.selectedOption : undefined : { borderColor: active ? theme.node.text : theme.node.stroke, color: theme.node.text }}
+                                            onMouseDown={(event) => event.stopPropagation()}
+                                            onClick={() => onConfigChange("size", item.size)}
+                                        >
+                                            <span className={`${compact ? "text-[11px]" : "text-xs"} leading-none opacity-70`}>{item.label}</span>
+                                            <span className="text-xs leading-none tabular-nums">{item.size.replace("x", "×")}</span>
+                                        </button>
                                     );
                                 })}
                             </div>
