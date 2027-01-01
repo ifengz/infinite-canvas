@@ -1430,9 +1430,9 @@ export default function ImagePage() {
                     onAssistantFocusChange={handleAssistantFocusChange}
                     onBrowsePrompts={() => setPicker("prompts")}
                 />
-                <div className={`shrink-0 ${side ? "mt-3 w-[360px]" : "h-[60dvh] w-full max-w-4xl"}`} style={{ perspective: 1200 }}>
+                <div className={`shrink-0 ${side ? "mt-3 w-[360px]" : `mx-auto w-full max-w-4xl ${assistantOpen ? "h-[60dvh]" : ""}`}`} style={{ perspective: 1200 }}>
                 <div data-flip-card className="relative h-full w-full transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none [transform-style:preserve-3d]" style={{ transform: assistantOpen ? "rotateY(180deg)" : "rotateY(0deg)" }}>
-                <section aria-label="图片创作" inert={assistantOpen} style={{ transform: "translateZ(1px)" }} className={`thin-scrollbar absolute inset-0 flex flex-col gap-2 overflow-y-auto rounded-2xl border border-border bg-background p-3 shadow-sm focus-within:border-foreground/30 [backface-visibility:hidden] ${assistantOpen ? "pointer-events-none" : ""}`}>
+                <section aria-label="图片创作" inert={assistantOpen} style={{ transform: "translateZ(1px)" }} className={`thin-scrollbar ${side || assistantOpen ? "absolute inset-0" : "relative max-h-[55dvh]"} flex flex-col gap-2 overflow-y-auto rounded-2xl border border-border bg-background p-3 shadow-sm focus-within:border-foreground/30 [backface-visibility:hidden] ${assistantOpen ? "pointer-events-none" : ""}`}>
                     <div className={`flex shrink-0 flex-wrap items-center gap-1 ${side ? "border-t border-border pt-2" : ""}`}>
                         <Button type="text" title="上传参考图" aria-label="上传参考图" icon={<ImagePlus size={17} />} onClick={() => fileInputRef.current?.click()}>参考图</Button>
                         {shortcuts}
