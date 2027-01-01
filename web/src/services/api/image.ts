@@ -7,7 +7,7 @@ import { compressOversizedImageFormData } from "@/lib/image-upload-compress";
 import { hasTransparentPixels } from "@/app/(user)/canvas/utils/canvas-pixel-geometry";
 import { IMAGE_MASK_EDIT_PROMPT_PREFIX, IMAGE_NATIVE_MASK_EDIT_PROMPT_PREFIX } from "@/lib/image-reference-prompt";
 import { objectId, repairedImageURLs, taskImageURLs } from "@/app/(user)/canvas/utils/canvas-archive-repair";
-import { DESKTOP_LAYERS, isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
+import { DESKTOP_LAYERS, isKIESeedreamLayerDecompositionModel, isNanoBanana3Model } from "@/lib/kie-models";
 import { isMimoChannel, mimoModels } from "@/lib/mimo-tts";
 import { isMiniMaxOfficialBaseUrl, miniMaxImageModels, modelChannelAttributionHeaders, modelChannelDefaultBaseUrls } from "@/lib/model-channel";
 import { dataUrlToGeminiInlineData, geminiActionUrl, geminiDirectHeaders, geminiErrorMessage, isGeminiConfig, normalizeGeminiBaseUrl } from "@/lib/gemini";
@@ -1682,8 +1682,8 @@ async function requestGeminiImageSingle(config: AiConfig, prompt: string, refere
 }
 
 async function createGeminiImageBody(config: AiConfig & LayerDecompositionConfig, prompt: string, references: ReferenceImage[], params: ImageRequestParams) {
-    const image = geminiImageSettings(config.model, config.quality, config.size, params.size);
     const layerDecomposition = Boolean(config.layerDecomposition);
+    const image = geminiImageSettings(config.model, config.quality, config.size, params.size, isNanoBanana3Model(config.model) && !layerDecomposition);
     // 拆层多层同时返回时 4K 容易超时，统一压到 2K
     if (layerDecomposition && image.imageSize !== "1K") image.imageSize = "2K";
     const parts: Array<Record<string, unknown>> = [{ text: withPromptGuard(config, prompt) }];
@@ -1704,30 +1704,42 @@ async function createGeminiImageBody(config: AiConfig & LayerDecompositionConfig
     };
 }
 
-function geminiImageSettings(model: string, quality: string, size: string, resolvedSize?: string) {
-    const aspectRatio = normalizeGeminiImageRatio(size);
+export function geminiImageSettings(model: string, quality: string, size: string, resolvedSize?: string, exactPixel = false): { aspectRatio?: string; imageSize?: string } {
+    const normalizedSize = size.trim().toLowerCase();
+    // Nano Banana 3 原生接口支持 imageSize 直接传宽x高，但不可与 aspectRatio 同传。
+    if (exactPixel && /^\d+x\d+$/.test(normalizedSize)) return { imageSize: normalizedSize };
+    const aspectRatio = normalizeGeminiImageRatio(normalizedSize, model);
     const normalizedQuality = quality.trim().toLowerCase();
-    const preset = `${size} ${resolvedSize || ""}`.toLowerCase();
-    const imageSize = normalizedQuality === "low" ? "1K" : normalizedQuality === "medium" ? "2K" : normalizedQuality === "high" ? "4K" : preset.includes("6272x2688") || preset.includes("3840x2160") || preset.includes("2160x3840") ? "4K" : preset.includes("2048x") || preset.includes("3136x1344") ? "2K" : "";
+    const dims = (resolvedSize || normalizedSize).match(/^(\d+)x(\d+)$/);
+    const longEdge = dims ? Math.max(Number(dims[1]), Number(dims[2])) : 0;
+    const tierBySize = longEdge >= 3500 ? "4K" : longEdge >= 1800 ? "2K" : "";
+    const imageSize = normalizedQuality === "low" ? "1K" : normalizedQuality === "medium" ? "2K" : normalizedQuality === "high" ? "4K" : tierBySize;
     return {
         ...(aspectRatio ? { aspectRatio } : {}),
         ...(!model.toLowerCase().includes("2.5") && imageSize ? { imageSize } : {}),
     };
 }
 
-function normalizeGeminiImageRatio(value: string) {
+function normalizeGeminiImageRatio(value: string, model = "") {
     const normalized = value.trim().toLowerCase();
     const exact: Record<string, string> = {
         "1:1": "1:1", "2048x2048": "1:1", "3:2": "3:2", "2:3": "2:3", "4:3": "4:3", "3:4": "3:4",
-        "16:9": "16:9", "2048x1152": "16:9", "3840x2160": "16:9", "9:16": "9:16", "1152x2048": "9:16", "2160x3840": "9:16",
+        "5:4": "5:4", "4:5": "4:5", "16:9": "16:9", "2048x1152": "16:9", "3840x2160": "16:9", "9:16": "9:16", "1152x2048": "9:16", "2160x3840": "9:16",
         "21:9": "21:9", "3136x1344": "21:9", "6272x2688": "21:9",
     };
     if (exact[normalized]) return exact[normalized];
     if (normalized === "auto") return "";
+    // 4:1/8:1 等极端比例仅部分新模型支持，老模型（如 3-pro / 2.5）传了会 400，按模型白名单加入候选。
+    const extreme = /nano-banana-(2|3)|3[.-]1-flash/.test(model.toLowerCase());
+    const ratios: Array<[string, number]> = [
+        ["1:1", 1], ["3:2", 1.5], ["2:3", 2 / 3], ["4:3", 4 / 3], ["3:4", 3 / 4], ["5:4", 1.25], ["4:5", 0.8], ["16:9", 16 / 9], ["9:16", 9 / 16], ["21:9", 21 / 9],
+        ...(extreme ? ([["4:1", 4], ["1:4", 0.25], ["8:1", 8], ["1:8", 0.125]] as Array<[string, number]>) : []),
+    ];
+    const direct = ratios.find(([label]) => label === normalized);
+    if (direct) return direct[0];
     const dimensions = normalized.match(/^(\d+)x(\d+)$/);
     if (!dimensions) return "1:1";
     const ratio = Number(dimensions[1]) / Number(dimensions[2]);
-    const ratios: Array<[string, number]> = [["1:1", 1], ["3:2", 1.5], ["2:3", 2 / 3], ["4:3", 4 / 3], ["3:4", 3 / 4], ["16:9", 16 / 9], ["9:16", 9 / 16], ["21:9", 21 / 9]];
     return ratios.reduce((best, current) => Math.abs(current[1] - ratio) < Math.abs(best[1] - ratio) ? current : best)[0];
 }
 

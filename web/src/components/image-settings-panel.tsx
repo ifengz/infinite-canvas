@@ -77,6 +77,18 @@ const amazonSizeGroups = [
             { label: "对比滚动", size: "200x225" },
         ],
     },
+    {
+        key: "store",
+        label: "旗舰店",
+        items: [
+            { label: "顶部主图", size: "3000x600" },
+            { label: "品牌Logo", size: "400x400" },
+            { label: "全宽高清", size: "3000x1500" },
+            { label: "中图模块", size: "1500x750" },
+            { label: "大图模块", size: "1500x1500" },
+            { label: "小图模块", size: "750x750" },
+        ],
+    },
 ];
 
 type ImageSettingsPanelProps = {
@@ -182,14 +194,16 @@ export function ImageSettingsPanel({ config, onConfigChange, onOutputFormatChang
                         </div>
                         <div className={row}>
                             <div className="flex items-center justify-between gap-3">
-                                <SettingTitle color={theme.node.muted}>Amazon 尺寸</SettingTitle>
-                                <div className="flex items-center gap-1">
+                                <span title="Nano Banana 3 原生接口按精确像素直出；chat 及其他模式按最接近画幅比例与清晰度档位出图，实际文件像素取决于模型">
+                                    <SettingTitle color={theme.node.muted}>Amazon 尺寸</SettingTitle>
+                                </span>
+                                <div className="flex flex-wrap items-center justify-end gap-1">
                                     {amazonSizeGroups.map((group) => (
                                         <button
                                             key={group.key}
                                             type="button"
                                             aria-pressed={amazonTab === group.key}
-                                            className="h-6 cursor-pointer rounded-md px-2 text-xs transition-colors hover:bg-current/10"
+                                            className="h-6 cursor-pointer rounded-md px-1.5 text-xs transition-colors hover:bg-current/10"
                                             style={amazonTab === group.key ? theme.selectedOption : { color: theme.node.muted }}
                                             onMouseDown={(event) => event.stopPropagation()}
                                             onClick={() => setAmazonTab(group.key)}

@@ -5,12 +5,15 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
-## 生图设置新增 Amazon / A+ / 高级 A+ 尺寸预设
+## 生图设置新增 Amazon / A+ / 高级 A+ / 旗舰店尺寸预设
 
-- 共用 `ImageSettingsPanel`（画布顶栏「生图设置」弹层、生图工作台侧边栏、工作流编辑弹窗）在「画面比例」下新增「Amazon 尺寸」区块，右上角可切换「主图副图 / A+ / 高级 A+」三个分组。
-- 点击预设直接写入精确 `宽x高`（如 `1464x600`、`970x600`），不受「16 倍数对齐」开关影响；选中按钮按当前主题高亮，当前尺寸已属于某分组时打开面板默认停在对应 Tab。
-- 尺寸已对照 Amazon 官方 SP-API 文档核对：普通 A+ 与侧边栏小图 300×175 取自 `a-plus-content-examples`（updatedAt 2026-09-09），高级 A+ 7 项取自 `a-plus-premium-modules`（updatedAt 2026-09-30）；Brand Story 品牌故事背景图属于独立 contentType，不混入高级 A+ 组。主图副图为常用方图/3:4/4:3 预设（官方不限固定宽高比）。
-- 需人工确认：三处入口显示与选中回显正常，顶栏摘要显示所选像素尺寸；实际出图像素依赖模型/渠道能力（部分 `gpt-image` 模型只接受固定档位尺寸；Gemini 系模型只取最近宽高比档位，如 `1464x600`/`970x300` 会归到最接近的 `21:9`）。
+- 共用 `ImageSettingsPanel`（画布顶栏「生图设置」弹层、生图工作台侧边栏、工作流编辑弹窗）在「画面比例」下新增「Amazon 尺寸」区块，右上角可切换「主图副图 / A+ / 高级 A+ / 旗舰店」四个分组（Tab 支持自动换行防窄容器溢出）。
+- 点击预设直接写入精确 `宽x高`（如 `1464x600`、`3000x600`），不受「16 倍数对齐」开关影响；选中按钮按当前主题高亮，当前尺寸已属于某分组时打开面板默认停在对应 Tab。
+- 尺寸已对照 Amazon 官方文档核对：普通 A+ 与侧边栏小图 300×175 取自 SP-API `a-plus-content-examples`（updatedAt 2026-09-09），高级 A+ 7 项取自 `a-plus-premium-modules`（updatedAt 2026-09-30）；Brand Story 品牌故事背景图属于独立 contentType，不混入高级 A+ 组。主图副图为常用方图/3:4/4:3 预设（官方不限固定宽高比）。
+- 旗舰店（Brand Store）6 项取自 Amazon Ads 官方《Stores creative guidelines》（`advertising.amazon.com/resources/ad-specs/stores`）：顶部主图 Hero 3000×600（注意官方安全区：中央 70% 始终可见，左右各最多裁 15%，重要内容勿贴边）、导航品牌 Logo 400×400（区别于普通 A+ Logo 600×180）、全宽高清 3000×1500（图文叠加全宽官方最小值 / 全宽可购物图与全宽视频封面推荐尺寸；普通全宽图块为可变高度官方建议宽 3000px）、中图模块 1500×750（Medium 图块 / 图库全宽 / 全宽可购物图最小值）、大图模块 1500×1500（Large 图块 / 文旁图全宽与大图）、小图模块 750×750（Small 图块 / 文旁图中图与小图）。
+- 出图尺寸规则（已按链路优化）：**Nano Banana 3 走 Gemini 原生协议**（非拆层）且 `size` 为 `宽x高`（含所有 Amazon 预设及手填像素）时，直接发 `generationConfig.imageConfig.imageSize = "宽x高"` 且不传 `aspectRatio`，上游直接输出精确像素文件。**chat 模式及其他 Gemini 比例接口**仍只发 `aspect_ratio` 与 `image_size`，本次补齐比例候选（全模型通用 `5:4`/`4:5`；`4:1`/`1:4`/`8:1`/`1:8` 仅对模型名匹配 `nano-banana-(2|3)|3.1-flash` 的加入候选，避免老模型如 `3-pro`/`2.5` 传 `4:1` 报 400），并修复「质量=自动」时自定义像素不推测 `image_size` 的问题（长边 ≥1800 传 `2K`、≥3500 传 `4K`）。典型映射：chat 模式下 `3000x600` 在 Nano Banana 2/3 落到 `4:1`（老模型无 4:1 才落 `21:9`）、`1464x600` 落 `21:9`；chat 模式最终文件像素仍是模型档位尺寸，若要精确像素文件需用 NB3 原生接口或 `images` 模式支持自定义尺寸的模型。
+- 单元测试：`web/src/services/api/image-size-settings.test.ts` 新增 3 项断言（NB3 精确像素不带 `aspectRatio`、chat 极端比例模型白名单隔离与 2.5 免清晰度档、auto 清晰度长边阈值），与既有 `image-request-question.test.ts` 共 7 项 `bun test` 全部通过。
+- 需人工确认：三处入口显示与选中回显正常，面板「Amazon 尺寸」悬停提示如实说明模式差异；实测 NB3 原生与 chat 模式出图请求体 `imageConfig`/`image_config` 与返回像素符合预期。
 
 ## Agent 面板输入框顶边拖拽调高
 
