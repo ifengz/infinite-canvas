@@ -238,6 +238,13 @@ function sameCenter(node: CanvasNodeData, position: Position) {
     return Math.abs(node.position.x + node.width / 2 - position.x) < 0.5 && Math.abs(node.position.y + node.height / 2 - position.y) < 0.5;
 }
 
+function sameKeysExcept(a: object, b: object, ignore: string) {
+    const ra = a as Record<string, unknown>, rb = b as Record<string, unknown>;
+    const keysA = Object.keys(ra).filter((k) => k !== ignore);
+    if (keysA.length !== Object.keys(rb).filter((k) => k !== ignore).length) return false;
+    return keysA.every((k) => Object.prototype.hasOwnProperty.call(rb, k) && ra[k] === rb[k]);
+}
+
 function createCanvasNode(type: CanvasNodeType, position: Position, metadata?: CanvasNodeMetadata, nodeId?: string): CanvasNodeData {
     const spec = getNodeSpec(type);
     const defaults = type === CanvasNodeType.Image || type === CanvasNodeType.Video ? useCanvasUiStore.getState().generationDefaults[type] : undefined;
@@ -974,6 +981,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         if (!projectLoaded || applyingHistoryRef.current || historyPausedRef.current) return;
         const previous = lastHistoryRef.current;
         if (!previous || (previous.nodes === nodes && previous.connections === connections && previous.backgroundMode === backgroundMode && previous.showImageInfo === showImageInfo)) return;
+        // 图层面板收起标记属于界面状态：只改它时不进撤销栈、不清空重做栈，只同步基准快照引用。
+        if (previous.nodes.length === nodes.length && previous.connections === connections && previous.backgroundMode === backgroundMode && previous.showImageInfo === showImageInfo
+            && previous.nodes.every((p, i) => p === nodes[i] || (sameKeysExcept(p, nodes[i], "metadata") && sameKeysExcept(p.metadata || {}, nodes[i].metadata || {}, "layerPanelCollapsed")))) {
+            lastHistoryRef.current = { ...previous, nodes };
+            return;
+        }
         if (previous.nodes.length !== nodes.length || previous.connections !== connections) {
             commitHistory();
             return;
@@ -2111,6 +2124,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 if (task.source !== "workflow" && root?.metadata?.primaryImageId === node.id) restoredNodes = applyCanvasImageTaskUpdate(restoredNodes, root.id, task, startedAt, size);
             }
         }
+        // 回放撤销/重做不改图层面板当前的收起记忆，避免界面已收起但标记被旧快照改回未收起。
+        const liveLayerCollapsed = new Map(nodesRef.current.map((item) => [item.id, item.metadata?.layerPanelCollapsed]));
+        restoredNodes = restoredNodes.map((node) => {
+            if (!node.metadata?.layers?.length || node.metadata.pixelEditComposite || (node.metadata.layerPanelCollapsed ?? undefined) === (liveLayerCollapsed.get(node.id) ?? undefined)) return node;
+            return { ...node, metadata: { ...node.metadata, layerPanelCollapsed: liveLayerCollapsed.get(node.id) || undefined } };
+        });
         const restoredEntry = { ...entry, nodes: restoredNodes, connections: restoredConnections };
         lastHistoryRef.current = restoredEntry;
         nodesRef.current = restoredNodes;
@@ -2280,7 +2299,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             drag.initialSelectedNodes = [];
             if (clicked?.type === CanvasNodeType.Group) setDialogNodeId(null);
             else if (clicked?.type === CanvasNodeType.Text) setDialogNodeId((current) => current === clicked.id ? current : null);
-            else if (clicked) startTransition(() => setDialogNodeId(clicked.id));
+            else if (clicked) startTransition(() => setDialogNodeId(clicked.metadata?.layers?.length && !clicked.metadata.pixelEditComposite && clicked.metadata.layerPanelCollapsed ? null : clicked.id));
             return;
         }
         const currentViewport = useCanvasStageStore.getState().viewport;
@@ -2935,12 +2954,14 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, title } : node)));
     }, []);
 
-    const toggleLayerPanel = useCallback((nodeId: string) => {
-        // 多选残留 requestedDialogId 时面板实际是关的，只有面板正显示在该节点上才收起。
-        const onlyThisSelected = selectedNodeIdsRef.current.size === 1 && selectedNodeIdsRef.current.has(nodeId);
+    const setLayerPanelOpen = useCallback((nodeId: string, open: boolean) => {
+        setNodes((prev) => prev.map((node) => {
+            if (node.id !== nodeId || !node.metadata?.layers?.length || node.metadata.pixelEditComposite || Boolean(node.metadata.layerPanelCollapsed) === !open) return node;
+            return { ...node, metadata: { ...node.metadata, layerPanelCollapsed: open ? undefined : true } };
+        }));
         setSelectedNodeIds(new Set([nodeId]));
         setSelectedConnectionId(null);
-        setDialogNodeId((current) => (onlyThisSelected && current === nodeId ? null : nodeId));
+        setDialogNodeId(open ? nodeId : null);
     }, []);
 
     const toggleBatchExpanded = useCallback((nodeId: string) => {
@@ -6391,7 +6412,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onMoveLayer={moveLayer}
                     onExtractLayer={extractLayer}
                     onExtractAll={extractAllLayers}
-                    onClose={() => setDialogNodeId(null)}
+                    onClose={() => setLayerPanelOpen(panelNode.id, false)}
                 />
             )
         ) : panelNode.type === CanvasNodeType.Config ? (
@@ -6524,7 +6545,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onContentChange={handleNodeContentChange}
                     onTitleChange={handleNodeTitleChange}
                     onToggleBatch={toggleBatchExpanded}
-                    onToggleLayerPanel={toggleLayerPanel}
+                    onToggleLayerPanel={setLayerPanelOpen}
                     onSetBatchPrimary={setBatchPrimary}
                     onRetry={retryNode}
                     onConvertDraft={canConvertVideoDraft(node) ? convertVideoDraft : undefined}
@@ -6680,7 +6701,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onInfo={(node) => setInfoNodeId(node.id)}
                     onDecreaseFont={(node) => handleFontSizeChange(node.id, Math.max(10, (node.metadata?.fontSize || 14) - 2))}
                     onIncreaseFont={(node) => handleFontSizeChange(node.id, Math.min(32, (node.metadata?.fontSize || 14) + 2))}
-                    onToggleDialog={(node) => setDialogNodeId((current) => (current === node.id ? null : node.id))}
+                    onToggleDialog={(node) => node.metadata?.layers?.length && !node.metadata?.pixelEditComposite ? setLayerPanelOpen(node.id, dialogNodeId !== node.id) : setDialogNodeId((current) => (current === node.id ? null : node.id))}
                     onGenerateImage={generateImageFromTextNode}
                     onUpload={(node) => handleUploadRequest(node.id)}
                     onPixelEdit={(node) => usePixelEditorStore.getState().openIfReady(toEditorImages([node.id]))}
