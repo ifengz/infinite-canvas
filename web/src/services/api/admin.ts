@@ -33,7 +33,7 @@ export type DesktopDashboard = {
     tasks: { items: AdminImageTask[]; total: number };
 };
 
-export type DesktopDetail = { task: AdminImageTask; project?: string; original?: string; inputError?: string; saved?: boolean };
+export type DesktopDetail = { task: AdminImageTask; project?: string; original?: string; inputError?: string; saved?: boolean; layerTitles?: string[] };
 
 const desktopPath = "/api/admin/gemini-desktop";
 

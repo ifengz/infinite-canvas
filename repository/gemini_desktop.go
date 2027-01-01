@@ -49,6 +49,17 @@ func DesktopTasks(q model.Query) (model.CanvasImageTaskList, []model.CanvasImage
 	return list, today, err
 }
 
+// 只取本次启动刚刚中断的任务，历史失败记录留给用户手动处理。
+func InterruptedDesktopTasks(stamp string) ([]model.CanvasImageTask, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var tasks []model.CanvasImageTask
+	err = db.Where("model = ? AND status = ? AND completed_at = ? AND error = ?", model.DesktopLayers, "failed", stamp, "服务重启，任务中断").Order("created_at").Find(&tasks).Error
+	return tasks, err
+}
+
 func RetryDesktopTask(task model.CanvasImageTask) error {
 	db, err := DB()
 	if err != nil {

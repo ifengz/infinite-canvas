@@ -304,9 +304,12 @@ type CanvasImageTaskCreateInput struct {
 
 // 进程启动时把上一个进程留下的在途图片/音频任务置为失败。
 func FailInterruptedCanvasTasks() {
-	if err := repository.FailInterruptedCanvasTasks(now()); err != nil {
+	stamp := now()
+	if err := repository.FailInterruptedCanvasTasks(stamp); err != nil {
 		log.Printf("fail interrupted canvas tasks failed: %v", err)
+		return
 	}
+	resumeInterruptedDesktop(stamp)
 }
 
 // 只有成功插入任务的请求可以启动上游生成。
@@ -532,6 +535,9 @@ func CanvasImageTaskResponse(task model.CanvasImageTask) map[string]any {
 	}
 	if task.Model == DesktopLayers && task.Status == "queued" {
 		result["queuePosition"] = desktopPosition(task.ID)
+	}
+	if task.Model == DesktopLayers && task.Status == "completed" {
+		result["layerTitles"] = desktopTitles(task)
 	}
 	if task.ImageURL != "" {
 		url, urls, sourceURLs, storageKey := archivedImageResult(task)

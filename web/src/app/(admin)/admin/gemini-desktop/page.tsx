@@ -174,7 +174,7 @@ export default function DesktopPage() {
     const columns: ProColumns<AdminImageTask>[] = [
         { title: "任务编号", width: 150, render: (_, row) => <Typography.Text copyable={{ text: row.id }} title={row.id}>{row.id.slice(-12)}</Typography.Text> },
         { title: "用户", width: 130, ellipsis: true, render: (_, row) => row.userDisplayName || row.userId || "-" },
-        { title: "提交时间", width: 170, render: (_, row) => time(row.createdAt) },
+        { title: "最近提交", width: 170, render: (_, row) => time(row.createdAt) },
         { title: "状态与进度", width: 250, render: (_, row) => <div>
             <Flex align="center" gap={6} wrap>
                 <Tag color={statusColors[row.status] || "default"} style={{ marginInlineEnd: 0 }}>{labels[row.status] || row.status}</Tag>
@@ -183,8 +183,8 @@ export default function DesktopPage() {
             {row.status === "processing" && <Progress percent={row.progress} size="small" />}
             {(row.error || (["processing", "queued"].includes(row.status) && row.progressNote)) ? <div className="text-xs">{row.error || row.progressNote}</div> : null}
         </div> },
-        { title: "等待", width: 90, render: (_, row) => duration(row.createdAt, row.startedAt || row.completedAt) },
-        { title: "执行", width: 90, render: (_, row) => duration(row.startedAt, row.completedAt) },
+        { title: "本次等待", width: 90, render: (_, row) => duration(row.createdAt, row.startedAt || row.completedAt) },
+        { title: "本次执行", width: 90, render: (_, row) => duration(row.startedAt, row.completedAt) },
         { title: "操作", width: 170, fixed: "right", render: (_, row) => <Flex gap={4} wrap>
             <Button type="link" size="small" style={{ paddingInline: 4 }} onClick={() => { setDetail(undefined); setSelected(row.id); }}>{row.status === "completed" ? "查看结果" : "详情"}</Button>
             {["queued", "processing"].includes(row.status) && <Button type="link" size="small" danger style={{ paddingInline: 4 }} disabled={saving} onClick={() => act("cancel", row.id)}>取消</Button>}
@@ -192,6 +192,9 @@ export default function DesktopPage() {
         </Flex> },
     ];
     const item = detail?.task;
+    const imageTitles = ["原图", ...(detail?.layerTitles || [])];
+    // 恢复会重新计时，历史任务只能从第一条带时间的阶段记录核对跨度。
+    const firstStage = item?.responseBody?.split(" ", 1)[0];
 
     return <main className="p-3 md:px-6">
         <Flex vertical gap={16}>
@@ -251,17 +254,20 @@ export default function DesktopPage() {
             {detail && item && <Flex vertical gap={14}>
                 <Typography.Text copyable>{item.id}</Typography.Text>
                 <span>{item.userDisplayName} · {labels[item.status]} · {data?.address}</span>
-                <span>画布　{detail.project || item.sourceId}　{detail.saved ? "已保存三层" : "尚未确认保存"}</span>
+                <span>画布　{detail.project || item.sourceId}　{detail.saved ? `已保存 ${item.imageUrls?.length} 层` : "尚未确认保存"}
+                    {!detail.saved && item.status === "completed" && <Button type="link" size="small" onClick={() => setRevision(n => n + 1)}>重新核对</Button>}
+                </span>
                 {item.userId === useUserStore.getState().user?.id && <a href={"/canvas/" + encodeURIComponent(item.sourceId)} target="_blank" rel="noreferrer">打开原画布</a>}
-                <span>提交　{time(item.createdAt)}　开始　{time(item.startedAt)}</span>
-                <span>等待　{duration(item.createdAt, item.startedAt || item.completedAt)}　执行　{duration(item.startedAt, item.completedAt)}　总耗时　{duration(item.createdAt, item.completedAt)}</span>
+                <span>本次提交　{time(item.createdAt)}　开始　{time(item.startedAt)}</span>
+                <span>本次等待　{duration(item.createdAt, item.startedAt || item.completedAt)}　执行　{duration(item.startedAt, item.completedAt)}　合计　{duration(item.createdAt, item.completedAt)}</span>
+                {firstStage && Date.parse(firstStage) < Date.parse(item.createdAt) && <span>首次记录　{time(firstStage)}　含中断耗时　{duration(firstStage, item.completedAt)}</span>}
                 {item.error && <Alert title={item.error} type="error" />}
                 <pre className="whitespace-pre-wrap text-xs leading-6">{item.responseBody || item.progressNote}</pre>
                 {detail.inputError && <Typography.Text type="secondary">{detail.inputError}</Typography.Text>}
                 <div className="grid grid-cols-2 gap-3">
                     {[detail.original, ...(item.imageUrls || [])].map((src, i) => src && <figure key={i}>
-                        <figcaption>{["原图", "背景", "中景", "主体"][i]} {i > 0 && item.width + " × " + item.height} · {Math.round((src.length - src.indexOf(",") - 1) * 0.75 / 1024)} KB</figcaption>
-                        <Image alt={["原图", "背景", "中景", "主体"][i]} width="100%" src={src} style={CANVAS_LAYER_CHECKER} />
+                        <figcaption>{imageTitles[i] || `图层 ${i}`} {i > 0 && item.width + " × " + item.height} · {Math.round((src.length - src.indexOf(",") - 1) * 0.75 / 1024)} KB</figcaption>
+                        <Image alt={imageTitles[i] || `图层 ${i}`} width="100%" src={src} style={CANVAS_LAYER_CHECKER} />
                     </figure>)}
                 </div>
             </Flex>}

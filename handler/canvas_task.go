@@ -96,7 +96,7 @@ func CreateDesktopLayers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	task, err := service.CreateDesktopLayers(user, q.Get("project"), q.Get("node"), q.Get("task"), data)
+	task, err := service.CreateDesktopLayers(user, q.Get("project"), q.Get("node"), q.Get("task"), data, q.Get("retry") == "1")
 	if err != nil {
 		Fail(w, err.Error())
 		return

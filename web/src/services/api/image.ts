@@ -68,6 +68,7 @@ export type CanvasImageTask = {
     url?: string;
     image_url?: string;
     image_urls?: string[];
+    layerTitles?: string[];
     /** 任务接口把已归档的结果换成服务端地址时，按下标带回对应的上游原链接。 */
     source_urls?: string[];
     /** 前端整理后的「上游原链接 → 服务端地址」，画布按它把还指着旧链接的节点换过来。 */
@@ -90,7 +91,7 @@ export type CanvasImageTask = {
 type LayerDecompositionConfig = { layerDecomposition?: boolean };
 
 // layerDecomposition：拆层请求，需保留透明通道并全量保留多图；KIE 拆层模型无需传，按模型识别
-export type CanvasImageTaskOptions = { nodeId?: string; source?: "canvas" | "image-workbench" | "workflow"; sourceId?: string; clientTaskId?: string; feature?: string; signal?: AbortSignal; onServerTask?: () => void; layerDecomposition?: boolean };
+export type CanvasImageTaskOptions = { nodeId?: string; source?: "canvas" | "image-workbench" | "workflow"; sourceId?: string; clientTaskId?: string; feature?: string; signal?: AbortSignal; onServerTask?: () => void; layerDecomposition?: boolean; resumeDesktop?: boolean };
 
 /** 拆层提示词：自后向前返回，首张为补全后的不透明背景板，其余为透明前景层。
  *  按 Nano Banana 3 官方 layer decomposition 指南：强调 full-canvas / pixel-registered /
@@ -1295,6 +1296,7 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
             throw new Error("Gemini Desktop 需要登录并选择一张画布图片拆层");
         }
         const query = new URLSearchParams({ project: options.sourceId, node: options.nodeId, task: options.clientTaskId });
+        if (options.resumeDesktop) query.set("retry", "1");
         const signal = AbortSignal.any([AbortSignal.timeout(45000), ...(options.signal ? [options.signal] : [])]);
         const image = await Promise.race([imageToDataUrl(references[0]), new Promise<never>((_, reject) => {
             signal.addEventListener("abort", () => reject(new Error("读取图片超时或已停止")), { once: true });

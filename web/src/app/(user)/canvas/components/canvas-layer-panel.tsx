@@ -1,8 +1,8 @@
 "use client";
 
-import { memo, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { useParams } from "next/navigation";
-import { ArrowDown, ArrowUp, Eye, EyeOff, ImagePlus, Layers, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, ImagePlus, Layers, Move, RotateCcw, X } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -14,6 +14,7 @@ type CanvasLayerPanelProps = {
     node: CanvasNodeData;
     onVisibilityChange: (nodeId: string, layerId: string, visible: boolean) => void;
     onMoveLayer: (nodeId: string, layerId: string, direction: -1 | 1) => void;
+    onPositionChange?: (nodeId: string, layerId: string, xPercent: number, yPercent: number) => void;
     onExtractLayer: (nodeId: string, layerId: string) => void;
     onExtractAll: (nodeId: string) => void;
     onClose: () => void;
@@ -22,12 +23,43 @@ type CanvasLayerPanelProps = {
 const iconButton = "grid size-7 shrink-0 place-items-center rounded-lg transition hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-25";
 
 /** 图层组被选中时挂在节点下方的面板，图层自上而下排列。回调都带 id，页面可以传稳定引用。 */
-export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onExtractLayer, onExtractAll, onClose }: CanvasLayerPanelProps) {
+export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onPositionChange, onExtractLayer, onExtractAll, onClose }: CanvasLayerPanelProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const projectId = useParams<{ id: string }>().id;
     const layers = node.metadata?.layers || [];
-    // 选中层只是面板里的高亮，放在本地：不写进节点数据，也就不会产生撤销记录
+    // 选择状态只属于面板，移动完成后才写入节点。
     const [activeLayerId, setActiveLayerId] = useState(layers.at(-1)?.id);
+    const active = layers.find(layer => layer.id === activeLayerId);
+    const drag = useRef<{ id: number; image: HTMLImageElement; move: (x: number, y: number, commit: boolean) => void } | null>(null);
+    const frame = useRef(0);
+    const cancelDrag = useCallback(() => {
+        cancelAnimationFrame(frame.current);
+        if (drag.current) drag.current.image.style.translate = "";
+        drag.current = null;
+    }, []);
+    useEffect(() => cancelDrag, [active, node.id, cancelDrag]);
+
+    const startDrag = (event: PointerEvent<HTMLButtonElement>) => {
+        if (!active?.visible || !onPositionChange || event.button !== 0 || !event.isPrimary) return;
+        const { currentTarget, clientX, clientY, pointerId } = event;
+        const image = currentTarget.closest("[data-node-id]")?.querySelector<HTMLImageElement>(`img[data-layer-id="${CSS.escape(active.id)}"]`);
+        if (!image) return;
+        const { width, height } = image.getBoundingClientRect();
+        if (!width || !height) return;
+        currentTarget.setPointerCapture(pointerId);
+        // 用实际显示尺寸换算偏移，拖动只预览，松手后写入一次撤销历史。
+        const move = (x: number, y: number, commit: boolean) => {
+            const dx = (x - clientX) / width * 100;
+            const dy = (y - clientY) / height * 100;
+            if (!commit) {
+                image.style.translate = `${dx}% ${dy}%`;
+                return;
+            }
+            cancelDrag();
+            if (dx || dy) onPositionChange(node.id, active.id, (active.offsetX || 0) + dx, (active.offsetY || 0) + dy);
+        };
+        drag.current = { id: pointerId, image, move };
+    };
 
     return (
         <div
@@ -55,6 +87,7 @@ export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onExtr
                         role="button"
                         tabIndex={0}
                         aria-label={`选中图层 ${layer.title}`}
+                        aria-pressed={layer.id === activeLayerId}
                         className="flex cursor-pointer items-center gap-1.5 rounded-xl border px-2 py-1.5 transition hover:opacity-80"
                         style={{ background: theme.toolbar.activeBg, borderColor: layer.id === activeLayerId ? theme.node.activeStroke : theme.toolbar.border, opacity: layer.visible ? undefined : 0.5 }}
                         onClick={() => setActiveLayerId(layer.id)}
@@ -66,7 +99,7 @@ export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onExtr
                         }}
                     >
                         <LayerThumb projectId={projectId} nodeId={node.id} layer={layer} fill={theme.node.fill} />
-                        <span className="min-w-0 flex-1 truncate text-sm">{layer.title}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm" title={layer.title}>{layer.title}</span>
                         <button type="button" className={iconButton} style={{ color: theme.node.muted }} aria-label="上移一层" title="上移一层" disabled={index === 0} onClick={(event) => { event.stopPropagation(); onMoveLayer(node.id, layer.id, 1); }}>
                             <ArrowUp className="size-3.5" />
                         </button>
@@ -82,7 +115,33 @@ export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onExtr
                     </div>
                 ))}
             </div>
-            <div className="mt-2 flex justify-end gap-2">
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+                {onPositionChange && active && <div className="mr-auto flex items-center gap-2 text-xs">
+                    <button type="button" disabled={!active.visible} title="按住拖动或用方向键微调选中层" className="flex h-8 touch-none cursor-move items-center gap-1.5 hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-40"
+                        onPointerDown={startDrag}
+                        onPointerMove={({ pointerId, clientX, clientY }) => {
+                            if (drag.current?.id !== pointerId) return;
+                            cancelAnimationFrame(frame.current);
+                            frame.current = requestAnimationFrame(() => drag.current?.move(clientX, clientY, false));
+                        }}
+                        onPointerUp={({ pointerId, clientX, clientY }) => {
+                            if (drag.current?.id === pointerId) drag.current.move(clientX, clientY, true);
+                        }}
+                        onLostPointerCapture={cancelDrag}
+                        onKeyDown={(event) => {
+                            if (event.key === "Escape") cancelDrag();
+                            const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+                            if (!delta) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            onPositionChange(node.id, active.id, (active.offsetX || 0) + delta[0] * 100 / (active.naturalWidth || node.width), (active.offsetY || 0) + delta[1] * 100 / (active.naturalHeight || node.height));
+                        }}>
+                        <Move className="size-3.5" />拖动移位
+                    </button>
+                    <button type="button" className="flex h-8 items-center gap-1 hover:opacity-70 disabled:opacity-40" disabled={!active.offsetX && !active.offsetY} onClick={() => onPositionChange(node.id, active.id, 0, 0)}>
+                        <RotateCcw className="size-3.5" />复位
+                    </button>
+                </div>}
                 <button type="button" className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.text }} onClick={() => onExtractAll(node.id)}>
                     <ImagePlus className="size-3.5" />
                     全部展开

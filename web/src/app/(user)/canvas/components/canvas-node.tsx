@@ -21,7 +21,7 @@ import { LayerStackContent } from "./canvas-layer-node-content";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
 import { NODE_DEFAULT_SIZE } from "../constants";
 import { CanvasNodeType, type CanvasNodeData, type Position, type ViewportTransform } from "../types";
-import { clampOverlayCenter, editorOffset, useOverlaySize } from "../utils/canvas-overlay";
+import { canvasDockSpace, clampOverlayCenter, editorMaxHeight, editorOffset, useOverlaySize } from "../utils/canvas-overlay";
 import { alignResize, type CanvasAlignmentContext } from "../utils/canvas-alignment";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
@@ -243,7 +243,19 @@ function InteractiveNode({
     }, () => null);
     const promptPanel = (!data.metadata?.layers?.length || Boolean(data.metadata?.pixelEditComposite)) && data.type !== CanvasNodeType.Config;
     const panelBottom = panelViewport ? panelViewport.y + (position.y + nodeHeight) * panelViewport.k : 0;
-    const panelOffset = promptPanel && panelViewport ? editorOffset(panelBottom, viewportSize) : "0px";
+    const desktopPanel = data.metadata?.model === DESKTOP_LAYERS && Boolean(data.metadata.layers?.length) && !data.metadata.pixelEditComposite;
+    const panelOffset = (promptPanel || desktopPanel) && panelViewport ? editorOffset(panelBottom, viewportSize) : "0px";
+    let panelLeft: string | number = "50%";
+    if (panelViewport && panelSize.width) {
+        const { x, k } = panelViewport;
+        let center = x + (position.x + nodeWidth / 2) * k;
+        if (desktopPanel && panelBottom + panelSize.height > viewportSize.height - canvasDockSpace(viewportSize.width)) {
+            // 下方放不下时贴到较宽的一侧，给图层显隐和排序留出空间。
+            const side = center <= viewportSize.width / 2 ? 1 : -1;
+            center += side * ((nodeWidth * k + panelSize.width) / 2 + 12);
+        }
+        panelLeft = (clampOverlayCenter(center, panelSize.width, viewportSize.width) - x) / k - position.x;
+    }
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title || "");
@@ -655,8 +667,8 @@ function InteractiveNode({
             {!referenceSelectionState && showPanel && !isGroup && panel ? (
                 <div
                     ref={panelRef}
-                    className={"absolute top-full z-[70] -translate-x-1/2 pt-4 " + (data.metadata?.layers?.length ? "w-[420px]" : promptPanel ? "w-max" : "w-[500px]")}
-                    style={{ maxWidth: Math.max(0, viewportSize.width - 24), left: panelViewport && panelSize.width ? (clampOverlayCenter(panelViewport.x + (position.x + nodeWidth / 2) * panelViewport.k, panelSize.width, viewportSize.width) - panelViewport.x) / panelViewport.k - position.x : "50%", transform: panelViewport ? `scale(${1 / panelViewport.k}) translateY(${panelOffset})` : undefined, transformOrigin: "top center" }}
+                    className={"absolute top-full z-[70] -translate-x-1/2 pt-4 " + (desktopPanel ? "w-[320px] overflow-y-auto" : data.metadata?.layers?.length ? "w-[420px]" : promptPanel ? "w-max" : "w-[500px]")}
+                    style={{ maxWidth: Math.max(0, viewportSize.width - 24), maxHeight: desktopPanel ? editorMaxHeight(viewportSize) : undefined, left: panelLeft, transform: panelViewport ? `scale(${1 / panelViewport.k}) translateY(${panelOffset})` : undefined, transformOrigin: "top center" }}
                 >
                     {panel}
                 </div>
@@ -762,7 +774,7 @@ function LoadingContent({ node, theme }: Pick<NodeContentRendererProps, "node" |
 function ErrorContent({ node, theme, onRetry }: Pick<NodeContentRendererProps, "node" | "theme" | "onRetry">) {
     return (
         <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center" style={{ transform: contentScaleTransform(node), transformOrigin: "center" }}>
-            <div className="text-xs leading-5 text-red-300">{node.metadata?.errorDetails || "生成失败"}</div>
+            <div role="alert" className="text-xs leading-5 text-red-300" style={node.metadata?.model === DESKTOP_LAYERS ? { color: theme.node.text } : undefined}>{node.metadata?.errorDetails || "生成失败"}</div>
             <button
                 type="button"
                 className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition hover:scale-[1.02]"

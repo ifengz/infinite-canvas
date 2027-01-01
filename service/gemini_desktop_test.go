@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -19,11 +20,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/tigerowo/infinite-canvas/config"
 	"github.com/tigerowo/infinite-canvas/model"
+	"github.com/tigerowo/infinite-canvas/repository"
 )
 
 func writeTestLayer(t *testing.T, dir string, index, w, h int, transparent bool) {
@@ -72,6 +77,20 @@ func TestDesktopConnErrorClassifies(t *testing.T) {
 	}
 }
 
+func initDesktopState(t *testing.T, task model.CanvasImageTask) desktopState {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	state := desktopState{Binding: desktopBinding(task), Nonce: uuid.NewString()}
+	dir := desktopInput(task.ID) + ".layers"
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
 func TestStreamDesktopReturnsCanceledOnParentCancel(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -87,6 +106,7 @@ func TestStreamDesktopReturnsCanceledOnParentCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() { <-started; cancel() }()
 	task := model.CanvasImageTask{ID: "cancel-me", Status: "queued"}
+	initDesktopState(t, task)
 	if busy, err := streamDesktop(ctx, srv.Client(), srv.URL, &task, "png", image.Config{}, []byte("input")); busy || !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled on parent cancel, got busy=%v err=%v", busy, err)
 	}
@@ -107,9 +127,11 @@ func TestSetDesktopStatusKeepsNewerProbe(t *testing.T) {
 }
 
 func TestDesktopStreamRejectsInvalidResults(t *testing.T) {
+	initDesktopState(t, model.CanvasImageTask{ID: "current"})
 	for _, test := range []struct{ body, want string }{
 		{`{"id":"other","complete":true}`, "不匹配"},
-		{`{"id":"current","complete":true}`, "三个图层"},
+		{`{"id":"current","complete":true}`, "完整图层"},
+		{`{"id":"current","titles":["底图","物体"]}`, "清单"},
 		{`{"id":"current","layer":2,"data":"AQ=="}`, "无效"},
 		{`{"id":"current","layer":1,"data":"AQ=="}{"id":"current","layer":1,"data":"AQ=="}`, "无效"},
 		{`{"id":"current","error":"Windows 已锁屏"}`, "锁屏"},
@@ -134,6 +156,7 @@ func TestDesktopBusyDoesNotSendImage(t *testing.T) {
 	}))
 	defer srv.Close()
 	task := model.CanvasImageTask{ID: "queued", Status: "queued"}
+	initDesktopState(t, task)
 	busy, err := streamDesktop(t.Context(), srv.Client(), srv.URL, &task, "png", image.Config{}, []byte("input"))
 	if err != nil || !busy || task.Status != "queued" || task.StartedAt != "" {
 		t.Fatalf("unexpected dispatch: busy=%t, status=%s, err=%v", busy, task.Status, err)
@@ -144,19 +167,200 @@ func TestDesktopCancelledBeforeLateResult(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	task := model.CanvasImageTask{Status: "cancelled"}
-	if err := finishDesktopLayers(ctx, &task, t.TempDir(), image.Config{}); err != context.Canceled || task.Status != "cancelled" || len(task.ImageURLs) != 0 {
+	if err := finishDesktopLayers(ctx, &task, t.TempDir(), desktopState{}); err != context.Canceled || task.Status != "cancelled" || len(task.ImageURLs) != 0 {
 		t.Fatalf("cancelled task accepted results: %s, %v", task.Status, err)
+	}
+}
+
+func TestDesktopResumeNeverSendsAgain(t *testing.T) {
+	task := model.CanvasImageTask{ID: "resume", UserID: "owner", NodeID: "node", SourceID: "project", RequestBody: "sha256:abc"}
+	state := initDesktopState(t, task)
+	dir := desktopInput(task.ID) + ".layers"
+	challenge := uuid.NewString()
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/permit" {
+			calls++
+			persisted, err := readDesktopState(task)
+			if err != nil || !persisted.Issued || r.Header.Get("X-Desktop-Challenge") != challenge {
+				t.Error("permit issued before durable write")
+			}
+			w.WriteHeader(503) // 确认响应丢失
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("resume") != "1" || q.Get("skip") != "1" || q.Get("topic") != state.Topic || q.Get("nonce") != state.Nonce || r.ContentLength != 0 {
+			t.Error("resubmitted original or lost checkpoint")
+		}
+		fmt.Fprint(w, `{"id":"resume","topic":"https://gemini.google.com/app/different"}`)
+	}))
+	defer srv.Close()
+	defer func() { desktopQueue.active = "" }()
+	if err := state.permit(t.Context(), dir, srv.Client(), srv.URL, challenge); err == nil {
+		t.Fatal("lost acknowledgement accepted")
+	}
+	state, err := readDesktopState(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.permit(t.Context(), dir, srv.Client(), srv.URL, uuid.NewString()); err == nil || calls != 1 {
+		t.Fatal("duplicate permit")
+	}
+	state.Topic = "https://gemini.google.com/app/abc"
+	state.Titles = []string{"底板", "产品"}
+	writeTestLayer(t, dir, 0, 40, 40, false)
+	data, err := os.ReadFile(filepath.Join(dir, "layer-0.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.accept(&task, dir, image.Config{Width: 40, Height: 40}, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.accept(&task, dir, image.Config{}, data); !errors.Is(err, errDesktopDownload) {
+		t.Fatal("duplicate accepted")
+	}
+	if _, err := streamDesktop(t.Context(), srv.Client(), srv.URL, &task, "png", image.Config{}, data); err == nil || !strings.Contains(err.Error(), "会话不匹配") {
+		t.Fatalf("wrong session: %v", err)
+	}
+	task.UserID = "other"
+	if _, err := readDesktopState(task); err == nil {
+		t.Fatal("wrong owner accepted")
+	}
+}
+
+func TestDesktopDownloadAfterDisconnect(t *testing.T) {
+	// repository.DB 只初始化一次，在子进程内使用空库以隔离服务重启。
+	const marker = "CANVAS_DESKTOP_RESUME_TEST"
+	if os.Getenv(marker) != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDesktopDownloadAfterDisconnect$", "-test.timeout=30s")
+		cmd.Env = append(os.Environ(), marker+"=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		return
+	}
+	config.Cfg = config.Config{StorageDriver: "sqlite", DatabaseDSN: ":memory:", AILogDir: t.TempDir()}
+	task := model.CanvasImageTask{ID: "client_image_task_resume", UserID: "test-owner", Source: "canvas", SourceID: "canvas", NodeID: "node", Model: DesktopLayers, Status: "processing"}
+	state := initDesktopState(t, task)
+	if _, err := repository.SaveCanvasImageTask(task); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { desktopQueue.active = "" }()
+	const topic = "https://gemini.google.com/app/original"
+	titles := []string{"背景", "前景"}
+	images := t.TempDir()
+	writeTestLayer(t, images, 0, 8, 8, false)
+	writeTestLayer(t, images, 1, 8, 8, true)
+	var requests, permits, busy int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/permit" {
+			permits++
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		requests++
+		q := r.URL.Query()
+		if q.Get("nonce") != state.Nonce || q.Get("id") != task.ID {
+			t.Error("identity changed")
+		}
+		send := func(k string, v any) {
+			event := map[string]any{"id": task.ID, k: v}
+			if k == "layer" {
+				data, err := os.ReadFile(filepath.Join(images, fmt.Sprintf("layer-%d.bin", v.(int)-1)))
+				if err != nil {
+					t.Error(err)
+				}
+				event["data"] = data
+			}
+			if err := json.NewEncoder(w).Encode(event); err != nil {
+				t.Error(err)
+			}
+		}
+		if requests == 1 {
+			if q.Has("resume") || r.ContentLength == 0 {
+				t.Error("missing original")
+			}
+			send("challenge", uuid.NewString())
+		} else if q.Get("skip") != "1" || q.Get("resume") != "1" || q.Get("topic") != topic || r.ContentLength != 0 {
+			t.Error("failed to resume exactly at layer 2")
+		} else if busy == 0 {
+			// 刚断开的桥接进程仍持有桌面锁。
+			busy++
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		send("topic", topic)
+		send("titles", titles)
+		switch requests {
+		case 1:
+			send("layer", 1) // 断线
+		case 3:
+			send("error", "Windows 已锁屏")
+		case 4:
+			send("layer", 2)
+			send("complete", true)
+		default:
+			t.Error("unexpected resubmission")
+		}
+	}))
+	defer srv.Close()
+	run := func() error {
+		_, err := streamDesktop(t.Context(), srv.Client(), srv.URL, &task, "png", image.Config{Width: 8, Height: 8}, []byte("source"))
+		return err
+	}
+	if err := run(); err == nil || !strings.Contains(err.Error(), "锁屏") {
+		t.Fatalf("lost interruption: %v", err)
+	}
+	if len(task.ImageURLs) != 0 {
+		t.Fatal("partial result became visible")
+	}
+	stamp := now()
+	if err := repository.FailInterruptedCanvasTasks(stamp); err != nil {
+		t.Fatal(err)
+	}
+	interrupted, err := repository.InterruptedDesktopTasks(stamp)
+	if err != nil || len(interrupted) != 1 || interrupted[0].ID != task.ID || len(interrupted[0].ImageURLs) != 0 {
+		t.Fatalf("interruption records=%d err=%v", len(interrupted), err)
+	}
+	task = interrupted[0]
+	task.Status, task.Error, task.CompletedAt = "queued", "", ""
+	if err := repository.RetryDesktopTask(task); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.RetryDesktopTask(task); err == nil {
+		t.Fatal("duplicate retry accepted")
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok, err := repository.GetUserCanvasImageTask(task.UserID, task.ID)
+	if err != nil || !ok || permits != 1 || busy != 1 || requests != 4 || saved.Status != "completed" || len(saved.ImageURLs) != 2 || !slices.Equal(desktopTitles(saved), titles) {
+		t.Fatalf("permits=%d requests=%d status=%s layers=%d err=%v", permits, requests, saved.Status, len(saved.ImageURLs), err)
 	}
 }
 
 func TestFinishDesktopLayersRejectsInvalidLayers(t *testing.T) {
 	source := image.Config{Width: 40, Height: 40}
+	accept := func(dir string) error {
+		var task model.CanvasImageTask
+		var state desktopState
+		for i := range 3 {
+			data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("layer-%d.bin", i)))
+			if err != nil {
+				return err
+			}
+			if err := state.accept(&task, dir, source, data); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	t.Run("背景带透明像素", func(t *testing.T) {
 		dir := t.TempDir()
 		writeTestLayer(t, dir, 0, 40, 40, true)
 		writeTestLayer(t, dir, 1, 40, 40, true)
 		writeTestLayer(t, dir, 2, 40, 40, true)
-		if err := finishDesktopLayers(context.Background(), &model.CanvasImageTask{}, dir, source); err == nil || !strings.Contains(err.Error(), "不透明底图") {
+		if err := accept(dir); err == nil || !strings.Contains(err.Error(), "不透明底图") {
 			t.Fatalf("expected opaque background error, got %v", err)
 		}
 	})
@@ -166,7 +370,7 @@ func TestFinishDesktopLayersRejectsInvalidLayers(t *testing.T) {
 		writeTestLayer(t, dir, 1, 40, 40, true)
 		data, _ := os.ReadFile(filepath.Join(dir, "layer-1.bin"))
 		_ = os.WriteFile(filepath.Join(dir, "layer-2.bin"), data, 0600)
-		if err := finishDesktopLayers(context.Background(), &model.CanvasImageTask{}, dir, source); err == nil || !strings.Contains(err.Error(), "重复") {
+		if err := accept(dir); err == nil || !strings.Contains(err.Error(), "重复") {
 			t.Fatalf("expected duplicate layer error, got %v", err)
 		}
 	})
@@ -182,7 +386,7 @@ func TestFinishDesktopLayersRejectsInvalidLayers(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "layer-2.bin"), buf.Bytes(), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := finishDesktopLayers(context.Background(), &model.CanvasImageTask{}, dir, source); err == nil || !strings.Contains(err.Error(), "主体") {
+		if err := accept(dir); err == nil || !strings.Contains(err.Error(), "主体") {
 			t.Fatalf("expected missing solid pixels error, got %v", err)
 		}
 	})
@@ -199,7 +403,7 @@ func TestDesktopScriptAllowsPlaceholdersButRejectsDraft(t *testing.T) {
 	source := string(raw)
 	for _, want := range []string{
 		"function Get-Editor {",
-		"Empty=(Test-EmptyEditor $field.Current.Value $control.Current.ClassName)",
+		"$empty=Test-EmptyEditor $field.Current.Value $control.Current.ClassName",
 		"if(-not (Get-Editor).Empty -or",
 		"if(-not $editor.Empty){throw 'Draft'}",
 		"$editor.Field.SetValue($prompt)",
@@ -215,6 +419,9 @@ Expect 'non-string value' (Test-EmptyEditor 123 'ql-editor ql-blank') $false
 Expect 'null class' (Test-EmptyEditor 'Ask Gemini' $null) $false
 Expect 'non-string class' (Test-EmptyEditor 'Ask Gemini' 123) $false
 Expect 'empty' (Test-EmptyEditor '' 'ql-editor ql-blank textarea') $true
+Expect 'new chat whitespace' (Test-EmptyEditor ' ' 'ql-editor textarea') $true
+Expect 'unrecognized editor' (Test-EmptyEditor ' ' 'plain') $false
+Expect 'draft surrounded by spaces' (Test-EmptyEditor ' draft ' 'ql-editor textarea') $false
 Expect 'Ask Gemini placeholder' (Test-EmptyEditor ('Ask Gemini' + [Environment]::NewLine) 'ql-editor ql-blank textarea') $true
 Expect 'Try @ placeholder' (Test-EmptyEditor ('Try @ for more' + [Environment]::NewLine) 'ql-editor ql-blank textarea') $true
 Expect 'lowercase variant' (Test-EmptyEditor 'try @ for more' 'ql-editor ql-blank textarea') $false
@@ -229,10 +436,19 @@ Expect 'class token boundary' (Test-EmptyEditor 'Ask Gemini' 'ql-editor ql-blank
 
 func TestDesktopScriptWaitsForThreeMenusInSameChat(t *testing.T) {
 	runDesktopScriptCheck(t, `
+$part=Join-Path $PSScriptRoot 'layer-0.part'
+[IO.File]::WriteAllText("$part.jpeg",'image')
+Expect 'suffix after save dialog' (Get-SavedLayer $part).Name 'layer-0.part.jpeg'
+[IO.File]::WriteAllText("$part.png",'image')
+try {Get-SavedLayer $part; throw 'accepted two candidates'} catch {if($_.Exception.Message -ne 'Ambiguous download'){throw}}
 $newChatUrl='https://gemini.google.com/app'
 $topic=$newChatUrl
 $url="$newChatUrl/abc"
 $prompt='unique task'
+$job=@{Resume=$true}
+$titles=@()
+$manifest='LAYERS=3|背景|中景|主体'
+function Publish-Value($file,$value){if($file -eq 'titles'){$script:published=$value}}
 $i=1
 $clock=[datetime]::MinValue
 function Get-Date { $script:clock }
@@ -245,11 +461,22 @@ function elements($base){
         @{Current=@{ControlType=@{ProgrammaticName='ControlType.Document'};Value=$url}}
         @{Current=@{Name=$shownPrompt}}
         @{Current=@{AutomationId='model-response-message-content-1'}}
-        if($busy){@{Current=@{Name='Stop response'}}}
+        if($busy){@{Current=@{Name='Stop response'}}}else{@{Current=@{Name='Good response'}}}
         return
     }
+    if($base.Children){return $base.Children}
     $count=$frames[[math]::Min($script:frame++, $frames.Count-1)]
-    for($n=0;$n -lt $count;$n++){@{Current=@{Name='More options'};Index=$n}}
+    @{Current=@{Name=$manifest;ControlType=@{ProgrammaticName='ControlType.Text'}}}
+    @{Current=@{Name='';ControlType=@{ProgrammaticName='ControlType.Text'}}}
+    for($n=0;$n -lt $count;$n++){
+        $children=@(
+            @{Current=@{ClassName='image loaded';ControlType=@{ProgrammaticName='ControlType.Image'}}}
+            @{Current=@{Name='Edit image';ControlType=@{ProgrammaticName='ControlType.Button'}}}
+            @{Current=@{Name='More options';ControlType=@{ProgrammaticName='ControlType.Button'}};Index=$n}
+        )
+        @{Current=@{ClassName='generated-image large';ControlType=@{ProgrammaticName='ControlType.Group'}};Children=$children}
+        $children
+    }
 }
 $shownPrompt=$prompt
 $missingDocs=2
@@ -275,6 +502,31 @@ foreach($count in 2,4,3){
     Expect 'bounded wait' ($clock-$start).TotalSeconds 15
 }
 $busy=$false
+foreach($n in 2,4,6){
+    $titles=@()
+    $frames=@($n)
+    $manifest="LAYERS=$n|"+((1..$n | ForEach-Object {"对象$_"}) -join '|')
+    Expect 'dynamic count' @(Get-ImageMenus -Confirm).Count $n
+    Expect 'declared names' ($published | ConvertFrom-Json).Count $n
+}
+$titles=@()
+$manifest='Your image is ready.'
+$frames=2,2,2,2,2,4
+$frame=0
+Expect 'native late images' @(Get-ImageMenus -Confirm).Count 4
+Expect 'wait five seconds after fourth image' $frame 16
+$manifest='LAYERS=2|背景|图片'
+try {Get-ImageMenus; throw 'accepted changed titles'} catch {if($_.Exception.Message -ne 'Plan changed'){throw}}
+foreach($bad in '','LAYERS=1|底','LAYERS=2|底|底','LAYERS=2|底|','LAYERS=4|底|中|顶','LAYERS=7|1|2|3|4|5|6|7'){
+    $manifest=$bad
+    Expect 'invalid plan' @(Read-LayerPlan (elements 1)).Count 0
+}
+$titles=@()
+$manifest='身为一个语言模型，我没办法提供这方面的帮助。'
+$frames=@(0)
+$start=$clock
+try {Get-ImageMenus -Confirm; throw 'accepted text without images'} catch {if($_.Exception.Message -ne 'Text only'){throw}}
+Expect 'wait for late images before classifying text' ($clock-$start).TotalSeconds 15
 $shownPrompt='other task'
 try {Get-ImageMenus; throw 'accepted another prompt'} catch {
     if($_.Exception.Message -ne 'Topic changed'){throw}

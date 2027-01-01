@@ -264,7 +264,7 @@ func DesktopDetail(id string) (map[string]any, error) {
 	if err != nil || !found || task.Model != DesktopLayers {
 		return nil, errors.New("拆层任务不存在")
 	}
-	result := map[string]any{"task": task}
+	result := map[string]any{"task": task, "layerTitles": desktopTitles(task)}
 	if original, err := DesktopOriginal(task); err == nil {
 		result["original"] = original
 	} else {
@@ -288,7 +288,7 @@ func DesktopDetail(id string) (map[string]any, error) {
 		if json.Unmarshal([]byte(project.ProjectData), &saved) == nil {
 			result["project"] = saved.Name
 			for _, node := range saved.Nodes {
-				if node.ID == task.NodeID && node.Metadata.ImageTaskResultID == id && len(node.Metadata.Layers) == 3 {
+				if node.ID == task.NodeID && node.Metadata.ImageTaskResultID == id && task.Status == "completed" && len(task.ImageURLs) >= 2 && len(node.Metadata.Layers) == len(task.ImageURLs) {
 					result["saved"] = true
 				}
 			}

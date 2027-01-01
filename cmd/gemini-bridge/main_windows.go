@@ -18,8 +18,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var running atomic.Bool
@@ -50,7 +53,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", status)
 	mux.HandleFunc("POST /layers", layers)
-	server := http.Server{Addr: net.JoinHostPort(*listen, "19447"), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 40 * time.Second, WriteTimeout: 17 * time.Minute, IdleTimeout: 20 * time.Second,
+	mux.HandleFunc("POST /v2/layers", layers)
+	mux.HandleFunc("POST /v2/permit", permit)
+	server := http.Server{Addr: net.JoinHostPort(*listen, "19447"), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 40 * time.Second, WriteTimeout: 23 * time.Minute, IdleTimeout: 20 * time.Second,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, ClientCAs: clients, ClientAuth: tls.RequireAndVerifyClientCert},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -88,11 +93,31 @@ func status(w http.ResponseWriter, r *http.Request) {
 		lock.Close()
 		ctx, cancel := context.WithTimeout(r.Context(), 9*time.Second)
 		defer cancel()
-		if err := execute(ctx, "probe", nil, nil); err != nil {
+		if err := execute(ctx, "probe", nil, nil, nil); err != nil {
 			state = err.Error()
 		}
 	}
 	json.NewEncoder(w).Encode(map[string]string{"state": state})
+}
+
+// 只有持有本次 mTLS 流随机挑战的调度端能解锁一次发送。
+var permits sync.Map
+
+func permit(w http.ResponseWriter, r *http.Request) {
+	ch, ok := permits.LoadAndDelete(r.Header.Get("X-Desktop-Challenge"))
+	if !ok {
+		http.Error(w, "expired", http.StatusConflict)
+		return
+	}
+	close(ch.(chan struct{}))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type desktopJob struct {
+	Nonce  string
+	Resume bool
+	Topic  string
+	Skip   int
 }
 
 func layers(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +126,23 @@ func layers(w http.ResponseWriter, r *http.Request) {
 	if id == "" || len(id) > 128 || (format != "jpeg" && format != "png" && format != "webp") {
 		http.Error(w, "invalid request", 400)
 		return
+	}
+	var job *desktopJob
+	if r.URL.Path == "/v2/layers" {
+		q := r.URL.Query()
+		job = &desktopJob{Nonce: q.Get("nonce"), Resume: q.Get("resume") == "1", Topic: q.Get("topic")}
+		if job.Resume {
+			skip, err := strconv.Atoi(q.Get("skip"))
+			if err != nil || skip < 0 || skip > 5 {
+				http.Error(w, "invalid position", 400)
+				return
+			}
+			job.Skip = skip
+		}
+		if uuid.Validate(job.Nonce) != nil || !job.Resume && (q.Has("topic") || q.Has("skip") || q.Has("resume")) {
+			http.Error(w, "invalid task", 400)
+			return
+		}
 	}
 	lock, err := reserve()
 	if err != nil {
@@ -111,11 +153,11 @@ func layers(w http.ResponseWriter, r *http.Request) {
 	running.Store(true)
 	defer running.Store(false)
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 24<<20))
-	if err != nil || len(data) == 0 {
+	if err != nil || (len(data) == 0) != (job != nil && job.Resume) {
 		http.Error(w, "invalid image", 400)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 16*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 22*time.Minute)
 	defer cancel()
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	send := func(event map[string]any) error {
@@ -128,12 +170,14 @@ func layers(w http.ResponseWriter, r *http.Request) {
 	if send(map[string]any{"progress": 3, "note": "Windows 已接收任务"}) != nil {
 		return
 	}
-	if err := execute(ctx, format, data, send); err != nil {
-		_ = send(map[string]any{"error": err.Error()})
+	if err := execute(ctx, format, data, job, send); err != nil {
+		_ = send(map[string]any{"error": err.Error(), "retryDownload": errors.Is(err, retryDownload)})
 	}
 }
 
-func execute(parent context.Context, format string, data []byte, send func(map[string]any) error) error {
+var retryDownload = errors.New("下载未完成")
+
+func execute(parent context.Context, format string, data []byte, job *desktopJob, send func(map[string]any) error) error {
 	dir, err := os.MkdirTemp("jobs", "job-")
 	if err != nil {
 		return errors.New("无法创建拆层目录")
@@ -147,7 +191,13 @@ func execute(parent context.Context, format string, data []byte, send func(map[s
 	if err != nil || os.WriteFile(filepath.Join(dir, "bridge.ps1"), script, 0600) != nil {
 		return errors.New("无法读取桌面脚本")
 	}
-	if data != nil && os.WriteFile(filepath.Join(dir, "input."+format), data, 0600) != nil {
+	if job != nil {
+		raw, err := json.Marshal(job)
+		if err != nil || os.WriteFile(filepath.Join(dir, "job.json"), raw, 0600) != nil {
+			return errors.New("无法准备任务参数")
+		}
+	}
+	if len(data) > 0 && os.WriteFile(filepath.Join(dir, "input."+format), data, 0600) != nil {
 		return errors.New("无法准备原图")
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -163,15 +213,108 @@ func execute(parent context.Context, format string, data []byte, send func(map[s
 	defer ticker.Stop()
 	last := time.Now()
 	progress, note := 3, "Windows 已接收任务"
+	next, total := 0, 3
+	var granted, bound bool
+	if job != nil {
+		next, total, granted = job.Skip, 0, job.Resume
+	}
+	// 脚本以重命名发布完整文件。每次心跳和进程退出时都取走已完成的图层。
+	drain := func(final bool) error {
+		if format == "probe" || job == nil && !final {
+			return nil
+		}
+		if !granted && job != nil {
+			if _, err := os.Stat(filepath.Join(dir, "ready")); errors.Is(err, os.ErrNotExist) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			challenge := uuid.NewString()
+			ack := make(chan struct{})
+			permits.Store(challenge, ack)
+			defer permits.Delete(challenge)
+			if err := send(map[string]any{"challenge": challenge}); err != nil {
+				return err
+			}
+			select {
+			case <-ack:
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err := os.WriteFile(filepath.Join(dir, "permit"), nil, 0600); err != nil {
+					return errors.New("无法确认发送许可")
+				}
+				granted = true
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(15 * time.Second):
+				return errors.New("画布服务器发送许可超时")
+			}
+		}
+		if job != nil && !bound {
+			raw, err := os.ReadFile(filepath.Join(dir, "topic"))
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil || len(raw) == 0 || len(raw) > 200 {
+				return errors.New("会话标识无效")
+			}
+			if err := send(map[string]any{"topic": string(raw)}); err != nil {
+				return err
+			}
+			bound = true
+		}
+		if total == 0 {
+			raw, err := os.ReadFile(filepath.Join(dir, "titles"))
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			var titles []string
+			if err != nil || json.Unmarshal(raw, &titles) != nil || len(titles) < 2 || len(titles) > 6 || next >= len(titles) {
+				return errors.New("图层清单或续传位置无效")
+			}
+			if err := send(map[string]any{"titles": titles}); err != nil {
+				return err
+			}
+			total = len(titles)
+		}
+		for next < total {
+			path := filepath.Join(dir, fmt.Sprintf("layer-%d.bin", next))
+			info, err := os.Stat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil || info.Size() == 0 || info.Size() > 32<<20 {
+				return errors.New("图层缺失或超过 32 MB")
+			}
+			layer, err := os.ReadFile(path)
+			if err != nil {
+				return errors.New("读取图层失败")
+			}
+			if err = send(map[string]any{"layer": next + 1, "data": layer}); err != nil {
+				return err
+			}
+			next++
+		}
+		return nil
+	}
 	for {
 		select {
 		case err := <-done:
 			if ctx.Err() != nil {
 				return errors.New("Windows 操作超时或已取消")
 			}
+			if job != nil || err == nil {
+				if drainErr := drain(true); drainErr != nil {
+					return drainErr
+				}
+			}
 			if err != nil {
 				reason, readErr := os.ReadFile(filepath.Join(dir, "failure"))
 				if readErr == nil && len(reason) > 0 {
+					if _, err := os.Stat(filepath.Join(dir, "retry-download")); err == nil {
+						return fmt.Errorf("%w：%s", retryDownload, reason)
+					}
 					return errors.New(string(reason))
 				}
 				return errors.New("桌面脚本执行失败，请检查 Gemini 窗口")
@@ -179,24 +322,18 @@ func execute(parent context.Context, format string, data []byte, send func(map[s
 			if format == "probe" {
 				return nil
 			}
-			for i := 0; i < 3; i++ {
-				path := filepath.Join(dir, fmt.Sprintf("layer-%d.bin", i))
-				info, err := os.Stat(path)
-				if err != nil || info.Size() > 32<<20 {
-					return errors.New("图层缺失或超过 32 MB")
-				}
-				layer, err := os.ReadFile(path)
-				if err != nil {
-					return errors.New("读取图层失败")
-				}
-				if err = send(map[string]any{"layer": i + 1, "data": layer}); err != nil {
-					return err
-				}
+			if total == 0 || next != total {
+				return errors.New("桌面未提供完整图层")
 			}
 			return send(map[string]any{"complete": true})
 		case <-ticker.C:
 			if format == "probe" {
 				continue
+			}
+			if err := drain(false); err != nil {
+				cancel()
+				<-done
+				return err
 			}
 			path := filepath.Join(dir, "status")
 			if info, err := os.Stat(path); err == nil && info.ModTime().After(last) {
