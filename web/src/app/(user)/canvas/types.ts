@@ -112,6 +112,8 @@ export type CanvasNodeMetadata = {
     batchUsesReferenceImages?: boolean;
     primaryImageId?: string;
     imageBatchExpanded?: boolean;
+    // 图层组面板被收起时记住：随项目保存，之后单击节点不自动弹出，只点左下角角标展开
+    layerPanelCollapsed?: boolean;
     storageKey?: string;
     mimeType?: string;
     bytes?: number;

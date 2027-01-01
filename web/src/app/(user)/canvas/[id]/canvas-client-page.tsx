@@ -2314,7 +2314,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             } else if (clickedNode?.type === CanvasNodeType.Text) {
                 setDialogNodeId((current) => (current === clickedNodeId ? current : null));
             } else {
-                setDialogNodeId(clickedNodeId);
+                setDialogNodeId(clickedNode.metadata?.layers?.length && !clickedNode.metadata?.pixelEditComposite && clickedNode.metadata.layerPanelCollapsed ? null : clickedNodeId);
             }
         }
     }, []);
@@ -2917,6 +2917,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
 
     const setLayerPanelOpen = useCallback((nodeId: string, open: boolean) => {
+        setNodes((prev) => prev.map((node) => {
+            if (node.id !== nodeId || !node.metadata?.layers?.length || node.metadata.pixelEditComposite || Boolean(node.metadata.layerPanelCollapsed) === !open) return node;
+            return { ...node, metadata: { ...node.metadata, layerPanelCollapsed: open ? undefined : true } };
+        }));
         setSelectedNodeIds(new Set([nodeId]));
         setSelectedConnectionId(null);
         setDialogNodeId(open ? nodeId : null);
@@ -6315,7 +6319,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onExtractLayer={extractLayer}
                     onExtractAll={extractAllLayers}
                     onExport={(nodeId) => void exportLayerNode(nodeId)}
-                    onClose={() => setDialogNodeId(null)}
+                    onClose={() => setLayerPanelOpen(panelNode.id, false)}
                 />
             )
         ) : panelNode.type === CanvasNodeType.Config ? (
@@ -6590,7 +6594,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onInfo={(node) => setInfoNodeId(node.id)}
                     onDecreaseFont={(node) => handleFontSizeChange(node.id, Math.max(10, (node.metadata?.fontSize || 14) - 2))}
                     onIncreaseFont={(node) => handleFontSizeChange(node.id, Math.min(32, (node.metadata?.fontSize || 14) + 2))}
-                    onToggleDialog={(node) => setDialogNodeId((current) => (current === node.id ? null : node.id))}
+                    onToggleDialog={(node) => node.metadata?.layers?.length && !node.metadata?.pixelEditComposite ? setLayerPanelOpen(node.id, dialogNodeId !== node.id) : setDialogNodeId((current) => (current === node.id ? null : node.id))}
                     onGenerateImage={generateImageFromTextNode}
                     onUpload={(node) => handleUploadRequest(node.id)}
                     onPixelEdit={(node) => usePixelEditorStore.getState().openIfReady(toEditorImages([node.id]))}
