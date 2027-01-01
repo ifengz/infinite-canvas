@@ -5,6 +5,15 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 不抬版本生产部署记录（commit `06b5fd2`）
+
+- 发布前走 `requesting-code-review` 两轮独立评审：首轮发现摆姿势 300ms 延迟二次 `setNodes` 拆分撤销历史（一次 `Ctrl+Z` 撤不掉新节点）及 E2E 无效顶层点击各 1 处，已在 `06b5fd2` 删除修复；并行会话提交 `181e7fb`（Gemini 三图就绪与失败拆层恢复原图）一并复审通过。干净 HEAD 全量 `go test ./...`、`bun test canvas-overlay.test.ts`（16/16）与 GitHub CI（Go 测试 + web 构建）均通过。
+- 未抬 `VERSION`、未打 tag：push `main` 至 `ifengz/infinite-canvas` 后单次 `workflow_dispatch` 触发 `Docker image`（run `53161792799`），按 `type=sha,prefix=` 产出并推送 `ghcr.io/ifengz/infinite-canvas:06b5fd2`。
+- 生产 `192.168.1.4` 宝塔编排 `/opt/infinite-canvas-cloud`：原 `IMAGE_TAG=v1.1.26`，已备份 `.env` 为 `.env.bak-before-06b5fd2`，改为 `IMAGE_TAG=06b5fd2`，`docker compose config -q` 通过后 `pull app && up -d --no-deps app` 退出码 0。容器运行镜像 `ghcr.io/ifengz/infinite-canvas:06b5fd2`，容器内 `/app/VERSION` 仍为 `1.1.26`。
+- 冒烟核对：生产内外 `/api/health` 200（`ok`）、首页 200、`/api/settings` 代理 200；启动瞬间仅有一条 Go 8080 尚未就绪导致的 Next 代理重试失败日志，随后恢复。本机浏览器固定 `admin` 会话 `/api/auth/me` 为 `admin`，直链打开原画布 `http://192.168.1.4:2325/canvas/ProdE2EUIHMGNP2` 作品节点与对话保留、无 `__next_error__`，前端 chunk 已含「单独查看此组」「排成一列」新代码。
+- 本机 Windows 桥接（`192.168.1.2`）运行目录 `%LOCALAPPDATA%\infinite-canvas\gemini\gemini_desktop.ps1` 已核对与 HEAD 脚本内容一致，无需重启桥接进程。
+- 待生产/浏览器人工复测：摆姿势生成节点后一次 `Ctrl+Z` 撤销（避免消耗真实出图未自动点生成）；新上传画布在干净重登后的云端直链恢复（本画布为历史 `local_indexeddb` 节点，个别旧测试图提示失效属既有数据）。
+
 ## Gemini 拆层后台页交互与状态修复
 
 - 后台「Gemini 拆层」页：去掉与顶栏重复的 `Gemini Desktop` 标题；开关改为即点即存（保存中 loading、失败自动回滚并提示），不再需要二次点保存；地址单独有持续可见的「桥接地址」标签与「保存地址」，修改未保存时禁用「测试连接」；状态合并为单个标签（未启用 / 检测中 / 在线 / 离线）+ 一句状态或错误原因 + 检测时间；五项今日统计改为对齐的标签/数值。
