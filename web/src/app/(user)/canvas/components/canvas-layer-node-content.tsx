@@ -38,8 +38,8 @@ export function LayerStackContent({ node, panelOpen, onTogglePanel }: { node: Ca
                 ))}
             <button
                 type="button"
-                title={panelOpen ? "收起图层" : "展开图层"}
-                aria-label={panelOpen ? "收起图层" : "展开图层"}
+                title={panelOpen ? "收起图层面板" : "展开图层面板"}
+                aria-label={panelOpen ? "收起图层面板" : "展开图层面板"}
                 aria-expanded={panelOpen}
                 className="absolute bottom-2.5 left-2.5 z-30 flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-xs font-medium backdrop-blur-md transition hover:opacity-80"
                 style={{ background: panelOpen ? theme.toolbar.activeBg : theme.toolbar.panel, borderColor: theme.toolbar.border, color: panelOpen ? theme.toolbar.activeText : theme.node.text }}

@@ -224,19 +224,6 @@ function drawResizeCanvas(source: CanvasImageSource, sourceWidth: number, source
     return canvas;
 }
 
-/** 把图片自下而上叠成一张 PNG。跨域图先取成 data URL 再画，否则画布被污染后导不出来。 */
-export async function composeDataUrls(images: { dataUrl: string; storageKey?: string; offsetX?: number; offsetY?: number }[]) {
-    if (!images.length) throw new Error("没有可合成的图层");
-    const loaded = await Promise.all(images.map(async (image) => loadImage(await imageToDataUrl(image))));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(...loaded.map((image) => image.naturalWidth));
-    canvas.height = Math.max(...loaded.map((image) => image.naturalHeight));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("浏览器不支持图片合成");
-    loaded.forEach((image, i) => context.drawImage(image, canvas.width * (images[i].offsetX || 0) / 100, canvas.height * (images[i].offsetY || 0) / 100));
-    return canvas.toDataURL("image/png");
-}
-
 function surface(width: number, height: number) {
     const canvas = document.createElement("canvas");
     canvas.width = width;

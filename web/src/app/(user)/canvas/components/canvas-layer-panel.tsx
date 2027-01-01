@@ -5,7 +5,6 @@ import { useParams } from "next/navigation";
 import { ArrowDown, ArrowUp, Eye, EyeOff, ImagePlus, Layers, X } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
-import { DESKTOP_LAYERS } from "@/lib/kie-models";
 import { useThemeStore } from "@/stores/use-theme-store";
 import type { CanvasNodeData, CanvasNodeLayer } from "../types";
 import { CANVAS_LAYER_CHECKER, canvasLayerPreviewKey } from "../utils/canvas-layers";
@@ -15,23 +14,20 @@ type CanvasLayerPanelProps = {
     node: CanvasNodeData;
     onVisibilityChange: (nodeId: string, layerId: string, visible: boolean) => void;
     onMoveLayer: (nodeId: string, layerId: string, direction: -1 | 1) => void;
-    onOffset?: (nodeId: string, layerId: string, x: number, y: number) => void;
     onExtractLayer: (nodeId: string, layerId: string) => void;
     onExtractAll: (nodeId: string) => void;
-    onExport: (nodeId: string) => void;
     onClose: () => void;
 };
 
 const iconButton = "grid size-7 shrink-0 place-items-center rounded-lg transition hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-25";
 
 /** 图层组被选中时挂在节点下方的面板，图层自上而下排列。回调都带 id，页面可以传稳定引用。 */
-export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onOffset, onExtractLayer, onExtractAll, onExport, onClose }: CanvasLayerPanelProps) {
+export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onExtractLayer, onExtractAll, onClose }: CanvasLayerPanelProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const projectId = useParams<{ id: string }>().id;
     const layers = node.metadata?.layers || [];
     // 选中层只是面板里的高亮，放在本地：不写进节点数据，也就不会产生撤销记录
     const [activeLayerId, setActiveLayerId] = useState(layers.at(-1)?.id);
-    const active = layers.find(layer => layer.id === activeLayerId);
 
     return (
         <div
@@ -86,27 +82,10 @@ export function CanvasLayerPanel({ node, onVisibilityChange, onMoveLayer, onOffs
                     </div>
                 ))}
             </div>
-            {node.metadata?.model === DESKTOP_LAYERS && active && onOffset && (
-                <div className="mt-2 flex items-center gap-2 text-xs">
-                    {(["X", "Y"] as const).map(axis => (
-                        <label key={axis}>{axis} <input className="w-14 rounded border px-1 py-1" style={{ borderColor: theme.toolbar.border }} aria-label={active.title + axis + "偏移百分比"}
-                            type="number" min={-100} max={100} value={(axis === "X" ? active.offsetX : active.offsetY) ?? 0}
-                            onChange={event => {
-                                const value = Math.max(-100, Math.min(100, Number(event.target.value)));
-                                onOffset(node.id, active.id, axis === "X" ? value : active.offsetX || 0, axis === "Y" ? value : active.offsetY || 0);
-                            }} /> %</label>
-                    ))}
-                    <button type="button" className="ml-auto" onClick={() => onOffset(node.id, active.id, 0, 0)}>归位</button>
-                </div>
-            )}
             <div className="mt-2 flex justify-end gap-2">
                 <button type="button" className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.text }} onClick={() => onExtractAll(node.id)}>
                     <ImagePlus className="size-3.5" />
                     全部展开
-                </button>
-                <button type="button" className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.text }} onClick={() => onExport(node.id)}>
-                    <Layers className="size-3.5" />
-                    合成导出 PNG
                 </button>
             </div>
         </div>

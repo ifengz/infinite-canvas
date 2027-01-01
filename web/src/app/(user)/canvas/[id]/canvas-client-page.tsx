@@ -32,7 +32,7 @@ import { isAPIMartKlingV3Config, isKIEKlingV3Config, kieKlingOmniVariant } from 
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { buildRegionReference, canvasImageFile, composeDataUrls, cropDataUrl, layoutCollage, layoutImage, maxCollageImages, splitDataUrl, upscaleDataUrl, visibleCanvasImage, type ImageLayout } from "../utils/canvas-image-data";
+import { buildRegionReference, canvasImageFile, cropDataUrl, layoutCollage, layoutImage, maxCollageImages, splitDataUrl, upscaleDataUrl, visibleCanvasImage, type ImageLayout } from "../utils/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { captureVideoFrame, type VideoFramePosition } from "../utils/canvas-video-frame";
 import { PANORAMA_IMAGE_SIZE, PANORAMA_NODE_SIZE, buildPanoramaPrompt, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
@@ -2278,10 +2278,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             drag.initialSelectedNodes = [];
             if (clicked?.type === CanvasNodeType.Group) setDialogNodeId(null);
             else if (clicked?.type === CanvasNodeType.Text) setDialogNodeId((current) => current === clicked.id ? current : null);
-            else if (clicked) {
-                const collapsed = clicked.metadata?.layers?.length && !clicked.metadata.pixelEditComposite && clicked.metadata.layerPanelCollapsed;
-                startTransition(() => setDialogNodeId(collapsed ? null : clicked.id));
-            }
+            else if (clicked) startTransition(() => setDialogNodeId(clicked.id));
             return;
         }
         const currentViewport = useCanvasStageStore.getState().viewport;
@@ -2936,14 +2933,12 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, title } : node)));
     }, []);
 
-    const setLayerPanelOpen = useCallback((nodeId: string, open: boolean) => {
-        setNodes((prev) => prev.map((node) => {
-            if (node.id !== nodeId || !node.metadata?.layers?.length || node.metadata.pixelEditComposite || Boolean(node.metadata.layerPanelCollapsed) === !open) return node;
-            return { ...node, metadata: { ...node.metadata, layerPanelCollapsed: open ? undefined : true } };
-        }));
+    const toggleLayerPanel = useCallback((nodeId: string) => {
+        // 多选残留 requestedDialogId 时面板实际是关的，只有面板正显示在该节点上才收起。
+        const onlyThisSelected = selectedNodeIdsRef.current.size === 1 && selectedNodeIdsRef.current.has(nodeId);
         setSelectedNodeIds(new Set([nodeId]));
         setSelectedConnectionId(null);
-        setDialogNodeId(open ? nodeId : null);
+        setDialogNodeId((current) => (onlyThisSelected && current === nodeId ? null : nodeId));
     }, []);
 
     const toggleBatchExpanded = useCallback((nodeId: string) => {
@@ -3829,16 +3824,14 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, []);
     const setLayerVisibility = useCallback((nodeId: string, layerId: string, visible: boolean) => updateNodeLayers(nodeId, (layers) => toggleCanvasNodeLayer(layers, layerId, visible)), [updateNodeLayers]);
     const moveLayer = useCallback((nodeId: string, layerId: string, direction: -1 | 1) => updateNodeLayers(nodeId, (layers) => moveCanvasNodeLayer(layers, layerId, direction)), [updateNodeLayers]);
-    const offsetLayer = useCallback((nodeId: string, layerId: string, offsetX: number, offsetY: number) => {
-        updateNodeLayers(nodeId, layers => layers.map(layer => layer.id === layerId ? { ...layer, offsetX, offsetY } : layer));
-    }, [updateNodeLayers]);
     const extractLayer = useCallback(
         (nodeId: string, layerId: string) => {
             const node = nodeById.get(nodeId);
             const layer = node?.metadata?.layers?.find((item) => item.id === layerId);
             if (!node || !layer) return;
             const id = nanoid();
-            setNodes((prev) => [...prev, { id, type: CanvasNodeType.Image, title: layer.title, position: { x: node.position.x, y: node.position.y + node.height + 96 }, ...fitNodeSize(layer.naturalWidth || node.width, layer.naturalHeight || node.height, node.width, node.height), metadata: { status: NODE_STATUS_SUCCESS, progress: 100, content: layer.content, storageKey: layer.storageKey, mimeType: "image/png", bytes: 0, naturalWidth: layer.naturalWidth, naturalHeight: layer.naturalHeight } }]);
+            const size = fitNodeSize(layer.naturalWidth || node.width, layer.naturalHeight || node.height, node.width, node.height);
+            setNodes((prev) => [...prev, { id, type: CanvasNodeType.Image, title: layer.title, position: { x: node.position.x + node.width + 120, y: node.position.y + (node.height - size.height) / 2 }, ...size, metadata: { status: NODE_STATUS_SUCCESS, progress: 100, content: layer.content, storageKey: layer.storageKey, mimeType: "image/png", bytes: 0, naturalWidth: layer.naturalWidth, naturalHeight: layer.naturalHeight } }]);
             setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: nodeId, toNodeId: id }]);
             setSelectedNodeIds(new Set([id]));
         },
@@ -3849,12 +3842,18 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             const node = nodeById.get(nodeId);
             const layers = node?.metadata?.layers || [];
             if (!node || !layers.length) return;
+            const gap = 48;
+            // 面板里上面是顶层，展开后的列也从上到下对应面板顺序。
+            const items = [...layers].reverse().map((layer) => ({ layer, size: fitNodeSize(layer.naturalWidth || node.width, layer.naturalHeight || node.height, node.width, node.height) }));
+            const x = node.position.x + node.width + 120;
+            let y = node.position.y + (node.height - (items.reduce((sum, item) => sum + item.size.height, 0) + gap * (items.length - 1))) / 2;
             const nodesToAdd: CanvasNodeData[] = [];
             const connectionsToAdd: Array<{ id: string; fromNodeId: string; toNodeId: string }> = [];
-            layers.forEach((layer, index) => {
+            items.forEach(({ layer, size }) => {
                 const id = nanoid();
-                nodesToAdd.push({ id, type: CanvasNodeType.Image, title: layer.title, position: { x: node.position.x + index * (node.width + 96), y: node.position.y + node.height + 96 }, ...fitNodeSize(layer.naturalWidth || node.width, layer.naturalHeight || node.height, node.width, node.height), metadata: { status: NODE_STATUS_SUCCESS, progress: 100, content: layer.content, storageKey: layer.storageKey, mimeType: "image/png", bytes: 0, naturalWidth: layer.naturalWidth, naturalHeight: layer.naturalHeight } });
+                nodesToAdd.push({ id, type: CanvasNodeType.Image, title: layer.title, position: { x, y }, ...size, metadata: { status: NODE_STATUS_SUCCESS, progress: 100, content: layer.content, storageKey: layer.storageKey, mimeType: "image/png", bytes: 0, naturalWidth: layer.naturalWidth, naturalHeight: layer.naturalHeight } });
                 connectionsToAdd.push({ id: nanoid(), fromNodeId: nodeId, toNodeId: id });
+                y += size.height + gap;
             });
             setNodes((prev) => [...prev, ...nodesToAdd]);
             setConnections((prev) => [...prev, ...connectionsToAdd]);
@@ -3895,24 +3894,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             message.error(error instanceof Error ? error.message : "图片导出失败");
         }
     };
-    const exportLayerNode = useCallback(
-        async (nodeId: string) => {
-            const node = nodeById.get(nodeId);
-            const visibleLayers = (node?.metadata?.layers || []).filter((layer) => layer.visible);
-            if (!node) return;
-            if (!visibleLayers.length) {
-                message.warning("没有可见的图层");
-                return;
-            }
-            try {
-                await downloadGeneratedImage(await composeDataUrls(visibleLayers.map(layer => ({ ...layer, dataUrl: layer.content }))), `canvas-layers-${node.id}`, "image/png");
-            } catch (error) {
-                message.error(error instanceof Error ? error.message : "图层合成失败");
-            }
-        },
-        [message, nodeById],
-    );
-
     const angleSubmissions = useRef<Promise<void>[]>([]);
     const generateAngleNode = useCallback(
         async ({ source, views, instructions, quality, size, signal }: ProductShot) => {
@@ -6325,7 +6306,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         onMoveLayer={moveLayer}
                         onExtractLayer={extractLayer}
                         onExtractAll={extractAllLayers}
-                        onExport={(nodeId) => void exportLayerNode(nodeId)}
                         onClose={() => setDialogNodeId(null)}
                     />
                     {renderPromptPanel(panelNode)}
@@ -6333,13 +6313,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             ) : (
                 <CanvasLayerPanel
                     node={panelNode}
-                    onOffset={offsetLayer}
                     onVisibilityChange={setLayerVisibility}
                     onMoveLayer={moveLayer}
                     onExtractLayer={extractLayer}
                     onExtractAll={extractAllLayers}
-                    onExport={(nodeId) => void exportLayerNode(nodeId)}
-                    onClose={() => setLayerPanelOpen(panelNode.id, false)}
+                    onClose={() => setDialogNodeId(null)}
                 />
             )
         ) : panelNode.type === CanvasNodeType.Config ? (
@@ -6472,7 +6450,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     onContentChange={handleNodeContentChange}
                     onTitleChange={handleNodeTitleChange}
                     onToggleBatch={toggleBatchExpanded}
-                    onToggleLayerPanel={setLayerPanelOpen}
+                    onToggleLayerPanel={toggleLayerPanel}
                     onSetBatchPrimary={setBatchPrimary}
                     onRetry={retryNode}
                     onConvertDraft={canConvertVideoDraft(node) ? convertVideoDraft : undefined}

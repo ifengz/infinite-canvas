@@ -65,7 +65,7 @@ type CanvasNodeProps = {
     onContentChange: (nodeId: string, content: string) => void;
     onTitleChange: (nodeId: string, title: string) => void;
     onToggleBatch?: (nodeId: string) => void;
-    onToggleLayerPanel?: (nodeId: string, open: boolean) => void;
+    onToggleLayerPanel?: (nodeId: string) => void;
     onSetBatchPrimary?: (node: CanvasNodeData) => void;
     onRetry?: (node: CanvasNodeData) => void;
     onConvertDraft?: (node: CanvasNodeData) => Promise<void>;
@@ -619,7 +619,7 @@ function InteractiveNode({
                             isConvertingDraft={isConvertingDraft}
                             onViewImage={onViewImage}
                             onToggleBatch={() => onToggleBatch?.(data.id)}
-                            onToggleLayerPanel={() => onToggleLayerPanel?.(data.id, !showPanel)}
+                            onToggleLayerPanel={() => onToggleLayerPanel?.(data.id)}
                             panelOpen={showPanel}
                             onSetBatchPrimary={() => onSetBatchPrimary?.(data)}
                             onMoveStart={(event) => onMouseDown(event, data.id)}
