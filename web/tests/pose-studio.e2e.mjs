@@ -50,7 +50,7 @@ async function readProject() {
         if (!item) return null;
         let data = item.data ?? item.project_data ?? item.projectData ?? item;
         if (typeof data === "string") { try { data = JSON.parse(data); } catch { /* keep raw */ } }
-        return { nodes: (data?.nodes || []).map((node) => ({ title: node.title, status: node.metadata?.status, feature: node.metadata?.feature, prompt: node.metadata?.prompt, references: node.metadata?.references, hasDataImage: JSON.stringify(node.metadata || {}).includes("data:image") })) };
+        return { nodes: (data?.nodes || []).map((node) => ({ title: node.title, status: node.metadata?.status, feature: node.metadata?.feature, prompt: node.metadata?.prompt, references: node.metadata?.references, x: node.position?.x, y: node.position?.y, hasDataImage: JSON.stringify(node.metadata || {}).includes("data:image") })) };
     }, projectId);
 }
 
@@ -99,7 +99,12 @@ try {
         }
     }
     await page.locator("input[type='password']").fill(env.ADMIN_PASSWORD || "");
-    await page.keyboard.press("Enter");
+    await page.waitForTimeout(1200);
+    await Promise.all([
+        page.waitForResponse((response) => response.url().includes("/api/auth/login") && response.status() === 200, { timeout: 30000 }),
+        page.keyboard.press("Enter"),
+    ]);
+    await page.waitForFunction(() => Boolean(JSON.parse(localStorage.getItem("infinite-canvas-auth-token-v1") || "{}").state?.token), null, { timeout: 30000 });
     await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 30000 });
 
     const now = new Date().toISOString();
@@ -147,6 +152,9 @@ try {
         logo: document.querySelector(".brand-chip .logo")?.textContent?.trim(),
         quickstartActive: Boolean(document.querySelector("#quickstart-overlay")?.classList.contains("active")),
         quickstartSeen: localStorage.getItem("poser3d_quickstart_seen_v1"),
+        simpleUi: document.documentElement.classList.contains("canvas-simple-ui"),
+        simplePanelVisible: Boolean(document.querySelector("#canvas-simple-root .cs-panel")) && getComputedStyle(document.querySelector("#canvas-simple-root .cs-panel")).display !== "none",
+        proPanelHidden: getComputedStyle(document.querySelector("#scene-panel")).display === "none",
     }));
     assert.equal(adapter.capture, null, "control-pass capture disabled for route A");
     assert.equal(adapter.generateHidden, true, "ComfyUI generate button hidden");
@@ -154,6 +162,47 @@ try {
     assert.equal(adapter.logo, "摆姿势", "brand title replaced");
     assert.equal(adapter.quickstartActive, false, "quickstart overlay stays closed");
     assert.equal(adapter.quickstartSeen, "1", "quickstart marked seen");
+    assert.equal(adapter.simpleUi, true, "Chinese simple UI is default");
+    assert.equal(adapter.simplePanelVisible, true, "simple pose panel visible");
+    assert.equal(adapter.proPanelHidden, true, "pro scene hierarchy hidden in simple mode");
+
+    // Simple mode keeps only 4 wrist/ankle IK handles visible.
+    await frame.waitForFunction(() => {
+        const rig = window.SkeletonRig;
+        if (!rig?.isIKEnabled?.() || !rig.isActive?.()) return false;
+        const bones = rig.captureBoneSnapshot();
+        if (!bones.length) return false;
+        let root = bones[0].bone;
+        while (root.parent) root = root.parent;
+        const ik = root.getObjectByName("__IKTargets__");
+        return Boolean(ik) && ik.children.filter((c) => c.visible).length === 4;
+    }, null, { timeout: 15000 });
+
+    // Chinese one-click preset actually applies upstream pose.
+    const initialPresetFp = (await readScene(frame)).fingerprint;
+    await frame.click('#cs-pose-grid button[data-pose-key="Seated"]');
+    let presetChanged = false;
+    for (let i = 0; i < 20 && !presetChanged; i += 1) {
+        await page.waitForTimeout(150);
+        presetChanged = (await readScene(frame)).fingerprint !== initialPresetFp;
+    }
+    assert.equal(presetChanged, true, "clicking 坐姿 preset changes pose scene");
+
+    // Move-object mode is respected (not forced back by the 1s interval).
+    await frame.click("#cs-move-toggle");
+    await page.waitForTimeout(1300);
+    assert.equal(await frame.evaluate(() => window.SkeletonRig.isVisible()), false, "移动位置 mode not overridden by interval");
+    await frame.click("#cs-move-toggle");
+    await page.waitForTimeout(1300);
+    assert.equal(await frame.evaluate(() => window.SkeletonRig.isVisible() && window.SkeletonRig.isIKEnabled()), true, "back to pose mode with IK handles");
+
+    // Pro panel toggle round-trip.
+    await frame.click("#cs-pro-toggle");
+    await page.waitForTimeout(300);
+    assert.equal(await frame.evaluate(() => getComputedStyle(document.querySelector("#scene-panel")).display !== "none" && getComputedStyle(document.querySelector(".cs-panel")).display === "none"), true, "高级面板 shows upstream panels and hides simple panels");
+    await frame.click("#cs-pro-toggle");
+    await page.waitForTimeout(300);
+    assert.equal(await frame.evaluate(() => getComputedStyle(document.querySelector("#scene-panel")).display === "none"), true, "简洁模式 hides upstream panels again");
 
     const beforeScene = await readScene(frame);
     assert.ok(beforeScene.objects >= 1, "default character loaded from /poser3d_assets");
@@ -178,7 +227,7 @@ try {
     await page.waitForTimeout(800);
     assert.equal(taskRequests.length, 1, "double click submits exactly one image task");
     const requestText = taskRequests[0].text;
-    assert.ok(requestText.includes("以图1为姿势、机位与构图参考"), "prompt template sent");
+    assert.ok(requestText.includes("以图1为人物姿势参考"), "prompt template sent");
     assert.ok(requestText.includes("一位穿白色连衣裙的女生站在窗边"), "user prompt sent");
     assert.ok(requestText.includes("pose-reference.png"), "pose render attached as reference image");
     assert.ok(taskRequests[0].bytes > 20000, "reference image has real bytes");
@@ -211,22 +260,127 @@ try {
     }, movedScene.fingerprint, { timeout: 15000 });
     const restoredScene = await readScene(frame);
     assert.equal(restoredScene.fingerprint, movedScene.fingerprint, "reopened modal restores saved scene");
+    await page.waitForSelector('[data-testid="pose-restore-mask"]', { state: "detached", timeout: 15000 }).catch(() => undefined);
+    assert.equal(await page.locator('[data-testid="pose-restore-mask"]').count(), 0, "restore mask removed after restore_complete");
 
     await page.fill('input[placeholder="描述人物、服装或场景（可留空）"]', "");
     await page.click('button:has-text("生成图片")');
     await page.waitForFunction(() => !document.querySelector('iframe[title="摆姿势"]'), null, { timeout: 30000 });
     await page.waitForTimeout(1800);
     assert.equal(taskRequests.length, 2, "second generation adds one more task");
-    assert.ok(taskRequests[1].text.includes("人物外观、服装与场景请自然补全"), "empty prompt uses fallback wording");
+    assert.ok(taskRequests[1].text.includes("人物外观、服装、场景与镜头请自然补全"), "empty prompt uses fallback wording");
     const afterSecond = await readProject();
     const secondPoseNodes = afterSecond.nodes.filter((node) => node.title === "摆姿势");
     assert.equal(secondPoseNodes.length, 2, "second generation adds exactly one node");
     assert.ok(secondPoseNodes.every((node) => node.status === "success"), "both pose nodes succeeded");
+    assert.notEqual(`${secondPoseNodes[0].x},${secondPoseNodes[0].y}`, `${secondPoseNodes[1].x},${secondPoseNodes[1].y}`, "consecutive pose nodes do not stack at same position");
     assert.ok(page.frames().every((candidate) => !candidate.url().includes("/poser3d_ui/index.html")), "iframe removed after close");
+
+    // Fault-injection session: IME Enter(229), flush ok:false and flush timeout must all block paid submission.
+    await page.click('button[aria-label="摆姿势"]');
+    frame = await waitForPoseFrame();
+    await frame.waitForSelector('#cs-pose-grid[data-ready="1"]', { timeout: 20000 });
+    await page.waitForTimeout(500);
+    const promptInput = page.locator('input[placeholder="描述人物、服装或场景（可留空）"]');
+    await promptInput.fill("测试输入法与同步异常");
+    await promptInput.evaluate((el) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, which: 229, bubbles: true, cancelable: true })));
+    await page.waitForTimeout(600);
+    assert.equal(taskRequests.length, 2, "IME Enter keyCode 229 does not trigger generation");
+    assert.equal(await page.locator('iframe[title="摆姿势"]').count(), 1, "modal stays open on IME Enter");
+
+    // (a) Dirty scene + export throws inside flush -> flush_done ok:false -> reject and block submission.
+    await frame.evaluate(() => {
+        const proto = HTMLCanvasElement.prototype;
+        window.__origToDataURL = proto.toDataURL;
+        proto.toDataURL = function (...args) {
+            if (window.__failExport) throw new Error("injected export failure");
+            return window.__origToDataURL.apply(this, args);
+        };
+        window.__failExport = true;
+        document.querySelector('#cs-pose-grid button[data-pose-key="Running"]')?.click();
+    });
+    await page.evaluate(() => {
+        [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === "生成图片")?.click();
+    });
+    await page.waitForTimeout(1500);
+    assert.equal(taskRequests.length, 2, "flush ok:false blocks image task submission");
+    assert.equal(await page.locator('iframe[title="摆姿势"]').count(), 1, "modal stays open when flush fails");
+    await frame.evaluate(() => { window.__failExport = false; });
+
+    // (b) Flush never replies -> 2s timeout rejects and blocks stale image submission.
+    await page.evaluate(() => {
+        window.__origWinPost = window.postMessage;
+        window.postMessage = function (data, ...rest) {
+            if (data && data.type === "poser3d:flush_done") return undefined;
+            return window.__origWinPost.call(this, data, ...rest);
+        };
+    });
+    await page.click('button:has-text("生成图片")');
+    await page.waitForTimeout(2600);
+    assert.equal(taskRequests.length, 2, "flush timeout blocks stale-pose task submission");
+    assert.equal(await page.locator('iframe[title="摆姿势"]').count(), 1, "modal stays open after flush timeout");
+    await page.evaluate(() => { window.postMessage = window.__origWinPost; });
+    await promptInput.fill("");
+    await page.click('button:has-text("生成图片")');
+    await page.waitForFunction(() => !document.querySelector('iframe[title="摆姿势"]'), null, { timeout: 30000 });
+    await page.waitForTimeout(1800);
+    assert.equal(taskRequests.length, 3, "normal generation succeeds after fault recovery");
+    const afterThird = await readProject();
+    const thirdPoseNodes = afterThird.nodes.filter((node) => node.title === "摆姿势");
+    assert.equal(thirdPoseNodes.length, 3, "third pose node created");
+    const posKeys = new Set(thirdPoseNodes.map((node) => `${Math.round(node.x)},${Math.round(node.y)}`));
+    assert.equal(posKeys.size, 3, "three generated pose nodes occupy three distinct positions");
+    // All generated nodes must be inside the visible canvas viewport (not pushed off-screen above).
+    const visibleRects = await page.evaluate(() => [...document.querySelectorAll("[data-node-id]")].map((el) => el.getBoundingClientRect().toJSON()).filter((r) => r.width >= 200));
+    const overlappingVisible = visibleRects.filter((r) => r.bottom > 60 && r.top < 860 && r.right > 40 && r.left < 1400);
+    assert.ok(overlappingVisible.length >= 1, "generated pose nodes are rendered inside visible canvas viewport: " + JSON.stringify(visibleRects));
+
+    // Multi-character prompt includes character-count constraint when 2 characters exist in scene.
+    await page.click('button[aria-label="摆姿势"]');
+    frame = await waitForPoseFrame();
+    await frame.waitForSelector('#cs-pose-grid[data-ready="1"]', { timeout: 20000 });
+    await page.click('button:has-text("高级面板")').catch(() => undefined);
+    await frame.click("#cs-pro-toggle");
+    await frame.waitForSelector("#character-count", { state: "attached", timeout: 10000 });
+    await frame.evaluate(() => {
+        const sel = document.querySelector("#character-count");
+        sel.value = "2";
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await frame.waitForFunction(() => {
+        const meta = window.Poser3DSceneMetadata.build("canvas", { includePortableAssets: false });
+        return meta.objects?.length >= 2;
+    }, null, { timeout: 20000 });
+    await page.click('button:has-text("生成图片")');
+    await page.waitForFunction(() => !document.querySelector('iframe[title="摆姿势"]'), null, { timeout: 30000 });
+    await page.waitForTimeout(1500);
+    assert.equal(taskRequests.length, 4, "multi-character generation submitted");
+    assert.ok(taskRequests[3].text.includes("图1共有2个人物"), "multi-character prompt carries count constraint: " + taskRequests[3].text.slice(0, 300));
+
+    // Reload project in same browser profile: persisted pose nodes and stored images must render visibly.
+    const deadlineReload = Date.now() + 15000;
+    while (Date.now() < deadlineReload) {
+        const latest = await readProject();
+        if (latest.nodes.filter((node) => node.title === "摆姿势" && node.status === "success").length === 4) break;
+        await page.waitForTimeout(500);
+    }
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector('button[aria-label="摆姿势"]', { timeout: 30000 });
+    await page.waitForTimeout(2500);
+    const afterReload = await page.evaluate(() => [...document.querySelectorAll("[data-node-id]")].map((el) => {
+        const r = el.getBoundingClientRect();
+        const img = el.querySelector("img");
+        return { w: r.width, top: r.top, bottom: r.bottom, left: r.left, right: r.right, hasLoadedImg: Boolean(img && img.complete && img.naturalWidth > 0), text: (el.innerText || "").slice(0, 40) };
+    }));
+    const poseReloaded = afterReload.filter((item) => item.w >= 200);
+    assert.equal(poseReloaded.length, 4, "4 pose nodes persist after page reload: " + JSON.stringify(afterReload));
+    const visibleReloaded = poseReloaded.filter((item) => item.bottom > 60 && item.top < 860 && item.right > 40 && item.left < 1400);
+    assert.ok(visibleReloaded.length >= 1, "at least one pose node visible in viewport after reload: " + JSON.stringify(poseReloaded));
+    assert.ok(poseReloaded.every((item) => item.hasLoadedImg), "all persisted pose node images load from local storage after reload");
 
     assert.deepEqual(pageErrors, [], "no page errors");
     assert.deepEqual(consoleErrors.filter((text) => !text.includes("favicon")), [], "no console errors");
-    console.log(JSON.stringify({ ok: true, projectId, adapter, requests: taskRequests.length, nodes: secondPoseNodes.length, pageErrors, consoleErrors }, null, 2));
+    console.log(JSON.stringify({ ok: true, projectId, adapter, requests: taskRequests.length, nodes: thirdPoseNodes.length, pageErrors, consoleErrors }, null, 2));
 } catch (error) {
     await page.screenshot({ path: outDir + "/error.png" }).catch(() => undefined);
     console.error("E2E FAILED:", error);

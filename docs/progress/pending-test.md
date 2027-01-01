@@ -20,9 +20,20 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 - 画布底部工具栏新增「摆姿势」入口，弹窗内嵌 `theCosmicCrafter/ComfyUI-Poser3D` 上游静态前端（`web/public/poser3d_ui` + 6 个 CC0 人偶 `web/public/poser3d_assets/characters`，未带家具资源；由 `scripts/sync-poser3d.mjs` 按 `scripts/poser3d.lock.json` 固定 commit 同步）。
 - 弹窗仅在点击时加载、关闭即销毁；`web/public/poser3d_host_adapter.js` 拦截 `/Poser3D` 请求并跳过 8 张 1024×1024 控制图重渲染（只保留普通渲染图），隐藏 ComfyUI 专属按钮（Generate / Send / Save input / Pop out / Photo pose / Export Sequence / Add scene object / Turntable / Load 3D model / Auto-sync / Quick start）。
-- 底部输入人物、服装或场景描述后点「生成图片」或回车：复用现有云端参考图生图 `createCanvasImageTask`，在画布视口中心新建标题为「摆姿势」的图片节点并提交（不建连线）；参考图转存本地 IndexedDB（不写入项目 JSON），场景 JSON 按项目防抖 1 秒存 localforage，重开弹窗恢复上次姿势。
+- 底部输入人物、服装或场景描述后点「生成图片」或回车：复用现有云端参考图生图 `createCanvasImageTask`，在画布当前可视中心空位新建标题为「摆姿势」的图片节点并提交（不建连线，连续生成自动并排/错位不重叠）；参考图经 `uploadImage` 上传（全局服务端存储开启时走 `server:` 键支持跨设备，当前共享环境为 `local_indexeddb` 模式则与全站一致存本地 IndexedDB），云端项目 JSON 不存 base64；场景 JSON 按项目防抖 1 秒存 localforage，重开弹窗恢复上次姿势。
 - 自动化幂等 E2E：`node web/tests/pose-studio.e2e.mjs`（共享开发环境 2325，自建并清理测试画布，mock 生图任务不扣费）已通过：iframe 加载人偶无报错、适配层断言通过、快速双击只提交 1 个任务/新增 1 个节点、关闭后 iframe 销毁、重开恢复姿势、二次生成各加 1 个节点、项目元数据无 base64、清理后项目列表无残留。
-- 待验证：人工点开确认拖动/摆姿势手感、中文提示词模板实际出图姿势跟随效果。
+- 默认人偶改为上游自带 MakeHuman CC0 写实版灰模素体：适配脚本通过拦截 `XMLHttpRequest.prototype.open`（上游 Three r128 FileLoader 走 XHR 而非 fetch，两者共用同一套 49 骨骨骼）把 `body_female.glb`/`body_male.glb` 重定向到 `*_realistic.glb`，下拉框只保留 Female/Male realistic 与 Child，隐藏重复的 realistic 选项；上游文件零修改。已在 dev 2325 实测首次加载、切男模、恢复 `body_variant: female` 旧场景均请求 `*_realistic.glb`，0 报错，幂等 E2E 复跑通过（截图 `.ego-tmp/pose-studio-e2e/verify2-female-realistic.png`、`verify2-male-realistic.png`）。
+- 默认中文极简摆姿界面：适配层给 `<html>` 加 `canvas-simple-ui`，纯 CSS 隐藏原版专业面板（DOM 保留、不 remove，避免上游绑定报错），注入中文左栏（19 个一键姿势走官方 `window.SkeletonRig.applyBuiltinPose`、6 个双手手势 `applyHandPreset`、镜像、重置、男女/儿童素体切换）与底部浮动条（正面/45°/侧面/背面视角 `Poser3DCameraViews.snapView`、人物转身滑杆同步 `#object-facing-slider`、撤销）；右上角「高级面板」按钮切换原版完整界面（切到高级模式时隐藏我们的面板防重叠）。样式使用上游 CSS 变量 `--panel-bg`/`--text-primary`/`--accent`，自动跟随画布深浅色。
+- 默认开启 IK 并过滤为 4 个手腕/脚腕拖拽球（隐藏 31 个手指细链目标与黄色骨点，射线拾取自动跳过不可见球），修复 `setIKEnabled` 不触发按需渲染及自动同步 `renderForExport` 覆盖屏幕为无球帧的问题（同步完成后延迟 60ms `Poser3DRequestRender` 重画编辑器帧）。
+- 验证：dev 2325 真实画布弹窗实测一键坐姿/挥手改变姿势、握拳改变手指四元数、转身/视角按钮生效、高级面板切换后原版面板正常显示且我们的面板收起、深浅色主题适配正常；实测鼠标拖手腕蓝球手部世界坐标移动 0.157m；官方 `node web/tests/pose-studio.e2e.mjs` 复跑通过。截图 `.ego-tmp/pose-studio-e2e/simple-v2-01-initial-ik.png`、`stable-balls-idle.png`、`simple-v2-03-pro-clean.png`。
+- 全方位代码评审 11 项修复（已完成）：
+  - 幂等/正确性：`flush` 超时（2s 有界）或收到 `flush_done ok:false` 改为 reject 并提示错误，绝不回退用旧 `latestRef` 图片付费生图；Enter 排除 `keyCode === 229` 防中文输入法选词误提交；「移动位置」模式不被 1s 定时器抢回骨骼模式；转身滑杆只发 `input` 事件不刷 toast、值变才写 DOM；XRH 用 `URL.pathname` 精确匹配抗绝对/相对 URL。
+  - 恢复竞态：父组件处理 `poser3d:restore_complete` 与 `poser3d:user_interact`，恢复期间 iframe 上盖「正在恢复上次姿势…」遮罩（15s 安全兜底自动解除）挡住上游 600ms reconcile 覆盖用户操作；恢复超时提示「上次姿势恢复失败，已使用当前默认姿势」；用户已交互则丢弃迟到恢复；点 X 关闭先做一次 best-effort flush 再关，保住最后 1s 内的微调。
+  - 落位与提示词：节点落位用 `data-canvas-world` 实测 DOM 矩形换算中心（规避 `stageStore.viewport` 与原生滚动瞬时偏差），弹窗关闭 300ms 后按中心向外 `[0,1,-1]` 顺序挑空位复核；提示词改为「保持姿态与朝向、去除操控球与辅助元素」，`objectCount >= 2` 时自动拼入人数与相对位置约束，不再强制锁死镜头占比或禁 3D 风格。
+- 自动化与真实验收（已跑通）：`web/tests/pose-studio.e2e.mjs` 扩充断言（极简默认、4 个 IK 目标、坐姿预设生效、移动位置模式不被抢回、高级切换、遮罩消失、节点不重叠且在视口内、人数提示词、刷新重载图片加载与可见、IME 229 不提交、注入 `toDataURL` 失败与吞 `flush_done` 两种故障均拦截不提交任务）并加固登录等待 `/api/auth/login` 响应与 token；Mock 全绿且测试画布软删清理无残留。真实渠道 `gpt-image-1.5` 连出 2 张（挥手针织衫客厅、叉腰西装摄影棚）均 success，姿势跟随正常，两张节点紧挨在视口内完整可见、刷新重载后图片正常加载，云端 JSON 无 `data:image`。
+- 保留验收项目：开发入口 `http://127.0.0.1:2325`，项目直链 `http://127.0.0.1:2325/canvas/PoseAccept_1798806125999`（固定 `admin` 测试账号登录，密码见本地 `.env`，不写入文档）；截图 `.ego-tmp/pose-studio-e2e/accept-canvas-p2-visible.png`、`accept-p1-pose.png`、`stable-balls-idle.png`。
+- 注意：验收期间工作区另一路未提交的 `canvas-client-page.tsx` 改动在 `pinSidePanel` 声明（约 6348 行）之前的依赖数组（约 2945 行）引用它，导致画布页 TDZ 报错 `Cannot access 'pinSidePanel' before initialization`；本次 E2E 在测试浏览器内用响应路由过滤该依赖项绕过（未改对方磁盘代码），在对方修好该行之前，普通浏览器直接打开画布直链仍会报错。
+- 待人工确认：拖拽手感主观体验、2~4 人多角色真实付费出图、视频首尾帧玩法出片效果；以及共享存储为 `local_indexeddb` 模式下参考图/成品图默认只在本地 IndexedDB（全站一致策略，开启 `server_sqlite_s3` 全局存储后参考图自动跨设备）。
 
 ## 画布库补齐与多标签同步修复
 

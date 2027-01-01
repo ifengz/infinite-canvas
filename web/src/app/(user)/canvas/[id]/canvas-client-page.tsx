@@ -4007,35 +4007,62 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     );
 
     const generatePoseImage = useCallback(
-        async ({ image, prompt }: { image: string; prompt: string }) => {
+        async ({ image, prompt, objectCount }: { image: string; prompt: string; objectCount?: number }) => {
             const generationConfig = { ...buildGenerationConfig(effectiveConfig, undefined, "image"), count: "1" };
             if (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
                 return false;
             }
-            const stored = await uploadImage(image, { localOnly: true });
+            const stored = await uploadImage(image);
             if (!stored?.storageKey) throw new Error("姿势参考图保存失败，请重试");
             const reference: ReferenceImage = {
                 id: "pose-studio",
                 name: "pose-reference.png",
                 type: "image/png",
                 dataUrl: image,
+                url: stored.url,
                 storageKey: stored.storageKey,
             };
             const imageConfig = nodeSizeFromRatio(generationConfig.size || "", 360, 360) || { width: 360, height: 360 };
-            const center = getCanvasCenter();
+            // Compute from live DOM rects (native scroll position) because stageStore.viewport can desync from scroller.
+            const poseBaseCenter = () => {
+                const worldEl = containerRef.current?.querySelector<HTMLElement>("[data-canvas-world]");
+                const containerEl = containerRef.current;
+                if (!worldEl || !containerEl) return getCanvasCenter();
+                const wr = worldEl.getBoundingClientRect();
+                const cr = containerEl.getBoundingClientRect();
+                const k = useCanvasStageStore.getState().viewport.k || 1;
+                return { x: (cr.left + cr.width / 2 - wr.left) / k, y: (cr.top + cr.height / 2 - wr.top) / k };
+            };
+            const childId = nanoid();
+            const pickPoseSlot = (base: { x: number; y: number }) => {
+                const offsets = [[0, 0], [1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1], [0, -1], [1, -1], [-1, -1]];
+                const stepX = imageConfig.width + 24;
+                const stepY = imageConfig.height + 24;
+                const candidates = offsets.map(([c, r]) => ({ x: base.x - imageConfig.width / 2 + c * stepX, y: base.y - imageConfig.height / 2 + r * stepY }));
+                const free = candidates.find((p) => !nodesRef.current.some((n) => n.id !== childId && Math.abs(n.position.x - p.x) < stepX - 16 && Math.abs(n.position.y - p.y) < stepY - 16));
+                return free || { x: base.x - imageConfig.width / 2, y: base.y - imageConfig.height / 2 + stepY };
+            };
+            const position = pickPoseSlot(poseBaseCenter());
             const startedAt = Date.now();
             const clientTaskId = `client_image_task_${nanoid()}`;
-            const finalPrompt = `以图1为姿势、机位与构图参考，严格保持图中人物的姿态、朝向、视角、透视、构图与画面占比，只输出一张成品图片，不要拼图，不要出现3D人偶、灰模或建模界面。${prompt ? `人物、服装与场景要求：${prompt}` : "人物外观、服装与场景请自然补全。"}`;
+            const multiHint = objectCount && objectCount > 1 ? `图1共有${objectCount}个人物，必须保持${objectCount}个人的数量与各自相对位置，不要增减或合并人物。` : "";
+            const finalPrompt = `以图1为人物姿势参考，保持图1人物的姿态与朝向，去除三维人偶模型的操控球与辅助元素，只输出一张成品图片，不要拼图。${multiHint}${prompt ? `人物、服装、场景与镜头要求：${prompt}` : "人物外观、服装、场景与镜头请自然补全。"}`;
             const child: CanvasNodeData = {
-                id: nanoid(),
+                id: childId,
                 type: CanvasNodeType.Image,
                 title: "摆姿势",
-                position: { x: center.x - imageConfig.width / 2, y: center.y - imageConfig.height / 2 },
+                position,
                 ...imageConfig,
                 metadata: { prompt: finalPrompt, status: NODE_STATUS_LOADING, clientTaskId, imageTaskId: clientTaskId, startedAt, progress: 0, ...buildImageGenerationMetadata("edit", generationConfig, 1, [reference], "摆姿势") },
             };
             setNodes((prev) => [...prev, child]);
+            // Keep node placed relative to actual DOM world position once modal close settles.
+            setTimeout(() => {
+                if (!nodesRef.current.some((item) => item.id === childId)) return;
+                const nextPos = pickPoseSlot(poseBaseCenter());
+                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, position: nextPos } : item)));
+            }, 300);
             setSelectedNodeIds(new Set([child.id]));
             setDialogNodeId(null);
             void (async () => {
