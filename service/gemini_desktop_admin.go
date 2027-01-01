@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/draw"
 	"image/jpeg"
@@ -18,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
@@ -49,6 +51,39 @@ func desktopClient(address string) (*http.Client, error) {
 	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
 
+const desktopStatusTTL = 15 * time.Second
+
+type desktopStatus struct {
+	Address   string
+	Online    bool
+	State     string
+	CheckedAt string
+	checked   time.Time
+}
+
+var desktopStatusCache struct {
+	sync.Mutex
+	value      desktopStatus
+	refreshing string
+	generation uint64
+}
+
+func desktopConnError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var netErr net.Error
+	var certErr *tls.CertificateVerificationError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
+		return errors.New("连接 Windows 桥接超时，请检查内网连通性及 19447 端口防火墙")
+	case errors.As(err, &certErr) || strings.Contains(err.Error(), "x509:") || strings.Contains(err.Error(), "tls:"):
+		return fmt.Errorf("Windows 桥接证书校验失败（%v）", err)
+	default:
+		return fmt.Errorf("Windows 桥接连接失败（%v）", err)
+	}
+}
+
 func desktopProbe(ctx context.Context, address string) (string, error) {
 	client, err := desktopClient(address)
 	if err != nil {
@@ -62,14 +97,61 @@ func desktopProbe(ctx context.Context, address string) (string, error) {
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("Windows 桥接离线或证书验证失败")
+		return "", desktopConnError(err)
 	}
 	defer response.Body.Close()
 	var status struct{ State string }
 	if response.StatusCode != 200 || json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&status) != nil || status.State == "" {
-		return "", errors.New("桥接状态响应异常")
+		return "", fmt.Errorf("桥接状态响应异常（HTTP %d）", response.StatusCode)
 	}
 	return status.State, nil
+}
+
+func probeDesktopStatus(ctx context.Context, address string) (bool, string) {
+	state, err := desktopProbe(ctx, address)
+	if err != nil {
+		return false, err.Error()
+	}
+	return true, state
+}
+
+func setDesktopStatus(address string, online bool, state string) {
+	desktopStatusCache.Lock()
+	desktopStatusCache.generation++
+	desktopStatusCache.value = desktopStatus{Address: address, Online: online, State: state, CheckedAt: now(), checked: time.Now()}
+	desktopStatusCache.refreshing = ""
+	desktopStatusCache.Unlock()
+}
+
+func clearDesktopStatus() {
+	desktopStatusCache.Lock()
+	desktopStatusCache.generation++
+	desktopStatusCache.value = desktopStatus{}
+	desktopStatusCache.refreshing = ""
+	desktopStatusCache.Unlock()
+}
+
+func refreshDesktopStatus(address string) {
+	desktopStatusCache.Lock()
+	if desktopStatusCache.refreshing == address {
+		desktopStatusCache.Unlock()
+		return
+	}
+	desktopStatusCache.generation++
+	generation := desktopStatusCache.generation
+	desktopStatusCache.refreshing = address
+	desktopStatusCache.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		online, state := probeDesktopStatus(ctx, address)
+		desktopStatusCache.Lock()
+		if desktopStatusCache.generation == generation {
+			desktopStatusCache.value = desktopStatus{Address: address, Online: online, State: state, CheckedAt: now(), checked: time.Now()}
+			desktopStatusCache.refreshing = ""
+		}
+		desktopStatusCache.Unlock()
+	}()
 }
 
 func DesktopDashboard(ctx context.Context, q model.Query) (map[string]any, error) {
@@ -78,13 +160,20 @@ func DesktopDashboard(ctx context.Context, q model.Query) (map[string]any, error
 		return nil, err
 	}
 	address := settings.Private.DesktopAddress
-	state, heartbeat := "未启用", ""
-	if settings.Public.ModelChannel.DesktopEnabled {
-		state, err = desktopProbe(ctx, address)
-		if err != nil {
-			state = err.Error()
+	enabled := settings.Public.ModelChannel.DesktopEnabled
+	online, state, checkedAt := false, "未启用", ""
+	if enabled {
+		desktopStatusCache.Lock()
+		cached := desktopStatusCache.value
+		desktopStatusCache.Unlock()
+		if cached.Address == address && cached.CheckedAt != "" {
+			online, state, checkedAt = cached.Online, cached.State, cached.CheckedAt
+			if time.Since(cached.checked) > desktopStatusTTL {
+				refreshDesktopStatus(address)
+			}
 		} else {
-			heartbeat = now()
+			state = "检测中"
+			refreshDesktopStatus(address)
 		}
 	}
 	list, today, err := repository.DesktopTasks(q)
@@ -115,7 +204,7 @@ func DesktopDashboard(ctx context.Context, q model.Query) (map[string]any, error
 			positions[id] = len(positions) + 1
 		}
 	}
-	return map[string]any{"address": address, "enabled": settings.Public.ModelChannel.DesktopEnabled, "state": state, "heartbeat": heartbeat, "active": desktopQueue.active, "positions": positions, "success": success, "failed": failed, "average": seconds / max(1, samples), "tasks": list}, nil
+	return map[string]any{"address": address, "enabled": enabled, "online": online, "state": state, "checkedAt": checkedAt, "active": desktopQueue.active, "positions": positions, "success": success, "failed": failed, "average": seconds / max(1, samples), "tasks": list}, nil
 }
 
 func DesktopOriginal(task model.CanvasImageTask) (string, error) {
@@ -208,7 +297,12 @@ func DesktopAction(ctx context.Context, action, address, id string, enabled bool
 	address = strings.TrimRight(strings.TrimSpace(address), "/")
 	switch action {
 	case "probe":
-		return desktopProbe(ctx, address)
+		online, state := probeDesktopStatus(ctx, address)
+		setDesktopStatus(address, online, state)
+		if !online {
+			return "", errors.New(state)
+		}
+		return state, nil
 	case "save":
 		if enabled {
 			if _, err := desktopClient(address); err != nil {
@@ -223,6 +317,12 @@ func DesktopAction(ctx context.Context, action, address, id string, enabled bool
 			}
 			return settings, nil
 		})
+		if err == nil {
+			clearDesktopStatus()
+			if enabled {
+				refreshDesktopStatus(address)
+			}
+		}
 		return "配置已保存", err
 	case "cancel", "retry":
 		task, found, err := repository.GetAdminCanvasImageTask(id)

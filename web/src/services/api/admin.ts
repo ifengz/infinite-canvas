@@ -22,8 +22,9 @@ export type AdminPromptCategory = {
 export type DesktopDashboard = {
     address: string;
     enabled: boolean;
+    online: boolean;
     state: string;
-    heartbeat: string;
+    checkedAt: string;
     active: string;
     positions: Record<string, number>;
     success: number;

@@ -205,7 +205,7 @@ func streamDesktop(parent context.Context, client *http.Client, address string, 
 	req.Header.Set("Expect", "100-continue")
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, errors.New("Windows 桥接离线或证书验证失败，请检查连接")
+		return false, desktopConnError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 409 {

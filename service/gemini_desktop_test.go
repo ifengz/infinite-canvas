@@ -3,7 +3,10 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -11,6 +14,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +49,24 @@ func TestDesktopRejectsInvalidBridge(t *testing.T) {
 	for _, address := range []string{"https://example.org:19447", "http://192.168.1.2:19447", "https://127.0.0.1:19447", "https://192.168.1.2:19447/other", "https://192.168.1.2:443"} {
 		if _, err := desktopClient(address); err == nil || !strings.Contains(err.Error(), "内网") {
 			t.Fatalf("invalid bridge address accepted: %s, %v", address, err)
+		}
+	}
+}
+
+func TestDesktopConnErrorClassifies(t *testing.T) {
+	const target = "https://192.168.1.2:19447/status"
+	for _, test := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"timeout", &url.Error{Op: "Get", URL: target, Err: context.DeadlineExceeded}, "超时"},
+		{"certificate", &url.Error{Op: "Get", URL: target, Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}}, "证书"},
+		{"refused", &url.Error{Op: "Get", URL: target, Err: errors.New("dial tcp 192.168.1.2:19447: connectex: No connection could be made")}, "连接失败"},
+	} {
+		got := desktopConnError(test.err)
+		if got == nil || !strings.Contains(got.Error(), test.want) {
+			t.Fatalf("%s: got %v, want %q", test.name, got, test.want)
 		}
 	}
 }
