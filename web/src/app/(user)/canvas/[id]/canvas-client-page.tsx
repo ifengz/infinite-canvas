@@ -138,6 +138,7 @@ import type { CompareImage } from "../components/canvas-image-compare-dialog";
 
 const CanvasPanoramaViewer = dynamic(() => import("../components/canvas-panorama-viewer"), { ssr: false, loading: () => null });
 const CanvasImageCompareDialog = dynamic(() => import("../components/canvas-image-compare-dialog"), { ssr: false, loading: () => null });
+const CanvasPoseStudio = dynamic(() => import("../components/canvas-pose-studio"), { ssr: false, loading: () => null });
 
 type CanvasClipboard = {
     token: string;
@@ -577,6 +578,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
     const [requestedDialogId, setDialogNodeId] = useState<string | null>(null);
     const [openDirectorNodeId, setOpenDirectorNodeId] = useState<string | null>(null);
+    const [poseStudioOpen, setPoseStudioOpen] = useState(false);
     const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
     const [cropNodeId, setCropNodeId] = useState<string | null>(null);
     const [audioTrimNodeId, setAudioTrimNodeId] = useState<string | null>(null);
@@ -609,7 +611,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
     // 弹窗打开时不响应画布快捷键：否则在弹窗里按 Ctrl+Z / Delete 会撤掉或删掉背后的节点。
-    const canvasModalOpen = Boolean(compareImages || previewNodeId || infoNodeId || cropNodeId || maskEditNodeId || splitNodeId || upscaleNodeId || layoutNodeId || angleNodeId || pickAngleSource || audioTrimNodeId || localWorkflowRun || historyOpen || clearConfirmOpen || assetPickerOpen);
+    const canvasModalOpen = Boolean(compareImages || previewNodeId || infoNodeId || cropNodeId || maskEditNodeId || splitNodeId || upscaleNodeId || layoutNodeId || angleNodeId || pickAngleSource || audioTrimNodeId || localWorkflowRun || historyOpen || clearConfirmOpen || assetPickerOpen || poseStudioOpen);
     const resolvedAgentConfig = useMemo<CanvasAgentConfig>(
         () => {
             const defaults = { textApiMode: "chat" as const, autoGenerateMedia: false };
@@ -3983,6 +3985,56 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [effectiveConfig, isAiConfigReady, message, openConfigDialog, openDirectorNodeId, projectId, isNodeTaskActive, submitNodeTask],
     );
 
+    const generatePoseImage = useCallback(
+        async ({ image, prompt }: { image: string; prompt: string }) => {
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, undefined, "image"), count: "1" };
+            if (!generationConfig.activeChannelId || !isAiConfigReady(generationConfig, generationConfig.model)) {
+                openConfigDialog(true);
+                return false;
+            }
+            const stored = await uploadImage(image, { localOnly: true });
+            if (!stored?.storageKey) throw new Error("姿势参考图保存失败，请重试");
+            const reference: ReferenceImage = {
+                id: "pose-studio",
+                name: "pose-reference.png",
+                type: "image/png",
+                dataUrl: image,
+                storageKey: stored.storageKey,
+            };
+            const imageConfig = nodeSizeFromRatio(generationConfig.size || "", 360, 360) || { width: 360, height: 360 };
+            const center = getCanvasCenter();
+            const startedAt = Date.now();
+            const clientTaskId = `client_image_task_${nanoid()}`;
+            const finalPrompt = `以图1为姿势、机位与构图参考，严格保持图中人物的姿态、朝向、视角、透视、构图与画面占比，只输出一张成品图片，不要拼图，不要出现3D人偶、灰模或建模界面。${prompt ? `人物、服装与场景要求：${prompt}` : "人物外观、服装与场景请自然补全。"}`;
+            const child: CanvasNodeData = {
+                id: nanoid(),
+                type: CanvasNodeType.Image,
+                title: "摆姿势",
+                position: { x: center.x - imageConfig.width / 2, y: center.y - imageConfig.height / 2 },
+                ...imageConfig,
+                metadata: { prompt: finalPrompt, status: NODE_STATUS_LOADING, clientTaskId, imageTaskId: clientTaskId, startedAt, progress: 0, ...buildImageGenerationMetadata("edit", generationConfig, 1, [reference], "摆姿势") },
+            };
+            setNodes((prev) => [...prev, child]);
+            setSelectedNodeIds(new Set([child.id]));
+            setDialogNodeId(null);
+            void (async () => {
+                try {
+                    const task = await submitNodeTask(child.id, clientTaskId, (signal, onServerTask) =>
+                        createCanvasImageTask({ ...generationConfig }, finalPrompt, [reference], { signal, onServerTask, nodeId: child.id, sourceId: projectId, clientTaskId, feature: "摆姿势" }),
+                    );
+                    if (!isNodeTaskActive(child.id, clientTaskId)) return;
+                    setNodes((prev) => applyCanvasImageTaskUpdate(prev, child.id, task, startedAt, imageConfig, clientTaskId));
+                } catch (error) {
+                    if (!isNodeTaskActive(child.id, clientTaskId)) return;
+                    const errorDetails = error instanceof Error ? error.message : "生成失败";
+                    setNodes((prev) => prev.map((item) => item.id === child.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item));
+                }
+            })();
+            return true;
+        },
+        [effectiveConfig, getCanvasCenter, isAiConfigReady, isNodeTaskActive, openConfigDialog, projectId, submitNodeTask],
+    );
+
     const handleFontSizeChange = useCallback((nodeId: string, fontSize: number) => {
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, fontSize } } : node)));
     }, []);
@@ -6589,6 +6641,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     />
                 ) : null}
 
+                {poseStudioOpen ? (
+                    <CanvasPoseStudio
+                        projectId={projectId}
+                        theme={colorTheme}
+                        onClose={() => setPoseStudioOpen(false)}
+                        onGenerate={generatePoseImage}
+                    />
+                ) : null}
+
                 <CanvasNodeHoverToolbar
                     node={toolbarNode}
                     viewportSize={size}
@@ -6653,6 +6714,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         if (selected?.type === CanvasNodeType.Image && selected.metadata?.content && !selected.metadata.layers?.length) setAngleNodeId(selected.id);
                         else setPickAngleSource(true);
                     }}
+                    onOpenPoseStudio={() => setPoseStudioOpen(true)}
                     onAddConfig={() => createNode(CanvasNodeType.Config)}
                     onUndo={undoCanvas}
                     onRedo={redoCanvas}

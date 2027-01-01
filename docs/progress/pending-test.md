@@ -5,6 +5,14 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## 画布「摆姿势」接入 3D Poser（云端参考图路线）
+
+- 画布底部工具栏新增「摆姿势」入口，弹窗内嵌 `theCosmicCrafter/ComfyUI-Poser3D` 上游静态前端（`web/public/poser3d_ui` + 6 个 CC0 人偶 `web/public/poser3d_assets/characters`，未带家具资源；由 `scripts/sync-poser3d.mjs` 按 `vendor/poser3d.lock.json` 固定 commit 同步）。
+- 弹窗仅在点击时加载、关闭即销毁；`web/public/poser3d_host_adapter.js` 拦截 `/Poser3D` 请求并跳过 8 张 1024×1024 控制图重渲染（只保留普通渲染图），隐藏 ComfyUI 专属按钮（Generate / Send / Save input / Pop out / Photo pose / Export Sequence / Add scene object / Turntable / Load 3D model / Auto-sync / Quick start）。
+- 底部输入人物、服装或场景描述后点「生成图片」或回车：复用现有云端参考图生图 `createCanvasImageTask`，在画布视口中心新建标题为「摆姿势」的图片节点并提交（不建连线）；参考图转存本地 IndexedDB（不写入项目 JSON），场景 JSON 按项目防抖 1 秒存 localforage，重开弹窗恢复上次姿势。
+- 自动化幂等 E2E：`node web/tests/pose-studio.e2e.mjs`（共享开发环境 2325，自建并清理测试画布，mock 生图任务不扣费）已通过：iframe 加载人偶无报错、适配层断言通过、快速双击只提交 1 个任务/新增 1 个节点、关闭后 iframe 销毁、重开恢复姿势、二次生成各加 1 个节点、项目元数据无 base64、清理后项目列表无残留。
+- 待验证：人工点开确认拖动/摆姿势手感、中文提示词模板实际出图姿势跟随效果。
+
 ## 图层面板精简与展开位置调整
 
 - 普通拆层图层组恢复为只显示图层面板（完整图层列表 + 底部「全部展开」），不挂提示词输入对话框；仅像素编辑保存的成品图层组（`pixelEditComposite`）保留原有「上图层面板 + 下提示词输入框」。

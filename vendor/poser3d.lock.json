@@ -1,0 +1,6 @@
+{
+  "repo": "theCosmicCrafter/ComfyUI-Poser3D",
+  "ref": "40b0cffa0f2418286017b67205fea318f395c9b1",
+  "license": "Apache-2.0",
+  "note": "Pinned upstream commit copied to web/public/poser3d_ui and web/public/poser3d_assets/characters. Update ref then run: node scripts/sync-poser3d.mjs"
+}
