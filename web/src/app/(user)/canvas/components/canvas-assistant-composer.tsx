@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowUp, Brain, FolderOpen, ImageIcon, Menu, Plus, Square, Upload, Video } from "lucide-react";
 import { Button, Dropdown, Popover, Progress, Tooltip } from "antd";
 
@@ -69,6 +69,7 @@ export function CanvasAssistantComposer({
     onPasteImage,
 }: CanvasAssistantComposerProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const { inputHeight, resizeHandle } = useComposerInputHeight("agent-input-height-canvas");
     const effectiveConfig = useEffectiveConfig();
     const reasoningEnabled = agentConfig.textReasoningEnabled === true;
     const [contextOpen, setContextOpen] = useState(false);
@@ -97,7 +98,8 @@ export function CanvasAssistantComposer({
 
     return (
         <div className={homeMode ? undefined : "px-2 pb-2"} onWheelCapture={(event) => event.stopPropagation()}>
-            <div className={homeMode ? undefined : "rounded-2xl border px-3 pb-3 pt-3"} style={homeMode ? undefined : { background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
+            <div className={homeMode ? undefined : "relative rounded-2xl border px-3 pb-3 pt-3"} style={homeMode ? undefined : { background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
+                {!homeMode && resizeHandle}
                 <CanvasPromptChipInput
                     quickInsert={quickInsert}
                     onSkillSelect={onSkillSelect}
@@ -112,7 +114,7 @@ export function CanvasAssistantComposer({
                     onSubmit={submit}
                     submitShortcut={homeMode ? "enter" : "both"}
                     className={`thin-scrollbar max-h-[220px] w-full px-1 py-0 ${homeMode ? "min-h-12 text-base leading-6" : "min-h-20 text-sm leading-5"}`}
-                    style={{ color: theme.node.text }}
+                    style={{ color: theme.node.text, ...(!homeMode && inputHeight ? { height: inputHeight, minHeight: inputHeight, maxHeight: inputHeight } : undefined) }}
                     placeholder={homeMode === "image" ? "描述你想生成的图片…" : homeMode ? "描述你想创作的画面…" : "@ 引用画布图片，/ 用技能和模板，可直接粘贴图片"}
                     placeholderClassName={`!left-1 !top-0 ${homeMode ? "!text-base !leading-6" : ""}`}
                 />
@@ -229,6 +231,61 @@ export function CanvasAssistantComposer({
             </div>
         </div>
     );
+}
+
+/** 拖动输入卡片顶边调整输入区高度，双击恢复默认自适应；高度按 storageKey 持久化。 */
+export function useComposerInputHeight(storageKey: string) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const [inputHeight, setInputHeight] = useState<number | undefined>();
+    const maxHeight = () => Math.max(160, Math.min(480, Math.floor(window.innerHeight * 0.55)));
+    useEffect(() => {
+        const saved = Number(localStorage.getItem(storageKey));
+        if (saved >= 60 && saved <= 600) setInputHeight(Math.min(saved, maxHeight()));
+    }, [storageKey]);
+    const startResize = (event: React.MouseEvent<HTMLDivElement>) => {
+        event.preventDefault();
+        const editor = event.currentTarget.parentElement?.querySelector<HTMLElement>("[contenteditable]");
+        const startHeight = editor?.getBoundingClientRect().height || 80;
+        const startY = event.clientY;
+        let next = startHeight;
+        let moved = false;
+        const move = (moveEvent: MouseEvent) => {
+            moved = true;
+            next = Math.min(maxHeight(), Math.max(60, Math.round(startHeight + startY - moveEvent.clientY)));
+            setInputHeight(next);
+        };
+        const stop = () => {
+            if (moved) localStorage.setItem(storageKey, String(next));
+            document.body.style.cursor = "";
+            document.body.style.userSelect = "";
+            document.removeEventListener("mousemove", move);
+            document.removeEventListener("mouseup", stop);
+        };
+        document.body.style.cursor = "ns-resize";
+        document.body.style.userSelect = "none";
+        document.addEventListener("mousemove", move);
+        document.addEventListener("mouseup", stop);
+    };
+    const reset = () => {
+        setInputHeight(undefined);
+        localStorage.removeItem(storageKey);
+    };
+    return {
+        inputHeight,
+        resizeHandle: (
+            <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="拖动调整输入框高度，双击恢复默认"
+                title="拖动调整输入框高度，双击恢复默认"
+                className="group absolute inset-x-0 -top-1 z-20 h-3 cursor-ns-resize"
+                onMouseDown={startResize}
+                onDoubleClick={reset}
+            >
+                <div className="absolute left-1/2 top-[2px] h-1 w-10 -translate-x-1/2 rounded-full opacity-0 transition-opacity group-hover:opacity-40" style={{ background: theme.node.text }} />
+            </div>
+        ),
+    };
 }
 
 export function assistantToPromptReference(reference: CanvasAssistantReference): CanvasResourceReference {

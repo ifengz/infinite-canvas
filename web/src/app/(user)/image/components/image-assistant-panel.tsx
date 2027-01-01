@@ -7,6 +7,7 @@ import { nanoid } from "nanoid";
 
 import { CanvasImageSettingsPopover } from "@/app/(user)/canvas/components/canvas-image-settings-popover";
 import { CanvasPromptChipInput } from "@/app/(user)/canvas/components/canvas-prompt-chip-input";
+import { useComposerInputHeight } from "@/app/(user)/canvas/components/canvas-assistant-composer";
 import { MAX_CANVAS_AGENT_SKILLS, type CanvasAgentSkillSelection } from "@/app/(user)/canvas/types";
 import { imageSizeLabel } from "@/components/image-settings-panel";
 import type { AgentSkill } from "@/services/api/agent-skills";
@@ -143,6 +144,7 @@ export function ImageAssistantPanel({
     const labelsByIdRef = useRef(labelById);
     labelsByIdRef.current = labelById;
 
+    const { inputHeight, resizeHandle } = useComposerInputHeight("agent-input-height-image");
     const hasFocusImage = Boolean(focus?.imageId);
     const showCurrentCards = hasFocusImage && attachCurrent;
     const iconButtonStyle = { color: theme.node.text };
@@ -344,7 +346,8 @@ export function ImageAssistantPanel({
             </div>
 
             <div className="shrink-0 px-2 pb-2">
-                <div className="rounded-2xl border px-3 pb-3 pt-3" style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
+                <div className="relative rounded-2xl border px-3 pb-3 pt-3" style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
+                    {resizeHandle}
                     <CanvasPromptChipInput
                         quickInsert
                         value={prompt}
@@ -359,7 +362,7 @@ export function ImageAssistantPanel({
                         skillFilter={workbenchSkillFilter}
                         placeholder="输入 @ 选图、/ 选技能，或直接描述…"
                         className="thin-scrollbar max-h-[220px] min-h-14 w-full px-1 py-0 text-sm leading-5"
-                        style={{ color: theme.node.text }}
+                        style={{ color: theme.node.text, ...(inputHeight ? { height: inputHeight, minHeight: inputHeight, maxHeight: inputHeight } : undefined) }}
                     />
                     <div className="mt-2 flex items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">

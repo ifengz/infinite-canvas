@@ -5,6 +5,12 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
+## Agent 面板输入框顶边拖拽调高
+
+- 画布 Agent 面板（`CanvasAssistantComposer`，不含首页 `homeMode` 创作框）和生图工作台 Agent 面板（`image-assistant-panel.tsx`）底部输入卡片顶边新增拖拽热区（悬停显示 `ns-resize` 光标和短横条）。
+- 按住往上拖输入区变高、消息列表相应变矮（两边消息区均为 `min-h-0 flex-1`），往下拖变矮；拖动范围限制在 60px～`min(480px, 55% 窗口高)`。设置后输入区固定为该高度、超出内部滚动。
+- 高度在 `useEffect` 里从 `localStorage` 读取（按当前窗口上限收敛），并在真正拖动松手后分开持久化（`agent-input-height-canvas` / `agent-input-height-image`）；仅点击不拖动不写入，双击顶边热区清除记忆并恢复默认自适应高度（画布 min 80px / max 220px，生图 min 56px / max 220px）。
+
 ## 图层组层数角标改为左下角图层面板开关
 
 - 图层组左上角的「图层图标 + 层数」纯展示标签移到图片左下角，改为可点击按钮；点击切换下方图层面板（`CanvasLayerPanel`）的展开/收起，展开时按钮用主题高亮色区分。
