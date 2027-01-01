@@ -5834,28 +5834,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             if (node.type === CanvasNodeType.Video && !node.metadata?.videoDraft && node.metadata?.videoDraftTaskId) return handleGenerateNode(node.id, "video", node.metadata.prompt || "", node.metadata.videoDraftTaskId, true);
             const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
             const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || batchRoot || node;
-            if (isCanvasImageNodeType(node.type) && node.metadata?.model === DESKTOP_LAYERS && node.metadata.layerDecomposition) {
-                // 桌面拆层不依赖本地 references 索引：直接用节点已恢复的原图或本地 storageKey 原地重提任务。
-                const content = node.metadata.content || sourceNode.metadata?.content || "";
-                const storageKey = node.metadata.storageKey || sourceNode.metadata?.storageKey;
-                const clientTaskId = `client_image_task_${nanoid()}`;
-                const startedAt = Date.now();
-                const prompt = "按原图位置拆分为背景、中景和主体三个图层";
-                const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), model: DESKTOP_LAYERS, activeChannelId: DESKTOP_LAYERS, imageChannelId: DESKTOP_LAYERS, count: "1", quality: "auto", size: "auto" };
-                const reference = { id: node.id, name: `image-${node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: content, storageKey };
-                setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined, startedAt, progress: 0, clientTaskId, imageTaskId: clientTaskId, content, storageKey } } : item));
-                try {
-                    const task = await submitNodeTask(node.id, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, [reference], { signal, onServerTask, nodeId: node.id, sourceId: projectId, clientTaskId, layerDecomposition: true, feature: "拆图层" }));
-                    if (!isNodeTaskActive(node.id, clientTaskId)) return;
-                    setNodes((prev) => applyCanvasImageTaskUpdate(prev, node.id, task, startedAt, { width: node.width, height: node.height }, clientTaskId));
-                } catch (error) {
-                    if (!isNodeTaskActive(node.id, clientTaskId)) return;
-                    const errorDetails = error instanceof Error ? error.message : "拆层失败";
-                    message.error(errorDetails);
-                    setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item));
-                }
-                return;
-            }
             const retryWorkflowRef = node.metadata?.workflowRef;
             const batchPrimaryId = retryWorkflowRef && isCanvasImageNodeType(node.type) && node.metadata?.isBatchRoot ? node.metadata.primaryImageId : undefined;
             const retryTargetId = batchPrimaryId && nodesRef.current.some((item) => item.id === batchPrimaryId) ? batchPrimaryId : node.id;
@@ -5874,7 +5852,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 const [prior] = await batchCanvasImageTaskStatus(effectiveConfig, [previousId], retrySignal);
                 const current = nodesRef.current.find(item => item.id === node.id)?.metadata;
                 if (current?.status !== NODE_STATUS_ERROR || current.clientTaskId !== node.metadata.clientTaskId || current.imageTaskId !== node.metadata.imageTaskId) return;
-                if (prior && (prior.id !== previousId || prior.node_id !== node.id || prior.source_id !== projectId || prior.source !== "canvas" || !prior.status)) {
+                if (prior && (prior.id !== previousId || prior.node_id !== node.id || prior.source_id !== projectId || prior.source !== "canvas" || !prior.status || (node.metadata.model === DESKTOP_LAYERS && prior.model !== DESKTOP_LAYERS))) {
                     throw new Error("原任务与当前图片不匹配，请刷新画布后重试");
                 }
                 if (prior && !canvasTaskFailed(prior.status)) {
@@ -5889,6 +5867,29 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 }
                 // 未接单时复用原 ID。确认失败后，同一轮重试在不同标签页使用相同的新 ID。
                 retryId = prior ? previousId.replace(/(?::r([0-9]+))?$/, (_, n) => ":r" + (Number(n || 0) + 1)) : previousId;
+            }
+            if (isCanvasImageNodeType(node.type) && node.metadata?.model === DESKTOP_LAYERS && node.metadata.layerDecomposition) {
+                // 桌面拆层不依赖本地 references 索引：直接用节点已恢复的原图或本地 storageKey 原地重提任务。
+                const content = node.metadata.content || sourceNode.metadata?.content || "";
+                const storageKey = node.metadata.storageKey || sourceNode.metadata?.storageKey;
+                if (!content && storageKey?.startsWith("image:")) throw new Error("拆层原图尚未恢复，请刷新画布后重试");
+                const clientTaskId = retryId || `client_image_task_${nanoid()}`;
+                const startedAt = Date.now();
+                const prompt = "按原图位置拆分为背景、中景和主体三个图层";
+                const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), model: DESKTOP_LAYERS, activeChannelId: DESKTOP_LAYERS, imageChannelId: DESKTOP_LAYERS, count: "1", quality: "auto", size: "auto" };
+                const reference = { id: node.id, name: `image-${node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: content, storageKey };
+                setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined, startedAt, progress: 0, clientTaskId, imageTaskId: clientTaskId, content, storageKey } } : item));
+                try {
+                    const task = await submitNodeTask(node.id, clientTaskId, (signal, onServerTask) => createCanvasImageTask(generationConfig, prompt, [reference], { signal, onServerTask, nodeId: node.id, sourceId: projectId, clientTaskId, layerDecomposition: true, feature: "拆图层" }));
+                    if (!isNodeTaskActive(node.id, clientTaskId)) return;
+                    setNodes((prev) => applyCanvasImageTaskUpdate(prev, node.id, task, startedAt, { width: node.width, height: node.height }, clientTaskId));
+                } catch (error) {
+                    if (!isNodeTaskActive(node.id, clientTaskId)) return;
+                    const errorDetails = error instanceof Error ? error.message : "拆层失败";
+                    message.error(errorDetails);
+                    setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item));
+                }
+                return;
             }
             const generationConfig =
                 useSavedImageMetadata && savedImageMetadata
@@ -7860,8 +7861,9 @@ async function hydrateCanvasImages(nodes: CanvasNodeData[], projectId: string, o
     for (const node of nodes) {
         const meta = node.metadata;
         const key = meta?.storageKey;
-        if (meta?.model !== DESKTOP_LAYERS || !meta.imageTaskResultId || !key?.startsWith("image:") || originals.has(key)) continue;
-        const taskId = meta.imageTaskResultId;
+        // 失败任务也在服务器保存了原图，此时还没有 imageTaskResultId。
+        const taskId = meta?.imageTaskResultId || meta?.imageTaskId;
+        if (meta?.model !== DESKTOP_LAYERS || !taskId || !key?.startsWith("image:") || originals.has(key)) continue;
         // 服务端恢复出的 data URL 转存原 storageKey 并改用本地 blob 地址，避免大段 base64 随 content 落进项目 JSON。
         originals.set(key, resolveImageUrl(key)
             .then((url) => url || desktopOriginal(taskId, projectId, node.id))

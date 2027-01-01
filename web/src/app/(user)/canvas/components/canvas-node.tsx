@@ -11,6 +11,7 @@ import { ChevronRight, CirclePlay, Image as ImageIcon, ImageOff, Maximize2, Musi
 import { canvasThemes } from "@/lib/canvas-theme";
 import { imagePreviewLongEdge } from "@/lib/image-thumbnail";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
+import { DESKTOP_LAYERS } from "@/lib/kie-models";
 import { retryImageWithProxy } from "@/services/image-storage";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { markGuideStep, useCanvasGuide, useGuideProgress } from "../stores/use-canvas-guide";
@@ -669,7 +670,7 @@ function NodeContent(props: NodeContentRendererProps) {
     if ((props.node.type === CanvasNodeType.Config || props.node.type === CanvasNodeType.Director) && props.nodeContent) return props.compact ? <CompactPanelContent node={props.node} theme={props.theme} /> : props.nodeContent;
     if (props.isBatchRoot) return props.node.type === CanvasNodeType.Panorama ? <PanoramaNodeContent {...props} /> : <ImageNodeContent {...props} />;
     const imageStatus = props.node.metadata?.status;
-    if (isCanvasImageNodeType(props.node.type) && props.node.metadata?.content && (imageStatus === "loading" || imageStatus === "stopping" || imageStatus === "error" || imageStatus === "stopped")) {
+    if (isCanvasImageNodeType(props.node.type) && props.node.metadata?.content && props.node.metadata.model !== DESKTOP_LAYERS && (imageStatus === "loading" || imageStatus === "stopping" || imageStatus === "error" || imageStatus === "stopped")) {
         const body = props.node.metadata?.layers?.length && !props.node.metadata?.pixelEditComposite
             ? <LayerStackContent node={props.node} panelOpen={props.panelOpen} onTogglePanel={props.onToggleLayerPanel} />
             : props.node.type === CanvasNodeType.Panorama ? <PanoramaNodeContent {...props} /> : <ImageNodeContent {...props} />;

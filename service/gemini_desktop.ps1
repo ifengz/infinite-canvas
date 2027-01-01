@@ -51,18 +51,29 @@ try {
     function Invoke-Control($control){$control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
     function Get-Field($control){$control.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)}
     function Get-Editor {
-        $control=Find-Control 'Enter a prompt for Gemini'
+        $until=(Get-Date).AddSeconds(3)
+        do {
+            $editors=@(elements | Where-Object {$_.Current.Name -eq 'Enter a prompt for Gemini'})
+            if($editors.Count -ne 0){break}
+            Start-Sleep -Milliseconds 400
+        } while((Get-Date) -lt $until)
+        if($editors.Count -ne 1){throw 'Expected one Enter a prompt'}
+        $control=$editors[0]
         $field=Get-Field $control
         [pscustomobject]@{Field=$field;Empty=(Test-EmptyEditor $field.Current.Value $control.Current.ClassName)}
     }
-    function Get-Topic {
-        for($read=0;$read -lt 12;$read++){
-            $urls=@(elements | Where-Object {$_.Current.ControlType.ProgrammaticName -eq 'ControlType.Document'} | ForEach-Object {(Get-Field $_).Current.Value} | Where-Object {$_ -match '^https://gemini.google.com/app(/[a-zA-Z0-9_-]+)?$'})
-            if($urls.Count -eq 1){return $urls[0]}
-            if($urls.Count -gt 1){break}
+    $newChatUrl='https://gemini.google.com/app'
+    function Get-Topic([switch]$NewChat){
+        $until=(Get-Date).AddSeconds(15)
+        do {
+            $docs=@(elements | Where-Object {$_.Current.ControlType.ProgrammaticName -eq 'ControlType.Document'})
+            $urls=@($docs | ForEach-Object {(Get-Field $_).Current.Value} | Where-Object {$_ -cmatch '^https://gemini\.google\.com/app(/[a-zA-Z0-9_-]+)?$'})
+            if($urls.Count -gt 1){throw 'Ambiguous document'}
+            if($urls.Count -eq 1 -and (!$NewChat -or $urls[0] -ceq $newChatUrl)){return $urls[0]}
             Start-Sleep -Milliseconds 400
-        }
-        throw 'Gemini document unavailable'
+        } while((Get-Date) -lt $until)
+        if($urls.Count -eq 1){throw 'New chat failed'}
+        throw "未识别到 Gemini 会话（等待 15 秒，文档数 $($docs.Count)）"
     }
     function Wait-Control($name){
         for($i=0;$i -lt 120;$i++){
@@ -77,7 +88,7 @@ try {
     $prompt+=" 任务编号 $([guid]::NewGuid().ToString('N'))，编号不要出现在图片中。"
     function Assert-Chat {
         if((Find-Control 'Chat').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'Not Chat'}
-        if((Get-Topic) -ne 'https://gemini.google.com/app'){throw 'Not new chat'}
+        if((Get-Topic) -cne $newChatUrl){throw 'Not new chat'}
         $null=Find-Control 'Remove attachment'
     }
     if(elements | Where-Object {$_.Current.Name -match '^(Sign in|Log in|登录)$'}){throw 'Signed out'}
@@ -90,10 +101,9 @@ try {
     if(-not (Get-Editor).Empty -or (elements | Where-Object {$_.Current.Name -match '^(Remove attachment|Send message)'})){throw 'Busy'}
     if($Format -eq 'probe'){return}
     Write-Stage 10 '正在打开对话并上传原图'
-    if((Get-Topic) -ne 'https://gemini.google.com/app'){Invoke-Control (Find-Control 'New chat')}
-    Start-Sleep -Milliseconds 1200
-    if((Get-Topic) -ne 'https://gemini.google.com/app'){throw 'New chat failed'}
-    if(elements | Where-Object {$_.Current.Name -eq 'Remove attachment'}){throw 'Busy'}
+    if((Get-Topic) -cne $newChatUrl){Invoke-Control (Find-Control 'New chat')}
+    $null=Get-Topic -NewChat
+    if(-not (Get-Editor).Empty -or (elements | Where-Object {$_.Current.Name -eq 'Remove attachment'})){throw 'Busy'}
     $upload=(Find-Control 'Upload & tools').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
     if($upload.Current.ExpandCollapseState -ne 'Expanded'){$upload.Expand()}
     Start-Sleep -Milliseconds 500
@@ -135,23 +145,32 @@ try {
     # Gemini can keep /app until the first reply. Bind to the unique prompt until the URL settles.
     $topic=Get-Topic
     $deadline=(Get-Date).AddMinutes(12)
-    $nextCheck=(Get-Date).AddSeconds(90)
+    $nextCheck=(Get-Date).AddMinutes(4)
     function Find-TopicLink {
         elements | Where-Object {
-            $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Hyperlink' -and (Get-Field $_).Current.Value -eq $topic
+            $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Hyperlink' -and (Get-Field $_).Current.Value -ceq $topic
         }
+    }
+    function Get-TaskControls {
+        # Only /app -> the first URL carrying this unique prompt may change the binding.
+        $until=(Get-Date).AddSeconds(15)
+        do {
+            $current=Get-Topic
+            if($topic -cne $newChatUrl -and $current -cne $topic){throw 'Topic changed'}
+            $controls=elements
+            $matchesFound=@($controls | Where-Object {$_.Current.Name -ceq $prompt})
+            if($matchesFound.Count -gt 1){throw 'Topic changed'}
+            if($matchesFound.Count -eq 1){
+                $script:topic=$current
+                return $controls
+            }
+            Start-Sleep -Milliseconds 500
+        } while((Get-Date) -lt $until)
+        throw 'Topic changed'
     }
     $idleSince=$null
     while($true){
-        # Gemini replaces the document while assigning the final URL. Follow only the exact unique prompt.
-        for($check=0;$check -lt 12;$check++){
-            $current=Get-Topic
-            $controls=elements
-            if(@($controls | Where-Object {$_.Current.Name -ceq $prompt}).Count -eq 1){break}
-            Start-Sleep -Milliseconds 500
-        }
-        if($check -eq 12){throw 'Topic changed'}
-        $topic=$current
+        $controls=Get-TaskControls
         $busy=$controls | Where-Object {$_.Current.Name -eq 'Stop response'}
         if(!$busy -and ($controls | Where-Object {$_.Current.Name -eq 'Good response'})){break}
         if($busy){$idleSince=$null}
@@ -159,15 +178,15 @@ try {
         elseif(((Get-Date)-$idleSince).TotalSeconds -gt 15){throw 'Rejected'}
         if((Get-Date) -gt $deadline){throw 'Timeout waiting for reply'}
         # The desktop client sometimes leaves Stop response visible after the server has finished.
-        if((Get-Date) -ge $nextCheck -and $topic -ne 'https://gemini.google.com/app'){
-            $nextCheck=(Get-Date).AddSeconds(90)
+        if($busy -and (Get-Date) -ge $nextCheck -and $topic -cne $newChatUrl){
+            $nextCheck=(Get-Date).AddMinutes(4)
             if(@(Find-TopicLink).Count -eq 1 -and (Get-Editor).Empty){
                 Write-Stage 35 '正在重新打开原对话核对结果'
-                if((Get-Topic) -ne $topic){throw 'Topic changed'}
+                if((Get-Topic) -cne $topic){throw 'Topic changed'}
                 Invoke-Control (Find-Control 'New chat')
-                Start-Sleep -Seconds 2
+                $null=Get-Topic -NewChat
                 $links=@(Find-TopicLink)
-                if($links.Count -ne 1 -or (Get-Topic) -ne 'https://gemini.google.com/app'){throw 'Topic changed'}
+                if($links.Count -ne 1 -or -not (Get-Editor).Empty){throw 'Topic changed'}
                 Invoke-Control $links[0]
                 Wait-Control $prompt
                 Start-Sleep -Seconds 3
@@ -180,20 +199,35 @@ try {
         Write-Stage 35 "Gemini 正在生成，最多再等 $minutes 分钟，可停止"
         Start-Sleep -Seconds 2
     }
-    function Get-ImageMenus {
-        if((Get-Topic) -ne $topic){throw 'Topic changed'}
-        $null=Find-Control $prompt
-        $all=elements
-        $groups=@($all | Where-Object {$_.Current.AutomationId -like 'model-response-message-content*'})
-        if($groups.Count -ne 1 -or ($all | Where-Object {$_.Current.Name -eq 'Stop response'})){throw 'Ambiguous response'}
-        $menus=@(elements $groups[0] | Where-Object {$_.Current.Name -eq 'More options'})
-        if($menus.Count -ne 3){throw "Expected 3 images, got $($menus.Count)"}
-        $menus
+    function Get-ImageMenus([switch]$Confirm){
+        # A feedback button alone does not establish that the images are ready.
+        $until=(Get-Date).AddSeconds(15)
+        $ready=$false
+        do {
+            $all=Get-TaskControls
+            $groups=@($all | Where-Object {$_.Current.AutomationId -like 'model-response-message-content*'})
+            $busy=[bool]($all | Where-Object {$_.Current.Name -eq 'Stop response'})
+            $menus=@()
+            if($groups.Count -eq 1){$menus=@(elements $groups[0] | Where-Object {$_.Current.Name -eq 'More options'})}
+            $counts="回复 $($groups.Count)，图片菜单 $($menus.Count)/3"
+            if(!$busy -and $menus.Count -eq 3){
+                if(!$Confirm -or $ready){return $menus}
+                $ready=$true
+            } else {
+                $ready=$false
+                $Confirm=$true
+                if($busy){$counts+='，仍在生成'}
+                Write-Stage $script:percent "正在核对第 $($i+1) 层（$counts）"
+            }
+            Start-Sleep -Milliseconds 500
+        } while((Get-Date) -lt $until)
+        throw "图层核对超时（第 $($i+1) 层，等待 15 秒，$counts）"
     }
 
     foreach($i in 0,1,2){
+        if($i -eq 0){Write-Stage 45 '正在核对三张图层'}
+        $options=Get-ImageMenus -Confirm:($i -eq 0)
         Write-Stage (55+15*$i) "正在下载第 $($i+1)/3 张图层"
-        $options=Get-ImageMenus
         foreach($option in $options){
             $menu=$option.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
             if($menu.Current.ExpandCollapseState -eq 'Expanded'){$menu.Collapse()}
@@ -203,7 +237,6 @@ try {
         $options=Get-ImageMenus
         $options[$i].GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
         Start-Sleep -Milliseconds 1200
-        $options=Get-ImageMenus
         for($attempt=0;$attempt -lt 3;$attempt++){
             $options=Get-ImageMenus
             $target=$options[$i].GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
@@ -215,7 +248,7 @@ try {
         $options=Get-ImageMenus
         $expanded=@($options | Where-Object {$_.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -eq 'Expanded'})
         if($expanded.Count -ne 1 -or $expanded[0] -ne $options[$i]){throw 'Menu mismatch'}
-        if((Get-Topic) -ne $topic){throw 'Topic changed'}
+        if((Get-Topic) -cne $topic){throw 'Topic changed'}
         $download=Find-Control 'Download'
         $invokeFailed=$false
         try {Invoke-Control $download} catch {$invokeFailed=$true}
@@ -245,14 +278,17 @@ try {
         }
         if($attempt -eq 80){if($invokeFailed){throw 'Download failed'};throw 'Missing file'}
         Wait-Control $prompt
-        if((Get-Topic) -ne $topic){throw 'Topic changed'}
+        if((Get-Topic) -cne $topic){throw 'Topic changed'}
     }
 } catch {
     $line=$_.InvocationInfo.ScriptLineNumber
     $reason=switch -Wildcard ($_.Exception.Message){
         'Locked' {'Windows 已锁屏，请解锁后重试'}
         'Break reminder' {'Gemini 正在显示休息提醒，请检查桌面窗口'}
-        'Gemini document unavailable' {'Gemini 对话暂时不可读，请关闭未完成的对话框后重试'}
+        '未识别到 Gemini 会话*' {"$script:note 时，$_，请检查窗口和对话框"}
+        'Ambiguous document' {'检测到多个 Gemini 会话，已停止操作'}
+        'New chat failed' {"$script:note 时，等待 Gemini 切换到新会话超时"}
+        'Not new chat' {'Gemini 已离开新会话，任务未发送'}
         'Missing save dialog' {'未找到本次 Gemini 下载的保存窗口'}
         'Download failed' {"$script:note 失败，Gemini 下载操作未完成"}
         'Missing file' {"$script:note 超时，文件未保存完成"}
@@ -265,7 +301,7 @@ try {
         'Expected one Enter a prompt*' {'Gemini 输入框不可用，请检查登录和窗口状态'}
         'Busy' {'桌面有待发送内容或正在生成，请先处理当前对话'}
         'Topic changed' {'桌面对话已切换，已停止接收图片'}
-        'Expected 3 images*' {'回复没有提供三张独立图片，请检查 Gemini 回复'}
+        '图层核对超时*' {$_}
         'Timeout waiting*' {'生成超过 12 分钟，请检查 Gemini 回复后重试'}
         'Rejected' {'请检查 Gemini 的登录、网络和可用额度'}
         'Expected one Remove attachment*' {'图片附件状态异常，请清理 Gemini 当前草稿后重试'}
