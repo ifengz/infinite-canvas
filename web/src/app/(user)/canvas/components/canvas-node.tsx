@@ -405,30 +405,52 @@ function InteractiveNode({
         useCanvasStageStore.getState().setResizePreview({ nodeId: data.id, width, height, position, sizes }, guides);
     }, [data.id, getResizeTargets]);
 
+    const handleResizeUpRef = useRef<(event?: MouseEvent) => void>(() => {});
+    const handleResizeCancel = useCallback(() => { handleResizeUpRef.current(); }, []);
+
     // 高回报率鼠标的 mousemove 远多于帧数，按帧合并后再写尺寸。
     const handleResizeMove = useCallback(
         (event: MouseEvent) => {
             if (!resizeRef.current.isResizing) return;
+            // 在窗口外松手等场景收不到 mouseup：发现左键已松开立即收尾
+            if ((event.buttons & 1) === 0) {
+                handleResizeUpRef.current(event);
+                return;
+            }
             resizePointerRef.current = { x: event.clientX, y: event.clientY, altKey: event.altKey };
             if (resizeFrameRef.current == null) resizeFrameRef.current = requestAnimationFrame(applyResize);
         },
         [applyResize],
     );
 
-    const handleResizeUp = useCallback((event: MouseEvent) => {
-        // 松手前补上最后一帧，尺寸停在指针最终位置。
-        if (resizeFrameRef.current != null || resizeResultRef.current) {
-            if (resizeFrameRef.current != null) cancelAnimationFrame(resizeFrameRef.current);
-            resizePointerRef.current = { x: event.clientX, y: event.clientY, altKey: event.altKey };
-            applyResize();
-        }
-        resizeRef.current.isResizing = false;
-        resizeRef.current.alignment = null;
+    const handleResizeUp = useCallback((event?: MouseEvent) => {
+        // 先解绑所有监听，任何后续计算异常都不会把缩放留在卡死状态
         window.removeEventListener("mousemove", handleResizeMove);
-        window.removeEventListener("mouseup", handleResizeUp);
+        window.removeEventListener("mouseup", handleResizeUp, true);
+        window.removeEventListener("pointercancel", handleResizeCancel, true);
+        window.removeEventListener("blur", handleResizeCancel);
+        if (resizeFrameRef.current != null) {
+            cancelAnimationFrame(resizeFrameRef.current);
+            resizeFrameRef.current = null;
+        }
+        const hadPending = resizeFrameRef.current != null || resizeResultRef.current != null;
+        try {
+            if (hadPending) {
+                if (event) resizePointerRef.current = { x: event.clientX, y: event.clientY, altKey: event.altKey };
+                applyResize();
+            }
+        } catch {
+            useCanvasStageStore.getState().setResizePreview(null);
+        } finally {
+            resizeRef.current.isResizing = false;
+            resizeRef.current.alignment = null;
+        }
         const result = resizeResultRef.current;
         resizeResultRef.current = null;
-        if (!result) return;
+        if (!result) {
+            useCanvasStageStore.getState().setResizePreview(null);
+            return;
+        }
         // 写回 nodes 和清掉预览放在同一次提交里，节点不会闪回旧尺寸。
         flushSync(() => {
             if (result.sizes) {
@@ -438,7 +460,9 @@ function InteractiveNode({
             }
             useCanvasStageStore.getState().setResizePreview(null);
         });
-    }, [applyResize, data.id, handleResizeMove, onResize]);
+    }, [applyResize, data.id, handleResizeMove, onResize, handleResizeCancel]);
+
+    handleResizeUpRef.current = handleResizeUp;
 
     const handleResizeMouseDown = (event: React.MouseEvent, corner: ResizeCorner) => {
         if (event.button !== 0) return;
@@ -457,16 +481,24 @@ function InteractiveNode({
             keepRatio: (isCanvasImageNodeType(data.type) && !data.metadata?.freeResize) || data.type === CanvasNodeType.Video,
             ratio: (data.metadata?.naturalWidth || data.width) / (data.metadata?.naturalHeight || data.height || 1),
         };
+        resizeResultRef.current = null;
+        resizePointerRef.current = { x: event.clientX, y: event.clientY, altKey: event.altKey };
         window.addEventListener("mousemove", handleResizeMove);
-        window.addEventListener("mouseup", handleResizeUp);
+        window.addEventListener("mouseup", handleResizeUp, true);
+        window.addEventListener("pointercancel", handleResizeCancel, true);
+        window.addEventListener("blur", handleResizeCancel);
     };
 
     useEffect(() => () => {
+        resizeRef.current.isResizing = false;
+        resizeResultRef.current = null;
         if (resizeFrameRef.current != null) cancelAnimationFrame(resizeFrameRef.current);
         window.removeEventListener("mousemove", handleResizeMove);
-        window.removeEventListener("mouseup", handleResizeUp);
+        window.removeEventListener("mouseup", handleResizeUp, true);
+        window.removeEventListener("pointercancel", handleResizeCancel, true);
+        window.removeEventListener("blur", handleResizeCancel);
         if (useCanvasStageStore.getState().resizePreview?.nodeId === data.id) useCanvasStageStore.getState().setResizePreview(null);
-    }, [data.id, handleResizeMove, handleResizeUp]);
+    }, [data.id, handleResizeMove, handleResizeUp, handleResizeCancel]);
 
     if (idlePreview && shortText) {
         return (

@@ -2317,3 +2317,10 @@ Ego Lite 在 `127.0.0.1:2327` 使用同一管理员会话，预热后按相同�
   2. 覆盖保留旧图后节点 `status=loading` 但 `content` 非空，而图片任务轮询过滤条件原为 `meta.status === loading && !meta.content`（原先依赖覆盖清空 `content`），导致后端 `queued` 异步任务完成后前端永远不轮询、节点一直卡在「重新生成中」；已改为对全部 `status === loading` 且有 `imageTaskId` 的图片节点轮询（新增 A4 用例专门回归）。
   3. 「单独查看」状态条最初放在 `top-3 z-40` 被 64px 高、`z-50` 的画布顶栏遮挡无法点击退出；已移至 `top-[72px] z-[60]` 并改为无框无阴影扁平样式。
 - 注意与边界：共享开发环境存储模式为 `local_indexeddb`（服务端 `/files` 未启用），生成图在入库持久化后转为浏览器 IndexedDB `storageKey`（服务端项目 JSON 中 `content` 为空属正常设计，换全新浏览器 profile 无本机 IndexedDB 时不保证能读出纯本地旧图）。当前仍保留「已完成任务不落 variants 历史栈」的设计（刻意砍掉的过度工程）；覆盖重生成只保证本次运行中/失败不丢旧图，成功覆盖后想切回更早版本仍需先复制节点。
+
+## 画布图片缩放松手后仍持续跟随鼠标缩放修复
+
+- 根因（已在共享 2325 真实画布对照实验复现）：`canvas-node.tsx` 缩放只在 `window` 冒泡阶段监听 `mouseup` 结束，`handleResizeMove` 不检查 `event.buttons`，且未监听 `blur`/`pointercancel`；一旦松手事件被浮层 `stopPropagation` 拦截或在窗口外/切窗口丢失，左键松开后移动鼠标仍持续缩放（实验复现宽从 220 随鼠标涨到 604）。
+- 修复：① `mouseup` 改为捕获阶段监听（`true`）；② `mousemove` 检查 `(event.buttons & 1) === 0` 立即收尾；③ 补 `blur` 与 `pointercancel` 兜底，卸载时清 `isResizing`；④ `handleResizeUp` 先解绑全部监听再计算最后尺寸，异常路径也清预览、不残留监听器。
+- 回归测试：`node web/tests/canvas-resize-release.e2e.mjs`（共享 2325，自建并自动删除临时画布，0 模型花费），覆盖 ①正常松手 ②松手被上层浮层 `stopPropagation` 拦截 ③`blur` 切窗口 ④无 blur 仅 `buttons=0` 移回鼠标 ⑤只点击把手未移动不产生多余撤销记录，5/5 通过、0 pageErrors。修复前同机制 B/C 场景已实测复现卡死。
+- 待人工确认：用真实鼠标在常见误操作场景（拖到浏览器窗口边缘外松手、松手在节点弹窗/工具栏上、松手时切其他窗口）手感确认缩放一次停住。
