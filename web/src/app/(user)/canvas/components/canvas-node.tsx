@@ -429,11 +429,11 @@ function InteractiveNode({
         window.removeEventListener("mouseup", handleResizeUp, true);
         window.removeEventListener("pointercancel", handleResizeCancel, true);
         window.removeEventListener("blur", handleResizeCancel);
+        const hadPending = resizeFrameRef.current != null || resizeResultRef.current != null;
         if (resizeFrameRef.current != null) {
             cancelAnimationFrame(resizeFrameRef.current);
             resizeFrameRef.current = null;
         }
-        const hadPending = resizeFrameRef.current != null || resizeResultRef.current != null;
         try {
             if (hadPending) {
                 if (event) resizePointerRef.current = { x: event.clientX, y: event.clientY, altKey: event.altKey };
